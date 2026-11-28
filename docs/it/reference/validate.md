@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 9f82795598b5
+source_hash: bbad672ed4a5
 ---
 # wayloop validate
 
@@ -16,11 +16,13 @@ Markdown viene prima normalizzata nel suo modello di documento (vedi Specifiche 
 più sotto). Tra documenti, gli identificativi sono controllati per unicità e rispetto al
 percorso del loro file, i collegamenti tra artefatti sono risolti (vedi Collegamenti più sotto),
 le parti degli artefatti e le operazioni delle modifiche a delta sono controllate (vedi Parti
-più sotto), i titoli di epic e task sono controllati per la loro forma e la loro unicità, e i
-nomi dei branch e le intestazioni dei commit di pull request e commit sono controllati rispetto
-alla loro grammatica (vedi Branch e intestazioni dei commit più sotto); gli altri controlli tra
-documenti (stati, collegamenti alle issue delle pull request, aree) non sono eseguiti da questa
-versione e sono elencati in `diagnostics.not_done`.
+più sotto), i titoli di epic e task sono controllati per la loro forma e la loro unicità, le aree
+di epic e task sono controllate rispetto alla policy (vedi Aree di epic e task più sotto), i nomi
+dei branch e le intestazioni dei commit di pull request e commit sono controllati rispetto alla
+loro grammatica (vedi Branch e intestazioni dei commit più sotto), e la issue collegata da ogni
+pull request è controllata (vedi Collegamenti alle issue delle pull request più sotto); l'altro
+controllo tra documenti, gli stati, non è eseguito da questa versione ed è elencato in
+`diagnostics.not_done`.
 
 Questa pagina descrive la versione 1 del comando, compilata dai sorgenti. Il suo contratto è la
 coppia di snapshot di schema `schemas/commands/validate/v1.json` (input) e
@@ -109,8 +111,10 @@ letto; il messaggio per una persona, con il percorso, va sullo standard error.
 | `adr_citations` | Ogni citazione `ADR <NNNN>` in `related` di una specifica viva indica un ADR di `adrs`; solo con `adrs` |
 | `title_format` | Il titolo di ogni epic e di ogni task non ha un prefisso di tipo, né un tag tra parentesi quadre all'inizio o alla fine, né un punto finale (vedi Titoli di epic e task più sotto) |
 | `title_duplicate` | Due titoli di epic e task, in qualunque stato tranne `superseded`, non sono mai uguali dopo la normalizzazione |
+| `areas` | L'`area` di ogni epic e di ogni task è un'area della policy (vedi Aree di epic e task più sotto) |
 | `branch_name` | Il `branch` di ogni pull request segue la grammatica dei branch, con un tipo della policy (vedi Branch e intestazioni dei commit più sotto) |
 | `commit_header` | L'`header` di ogni commit e il `title` di ogni pull request seguono la grammatica delle intestazioni dei commit, con un tipo e uno scope della policy, e un commit la cui intestazione segnala una modifica incompatibile ha il suo paragrafo |
+| `pull_request_link` | Il `body` di ogni pull request collega esattamente una issue, un task o una issue di gate quando l'insieme contiene quella issue, e la issue che il suo branch nomina; l'etichetta `no-issue` deroga alla regola (vedi Collegamenti alle issue delle pull request più sotto) |
 | `artifact_locations` | Nel progetto in cui i documenti sono stati scoperti esiste almeno una cartella di una posizione; solo con `locations`, dopo i controlli precedenti |
 
 Ogni schema è un controllo, `schema_<kind>` o `schema_<input_kind>`, elencato in
@@ -123,8 +127,6 @@ eseguito non è mai saltato in silenzio:
 | Controllo | Non eseguito su |
 | --- | --- |
 | `statuses` | L'insieme: transizioni e stati iniziali rispetto a `base` |
-| `pull_request_link` | L'insieme: la issue collegata dal corpo di ogni pull request, e la issue del suo branch |
-| `areas` | L'insieme: l'`area` di ogni epic e di ogni task rispetto alle aree della policy del progetto |
 
 Uno schema indica anche i membri che uno stato, una verifica o un'operazione richiedono; un
 documento che ne è privo è rifiutato con il motivo `requires`, il membro mancante in `pointer` e
@@ -400,7 +402,8 @@ Un testo vuoto dove ne è richiesto uno è rifiutato con il motivo `length`. Lo 
 solo la forma. La grammatica di un nome di branch e di un'intestazione di commit, e i
 collegamenti alle issue di una pull request, sono controlli successivi: la grammatica è dei
 controlli `branch_name` e `commit_header` (vedi Branch e intestazioni dei commit più sotto), e i
-collegamenti sono il controllo `pull_request_link`, che questa versione non esegue.
+collegamenti sono il controllo `pull_request_link` (vedi Collegamenti alle issue delle pull
+request più sotto).
 
 ### Titoli di epic e task
 
@@ -427,6 +430,14 @@ sequenza di spazi bianchi a un solo spazio: `Export of the café entries` e ` EX
 entries` sono un solo titolo. I titoli di epic e task sono confrontati tra loro, in ogni stato
 tranne `superseded`. Il case folding è quello completo di Unicode: la s tedesca `ß` equivale a
 `ss`, e il sigma finale al sigma.
+
+### Aree di epic e task
+
+L'`area` di ogni epic e di ogni task che ha superato il suo schema è un'area della policy, in
+ogni stato. Lo schema controlla la forma del nome; il controllo `areas` controlla che la policy
+lo contenga. Un'area fuori dalla policy è rifiutata con `artifact_schema`, il motivo `enum` in
+`/area` e le aree della policy in `expected`: rispetto alle aree `cli` e `docs`, l'area `core` è
+rifiutata. Senza `policy`, le aree sono quelle della policy predefinita.
 
 ### Branch e intestazioni dei commit
 
@@ -494,6 +505,45 @@ commit-msg e dal workflow delle sue pull request, applica la stessa grammatica; 
 casi condivisi, le intestazioni della storia del suo branch principale e i suoi branch remoti a
 entrambi e richiede lo stesso verdetto.
 
+### Collegamenti alle issue delle pull request
+
+Il `body` di una pull request collega la issue su cui lavora. Un collegamento è una parola
+chiave, due punti facoltativi, almeno uno spazio o una tabulazione, poi `#` e il numero della
+issue:
+
+| Parola chiave | Significato |
+| --- | --- |
+| `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, `resolved` | La pull request completa la issue |
+| `ref`, `refs` | La pull request lavora sulla issue senza completarla |
+
+Le parole chiave sono lette senza distinzione tra maiuscole e minuscole, in qualunque punto del
+corpo, blocchi di codice compresi, come le legge il tracker. Una parola chiave dopo una lettera
+ASCII, una cifra o un trattino basso fa parte di un'altra parola, quindi `prefixes #12` non
+collega nulla; un numero seguito da uno di essi non è un numero di issue, quindi `#12abc` non
+collega nulla. Il numero è scritto come in un branch, da 1, senza zero iniziale, al massimo
+9007199254740991; ogni altro numero non collega nulla. `Closes #12` e `Refs: #12` collegano la
+issue 12; `Closes#12`, `See #12` e `Closes #012` non collegano nulla.
+
+Il controllo `pull_request_link` legge ogni pull request il cui `body` non ha dato errori,
+qualunque siano i suoi altri errori, e la rifiuta con il codice `pull_request_link`:
+
+| Regola | Motivo | Puntatore |
+| --- | --- | --- |
+| Il corpo collega una issue | `missing` | `/body` |
+| Il corpo collega una sola issue; la stessa issue collegata due volte è una | `conflict` | `/body` |
+| Quando un epic o una story dell'insieme porta la issue come sua `issue`, e nessun task o issue di gate la porta, la pull request non collega né un task né una issue di gate | `conflict` | `/body` |
+| Il branch, quando il suo `branch` non ha dato errori di schema e nomina una issue, nomina la issue che il corpo collega | `conflict` | `/branch`, con `/branch` e `/body` in `pointers` |
+
+Una issue che nessuna issue di gate, epic, story o task dell'insieme porta non è controllata
+oltre: l'insieme non dice che cosa sia. Un passaggio di mano nomina la issue del suo lavoro, non
+una issue propria, quindi qui non è letto. Un branch esente, o un branch la cui forma non dà una
+issue, non è confrontato; un branch con un altro difetto della sua grammatica nomina comunque la
+sua issue. Questi errori non hanno `fix` né `expected`; il messaggio di due issue nomina le
+prime due, mai l'intera lista.
+
+L'etichetta `no-issue`, scritta così, deroga alla regola per una modifica banale senza issue: il
+corpo non è letto per un collegamento. Il risultato non riporta la deroga.
+
 ## Input
 
 L'input canonico è un oggetto JSON. Un membro impostato a `null` non è dato, esattamente come
@@ -503,7 +553,7 @@ un membro assente. Lo schema di input è chiuso: un membro che non elenca è rif
 | --- | --- | --- | --- |
 | `documents` | lista di oggetti | sì | Una voce per ogni artefatto o input memorizzato; `[]` significa nessuno |
 | `base` | lista di `{id, status}` | no | Stati sul branch predefinito degli artefatti dell'insieme |
-| `policy` | oggetto `{types, scopes, areas}`: al massimo 32 tipi, 256 scope e 256 aree, ciascuno un nome della policy, una parola minuscola di lettere ASCII, cifre e trattini che inizia con una lettera, di al massimo 32 caratteri (formato `policy-name`) | no | La parte della policy del progetto che il modello legge. I controlli `title_format` e `branch_name` ne leggono i `types`, il controllo `commit_header` i `types` e gli `scopes`; il controllo `areas` è elencato come non eseguito. Assente: vale la policy predefinita, la policy del repository di Wayloop, e `meta.defaults_applied` la elenca quando l'insieme contiene un epic, un task, una pull request o un commit, i cui controlli la leggono. Una policy con più nomi, o con un nome fuori dalla sua forma o più lungo di 32 caratteri, è rifiutata come input del comando (`command_input`), nella lista o nel nome, e nessun controllo dei documenti viene eseguito |
+| `policy` | oggetto `{types, scopes, areas}`: al massimo 32 tipi, 256 scope e 256 aree, ciascuno un nome della policy, una parola minuscola di lettere ASCII, cifre e trattini che inizia con una lettera, di al massimo 32 caratteri (formato `policy-name`) | no | La parte della policy del progetto che il modello legge. I controlli `title_format` e `branch_name` ne leggono i `types`, il controllo `commit_header` i `types` e gli `scopes`, il controllo `areas` le `areas`. Assente: vale la policy predefinita, la policy del repository di Wayloop, e `meta.defaults_applied` la elenca quando l'insieme contiene un epic, un task, una pull request o un commit, i cui controlli la leggono. Una policy con più nomi, o con un nome fuori dalla sua forma o più lungo di 32 caratteri, è rifiutata come input del comando (`command_input`), nella lista o nel nome, e nessun controllo dei documenti viene eseguito |
 | `adrs` | lista di interi da 1 | no | Numeri degli ADR del progetto, per il controllo `adr_citations`. Assente: le citazioni non sono controllate, e il controllo non è eseguito. La riga di comando lo compila dai nomi dei file di `docs/en/project/adr/` quando quella cartella esiste |
 | `locations` | lista di `plan_briefs`, `plan_council`, `plan_items`, `specs`, per le cartelle `plan/briefs`, `plan/council`, `plan/items` e `specs` | no | Le cartelle delle posizioni che esistono nel progetto, quando i documenti vi sono stati scoperti; il loro ordine e una cartella ripetuta non hanno significato, non sono confrontate con le origini `file` dei documenti, e `[]` significa nessuna, e dà l'avviso `artifact_location_missing`. Assente: i documenti sono stati indicati per nome o inviati direttamente, e il controllo `artifact_locations` non è eseguito |
 | `language` | tag BCP 47, per esempio `it` o `en-GB` | no | La lingua del progetto. Nessun controllo di questa versione la legge, quindi quando è assente nessun default viene applicato né riportato; un controllo che ne ha bisogno elenca il default in `meta.defaults_applied` |
@@ -594,7 +644,8 @@ Ogni errore trovato è elencato in `error.errors`; il primo è ripetuto al livel
    in ordine per le regole che lo schema non può esprimere.
 2. Altrimenti, gli errori dei documenti, nell'ordine dei documenti; dentro un documento, per
    fase (prima tipo, versione e schema, poi identificativo, poi gli identificativi dell'insieme,
-   poi i collegamenti, poi le parti, poi la forma del titolo e i titoli dell'insieme); dentro
+   poi i collegamenti, poi le parti, poi la forma del titolo e i titoli dell'insieme, poi le
+   aree, poi il branch, l'intestazione e i collegamenti di un input); dentro
    una fase, nell'ordine del passaggio dello schema: i membri di un oggetto nell'ordine dei byte
    delle loro chiavi (`/aa` prima di `/zz`), gli elementi di un array per indice, i membri
    assenti dopo quelli presenti, nell'ordine in cui lo schema li elenca come obbligatori. Un
@@ -628,7 +679,7 @@ livelli di oggetti (ADR 0009 C4). `related` è assente quando non c'è un altro 
 | Codice | Motivi | Codice di uscita | Significato |
 | --- | --- | --- | --- |
 | `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | L'input canonico è rifiutato: non è JSON, ripete una chiave, contiene un numero oltre un double, o viola il suo schema o una regola della sezione Input; oppure `--command-version` richiede una versione che il motore non esegue (`enum`, le versioni note in `expected`) |
-| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`) e `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) |
+| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`), `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) e un'`area` di un epic o di un task fuori dalla policy (`enum`, con le aree in `expected`; vedi Aree di epic e task) |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | Un input di passaggio di mano viola il suo schema, per esempio impostando un membro che solo il motore imposta (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | Lo `schema_version` non è una versione del tipo o dell'input; `expected` elenca le versioni note |
 | `identifier_format` | `syntax` | 1 | L'`id` non è nella forma canonica del suo tipo; `fix` dà l'identificativo corretto quando è possibile ricavarlo |
@@ -642,6 +693,7 @@ livelli di oggetti (ADR 0009 C4). `related` è assente quando non c'è un altro 
 | `title_duplicate` | `duplicate` | 1 | Due o più titoli di epic o task, in qualunque stato tranne `superseded`, sono uguali dopo la normalizzazione: ciascuno è rifiutato in `/title`, e nomina un altro in `related`, il primo il secondo, ogni successivo il primo |
 | `branch_name` | `syntax`, `length`, `enum` | 1 | Il `branch` di una pull request viola la grammatica dei branch: la sua forma o un numero di issue fuori dal suo intervallo (`syntax`), uno slug di più di cinque parole o un nome di più di 100 caratteri (`length`), o un tipo fuori dalla policy (`enum`, con i tipi in `expected`); vedi Branch e intestazioni dei commit |
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | L'`header` di un commit o il `title` di una pull request viola la grammatica delle intestazioni: la sua forma o il suo oggetto (`syntax`), nessuno scope (`missing`), un tipo o uno scope fuori dalla policy (`enum`), più di 72 caratteri (`length`); o un commit segnala una modifica incompatibile senza il suo paragrafo o footer (`requires` in `/body`); un'intestazione scritta da git è esente; vedi Branch e intestazioni dei commit |
+| `pull_request_link` | `missing`, `conflict` | 1 | Il `body` di una pull request non collega nessuna issue (`missing`), ne collega più di una, o una issue che l'insieme dà come epic o story (`conflict` in `/body`), oppure il suo `branch` nomina un'altra issue (`conflict` in `/branch`); l'etichetta `no-issue` deroga alla regola; vedi Collegamenti alle issue delle pull request |
 | `usage` | `syntax` | 2 | La riga di comando non è compresa; `command` è il comando indicato, vuoto quando nessuno |
 | `input_unreadable` | `missing`, `state` | 3 | Il file di input, un file indicato o una cartella del progetto non esiste (`missing`) o non può essere letto (`state`); l'envelope non contiene percorsi |
 | `internal_error` | `internal` | 5 | Il motore non ha potuto calcolare il risultato; l'input può essere valido |

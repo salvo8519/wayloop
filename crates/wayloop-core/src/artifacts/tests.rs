@@ -276,8 +276,10 @@ fn the_kinds_and_their_checks_are_snake_case_and_unique() {
             checks::IDENTIFIER_LOCATION,
             checks::TITLE_FORMAT,
             checks::TITLE_DUPLICATE,
+            checks::AREAS,
             checks::BRANCH_NAME,
             checks::COMMIT_HEADER,
+            checks::PULL_REQUEST_LINK,
             checks::MARKDOWN,
             checks::LINKS,
             checks::PARTS,
@@ -1976,25 +1978,30 @@ fn checks_not_built_are_listed_once_with_their_reason() {
     }
     // One check identifier per schema (S6): the schemas of the built types and inputs ran, in
     // their order.
-    let schemas = types.iter().map(|k| kinds::schema_check(k.id));
-    let mut expected = vec![
-        checks::MARKDOWN,
-        checks::DOCUMENT_KIND,
-        checks::SCHEMA_VERSION,
-    ];
-    expected.extend(schemas);
-    expected.extend([
-        checks::IDENTIFIER_FORMAT,
-        checks::IDENTIFIER_DUPLICATE,
-        checks::IDENTIFIER_LOCATION,
-        checks::LINKS,
-        checks::PARTS,
-        checks::TITLE_FORMAT,
-        checks::TITLE_DUPLICATE,
-        checks::BRANCH_NAME,
-        checks::COMMIT_HEADER,
-    ]);
-    assert_eq!(validation.checks, expected);
+    // The identifiers are spelt here as the reference page lists them, an oracle apart from the
+    // constants of the code.
+    let mut expected: Vec<String> = ["markdown", "document_kind", "schema_version"]
+        .map(str::to_owned)
+        .to_vec();
+    expected.extend(types.iter().map(|k| format!("schema_{}", k.id)));
+    expected.extend(
+        [
+            "identifier_format",
+            "identifier_duplicate",
+            "identifier_location",
+            "links",
+            "parts",
+            "title_format",
+            "title_duplicate",
+            "areas",
+            "branch_name",
+            "commit_header",
+            "pull_request_link",
+        ]
+        .map(str::to_owned),
+    );
+    let ran: Vec<&str> = validation.checks.iter().map(crate::Check::id).collect();
+    assert_eq!(ran, expected);
     let summaries: Vec<(Option<&str>, Option<&str>, Option<&str>)> = validation
         .documents
         .iter()
@@ -2597,14 +2604,8 @@ fn valid_inputs_pass_and_their_schemas_run() {
             "schema_pull_request",
             "branch_name",
             "commit_header",
+            "pull_request_link",
         ],
-    );
-    // The links of a pull request are a later check (R10).
-    assert!(
-        validation
-            .not_done
-            .iter()
-            .any(|n| n.check() == &checks::PULL_REQUEST_LINK)
     );
     let kinds: Vec<Option<InputKind>> = validation.documents.iter().map(|d| d.input_kind).collect();
     assert_eq!(
@@ -2711,9 +2712,16 @@ fn the_texts_of_an_input_are_not_empty_except_the_body_of_a_pull_request() {
             [schema_error(&format!("/{member}"), Reason::Length)]
         );
     }
+    // The schema accepts an empty body; the rule of the links then asks for the issue (R10),
+    // unless the label `no-issue` waives it.
+    let empty = with(pull_request(), "body", json!(""));
+    assert_eq!(
+        input_errors(empty.clone(), InputKind::PullRequest),
+        [(codes::PULL_REQUEST_LINK, "/body".into(), Reason::Missing)]
+    );
     assert_eq!(
         input_errors(
-            with(pull_request(), "body", json!("")),
+            with(empty, "labels", json!(["no-issue"])),
             InputKind::PullRequest
         ),
         []

@@ -1,6 +1,7 @@
 //! Tests of the naming stage across the set (SPEC-0001 T17: R11; AC1 for `commit.invalid.yaml`,
-//! AC18, AC30). The rules themselves are tested in `crate::naming::branch` and
-//! `crate::naming::commit`; the contract cases are in `tests/contract/validate/v1/`.
+//! AC18, AC30; T18: R10; AC1 for `pull_request.invalid.yaml`, AC11, AC23). The rules themselves
+//! are tested in `crate::naming::branch`, `crate::naming::commit` and
+//! `crate::naming::pull_request`; the contract cases are in `tests/contract/validate/v1/`.
 
 // The helpers take JSON values by value so that a test reads as the document it builds.
 #![allow(clippy::needless_pass_by_value)]
@@ -12,7 +13,7 @@ use wayloop_schemas::validate::InputKind;
 use wayloop_schemas::value::IssueNumber;
 
 use crate::artifacts::tests::{
-    found, input_entry, passed_with, read, read_input, the_only_error, validate, with,
+    found, input_entry, linked, passed_with, read, read_input, the_only_error, validate, with,
 };
 use crate::artifacts::{Validation, codes};
 use crate::{Code, Pointer, Reason};
@@ -322,5 +323,185 @@ fn a_set_without_a_pull_request_or_a_commit_reads_no_policy() {
             .all(|d| d.pointer().as_str() != "/policy"),
         "{:?}",
         validation.defaults_applied
+    );
+}
+
+// Links of pull requests (T18: R10; AC1 for `pull_request.invalid.yaml`, AC11, AC23) ----------
+
+/// The pull request of the examples with `body` and `branch`, and a title of the type `docs` for
+/// a branch of that type.
+fn linking(body: &str, branch: &str) -> Value {
+    let pull_request = with(
+        with(pull_request(), "body", json!(body)),
+        "branch",
+        json!(branch),
+    );
+    if branch.starts_with("docs/") {
+        return with(
+            pull_request,
+            "title",
+            json!("docs(specs): add the brief on terminal time tracking"),
+        );
+    }
+    pull_request
+}
+
+/// The errors of `document`, a pull request validated after the valid set of the examples.
+fn after_the_examples(document: Value) -> Validation {
+    let mut entries = linked(Vec::new());
+    entries.push(pull_request_entry(document));
+    validate(&read(entries))
+}
+
+#[test]
+fn ac1_the_invalid_pull_request_is_refused_at_its_branch_with_its_body() {
+    // `pull_request.invalid.yaml`: the branch names issue 11, the body links issue 12.
+    let invalid = linking("Closes #12", "feat/11-record-time-entry");
+    let validation = after_the_examples(invalid);
+    let error = the_only_error(&validation);
+    assert_eq!(
+        found(&validation.errors),
+        [coded(codes::PULL_REQUEST_LINK, "/branch", Reason::Conflict)]
+    );
+    assert_eq!(
+        error.pointers(),
+        Some(&[Pointer::root().join("branch"), Pointer::root().join("body")][..])
+    );
+    assert_eq!(error.fix(), None);
+    assert_eq!(error.expected(), None);
+    // The valid pull request of the examples links TASK-0001, the issue of its branch.
+    passed_with(&after_the_examples(pull_request()), &["pull_request_link"]);
+}
+
+#[test]
+fn ac11_a_pull_request_that_links_two_planned_tasks_is_refused_at_its_body() {
+    let second = with(
+        with(
+            with(wayloop_schemas::examples::task(), "id", json!("TASK-0002")),
+            "title",
+            json!("Second task"),
+        ),
+        "issue",
+        json!(13),
+    );
+    let mut entries = linked(Vec::new());
+    entries.push(crate::artifacts::tests::entry(second));
+    entries.push(pull_request_entry(linking(
+        "Closes #12\nCloses #13\n",
+        "feat/12-record-time-entry",
+    )));
+    let validation = validate(&read(entries));
+    assert_eq!(
+        found(&validation.errors),
+        [coded(codes::PULL_REQUEST_LINK, "/body", Reason::Conflict)]
+    );
+}
+
+#[test]
+fn ac23_a_brief_closing_its_gate_issue_and_a_reference_to_a_task_pass() {
+    // GATE-0001 of the examples is issue 2, TASK-0001 issue 12.
+    for (body, branch) in [
+        (
+            "Adds the brief.\n\nCloses #2\n",
+            "docs/2-terminal-time-brief",
+        ),
+        ("Refs #12\n", "feat/12-record-entry"),
+    ] {
+        passed_with(
+            &after_the_examples(linking(body, branch)),
+            &["pull_request_link"],
+        );
+    }
+}
+
+#[test]
+fn ac23_the_label_no_issue_waives_the_rule() {
+    let waived = with(
+        linking("Fixes a typo.", "docs/typo-fix"),
+        "labels",
+        json!(["no-issue"]),
+    );
+    let validation = after_the_examples(waived.clone());
+    // The branch still follows its grammar; the body is not read for a link.
+    assert_eq!(
+        found(&validation.errors),
+        [coded(codes::BRANCH_NAME, "/branch", Reason::Syntax)]
+    );
+    let waived = with(waived, "branch", json!("docs/1-typo-fix"));
+    passed_with(&after_the_examples(waived), &["pull_request_link"]);
+}
+
+#[test]
+fn an_issue_of_the_set_that_is_not_a_task_or_a_gate_is_refused_and_an_unknown_one_is_not() {
+    // EPIC-0001 is issue 10, STORY-0001 issue 11; issue 99 is not in the set.
+    for issue in [10, 11] {
+        let validation = after_the_examples(linking(
+            &format!("Closes #{issue}"),
+            &format!("feat/{issue}-x"),
+        ));
+        assert_eq!(
+            found(&validation.errors),
+            [coded(codes::PULL_REQUEST_LINK, "/body", Reason::Conflict)],
+            "{issue}"
+        );
+    }
+    passed_with(
+        &after_the_examples(linking("Closes #99", "feat/99-x")),
+        &["pull_request_link"],
+    );
+    // A hand-over names the issue of its work, not one of its own: issue 12 stays a task.
+    passed_with(
+        &after_the_examples(linking("Closes #12", "feat/12-x")),
+        &["pull_request_link"],
+    );
+}
+
+#[test]
+fn the_errors_of_a_pull_request_come_in_the_order_of_their_pointers() {
+    let document = with(
+        linking("No link.", "feat/11-Record"),
+        "title",
+        json!("feat(core): Add x"),
+    );
+    let validation = validate(&read(vec![pull_request_entry(document)]));
+    assert_eq!(
+        found(&validation.errors),
+        [
+            coded(codes::PULL_REQUEST_LINK, "/body", Reason::Missing),
+            coded(codes::BRANCH_NAME, "/branch", Reason::Syntax),
+            coded(codes::COMMIT_HEADER, "/title", Reason::Syntax),
+        ]
+    );
+    // A branch with an error of its own still names its issue, compared after its error.
+    let document = linking("Closes #12", "feat/11-Record");
+    let validation = validate(&read(vec![pull_request_entry(document)]));
+    assert_eq!(
+        found(&validation.errors),
+        [
+            coded(codes::BRANCH_NAME, "/branch", Reason::Syntax),
+            coded(codes::PULL_REQUEST_LINK, "/branch", Reason::Conflict),
+        ]
+    );
+}
+
+#[test]
+fn a_body_or_a_branch_refused_by_the_schema_is_not_read_for_the_link() {
+    let validation = validate(&read(vec![pull_request_entry(with(
+        pull_request(),
+        "body",
+        json!(7),
+    ))]));
+    assert_eq!(
+        found(&validation.errors),
+        [coded(codes::ARTIFACT_SCHEMA, "/body", Reason::Type)]
+    );
+    let validation = validate(&read(vec![pull_request_entry(with(
+        pull_request(),
+        "branch",
+        json!(""),
+    ))]));
+    assert_eq!(
+        found(&validation.errors),
+        [coded(codes::ARTIFACT_SCHEMA, "/branch", Reason::Length)]
     );
 }

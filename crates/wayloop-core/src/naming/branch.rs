@@ -171,22 +171,14 @@ pub(crate) fn errors(branch: &str, types: &Names<'_>, at: &Pointer) -> Vec<Error
 /// The faults of a branch that is not exempt, and what a fix keeps.
 fn read<'b>(branch: &'b str, types: &Names<'_>) -> Read<'b> {
     let mut faults = Vec::new();
-    let named = match branch.split_once('/') {
-        // A sprint lane names its sprint where the type is: `sprint/S<NN>/<issue>-<slug>`.
-        Some((SPRINT, rest)) => match rest.split_once('/') {
-            Some((sprint, named)) if is_sprint(sprint) => Some(named),
-            Some(_) => None,
-            None => Some(typed(SPRINT, rest, types, &mut faults)),
-        },
-        Some(("", _)) | None => None,
-        Some((head, rest)) => Some(typed(head, rest, types, &mut faults)),
-    };
-    let parts = named.and_then(|named| {
-        named
-            .split_once('-')
-            .filter(|(issue, _)| is_issue(issue))
-            .map(|(_, words)| words)
-    });
+    let split = split(branch);
+    let head = split.and_then(|(head, _)| head);
+    if head.is_some_and(|head| !types.contains(head)) {
+        faults.push(Fault::Type);
+    }
+    let parts = split
+        .and_then(|(_, named)| numbered(named))
+        .map(|(_, words)| words);
     let fixable = match parts {
         None => {
             faults.push(Fault::Form);
@@ -209,12 +201,42 @@ fn read<'b>(branch: &'b str, types: &Names<'_>) -> Read<'b> {
     Read { faults, fixable }
 }
 
-/// `rest`, the branch after its type `head`, after noting in `faults` a type outside `types`.
-fn typed<'b>(head: &str, rest: &'b str, types: &Names<'_>, faults: &mut Vec<Fault>) -> &'b str {
-    if !types.contains(head) {
-        faults.push(Fault::Type);
+/// The type of `branch`, `None` for the branch of a sprint lane, and the part after it, which
+/// names the issue and the slug; `None` when the branch has no such parts.
+fn split(branch: &str) -> Option<(Option<&str>, &str)> {
+    match branch.split_once('/')? {
+        // A sprint lane names its sprint where the type is: `sprint/S<NN>/<issue>-<slug>`.
+        (SPRINT, rest) => match rest.split_once('/') {
+            Some((sprint, named)) => is_sprint(sprint).then_some((None, named)),
+            None => Some((Some(SPRINT), rest)),
+        },
+        ("", _) => None,
+        (head, rest) => Some((Some(head), rest)),
     }
-    rest
+}
+
+/// The issue and the slug of `named`, `<issue>-<slug>`, when it starts with an issue number.
+fn numbered(named: &str) -> Option<(&str, &str)> {
+    named.split_once('-').filter(|(issue, _)| is_issue(issue))
+}
+
+/// The issue that `branch` names, when it is not exempt and has the parts of the grammar up to
+/// its issue, whatever its slug (R10).
+pub(crate) fn issue(branch: &str) -> Option<IssueNumber> {
+    if is_exempt(branch) {
+        return None;
+    }
+    let (issue, _) = numbered(split(branch)?.1)?;
+    issue_number(issue)
+}
+
+/// The issue number `text` writes, `[1-9][0-9]*` within the range of an issue number; `None`
+/// for any other text.
+pub(crate) fn issue_number(text: &str) -> Option<IssueNumber> {
+    if !is_issue(text) {
+        return None;
+    }
+    text.parse().ok().map(IssueNumber::new)
 }
 
 /// Whether `issue` is the number of an issue: `[1-9][0-9]*`, within the range of an issue

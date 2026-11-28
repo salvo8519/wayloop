@@ -8,7 +8,7 @@ from typing import Any
 
 import conventions
 import pytest
-from _labels import AREA_PREFIX
+from _labels import AREA_PREFIX, NO_ISSUE
 from conftest import ROOT
 
 import roadmap
@@ -197,13 +197,18 @@ def test_breaking_label_needs_the_marker_in_the_title() -> None:
 POLICY_RS = (ROOT / "crates" / "wayloop-core" / "src" / "policy.rs").read_text(encoding="utf-8")
 
 
-def default_policy_list(name: str) -> tuple[str, ...]:
-    """The names of the constant `name` of crates/wayloop-core/src/policy.rs, in order."""
-    match = re.search(rf"const {name}: \[&str; (\d+)\] = \[(.*?)\];", POLICY_RS, re.DOTALL)
+def rust_list(text: str, name: str) -> tuple[str, ...]:
+    """The strings of the constant list `name` of the Rust source `text`, in order."""
+    match = re.search(rf"const {name}: \[&str; (\d+)\] = \[(.*?)\];", text, re.DOTALL)
     assert match, name
     names = tuple(re.findall(r'"([^"]*)"', match.group(2)))
     assert len(names) == int(match.group(1)), name
     return names
+
+
+def default_policy_list(name: str) -> tuple[str, ...]:
+    """The names of the constant `name` of crates/wayloop-core/src/policy.rs, in order."""
+    return rust_list(POLICY_RS, name)
 
 
 def test_the_default_policy_of_the_core_has_the_types_and_scopes_of_the_conventions() -> None:
@@ -241,6 +246,24 @@ def test_the_limits_and_the_generated_headers_of_the_core_are_those_of_the_conve
     assert starts == conventions.GENERATED
     assert breaking.group(1) == conventions.BREAKING_CHANGE_TEXT
     assert revert.group(1) == conventions.REVERT
+
+
+def test_the_links_of_a_pull_request_in_the_core_are_those_of_the_script() -> None:
+    # Deliberate copies (crates/wayloop-core/src/naming/pull_request.rs): the core embeds no
+    # script. The keywords of the core link as the script reads them, and no other word does.
+    pull_request_rs = (NAMING / "pull_request.rs").read_text(encoding="utf-8")
+    label = re.search(r'const NO_ISSUE: &str = "([^"]*)";', pull_request_rs)
+    assert label and label.group(1) == NO_ISSUE
+    closing = rust_list(pull_request_rs, "CLOSING")
+    referring = rust_list(pull_request_rs, "REFERRING")
+    for keyword in closing:
+        assert conventions.closed_issues(f"{keyword} #7") == {7}, keyword
+    for keyword in referring:
+        assert conventions.closed_issues(f"{keyword} #7") == set(), keyword
+        assert conventions.linked_issues(f"{keyword} #7") == {7}, keyword
+    near = [w + s for w in closing + referring for s in ("s", "d", "ing", "es", "ed")]
+    others = [w for w in near if w not in closing + referring]
+    assert all(conventions.linked_issues(f"{w} #7") == set() for w in others), others
 
 
 def test_the_white_space_of_the_script_is_that_of_rust() -> None:
@@ -319,6 +342,8 @@ def test_the_history_of_main_and_the_remote_branches_get_one_verdict_from_both()
         }
         for h, b in commits
     ]
+    # The label `no-issue` waives the links of the body (SPEC-0001 R10), which this test does not
+    # compare: only the names are.
     documents += [
         {
             "format": "document",
@@ -328,7 +353,7 @@ def test_the_history_of_main_and_the_remote_branches_get_one_verdict_from_both()
                 "title": "feat(core): add x",
                 "body": "",
                 "branch": branch,
-                "labels": [],
+                "labels": [NO_ISSUE],
             },
         }
         for branch in branches

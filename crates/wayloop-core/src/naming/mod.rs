@@ -5,6 +5,7 @@
 
 pub(crate) mod branch;
 pub(crate) mod commit;
+pub(crate) mod pull_request;
 pub(crate) mod titles;
 
 use std::collections::BTreeSet;
