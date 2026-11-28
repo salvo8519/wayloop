@@ -16,8 +16,8 @@
 //! | Keyword | Meaning | Reason of the error |
 //! | --- | --- | --- |
 //! | `type` | One of `boolean`, `integer`, `string`, `array`, `object`; an integer is a number without a fraction, so `2.0` is one | `type`; the other keywords of the value are not checked |
-//! | `enum`, `const` | Accepted values: strings, integers, booleans or `null`; numbers compare by value, so `4364.0` equals `4364` | `enum`, with the accepted values in `expected` |
-//! | `minLength`, `maxLength` | Bounds of a string, in Unicode code points | `length` |
+//! | `enum`, `const` | Accepted values: strings, integers, booleans or `null`; numbers compare by value, so `4364.0` equals `4364` | `enum`, with the accepted values in `expected`; nothing else is checked on that value or inside it |
+//! | `minLength`, `maxLength` | Bounds of a string, in Unicode code points | `length`; the format of the string is not checked |
 //! | `minItems`, `maxItems` | Bounds of an array | `length` |
 //! | `minimum`, `maximum` | Inclusive integer bounds, compared by value; the schema must also say `type: integer` | `range` |
 //! | `format` | One of the named formats below, checked on strings | `syntax`, with a corrected value in `fix` when one can be derived |
@@ -78,6 +78,14 @@
 //! | `json-pointer` | An RFC 6901 pointer: empty, or reference tokens each after `/`, in which `~` is followed by `0` or `1` | none |
 //!
 //! # Order of the errors
+//!
+//! One error per value; the name of a member is a value of its own. A value is refused for its
+//! most basic broken rule, in the order `type` (and the safe range of an integer, `range`),
+//! then `enum` or `const`, then length or range, then format (`syntax`) (#364, decided by the
+//! maintainer on 2026-11-28). A failing `type`, safe range, `enum` or `const` stops every other
+//! check on that value and inside it; a failing length of a string stops the check of its
+//! format: the text `ab` where a `sha256` of 64 characters is expected is refused with
+//! `length` alone.
 //!
 //! Every error is found in one pass, in document order: a value's own errors come before the
 //! errors inside it; the members of an object are visited in the byte order of their keys

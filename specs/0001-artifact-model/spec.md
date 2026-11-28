@@ -765,6 +765,14 @@ issue, `{milestone}` for a tracker milestone.
 `source` is absent when the document was sent directly in the normalised form. `source` has no
 tag naming its form, on purpose: it is output only, and its field names tell the forms apart.
 
+A value that breaks its schema gets one error, for its most basic broken rule; the name of a
+member is a value of its own. The order is `type` (and the safe range of an integer, `range`;
+plan D5 and the decision of the maintainer of 2026-11-20), then `enum` or `const`, then length
+or range, then format (these three: #364, decided by the maintainer on 2026-11-28): a failing
+`type`, safe range, `enum` or `const` stops every other check on that value and inside it, and
+a failing length of a string stops the check of its format, so the text `ab` where a digest of
+64 characters is expected gets `length` alone, not `length` and `syntax`.
+
 No error copies a list that grows with the input; it points to where the list is (decided by the
 maintainer on 2026-11-25, superseding the earlier decision of the same day that each error of
 `identifier_duplicate` names every other carrier, and the one that no error of a link carries

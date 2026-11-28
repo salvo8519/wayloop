@@ -100,8 +100,14 @@ impl Checker<'_> {
             self.push(message, pointer, Reason::Range);
             return;
         }
-        if let Some(values) = &rules.values {
-            self.values(values, value, pointer);
+        // One error per value (#364): a failing `enum` or `const` is the error of the value, and
+        // nothing else is checked on that value or inside it.
+        if rules
+            .values
+            .as_ref()
+            .is_some_and(|values| !self.accepts_value(values, value, pointer))
+        {
+            return;
         }
         match value {
             Value::String(text) => self.string(rules, text, pointer),
@@ -112,9 +118,10 @@ impl Checker<'_> {
         }
     }
 
-    fn values(&mut self, values: &Values, value: &Value, pointer: &Pointer) {
+    /// Whether `value` is one of the accepted `values`; reports `enum` when it is not.
+    fn accepts_value(&mut self, values: &Values, value: &Value, pointer: &Pointer) -> bool {
         if values.list.iter().any(|accepted| same(accepted, value)) {
-            return;
+            return true;
         }
         let message = if values.is_const {
             format!("The value must be {}.", quoted(&values.list))
@@ -125,6 +132,7 @@ impl Checker<'_> {
             .error(message, pointer, Reason::Enum)
             .with_expected(values.list.iter().cloned());
         self.errors.push(error);
+        false
     }
 
     /// Checks the name `key` of the member at `at` against the node `names`, a schema of
@@ -136,6 +144,9 @@ impl Checker<'_> {
         self.naming = false;
     }
 
+    /// Checks the bounds of `text`, then its format: one error per value, so a failing bound
+    /// stops the check of the format (#364, decided by the maintainer on 2026-11-28). The
+    /// loader refuses `minLength` above `maxLength`, so at most one bound fails.
     fn string(&mut self, rules: &Rules, text: &str, pointer: &Pointer) {
         let subject = if self.naming {
             "The name of the member"
@@ -147,10 +158,12 @@ impl Checker<'_> {
             let message =
                 format!("{subject} has {length} characters; at least {min} are required.");
             self.push(message, pointer, Reason::Length);
+            return;
         }
         if let Some(max) = rules.max_length.filter(|max| length > *max) {
             let message = format!("{subject} has {length} characters; at most {max} are accepted.");
             self.push(message, pointer, Reason::Length);
+            return;
         }
         if let Some(format) = rules.format {
             if !format::accepts(format, text) {
