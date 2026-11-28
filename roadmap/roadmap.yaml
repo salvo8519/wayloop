@@ -172,6 +172,10 @@ milestones:
           - { issue: 49, title: "Next step and ready work", spec: "0002", status: open }
           - { issue: 58, title: "Dry run of the issue cycle on local fixtures", spec: "0002", status: open }
           - { issue: 347, title: "Allowed status transitions of artifacts as data in the core", spec: "0001", status: open }
+          - { issue: 354, title: "Align the IssueStep descriptions with the issue states", spec: "0002", status: open }
+          - { issue: 357, title: "Transition table of the slice as data", spec: "0002", status: open }
+          - { issue: 358, title: "Guard predicates, selectors and the model of the state machine", spec: "0002", status: open }
+          - { issue: 359, title: "Explorer of event sequences of the state machine", spec: "0002", status: open }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]
@@ -183,6 +187,8 @@ milestones:
           - { issue: 161, title: "Pull request events recorded in the ledger", spec: "0003", status: open }
           - { issue: 162, title: "Work checkout with a lease and a hand-over record any agent can resume", spec: "0003", status: open }
           - { issue: 274, title: "Fill the engine fields of a submitted hand-over", spec: "0001", status: open }
+          - { issue: 355, title: "Contracts of the ledger: value types, event header, found and Source", spec: "0003", status: open }
+          - { issue: 356, title: "Contracts of the ledger: payloads of the event kinds of the slice", spec: "0003", status: open }
       - title: "Command-line interface"
         issue: 23
         labels: ["area:cli"]
