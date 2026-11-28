@@ -214,9 +214,95 @@ macro_rules! positive_integer {
     };
 }
 
-/// `Display` and `Serialize` of a value form, those of the value it wraps; and `Deserialize`,
+/// The schema of an integer from 0, with its `description`.
+#[doc(hidden)]
+#[must_use]
+pub fn count_schema(description: &str) -> Schema {
+    let mut schema = Map::new();
+    schema.insert("description".to_owned(), description.into());
+    schema.insert("minimum".to_owned(), 0.into());
+    schema.insert("type".to_owned(), "integer".into());
+    Schema::from(schema)
+}
+
+/// An integer from 0 to [`SAFE_INTEGER`](crate::number::SAFE_INTEGER), read by value: `3.0` is
+/// `3`; `None` for any other value, as the interpreter refuses an integer beyond that range.
+#[doc(hidden)]
+#[must_use]
+pub fn count(value: &Value) -> Option<u64> {
+    integer(value)
+        .filter(|n| is_safe(*n))
+        .and_then(|n| u64::try_from(n).ok())
+}
+
+/// A count of the contracts, an integer from 0, from its doc comment, which states its unit.
+///
+/// ```
+/// wayloop_schemas::count_integer! {
+///     /// A count of pears, from 0.
+///     pub struct Pears;
+/// }
+/// let read: Pears = serde_json::from_str("0.0").unwrap();
+/// assert_eq!(read.get(), 0);
+/// assert_eq!(Pears::new(3).to_string(), "3");
+/// assert_eq!(serde_json::to_string(&Pears::new(3)).unwrap(), "3");
+/// let refused = serde_json::from_str::<Pears>("-1").unwrap_err().to_string();
+/// assert!(refused.starts_with("expected an integer from 0"), "{refused}");
+/// assert!(serde_json::from_str::<Pears>("1.5").is_err());
+/// ```
+///
+/// Two counts never convert into each other:
+///
+/// ```compile_fail,E0308
+/// wayloop_schemas::count_integer! {
+///     /// A count of pears, from 0.
+///     pub struct Pears;
+/// }
+/// wayloop_schemas::count_integer! {
+///     /// A count of plums, from 0.
+///     pub struct Plums;
+/// }
+/// let plums: Plums = Pears::new(3);
+/// ```
+///
+/// The type derives `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`
+/// and `Default` (zero), and gets `new()`, `get()`, `Display`, `Serialize` as its number,
+/// `Deserialize` that reads an integer by value from 0 to the safe range, and an inlined
+/// `JsonSchema`: an integer from 0 whose description is the doc comment.
+#[macro_export]
+macro_rules! count_integer {
+    (
+        $(#[doc = $doc:literal])*
+        $vis:vis struct $name:ident;
+    ) => {
+        $(#[doc = $doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+        $vis struct $name(u64);
+
+        impl $name {
+            /// The count `n`.
+            #[must_use]
+            pub const fn new(n: u64) -> Self {
+                Self(n)
+            }
+
+            /// The count.
+            #[must_use]
+            pub const fn get(self) -> u64 {
+                self.0
+            }
+        }
+
+        $crate::__value_traits!($name, $crate::value::count, "expected an integer from 0");
+
+        $crate::__inline_schema!($name, $crate::value::count_schema(concat!($($doc, "\n"),*)));
+    };
+}
+
+/// `Display` and `Serialize` of a value form, those of the value it wraps; `Deserialize`,
 /// which reads a JSON value and keeps it when `read` gives the wrapped value, refusing it with
-/// `expected` otherwise.
+/// `expected` otherwise; and [`Found`](crate::Found), the value as it serialises, so that every
+/// value form can be the shape of the member `found` of an error.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __value_traits {
@@ -247,7 +333,81 @@ macro_rules! __value_traits {
                 })
             }
         }
+
+        impl $crate::Found for $name {
+            fn found(&self) -> $crate::value::__private::serde_json::Value {
+                $crate::value::Plain::plain(&self.0)
+            }
+        }
     };
+}
+
+/// A text form whose reading checks its form, for a newtype of a `String` that defines
+/// `accepts(&str) -> bool`, the check of its named format: `parse()`, the value of a text in the
+/// form; `as_str()`, the text as written; `read()`, the value a JSON string in the form holds;
+/// and the traits of [`__value_traits!`](crate::__value_traits!), refusing any other value with
+/// `expected`. Unlike the other value forms, no value out of its form enters the core, whatever
+/// the path it comes by.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __checked_text {
+    ($name:ident, $expected:expr) => {
+        impl $name {
+            /// The value written `text`; `None` when it is not in the form of the type.
+            #[must_use]
+            pub fn parse(text: &str) -> ::core::option::Option<Self> {
+                Self::accepts(text).then(|| Self(text.to_owned()))
+            }
+
+            /// The text as written.
+            #[must_use]
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+
+            /// The value `value` holds, when it is a string in the form of the type.
+            fn read(
+                value: &$crate::value::__private::serde_json::Value,
+            ) -> ::core::option::Option<Self> {
+                value.as_str().and_then(Self::parse)
+            }
+
+            /// The text of the value `value` holds; the reader of the type itself.
+            fn read_text(
+                value: &$crate::value::__private::serde_json::Value,
+            ) -> ::core::option::Option<::std::string::String> {
+                Self::read(value).map(|read| read.0)
+            }
+        }
+
+        $crate::__value_traits!($name, $name::read_text, $expected);
+    };
+}
+
+/// The JSON value of what a value form wraps, as it serialises: the value of the form as the
+/// member `found` of an error carries it (ADR 0009 C3, as amended on 2026-11-25).
+#[doc(hidden)]
+pub trait Plain {
+    /// The value, as written.
+    fn plain(&self) -> Value;
+}
+
+impl Plain for String {
+    fn plain(&self) -> Value {
+        Value::String(self.clone())
+    }
+}
+
+impl Plain for NonZeroU64 {
+    fn plain(&self) -> Value {
+        self.get().into()
+    }
+}
+
+impl Plain for u64 {
+    fn plain(&self) -> Value {
+        (*self).into()
+    }
 }
 
 /// `JsonSchema` of a value form: inlined where it is used, with the `schema` given.
@@ -397,6 +557,22 @@ crate::formatted_text! {
 }
 
 crate::formatted_text! {
+    /// Path of a file relative to the git common directory, where the ledger, its segments and
+    /// its quarantine are stored, in one spelling: segments joined by `/`, none empty, `.` or
+    /// `..`; no leading `/`, no `\` and no drive letter, so that it never leaves that directory
+    /// (SPEC-0003, Storage). It is not a path of the project.
+    pub struct CommonDirPath = Format::CommonDirPath;
+}
+
+crate::formatted_text! {
+    /// Identifier of a session, `session-<ledger>-<YYYY-MM-DD>-<NN>`: the first eight digits of
+    /// the `ledger_id`, the UTC date of its `session_started` event and its number on that
+    /// date, from 1 with at least two digits, for example `session-5b0c7a1e-2027-01-15-01`
+    /// (SPEC-0003 R47).
+    pub struct SessionId = Format::SessionId;
+}
+
+crate::formatted_text! {
     /// A BCP 47 language tag: a language of 2 or 3 letters, then optionally a script of 4
     /// letters, a region of 2 letters or 3 digits, and variants, joined by hyphens, for example
     /// `it`, `en-GB` or `zh-Hant-TW`.
@@ -443,14 +619,21 @@ pub fn non_empty_schema(description: &str) -> Schema {
     schema
 }
 
-/// A string of at least one character, with no format, from its doc comment: the type gets
-/// `new()`, `as_str()`, `Display`, `Serialize` and `Deserialize` as its string, and an inlined
-/// `JsonSchema` whose description is the doc comment.
+/// The schema of a string of at least one character and at most `max`, with its `description`.
+#[doc(hidden)]
+#[must_use]
+pub fn bounded_text_schema(description: &str, max: usize) -> Schema {
+    let mut schema = non_empty_schema(description);
+    schema.insert("maxLength".to_owned(), max.into());
+    schema
+}
+
+/// A string of at least one character, with no format, from its doc comment, and at most
+/// `max` characters when written `<= max`: the type gets `new()`, `as_str()`, `Display`,
+/// `Serialize` and `Deserialize` as its string, and an inlined `JsonSchema` whose description is
+/// the doc comment, with `maxLength` when bounded.
 macro_rules! non_empty_text {
-    (
-        $(#[doc = $doc:literal])*
-        pub struct $name:ident;
-    ) => {
+    (@define [$($doc:literal),*] $name:ident, $schema:expr) => {
         $(#[doc = $doc])*
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(String);
@@ -471,7 +654,22 @@ macro_rules! non_empty_text {
 
         crate::__value_traits!($name, text, "expected a string");
 
-        crate::__inline_schema!($name, non_empty_schema(concat!($($doc, "\n"),*)));
+        crate::__inline_schema!($name, $schema);
+    };
+    (
+        $(#[doc = $doc:literal])*
+        pub struct $name:ident;
+    ) => {
+        non_empty_text!(@define [$($doc),*] $name, non_empty_schema(concat!($($doc, "\n"),*)));
+    };
+    (
+        $(#[doc = $doc:literal])*
+        pub struct $name:ident <= $max:expr;
+    ) => {
+        non_empty_text!(
+            @define [$($doc),*] $name,
+            bounded_text_schema(concat!($($doc, "\n"),*), $max)
+        );
     };
 }
 
@@ -494,6 +692,23 @@ non_empty_text! {
     pub struct ToolName;
 }
 
+non_empty_text! {
+    /// The identifier of who caused an event, of at least one character, spelt as its kind
+    /// gives it: the holder of an agent session, the tracker handle of a person, or the name of
+    /// the engine or of the tracker (SPEC-0003, Common fields).
+    pub struct ActorId;
+}
+
+/// The most characters of an [`ExternalId`] (SPEC-0003, Common fields).
+pub const EXTERNAL_ID_MAX_CHARS: usize = 200;
+
+non_empty_text! {
+    /// The identity of an observed fact, 1 to 200 characters, built by the adapter that
+    /// observes it so that a repeated delivery of one fact gives the same value and two facts
+    /// never share one, for example `pull_request:12:opened` (SPEC-0003, Common fields).
+    pub struct ExternalId <= EXTERNAL_ID_MAX_CHARS;
+}
+
 /// The schema of an object whose members the contract does not describe, with its
 /// `description`: a document of another schema. It stays open in an input too, since it declares
 /// no member (ADR 0030 G2, as amended for #256); the core checks its content. A map is not one:
@@ -509,7 +724,10 @@ pub fn free_object_schema(description: &str) -> Schema {
 
 #[cfg(test)]
 mod tests {
-    use super::{BriefId, IssueNumber, Line, PolicyName, ProjectPath, Text, ToolName};
+    use super::{
+        BriefId, EXTERNAL_ID_MAX_CHARS, ExternalId, IssueNumber, Line, PolicyName, ProjectPath,
+        Text, ToolName,
+    };
     use core::num::NonZeroU64;
     use schemars::JsonSchema;
     use serde_json::json;
@@ -585,6 +803,15 @@ mod tests {
         let described = tool["description"].as_str().unwrap();
         assert!(described.contains("not prose") && !described.contains("language of"));
         assert_eq!(ToolName::new("feat/12-x").as_str(), "feat/12-x");
+        // The identity of an observed fact is bounded; its description states the constant.
+        let external = ExternalId::json_schema(&mut generator).to_value();
+        assert_eq!(
+            (external["minLength"].clone(), external["maxLength"].clone()),
+            (json!(1), json!(EXTERNAL_ID_MAX_CHARS))
+        );
+        let bound = format!("1 to {EXTERNAL_ID_MAX_CHARS} characters");
+        assert!(external["description"].as_str().unwrap().contains(&bound));
+        assert_eq!(ExternalId::new("comment:1").as_str(), "comment:1");
         let read: Text = serde_json::from_value(json!("x")).unwrap();
         assert_eq!(read, Text::new("x"));
         assert_eq!(read.as_str(), "x");

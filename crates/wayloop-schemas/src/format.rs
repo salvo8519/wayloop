@@ -6,6 +6,8 @@
 //! be written in a schema. The accepted forms are documented with the interpreter
 //! (`wayloop_core::schema`).
 
+use crate::hash::Sha256;
+
 crate::closed_enum! {
     /// A named format of the subset of JSON Schema that the core interprets; its identifier is
     /// the value of the `format` keyword.
@@ -14,6 +16,14 @@ crate::closed_enum! {
         Date = "date",
         /// An RFC 3339 date-time in UTC, written with `Z`.
         UtcDateTime = "utc-date-time",
+        /// A time of the ledger: an RFC 3339 date-time in UTC in whole seconds,
+        /// `YYYY-MM-DDTHH:MM:SSZ`, without a fraction.
+        Timestamp = "timestamp",
+        /// A SHA-256 digest: 64 lower-case hexadecimal digits.
+        Sha256 = "sha256",
+        /// The identifier of a session, `session-<ledger>-<YYYY-MM-DD>-<NN>`: eight lower-case
+        /// hexadecimal digits, a date and a number from 1 of at least two digits.
+        SessionId = "session-id",
         /// A BCP 47 language tag of language, script, region and variants.
         LanguageTag = "language-tag",
         /// `@` and a user name of the tracker.
@@ -22,6 +32,10 @@ crate::closed_enum! {
         /// none empty, `.` or `..`; no `\` and no drive letter, so that it never leaves the
         /// project.
         ProjectPath = "project-path",
+        /// A path relative to the git common directory, in the spelling of a project path:
+        /// segments joined by `/`, none empty, `.` or `..`; no `\` and no drive letter, so that
+        /// it never leaves that directory.
+        CommonDirPath = "common-dir-path",
         /// Lower-case words of ASCII letters and digits joined by single hyphens: the
         /// capability of a living specification, the slug of its folder.
         Capability = "capability",
@@ -74,8 +88,21 @@ impl Format {
     /// states as `maxLength` beside it; `None` for a format that bounds no length of its own.
     #[must_use]
     pub const fn max_chars(self) -> Option<usize> {
-        if matches!(self, Self::PolicyName) {
-            Some(POLICY_NAME_MAX_CHARS)
+        match self {
+            Self::PolicyName => Some(POLICY_NAME_MAX_CHARS),
+            Self::Sha256 => Some(Sha256::TEXT_LEN),
+            _ => None,
+        }
+    }
+
+    /// The fewest characters of a value of the format, which every schema that uses the format
+    /// states as `minLength` beside it; `None` for a format that bounds no length of its own. A
+    /// client that ignores named formats still checks the length of a digest (#355, decided by
+    /// the maintainer on 2026-11-28).
+    #[must_use]
+    pub const fn min_chars(self) -> Option<usize> {
+        if matches!(self, Self::Sha256) {
+            Some(Sha256::TEXT_LEN)
         } else {
             None
         }
@@ -85,6 +112,7 @@ impl Format {
 #[cfg(test)]
 mod tests {
     use super::{Format, POLICY_NAME_MAX_CHARS};
+    use crate::hash::Sha256;
 
     // Exhaustive: a new format does not compile until it gets a position here, and then the
     // test fails until ALL lists it in that position.
@@ -92,27 +120,31 @@ mod tests {
         match format {
             Format::Date => 0,
             Format::UtcDateTime => 1,
-            Format::LanguageTag => 2,
-            Format::TrackerHandle => 3,
-            Format::ProjectPath => 4,
-            Format::Capability => 5,
-            Format::PolicyName => 6,
-            Format::BriefId => 7,
-            Format::CouncilId => 8,
-            Format::BriefOrCouncilId => 9,
-            Format::GateId => 10,
-            Format::EpicId => 11,
-            Format::StoryId => 12,
-            Format::SpecId => 13,
-            Format::ChangeId => 14,
-            Format::TaskId => 15,
-            Format::MilestoneId => 16,
-            Format::HandoverId => 17,
-            Format::RequirementId => 18,
-            Format::CriterionId => 19,
-            Format::DecisionId => 20,
-            Format::QuestionId => 21,
-            Format::JsonPointer => 22,
+            Format::Timestamp => 2,
+            Format::Sha256 => 3,
+            Format::SessionId => 4,
+            Format::LanguageTag => 5,
+            Format::TrackerHandle => 6,
+            Format::ProjectPath => 7,
+            Format::CommonDirPath => 8,
+            Format::Capability => 9,
+            Format::PolicyName => 10,
+            Format::BriefId => 11,
+            Format::CouncilId => 12,
+            Format::BriefOrCouncilId => 13,
+            Format::GateId => 14,
+            Format::EpicId => 15,
+            Format::StoryId => 16,
+            Format::SpecId => 17,
+            Format::ChangeId => 18,
+            Format::TaskId => 19,
+            Format::MilestoneId => 20,
+            Format::HandoverId => 21,
+            Format::RequirementId => 22,
+            Format::CriterionId => 23,
+            Format::DecisionId => 24,
+            Format::QuestionId => 25,
+            Format::JsonPointer => 26,
         }
     }
 
@@ -134,9 +166,13 @@ mod tests {
             [
                 "date",
                 "utc-date-time",
+                "timestamp",
+                "sha256",
+                "session-id",
                 "language-tag",
                 "tracker-handle",
                 "project-path",
+                "common-dir-path",
                 "capability",
                 "policy-name",
                 "brief-id",
@@ -163,11 +199,20 @@ mod tests {
     }
 
     #[test]
-    fn only_the_policy_name_bounds_its_length() {
+    fn only_the_policy_name_and_the_digest_bound_their_length() {
         for format in Format::ALL {
-            let bound = (format == Format::PolicyName).then_some(POLICY_NAME_MAX_CHARS);
-            assert_eq!(format.max_chars(), bound, "{format}");
+            let (min, max) = match format {
+                Format::PolicyName => (None, Some(POLICY_NAME_MAX_CHARS)),
+                Format::Sha256 => (Some(Sha256::TEXT_LEN), Some(Sha256::TEXT_LEN)),
+                _ => (None, None),
+            };
+            assert_eq!(
+                (format.min_chars(), format.max_chars()),
+                (min, max),
+                "{format}"
+            );
         }
         assert_eq!(POLICY_NAME_MAX_CHARS, 32);
+        assert_eq!(Sha256::TEXT_LEN, 64);
     }
 }

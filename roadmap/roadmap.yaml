@@ -187,7 +187,7 @@ milestones:
           - { issue: 161, title: "Pull request events recorded in the ledger", spec: "0003", status: open }
           - { issue: 162, title: "Work checkout with a lease and a hand-over record any agent can resume", spec: "0003", status: open }
           - { issue: 274, title: "Fill the engine fields of a submitted hand-over", spec: "0001", status: open }
-          - { issue: 355, title: "Contracts of the ledger: value types, event header, found and Source", spec: "0003", status: open }
+          - { issue: 355, title: "Contracts of the ledger: value types, event header, found and Source", spec: "0003", status: done }
           - { issue: 356, title: "Contracts of the ledger: payloads of the event kinds of the slice", spec: "0003", status: open }
       - title: "Command-line interface"
         issue: 23

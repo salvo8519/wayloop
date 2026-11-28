@@ -286,6 +286,17 @@ with its tests and the architecture page.
   `id`, and `Common<Id, Status>` flattens `Identity` beside `title`, `status` and
   `superseded_by`. The hand-over record flattens `Identity`, its input flattens `Header`. The
   snapshots of the other artifacts are unchanged.
+- 2026-11-28, decided by the maintainer with #355 (G1): a rule of a contract that the subset of
+  the interpreter cannot express, because the subset has no negation, is refused by the type
+  when the document is read, and that refusal is an error of the contract, with its code and a
+  reason of C3, never `internal`. The cases today are the cause of a ledger event, of which at
+  most one of `input_hash`, `dispatch` and `external_id` is given, and the forms of `Source`, of
+  which `file` and `ledger` are never given together; the loader of the ledger reports an event
+  that breaks such a rule as `event_schema` with the reason `conflict` (SPEC-0003, Contracts of
+  the ledger). The last rule of G1, that a failure to deserialise a document the interpreter
+  accepted is internal, holds for every other failure. Each such rule is written in the
+  description of the schema, so that a client reads it, and a test shows that the type refuses
+  a document that breaks it.
 
 ## Consequences
 

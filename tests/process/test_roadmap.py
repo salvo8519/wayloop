@@ -602,3 +602,12 @@ def test_links_reports_an_epic_without_an_issue_instead_of_failing(
     monkeypatch.setattr(_github, "pages", lambda path, **_k: [])
     assert roadmap.links() == 1
     assert f"epic '{epic['title']}' has no issue on GitHub" in capsys.readouterr().out
+
+
+def test_check_reports_a_pull_request_body_file_it_cannot_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # `--pr-body` names a file; a body given as text is a missing file, reported, not a trace.
+    missing = tmp_path / "Closes #1"
+    assert roadmap.check(missing) == 1
+    assert "Cannot read the pull request body" in capsys.readouterr().out

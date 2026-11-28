@@ -13,7 +13,10 @@
 //! ([`artifact`]), with the steps of the issue cycle that the hand-over records ([`IssueStep`]);
 //! the inputs pull request and commit ([`input`]); the input and the data of the command
 //! `validate` ([`validate`]); and the value
-//! forms they share, one type each ([`value`]), with numbers read by value ([`number`]). Every
+//! forms they share, one type each ([`value`]), with numbers read by value ([`number`]); the
+//! digests ([`hash`]), the time of the ledger ([`time`]) and the two units of tokens
+//! ([`tokens`]); the header of the ledger events ([`event`]) and the contract enums of the state
+//! machine ([`state`]). Every
 //! contract type derives its JSON Schema; [`contract`] generates it inside the subset that the
 //! core interprets, with the named formats of [`Format`] (ADR 0030). Closed enums and static
 //! identifiers are written once with the macros of [`ident`], text and number forms with the
@@ -35,21 +38,26 @@ pub mod contract;
 mod cycle;
 mod envelope;
 mod error;
+pub mod event;
 #[cfg(any(test, feature = "examples"))]
 pub mod examples;
 #[cfg(test)]
 mod fixtures;
 mod format;
+pub mod hash;
 pub mod ident;
 pub mod input;
 pub mod number;
+pub mod state;
+pub mod time;
+pub mod tokens;
 pub mod validate;
 pub mod value;
 
 pub use cycle::IssueStep;
 pub use envelope::{
     Check, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, Envelope, ExitCode,
-    INPUT_UNREADABLE, INTERNAL_ERROR, InputHash, Meta, NotDone, NotDoneReason, Outcome, USAGE,
+    INPUT_UNREADABLE, INTERNAL_ERROR, Meta, NotDone, NotDoneReason, Outcome, USAGE,
 };
-pub use error::{Code, Error, ErrorReport, Pointer, Reason, Related, Source};
+pub use error::{Code, Error, ErrorReport, Found, FoundCode, Pointer, Reason, Related, Source};
 pub use format::{Format, POLICY_NAME_MAX_CHARS};

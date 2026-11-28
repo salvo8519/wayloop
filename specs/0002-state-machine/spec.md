@@ -677,8 +677,9 @@ it counts a turn (R21).
 
 The values from `claim` to `merge` are the identifiers of `IssueStep` in `crates/wayloop-schemas`,
 re-exported by `wayloop-core`, the `step` values of the hand-over (SPEC-0001). `issue_state` is
-built from `IssueStep` plus `open`, `done` and `superseded` by one helper of the module `contract`
-that writes the schema from `IssueStep::ALL`, so that the steps are listed once (decided by the
+built from `IssueStep` plus `open`, `done` and `superseded` by one helper in `state.rs` of
+`wayloop-schemas` that writes the schema from `IssueStep::ALL` (#355, decided by the maintainer on
+2026-11-28), so that the steps are listed once (decided by the
 maintainer on 2026-11-25, counter-review item 66). The descriptions of the steps in
 `IssueStep` follow the column Meaning of this table; the description of `merge` there still says
 that only a person merges, against ADR 0029, and is corrected by task T1 of `tasks.md`.

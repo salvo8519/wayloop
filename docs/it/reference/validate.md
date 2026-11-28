@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 4656cf838eb7
+source_hash: 4984d454537c
 ---
 # wayloop validate
 
@@ -638,7 +638,9 @@ che non conosce e accetta i valori di enum che non conosce.
   oggetto, un numero oltre l'intervallo di un double), è lo SHA-256 dei byte ricevuti; due
   canali che inviano lo stesso testo con altri fine riga o con un byte order mark ottengono
   allora hash diversi. Quando nessun input è stato letto (uso errato, file illeggibile), è lo
-  SHA-256 di zero byte.
+  SHA-256 di zero byte. È scritto come 64 cifre esadecimali minuscole: il suo schema indica il
+  formato `sha256` e la lunghezza, 64 caratteri, per un client che non controlla i formati con
+  nome.
 
 ## Errori
 
@@ -681,6 +683,10 @@ l'input: `{document, pointer}`, con i membri della
 stato memorizzato. Non sono annidati in un membro `source`, così l'envelope resta entro quattro
 livelli di oggetti (ADR 0009 C4). `related` è assente quando non c'è un altro documento, mai
 `[]`.
+
+Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
+`{ledger, line}` di `source` (ADR 0009 C3, modificata il 2026-11-25); nessun errore di
+`validate` porta l'uno o l'altra.
 
 | Codice | Motivi | Codice di uscita | Significato |
 | --- | --- | --- | --- |

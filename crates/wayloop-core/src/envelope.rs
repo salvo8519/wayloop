@@ -9,7 +9,8 @@
 use core::num::NonZeroU32;
 
 use serde_json::Value;
-use wayloop_schemas::{DefaultApplied, Envelope, InputHash, Meta};
+use wayloop_schemas::hash::Sha256;
+use wayloop_schemas::{DefaultApplied, Envelope, Meta};
 
 use crate::VERSION;
 use crate::canonical::canonical_json;
@@ -21,8 +22,8 @@ use crate::sha256::sha256;
 /// array is a value, kept even when null. The same input gives the same hash whatever the
 /// order of its keys.
 #[must_use]
-pub fn input_hash(input: &Value) -> InputHash {
-    InputHash::from_digest(&sha256(canonical_json(&without_nulls(input)).as_bytes()))
+pub fn input_hash(input: &Value) -> Sha256 {
+    Sha256::from_digest(&sha256(canonical_json(&without_nulls(input)).as_bytes()))
 }
 
 /// `value` without the members of objects set to null, at any depth; elements of arrays are
@@ -72,7 +73,7 @@ pub fn meta_of_bytes(
     Meta::new(
         VERSION,
         command_version,
-        InputHash::from_digest(&sha256(bytes)),
+        Sha256::from_digest(&sha256(bytes)),
         dry_run,
         defaults_applied,
     )
@@ -251,7 +252,7 @@ mod tests {
         let digest: [u8; 32] = Sha256::digest(b"{").into();
         assert_eq!(
             meta.input_hash(),
-            &wayloop_schemas::InputHash::from_digest(&digest)
+            &wayloop_schemas::hash::Sha256::from_digest(&digest)
         );
         assert_eq!(meta.engine_version(), VERSION);
         assert!(!meta.dry_run());

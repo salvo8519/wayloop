@@ -9,23 +9,24 @@ crate::contract_enum! {
     /// spelling everywhere. Other spellings, such as the kebab-case labels of a tracker, are
     /// produced by the adapters from it; the core never spells them.
     pub enum IssueStep {
-        /// The issue is assigned to one agent session and labelled as in progress.
+        /// First checkout in progress: branch and worktree being prepared.
         Claim = "claim",
-        /// The agent re-reads the issue, its story, its specification and the code involved.
+        /// The issue, story, specification and code are read again.
         Reanalysis = "reanalysis",
-        /// A second agent looks for gaps, edge cases and contradictions.
+        /// A second agent looks for gaps; every objection ends in a ruling or a question.
         CounterReview = "counter_review",
-        /// The task checklist is generated from the specification and published on the issue.
+        /// The checklist is generated from the specification and published.
         Checklist = "checklist",
         /// Tests where they pay, then the code.
         Build = "build",
-        /// Deterministic checks decide whether the step succeeded.
+        /// Deterministic checks decide.
         Verify = "verify",
-        /// Review proportional to risk.
+        /// Verifiers by risk tier, one dispatch per lens, none of them the implementer or the
+        /// counter-reviewer (R8, R11, R49).
         Review = "review",
-        /// The pull request is open and linked to the issue.
+        /// The pull request is opened or updated, then its required checks run.
         PullRequest = "pull_request",
-        /// Approval state: only a person merges.
+        /// Approval state: the merge gate is pending, approved or waived; the merge is awaited.
         Merge = "merge",
     }
 }

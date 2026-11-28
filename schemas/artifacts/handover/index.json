@@ -5,9 +5,9 @@
     "1": {
       "file": "artifacts/handover/v1.json",
       "input_file": "artifacts/handover/v1.input.json",
-      "input_sha256": "4ebf01bd33a066bd63c8b62fd25bb9c816a5bda55eb253c1276a8f60acfdf315",
+      "input_sha256": "cf4645a23e62a90a765aff3d69941b0fe59fb9fa288b09a088041c8481a93e9a",
       "introduced_in": "unreleased",
-      "sha256": "89deccc692d5d800087eb59ccc56aca71cc38c23250dae4eca16f23155cd6c75"
+      "sha256": "13022fbe3c0e44da886d10d195cac0288466557d93b6a238b3ca3846ad78d20b"
     }
   }
 }

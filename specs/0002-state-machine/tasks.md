@@ -50,9 +50,9 @@ Prerequisites outside these specifications:
 
 T2 is split in two, so that no task exceeds size M (second counter-review S10).
 
-- [ ] **T2a Add the value types, the event header and the members found and Source to the contracts**
+- [x] **T2a Add the value types, the event header and the members found and Source to the contracts**
   - Covers: SPEC-0003 section Common fields, Contracts of the ledger (value forms, `Event<P>`, `found` with one meaning and its shape per code, `Source` `{ledger, line}`), R61; SPEC-0002 section Events (the header and the value types), counter-review items 56, 57, 65, 66 and plan rule 5; ADR 0009 C3 as amended on 2026-11-25 (`found`); the contract enums of `plan.md`; SPEC-0003 AC61. Issue: new issue (D1), part of #50.
-  - Files: `crates/wayloop-schemas/src/{time,hash,tokens,state}.rs`, `crates/wayloop-schemas/src/event/mod.rs`, `crates/wayloop-schemas/src/error.rs` (`found`, `Source` `{ledger, line}`), `crates/wayloop-schemas/src/contract/` (registry, the new areas `events` and `ledger`, the helper of `issue_state`), `schemas/envelope/result/`, `crates/wayloop-schemas/snapshots/`, `docs/en/reference/errors.md` and its Italian edition.
+  - Files: `crates/wayloop-schemas/src/{time,hash,tokens,state}.rs`, `crates/wayloop-schemas/src/event/mod.rs`, `crates/wayloop-schemas/src/error.rs` (`found`, `Source` `{ledger, line}`), `crates/wayloop-schemas/src/contract/` (registry, the new areas `events` and `ledger`), `schemas/envelope/result/`, `crates/wayloop-schemas/snapshots/`, `docs/en/reference/errors.md` and its Italian edition.
   - Tests first: `Revision`, `DispatchRef` and `GateRef` do not convert into each other; `ProviderTokens` and `SizeTokens` do not either; a `Timestamp` with a fraction of a second, or without `Z`, does not deserialise; `issue_state` lists `open`, the values of `IssueStep::ALL` and `done`, `superseded`, from one source; `Error.found` is left out when absent and never `null`; the version rule of AC61 of SPEC-0003.
   - Verification: contract test.
   - Depends on: T0 approved.

@@ -5,10 +5,10 @@
 //! at constant time. It is checked against the published test vectors and, on random inputs,
 //! against a hashing crate used in tests only.
 
-use wayloop_schemas::InputHash;
+use wayloop_schemas::hash::Sha256;
 
-/// Length of a digest, in bytes: the digest an input hash is written from.
-const DIGEST_LEN: usize = InputHash::DIGEST_LEN;
+/// Length of a digest, in bytes: the digest a hash of the contracts is written from.
+const DIGEST_LEN: usize = Sha256::DIGEST_LEN;
 
 /// Length of a block, in bytes.
 const BLOCK_LEN: usize = 64;

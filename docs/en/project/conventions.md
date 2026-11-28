@@ -113,7 +113,10 @@ Signed-off-by: Name Surname <email>
   included.
 - **Breaking change**: `!` after the scope and a line `BREAKING CHANGE: <what>` in the body,
   starting a paragraph or as a footer among the trailers; the pull request carries the label
-  `breaking-change`.
+  `breaking-change`. A change of a contract version that no release holds
+  (`introduced_in: unreleased`, section Contract snapshots) is an amendment, not a breaking
+  change: it carries no `!`, no `BREAKING CHANGE:` line and no label `breaking-change`, even
+  when `--diff-against` prints it as breaking (decided by the maintainer on 2026-11-28, #355).
 - **Messages written by git**: a header that starts with `Merge `, `Revert "`, `fixup! ` or
   `squash! ` is exempt, by its form and never by its author. Bots follow every naming rule;
   they only skip the issue link of a pull request.
@@ -138,7 +141,8 @@ Signed-off-by: Name Surname <email>
 - **Waiting for the maintainer**: a pull request whose work waits for an approval (a
   specification before `Approved`) links its issue with `Refs #42`, so its checks stay green.
   The change that records the approval switches the body to `Closes #42` and marks the task
-  `done` in `roadmap/roadmap.yaml`; `roadmap.py check --pr-body` passes before the merge.
+  `done` in `roadmap/roadmap.yaml`; `roadmap.py check --pr-body <file>`, with the body saved in
+  that file, passes before the merge.
 - **Branch and issue agree**: the issue number in the branch is the one linked in the body.
 - **One definition**: `scripts/conventions.py` owns the branch rule (`branch_issue`,
   `sprint_of`) and the closing keywords (`closed_issues`, `linked_issues`); the other scripts
@@ -181,7 +185,7 @@ in agreement.
 | `no-docs-needed` | waives the documentation impact check |
 | `translation-pending` | waives the Italian translation check; the translation follows |
 | `no-issue` | a trivial pull request without an issue |
-| `breaking-change` | the pull request breaks a contract or a command |
+| `breaking-change` | the pull request breaks a released contract or a command (not a version that no release holds, section Commits) |
 | `docs-sync` | asks the automated documentation sync for this pull request |
 | `maintenance` | the issue of the weekly maintenance run |
 

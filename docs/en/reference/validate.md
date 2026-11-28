@@ -611,6 +611,8 @@ does not know and accepts enum values it does not know.
   a number beyond the range of a double), it is the SHA-256 of the bytes received; two channels
   that send the same text with other line endings or a byte order mark then get different
   hashes. When no input was read (usage, unreadable file), it is the SHA-256 of no bytes.
+  It is written as 64 lower-case hexadecimal digits: its schema names the format `sha256` and
+  states the length, 64 characters, for a client that does not check named formats.
 
 ## Errors
 
@@ -651,6 +653,9 @@ names one of them in `related`, so that no error copies a list that grows with t
 `issue` or `milestone`) in the entry itself when it was stored. They are not nested in a member
 `source`, so that the envelope keeps at most four levels of objects (ADR 0009 C4). `related` is
 absent when there is no other document, never `[]`.
+
+The error report of the envelope also defines the member `found` and the form `{ledger, line}`
+of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carries either.
 
 | Code | Reasons | Exit code | Meaning |
 | --- | --- | --- | --- |

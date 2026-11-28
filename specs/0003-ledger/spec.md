@@ -413,7 +413,18 @@ their meaning; no JSON schema is written by hand.
 
 - One header type, generic over the payload as `Envelope<D>` is over the data of a command:
   `Event<P>` holds the common fields of section Common fields and `payload: P`. The header is
-  defined once, for every kind, whatever specification owns its payload.
+  defined once, for every kind, whatever specification owns its payload. The schema of the
+  header of each kind is named after its payload, such as `Event_PhaseChanged`, never after the
+  order in which the generator meets the types (#355, decided by the maintainer on 2026-11-28).
+  In the header, `kind`
+  is an identifier of the catalogue, `EventKind`, read as text, so that a loader can read the
+  kind of a line before it knows the kind and report `event_kind_unknown` (R22); the contract of
+  each kind gives the constant of its kind. The cause is one optional member of `input_hash`,
+  `dispatch` and `external_id`: the schema cannot refuse two of them (the subset has no
+  negation), so the type refuses an event that carries two (#355, decided by the maintainer on
+  2026-11-28). The loader reports that refusal as `event_schema` with the reason `conflict`, never
+  as `internal`: the rule belongs to the contract even
+  though the subset cannot express it (ADR 0030 G1, as amended on 2026-11-28).
 - Registry `contract::CONTRACTS` (ADR 0030 G5): every kind of the catalogue is a contract of the
   area `events` named after its kind, `schemas/events/<kind>/v<N>.json`; the summary and the
   snapshot are the contracts `ledger/summary` and `ledger/snapshot`. `events` and `ledger` are
@@ -442,7 +453,18 @@ their meaning; no JSON schema is written by hand.
   SPEC-0002 section Limits and budgets (decided by the maintainer on 2026-11-25, counter-review
   item 57 and section 4, code pattern 5; the naming rule decided by the maintainer on
   2026-11-25, with the amendment). Integers are bounded by `SAFE_INTEGER` of the interpreter (R29), never in
-  each schema (ADR 0030 G2).
+  each schema (ADR 0030 G2). The text forms have named formats, so that the interpreter refuses
+  what the type would not read, with the reason `syntax`: `timestamp` (whole seconds, no
+  fraction), `sha256` (64 lower-case hexadecimal digits, the format of `Revision`, `DispatchRef`
+  and `GateRef` too; its schema also states `minLength` and `maxLength` 64, so that a client that
+  ignores named formats still checks the length: #355, decided by the maintainer on 2026-11-28),
+  `session-id` (R47; its number is written with two digits, `01` to `99`, and from 100 without a
+  leading zero, so a leading zero beyond two digits is refused: #355, decided by the orchestrator
+  on 2026-11-28 by the maintainer's criterion) and `common-dir-path` (a path relative to the git common
+  directory, in the spelling of `project-path`); the checks of `timestamp` and `sha256` are
+  functions of `wayloop-schemas` that the format checker of the core calls, and a `Timestamp` or
+  a SHA-256 type also checks its form when it is read (#355, decided by the maintainer on
+  2026-11-28).
 - Absent, not null (ADR 0009 C2): an optional member is left out, a list is `[]`.
 - Refusals and warnings are the `ErrorReport` and `Error` of `wayloop-schemas`, with codes as
   constants of `Code` and reasons from `Reason` (section Errors). `Error` gains an optional
@@ -452,13 +474,17 @@ their meaning; no JSON schema is written by hand.
   whose row gives none never carries it (one definition and a shape per code: decided by the
   maintainer on 2026-11-25, second counter-review S5). It is an additive change of
   `envelope/result` v1, which no release holds (decided by the maintainer on 2026-11-25,
-  counter-review item 65, option (a)), recorded as an amendment of ADR 0009 C3.
+  counter-review item 65, option (a)), recorded as an amendment of ADR 0009 C3. In the types,
+  only a code declared with its shape, `FoundCode<F>` of `wayloop-schemas`, sets `found`, with a
+  value of the type `F`: a code declared as a plain `Code` cannot carry it, and a code with a
+  shape cannot carry another; the schema gives `found` as any JSON value (#355, decided by the
+  maintainer on 2026-11-28).
 - Location of a ledger line (Q10): `Source` of `wayloop-schemas` gains a fourth form,
   `{ledger, line}`, where `ledger` is the path of the segment relative to the git common
   directory and `line` counts from 1. `{file, line}` keeps its meaning, a path relative to the
   root of the project. The form is an additive change of `envelope/result` v1, which no release
-  holds (SPEC-0004 R2); the change of the type belongs to the first ledger task that reports a
-  line (#50).
+  holds (SPEC-0004 R2); the type changes with the value types of the ledger (#355, decided by
+  the maintainer on 2026-11-28).
 
 ### Schema versions and migration
 
@@ -942,7 +968,7 @@ other code of this table carries it (second counter-review S5):
 
 | Code | `found` |
 | --- | --- |
-| Every code whose effect is "Broken chain" in section Integrity (R4) | `{value, seq, revision}`: the value found at the pointer, absent when the line does not parse; the `seq` of the line as stored, absent when it cannot be read; and the revision of the last valid event, absent when no event before the line is valid |
+| Every code whose effect is "Broken chain" in section Integrity (R4) | `{value, seq, revision}`: the value found at the pointer, a scalar (a string, a number or a boolean), absent when the line does not parse (the scalar: #355, decided by the maintainer on 2026-11-28); the `seq` of the line as stored, absent when it cannot be read; and the revision of the last valid event, absent when no event before the line is valid |
 | `checkout_held` (R10) | `{holder, lease_ends_at}`: the holder of the checkout and the end of the lease of its session, a `Timestamp` |
 | `handover_budget` (R12) | The measured size, in size tokens, an integer |
 | `checkout_not_held` (R48) | The holder of the checkout of the issue, or of the session named, a handle; absent when the issue has no checkout |

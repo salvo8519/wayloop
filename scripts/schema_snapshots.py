@@ -19,7 +19,11 @@ embeds the copies with `include_str!`: a crate embeds only files inside its own 
 Rules (ADR 0030 G5, rule B): a version earlier than the current one never changes; the current
 version may change only additively under ADR 0009 C5; any other change is a new version
 v<N+1>; the current version never goes back, versions run from 1 without a gap, and a contract
-is never removed. A version that is not yet on the base branch may change freely.
+is never removed. A version that is not yet on the base branch may change freely. The contracts
+of the areas whose every change is a version (`events` and `ledger`, SPEC-0003 R61; ADR 0030,
+amendment of 2026-11-22) are stricter: once a release holds their current version, any change
+of it, additive or not, is a new version. The generator tells which areas they are, so that
+their list has one source, `Area::every_change_is_a_version` of `wayloop-schemas`.
 
     python scripts/schema_snapshots.py                      # write snapshots, histories, copies
     python scripts/schema_snapshots.py --check              # fail when a file differs
@@ -92,6 +96,8 @@ class Contract:
     name: str
     version: int
     files: tuple[File, ...]
+    every_change_is_a_version: bool
+    """Whether every change of a released version, additive or not, is a new version."""
 
     @property
     def folder(self) -> str:
@@ -121,9 +127,25 @@ def parse(document: dict[str, Any]) -> list[Contract]:
                 File(part=f["part"], direction=f["direction"], path=f["path"], text=f["text"])
                 for f in c["files"]
             ),
+            every_change_is_a_version=strict_flag(c),
         )
         for c in document["contracts"]
     ]
+
+
+def strict_flag(contract: dict[str, Any]) -> bool:
+    """`every_change_is_a_version` of a contract printed by wayloop-schemagen.
+
+    The value decides which contracts the version rule treats strictly, so anything but a
+    boolean stops the script, naming the contract, instead of being read as false.
+    """
+    value = contract.get("every_change_is_a_version")
+    if not isinstance(value, bool):
+        sys.exit(
+            f"schema_snapshots: contract {contract.get('area')}/{contract.get('name')}: "
+            f"every_change_is_a_version is {value!r}, expected true or false"
+        )
+    return value
 
 
 def generated(root: Path = ROOT) -> list[Contract]:
@@ -528,7 +550,8 @@ def diff_against(root: Path, base: str, contracts: list[Contract]) -> Diff:
 
     A breaking change of a current version is refused once a release holds it: its record on
     the base names a release, or a release tag holds its file. Before, it is allowed and
-    reported in `unreleased`.
+    reported in `unreleased`. For a contract whose every change is a version, any change of a
+    released current version is refused, an additive one included (SPEC-0003 R61).
     """
     entries = released(root, base)
     rewritten: list[str] = []
@@ -570,6 +593,7 @@ def diff_against(root: Path, base: str, contracts: list[Contract]) -> Diff:
             if _record_kept(record, current) != _record_kept(now, current):
                 rewritten.append(f"{folder}: the record of v{version} changed in its history")
     directions = {f"{SCHEMAS}/{f.path}": f.direction for c in contracts for f in c.files}
+    strict = {c.folder for c in contracts if c.every_change_is_a_version}
     for path, (mode, blob) in sorted(entries.items()):
         match = SNAPSHOT.search(path)
         if path in recorded:
@@ -606,12 +630,18 @@ def diff_against(root: Path, base: str, contracts: list[Contract]) -> Diff:
                 output=directions[path] == "output",
             )
         ]
-        if not problems:
+        if not problems and folder not in strict:
             additive.append(f"{path}: changed, additively")
         elif introduced.get((folder, version)) == UNRELEASED and not in_a_release(root, path):
-            unreleased += problems
+            if problems:
+                unreleased += problems
+            else:
+                additive.append(f"{path}: changed, additively")
         else:
-            found += problems
+            found += problems or [
+                f"{path}: changed, additively, in an area where every change of a released "
+                "version is a new version (SPEC-0003 R61)"
+            ]
     additive += [f"{path}: added" for path in sorted(directions) if path not in entries]
     return Diff(rewritten, found, unreleased, additive)
 

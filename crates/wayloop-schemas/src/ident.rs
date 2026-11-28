@@ -116,8 +116,9 @@ pub fn string_schema(description: &str) -> Schema {
 ///
 /// The enum derives `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Hash`, `PartialOrd` and `Ord`,
 /// with the values in the order written. It gets `ALL`, every value in that order; `id()`, its
-/// spelling; `from_id()`, the value of a spelling; and `Display`, which writes `id()`. Only doc
-/// comments are accepted on the enum and on its values.
+/// spelling; `from_id()`, the value of a spelling; `meaning()`, the doc comment of the value;
+/// and `Display`, which writes `id()`. Only doc comments are accepted on the enum and on its
+/// values.
 #[macro_export]
 macro_rules! closed_enum {
     ($($input:tt)*) => {
@@ -150,10 +151,7 @@ macro_rules! __ident_enum {
             )+
         }
 
-        const _: () = assert!(
-            $crate::ident::distinct(&[$($id),+]),
-            "two values of the enum have the same spelling"
-        );
+        $crate::__ident_common!($name, &[$($id),+]);
 
         impl $name {
             /// Every value, in the order of declaration.
@@ -168,6 +166,42 @@ macro_rules! __ident_enum {
                 }
             }
 
+            /// The meaning of the value: its doc comment, one line per line of the comment,
+            /// the description of the value in the schema of a contract enum.
+            #[must_use]
+            pub const fn meaning(self) -> &'static str {
+                match self {
+                    $(Self::$variant => concat!($($value_doc, "\n"),*),)+
+                }
+            }
+        }
+
+        $crate::__ident_contract! {
+            $kind; $name; concat!($($doc, "\n"),*);
+            $(($id, concat!($($value_doc, "\n"),*))),+
+        }
+    };
+}
+
+/// What every closed enum has, from its `ALL` and `id()`: the check, when compiled, that the
+/// spellings `ids` are distinct; `from_id()`; and `Display`, which writes `id()`. Used by
+/// [`closed_enum!`](crate::closed_enum!), [`contract_enum!`](crate::contract_enum!) and the enums
+/// built from other enums (`state`).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __ident_common {
+    ($name:ident, $ids:expr) => {
+        // Two values with one spelling would make the enum ambiguous: it does not compile.
+        const _: () = ::core::assert!(
+            $crate::ident::distinct($ids),
+            ::core::concat!(
+                "two values of ",
+                ::core::stringify!($name),
+                " have the same spelling"
+            )
+        );
+
+        impl $name {
             /// The value spelt `id`; `None` when no value has that spelling.
             #[must_use]
             pub fn from_id(id: &str) -> ::core::option::Option<Self> {
@@ -180,11 +214,6 @@ macro_rules! __ident_enum {
                 f.write_str(self.id())
             }
         }
-
-        $crate::__ident_contract! {
-            $kind; $name; concat!($($doc, "\n"),*);
-            $(($id, concat!($($value_doc, "\n"),*))),+
-        }
     };
 }
 
@@ -196,14 +225,24 @@ macro_rules! __ident_contract {
     (plain; $($rest:tt)*) => {};
     (contract; $name:ident; $doc:expr; $(($id:literal, $value_doc:expr)),+) => {
         $crate::__serialize_id!($name);
+        $crate::__deserialize_id!($name, &[$($id),+]);
+        $crate::__json_schema!($name, $crate::ident::enum_schema($doc, &[$(($id, $value_doc)),+]));
+    };
+}
 
+/// `Deserialize` of a closed identifier type: a string that `from_id` reads, any other text
+/// refused with the accepted spellings `ids`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __deserialize_id {
+    ($name:ident, $ids:expr) => {
         impl<'de> $crate::ident::__private::serde::Deserialize<'de> for $name {
             fn deserialize<D: $crate::ident::__private::serde::Deserializer<'de>>(
                 deserializer: D,
             ) -> ::core::result::Result<Self, D::Error> {
-                const IDS: &[&str] = &[$($id),+];
-                let id = <::std::string::String as $crate::ident::__private::serde::Deserialize>
-                    ::deserialize(deserializer)?;
+                const IDS: &[&str] = $ids;
+                let id: ::std::string::String =
+                    $crate::ident::__private::serde::Deserialize::deserialize(deserializer)?;
                 Self::from_id(&id).ok_or_else(|| {
                     <D::Error as $crate::ident::__private::serde::de::Error>::unknown_variant(
                         &id, IDS,
@@ -211,8 +250,6 @@ macro_rules! __ident_contract {
                 })
             }
         }
-
-        $crate::__json_schema!($name, $crate::ident::enum_schema($doc, &[$(($id, $value_doc)),+]));
     };
 }
 

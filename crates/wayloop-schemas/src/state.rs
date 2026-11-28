@@ -1,0 +1,727 @@
+//! The contract enums of the state machine of SPEC-0002 that reach a contract (ADR 0030 G1):
+//! the enums of the plan of SPEC-0002, section Contracts, in the events and, later, in the
+//! outputs of `wayloop next` and `wayloop status` (SPEC-0004).
+//!
+//! Two of them are built from others, so that no value is written twice (counter-review item 66
+//! of SPEC-0002):
+//!
+//! - [`IssueState`] is the state of the issue cycle: `open`, then the steps of [`IssueStep`] in
+//!   order, then the terminal `done` and `superseded`. The values, the order and the meanings of
+//!   the steps come from [`IssueStep::ALL`].
+//! - [`StopReason`] holds each value of [`QuestionCategory`], each value of [`HoldReason`] other
+//!   than `question`, and its own values, [`OwnStopReason`] (SPEC-0002, Stop reasons).
+
+use crate::IssueStep;
+
+/// The rest of a closed enum built from other enums, from its `ALL`, `id()` and `meaning()`
+/// written by hand and the doc macro `$doc` of its schema: `IDS`, the spellings in the order of
+/// `ALL`; what every closed enum has ([`__ident_common!`](crate::__ident_common!)); and, as for a
+/// [`contract_enum!`](crate::contract_enum!), `Serialize` as its spelling, `Deserialize` that
+/// refuses any other text, and the schema of its documented values.
+macro_rules! composed_enum {
+    ($name:ident, $count:expr, $doc:expr) => {
+        impl $name {
+            /// The spelling of every value, in the order of [`ALL`](Self::ALL).
+            #[expect(
+                clippy::indexing_slicing,
+                reason = "evaluated when compiled: an index out of bounds does not compile"
+            )]
+            const IDS: [&'static str; $count] = {
+                let mut ids = [""; $count];
+                let mut i = 0;
+                while i < $count {
+                    ids[i] = Self::ALL[i].id();
+                    i += 1;
+                }
+                ids
+            };
+        }
+
+        crate::__ident_common!($name, &$name::IDS);
+        crate::__serialize_id!($name);
+        crate::__deserialize_id!($name, &$name::IDS);
+        crate::__json_schema!(
+            $name,
+            crate::ident::enum_schema($doc, &$name::ALL.map(|value| (value.id(), value.meaning())))
+        );
+    };
+}
+
+/// The meaning of `open`, a state of [`IssueState`] that is not a step (SPEC-0002, Issue cycle).
+macro_rules! open_meaning {
+    () => {
+        "Planned, never claimed."
+    };
+}
+
+/// The meaning of `done`, a state of [`IssueState`] that is not a step.
+macro_rules! done_meaning {
+    () => {
+        "Closing pull request merged; terminal."
+    };
+}
+
+/// The meaning of `superseded`, a state of [`IssueState`] that is not a step.
+macro_rules! superseded_meaning {
+    () => {
+        "Task superseded; terminal."
+    };
+}
+
+/// The number of values of [`IssueState`]: the steps and the three other states.
+const ISSUE_STATE_COUNT: usize = IssueStep::ALL.len() + 3;
+
+/// The doc comment of [`IssueState`], the description of its schema.
+macro_rules! issue_state_doc {
+    () => {
+        "The state of the issue cycle of one issue, `issue_state` (SPEC-0002, Issue cycle): \
+         `open`, then each step of the cycle in order, from `claim` to `merge`, then the terminal \
+         `done` or `superseded`. It is not the status of the task artifact; `blocked` is not a \
+         value, since an issue is blocked while its set of holds is not empty."
+    };
+}
+
+#[doc = issue_state_doc!()]
+///
+/// Ordered as the cycle: `open` first, the steps in the order of [`IssueStep`], then `done` and
+/// `superseded`. It serialises as its identifier, the identifier of the step for a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum IssueState {
+    #[doc = open_meaning!()]
+    Open,
+    /// At a step of the cycle, from `claim` to `merge`.
+    Step(IssueStep),
+    #[doc = done_meaning!()]
+    Done,
+    #[doc = superseded_meaning!()]
+    Superseded,
+}
+
+impl IssueState {
+    /// Every value, in the order of the cycle.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "evaluated when compiled: an index out of bounds does not compile"
+    )]
+    pub const ALL: [Self; ISSUE_STATE_COUNT] = {
+        let mut all = [Self::Open; ISSUE_STATE_COUNT];
+        let mut i = 0;
+        while i < IssueStep::ALL.len() {
+            all[i + 1] = Self::Step(IssueStep::ALL[i]);
+            i += 1;
+        }
+        all[ISSUE_STATE_COUNT - 2] = Self::Done;
+        all[ISSUE_STATE_COUNT - 1] = Self::Superseded;
+        all
+    };
+
+    /// The spelling of the value: the identifier of its step for a step.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Step(step) => step.id(),
+            Self::Done => "done",
+            Self::Superseded => "superseded",
+        }
+    }
+
+    /// The meaning of the value, its doc comment: the meaning of its step for a step.
+    #[must_use]
+    pub const fn meaning(self) -> &'static str {
+        match self {
+            Self::Open => concat!(open_meaning!(), "\n"),
+            Self::Step(step) => step.meaning(),
+            Self::Done => concat!(done_meaning!(), "\n"),
+            Self::Superseded => concat!(superseded_meaning!(), "\n"),
+        }
+    }
+
+    /// Whether the state is terminal: `done` or `superseded`.
+    #[must_use]
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Done | Self::Superseded)
+    }
+}
+
+composed_enum!(IssueState, ISSUE_STATE_COUNT, issue_state_doc!());
+
+crate::contract_enum! {
+    /// Why an issue is held, `hold_reason` (SPEC-0002, Holds): an issue is blocked while its
+    /// set of holds is not empty, and keeps its state. It serialises as its identifier.
+    pub enum HoldReason {
+        /// A question gate of the issue is pending; removed by its answer (G4) or by the
+        /// withdrawal of its gate.
+        Question = "question",
+        /// The issue used every turn of `limits.turns_per_issue` (R28).
+        TurnLimit = "turn_limit",
+        /// The executor failed beyond its retries (I29).
+        ExecutorFailure = "executor_failure",
+        /// The pull request of the issue was closed without a merge (I25).
+        PullRequestClosed = "pull_request_closed",
+        /// An observation is not consistent with the state of the issue (R32).
+        ReconciliationRequired = "reconciliation_required",
+        /// A person stopped the issue (I33, or the answer `stop`).
+        StoppedByPerson = "stopped_by_person",
+    }
+}
+
+crate::contract_enum! {
+    /// The category of a question, `question_category` (SPEC-0002, Questions). It serialises
+    /// as its identifier.
+    pub enum QuestionCategory {
+        /// A decision the agent cannot take alone; the answer reaches the next brief.
+        Decision = "decision",
+        /// An action that cannot be undone.
+        IrreversibleAction = "irreversible_action",
+        /// An action that touches security.
+        SecuritySensitiveAction = "security_sensitive_action",
+        /// Work outside the worktree of the issue.
+        OutsideWorktree = "outside_worktree",
+        /// The plan cannot be followed as written.
+        BrokenPlan = "broken_plan",
+        /// A choice of methodology.
+        MethodologyChoice = "methodology_choice",
+        /// The engine saw the same failure repeat (R27); answered `retry` or `stop`.
+        RepeatedFailure = "repeated_failure",
+        /// The engine needs a fact validated by a person (R49, I38, I46).
+        NeedsValidation = "needs_validation",
+        /// A structured block of the tracker does not validate (SPEC-0005 R3).
+        InvalidTrackerBlock = "invalid_tracker_block",
+    }
+}
+
+crate::contract_enum! {
+    /// The kind of a gate, a pending decision of a person, `gate_kind` (SPEC-0002, Gates and
+    /// approval states). It serialises as its identifier.
+    pub enum GateKind {
+        /// A submitted brief awaits approval (P1).
+        Brief = "brief",
+        /// A council report awaits approval (P4).
+        CouncilReport = "council_report",
+        /// A plan proposal awaits approval (P6).
+        Roadmap = "roadmap",
+        /// A reconciliation proposal awaits approval (P12).
+        RoadmapChange = "roadmap_change",
+        /// A specification awaits approval, by the merge that sets it to `Approved`.
+        Specification = "specification",
+        /// An issue at `merge` awaits the approval of its merge (I16).
+        Merge = "merge",
+        /// A run started with a wider configuration (R45).
+        Configuration = "configuration",
+        /// A question awaits its answer.
+        Question = "question",
+    }
+}
+
+crate::contract_enum! {
+    /// The state of a gate, `gate_state` (SPEC-0002, Gates and approval states). It serialises
+    /// as its identifier.
+    pub enum GateState {
+        /// Opened and not yet decided.
+        Pending = "pending",
+        /// Decided by a recorded approver, with its resolution.
+        Resolved = "resolved",
+        /// Withdrawn by the engine on its trigger (G5).
+        Withdrawn = "withdrawn",
+    }
+}
+
+crate::contract_enum! {
+    /// How a resolved gate was decided, `resolution` (SPEC-0002, Gates and approval states). It
+    /// serialises as its identifier.
+    pub enum Resolution {
+        /// Approved by a recorded approver (G2).
+        Approved = "approved",
+        /// Rejected by a recorded approver (G3).
+        Rejected = "rejected",
+        /// A question answered by a recorded approver (G4).
+        Answered = "answered",
+    }
+}
+
+crate::contract_enum! {
+    /// The inconsistency an observation shows, `reconciliation_code` (SPEC-0002, Reconciliation
+    /// codes): it names what was found, it is not a refusal and not a constant of `Code`. It
+    /// serialises as its identifier.
+    pub enum ReconciliationCode {
+        /// The issue was closed, not by its closing pull request (I35).
+        IssueClosedWithoutMerge = "issue_closed_without_merge",
+        /// A `done` or `superseded` issue was reopened (I36).
+        IssueReopened = "issue_reopened",
+        /// The closing pull request merged without an approved or waived merge gate, or at a
+        /// head other than the recorded head, which no gate approved (I24).
+        MergedWithoutApproval = "merged_without_approval",
+        /// A pull request of a `done` or `superseded` issue merged (P13, I36).
+        MergedAfterEnd = "merged_after_end",
+        /// The tracker shows a status that is neither the current nor the previous status of
+        /// the ledger.
+        StatusConflict = "status_conflict",
+        /// The pull request of the branch of the issue does not close the issue (I15).
+        PullRequestUnlinked = "pull_request_unlinked",
+        /// An issue is listed in two lanes of the sprint.
+        IssueInTwoLanes = "issue_in_two_lanes",
+        /// Any other observation without a fact transition (R32, I36).
+        ObservationInconsistent = "observation_inconsistent",
+    }
+}
+
+crate::contract_enum! {
+    /// The kind of an action that `next_steps` proposes to the runtime, `action_kind` (SPEC-0002,
+    /// The functions of the core). It serialises as its identifier.
+    pub enum ActionKind {
+        /// Run the next step of an issue.
+        RunStep = "run_step",
+        /// Merge the pull request of an issue.
+        Merge = "merge",
+        /// Run the council on a brief.
+        RunCouncil = "run_council",
+        /// Generate the plan from an approved council report.
+        GeneratePlan = "generate_plan",
+        /// Reconcile the plan with the tracker.
+        Reconcile = "reconcile",
+        /// Claim a ready issue.
+        Claim = "claim",
+    }
+}
+
+crate::contract_enum! {
+    /// The risk tier of a change, `risk_tier` (SPEC-0002, Risk tier), in rising order of risk;
+    /// computed by the engine at every decision that uses it, never reported by an agent. It
+    /// serialises as its identifier.
+    pub enum RiskTier {
+        /// The lowest risk.
+        Small = "small",
+        /// A risk above `small`.
+        Substantial = "substantial",
+        /// The highest risk: a change of a contract.
+        Contract = "contract",
+    }
+}
+
+crate::contract_enum! {
+    /// The integrity of the ledger that the loader gives to `next_steps`, `integrity`
+    /// (SPEC-0002 R5; SPEC-0003 R4, R49). It serialises as its identifier.
+    pub enum Integrity {
+        /// The chain of the ledger verified.
+        Valid = "valid",
+        /// The chain of the ledger is broken (SPEC-0003 R4).
+        Broken = "broken",
+        /// A derived file or a publication is ahead of the chain (SPEC-0003 R49).
+        Regressed = "regressed",
+    }
+}
+
+crate::contract_enum! {
+    /// The phase of the project, `phase` (SPEC-0002, Project phase, R47): a function of the
+    /// statuses of the artifacts, never stored. The rows are evaluated in the order of the
+    /// values; the first that holds gives the phase. An open brief is an approved brief, not
+    /// superseded, for which no milestone generated from one of its council reports is
+    /// `approved`, `implementing` or `done`. It serialises as its identifier.
+    pub enum Phase {
+        /// At least one milestone is `approved` or `implementing`.
+        Delivery = "delivery",
+        /// An open brief has an `approved` council report.
+        Planning = "planning",
+        /// A brief is open.
+        Council = "council",
+        /// At least one milestone is `done`.
+        Complete = "complete",
+        /// Otherwise.
+        Intake = "intake",
+    }
+}
+
+crate::closed_enum! {
+    /// The values of [`StopReason`] that are neither a question category nor a hold reason
+    /// (SPEC-0002, Stop reasons).
+    pub enum OwnStopReason {
+        /// A gate other than a question is pending.
+        ApprovalRequired = "approval_required",
+        /// A token budget of a scope is exhausted (R29).
+        BudgetExhausted = "budget_exhausted",
+        /// The verification reserve, in invocations, is exhausted (SPEC-0006 R10).
+        VerificationReserveExhausted = "verification_reserve_exhausted",
+        /// A council report or a plan was rejected; a new run or a new brief is awaited (R12).
+        RejectedAwaitingInput = "rejected_awaiting_input",
+        /// The account of the runtime is a recorded approver (R46).
+        EngineAccountIsApprover = "engine_account_is_approver",
+        /// No `run_started` is recorded (R46).
+        RunNotStarted = "run_not_started",
+        /// The issue waits for its required checks (R38).
+        AwaitingChecks = "awaiting_checks",
+        /// A reconciliation belongs to no milestone while no sprint is active.
+        NoActiveSprint = "no_active_sprint",
+        /// The ledger is broken or regressed; no action is proposed (R42).
+        LedgerBroken = "ledger_broken",
+    }
+}
+
+/// A [`HoldReason`] other than `question`: the hold reasons that are stop reasons, since a
+/// pending question stops with its category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HeldStop(HoldReason);
+
+impl HeldStop {
+    /// The stop of an issue held with `reason`; `None` for `question`, which stops with the
+    /// category of its question.
+    #[must_use]
+    pub const fn new(reason: HoldReason) -> Option<Self> {
+        if matches!(reason, HoldReason::Question) {
+            None
+        } else {
+            Some(Self(reason))
+        }
+    }
+
+    /// The hold reason.
+    #[must_use]
+    pub const fn reason(self) -> HoldReason {
+        self.0
+    }
+}
+
+/// The number of values of [`StopReason`].
+const STOP_REASON_COUNT: usize =
+    QuestionCategory::ALL.len() + HoldReason::ALL.len() - 1 + OwnStopReason::ALL.len();
+
+/// The doc comment of [`StopReason`], the description of its schema.
+macro_rules! stop_reason_doc {
+    () => {
+        "Why the project or an issue cannot progress without a person, a check run or a new \
+         budget, `stop_reason` (SPEC-0002 R42, Stop reasons): each value of `question_category`, \
+         for a pending question; each value of `hold_reason` other than `question`, for a held \
+         issue; and the reasons of its own."
+    };
+}
+
+#[doc = stop_reason_doc!()]
+///
+/// Ordered as the specification lists its sources: the values of [`QuestionCategory`] in their
+/// order, then those of [`HoldReason`] other than `question` in their order, then the values of
+/// [`OwnStopReason`] in their order. It serialises as its identifier, that of the category or of
+/// the hold reason for those.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum StopReason {
+    /// A question of this category is pending.
+    Question(QuestionCategory),
+    /// The issue is held with this reason.
+    Hold(HeldStop),
+    /// A reason of its own.
+    Own(OwnStopReason),
+}
+
+impl StopReason {
+    /// Every value, in the order of the type.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "evaluated when compiled: an index out of bounds does not compile"
+    )]
+    pub const ALL: [Self; STOP_REASON_COUNT] = {
+        let mut all = [Self::Own(OwnStopReason::LedgerBroken); STOP_REASON_COUNT];
+        let mut n = 0;
+        let mut i = 0;
+        while i < QuestionCategory::ALL.len() {
+            all[n] = Self::Question(QuestionCategory::ALL[i]);
+            n += 1;
+            i += 1;
+        }
+        i = 0;
+        while i < HoldReason::ALL.len() {
+            if let Some(held) = HeldStop::new(HoldReason::ALL[i]) {
+                all[n] = Self::Hold(held);
+                n += 1;
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < OwnStopReason::ALL.len() {
+            all[n] = Self::Own(OwnStopReason::ALL[i]);
+            n += 1;
+            i += 1;
+        }
+        all
+    };
+
+    /// The spelling of the value: that of the category or of the hold reason for those.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Question(category) => category.id(),
+            Self::Hold(held) => held.reason().id(),
+            Self::Own(own) => own.id(),
+        }
+    }
+
+    /// The meaning of the value: that of the category or of the hold reason for those.
+    #[must_use]
+    pub const fn meaning(self) -> &'static str {
+        match self {
+            Self::Question(category) => category.meaning(),
+            Self::Hold(held) => held.reason().meaning(),
+            Self::Own(own) => own.meaning(),
+        }
+    }
+}
+
+composed_enum!(StopReason, STOP_REASON_COUNT, stop_reason_doc!());
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ActionKind, GateKind, GateState, HeldStop, HoldReason, Integrity, IssueState,
+        OwnStopReason, Phase, QuestionCategory, ReconciliationCode, Resolution, RiskTier,
+        StopReason,
+    };
+    use crate::IssueStep;
+    use schemars::JsonSchema;
+    use serde_json::json;
+
+    #[test]
+    fn issue_state_is_open_the_steps_in_order_then_done_and_superseded() {
+        let expected: Vec<IssueState> = core::iter::once(IssueState::Open)
+            .chain(IssueStep::ALL.into_iter().map(IssueState::Step))
+            .chain([IssueState::Done, IssueState::Superseded])
+            .collect();
+        assert_eq!(IssueState::ALL.to_vec(), expected);
+        let ids: Vec<&str> = IssueState::ALL.iter().map(|s| s.id()).collect();
+        assert_eq!(
+            ids,
+            [
+                "open",
+                "claim",
+                "reanalysis",
+                "counter_review",
+                "checklist",
+                "build",
+                "verify",
+                "review",
+                "pull_request",
+                "merge",
+                "done",
+                "superseded",
+            ]
+        );
+        assert!(IssueState::ALL.windows(2).all(|w| w[0] < w[1]));
+        let terminal: Vec<IssueState> = IssueState::ALL
+            .into_iter()
+            .filter(|s| s.is_terminal())
+            .collect();
+        assert_eq!(terminal, [IssueState::Done, IssueState::Superseded]);
+    }
+
+    #[test]
+    fn the_steps_and_their_meanings_come_from_issue_step() {
+        // One source: every step of the cycle is a state, with the meaning of the step.
+        for step in IssueStep::ALL {
+            let state = IssueState::Step(step);
+            assert_eq!(state.id(), step.id());
+            assert_eq!(state.meaning(), step.meaning());
+            assert_eq!(IssueState::from_id(step.id()), Some(state));
+        }
+        assert_eq!(IssueState::from_id("blocked"), None);
+    }
+
+    #[test]
+    fn issue_state_serialises_as_its_identifier_and_reads_only_its_values() {
+        for state in IssueState::ALL {
+            let written = serde_json::to_value(state).unwrap();
+            assert_eq!(written, json!(state.id()));
+            assert_eq!(state.to_string(), state.id());
+            assert_eq!(
+                serde_json::from_value::<IssueState>(written).unwrap(),
+                state
+            );
+        }
+        let refused = serde_json::from_value::<IssueState>(json!("blocked")).unwrap_err();
+        assert!(refused.to_string().contains("superseded"), "{refused}");
+    }
+
+    #[test]
+    fn the_schema_of_issue_state_lists_every_value_with_its_meaning() {
+        let mut generator = schemars::SchemaGenerator::default();
+        let schema = IssueState::json_schema(&mut generator).to_value();
+        let choices = schema["oneOf"].as_array().unwrap();
+        let listed: Vec<(&str, &str)> = choices
+            .iter()
+            .map(|c| {
+                (
+                    c["const"].as_str().unwrap(),
+                    c["description"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        let expected: Vec<(&str, &str)> = IssueState::ALL
+            .iter()
+            .map(|s| (s.id(), s.meaning()))
+            .collect();
+        assert_eq!(listed, expected);
+        for (_, meaning) in listed {
+            assert_ne!(meaning.trim(), "");
+        }
+    }
+
+    /// The spellings of the values of `ALL`, in order.
+    fn ids<T: Copy + core::fmt::Display>(all: &[T]) -> Vec<String> {
+        all.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn each_enum_has_the_values_of_its_specification_in_order() {
+        // SPEC-0002, Holds; Questions; Gates and approval states; Reconciliation codes; The
+        // functions of the core; Risk tier; SPEC-0003 R4, R49.
+        assert_eq!(
+            ids(&HoldReason::ALL),
+            [
+                "question",
+                "turn_limit",
+                "executor_failure",
+                "pull_request_closed",
+                "reconciliation_required",
+                "stopped_by_person",
+            ]
+        );
+        assert_eq!(
+            ids(&QuestionCategory::ALL),
+            [
+                "decision",
+                "irreversible_action",
+                "security_sensitive_action",
+                "outside_worktree",
+                "broken_plan",
+                "methodology_choice",
+                "repeated_failure",
+                "needs_validation",
+                "invalid_tracker_block",
+            ]
+        );
+        assert_eq!(
+            ids(&GateKind::ALL),
+            [
+                "brief",
+                "council_report",
+                "roadmap",
+                "roadmap_change",
+                "specification",
+                "merge",
+                "configuration",
+                "question",
+            ]
+        );
+        assert_eq!(ids(&GateState::ALL), ["pending", "resolved", "withdrawn"]);
+        assert_eq!(ids(&Resolution::ALL), ["approved", "rejected", "answered"]);
+        assert_eq!(
+            ids(&ReconciliationCode::ALL),
+            [
+                "issue_closed_without_merge",
+                "issue_reopened",
+                "merged_without_approval",
+                "merged_after_end",
+                "status_conflict",
+                "pull_request_unlinked",
+                "issue_in_two_lanes",
+                "observation_inconsistent",
+            ]
+        );
+        assert_eq!(
+            ids(&ActionKind::ALL),
+            [
+                "run_step",
+                "merge",
+                "run_council",
+                "generate_plan",
+                "reconcile",
+                "claim",
+            ]
+        );
+        // In rising order of risk.
+        assert_eq!(ids(&RiskTier::ALL), ["small", "substantial", "contract"]);
+        assert!(
+            RiskTier::Small < RiskTier::Substantial && RiskTier::Substantial < RiskTier::Contract
+        );
+        assert_eq!(ids(&Integrity::ALL), ["valid", "broken", "regressed"]);
+        // SPEC-0002, Project phase: in the order the rows are evaluated.
+        assert_eq!(
+            ids(&Phase::ALL),
+            ["delivery", "planning", "council", "complete", "intake"]
+        );
+    }
+
+    #[test]
+    fn stop_reason_holds_the_categories_the_holds_but_question_and_its_own_values() {
+        let expected: Vec<StopReason> = QuestionCategory::ALL
+            .into_iter()
+            .map(StopReason::Question)
+            .chain(
+                HoldReason::ALL
+                    .into_iter()
+                    .filter_map(HeldStop::new)
+                    .map(StopReason::Hold),
+            )
+            .chain(OwnStopReason::ALL.into_iter().map(StopReason::Own))
+            .collect();
+        assert_eq!(StopReason::ALL.to_vec(), expected);
+        assert!(StopReason::ALL.windows(2).all(|w| w[0] < w[1]));
+        // A pending question stops with its category, never with the hold `question`.
+        assert_eq!(HeldStop::new(HoldReason::Question), None);
+        assert_eq!(StopReason::from_id("question"), None);
+        let held = HeldStop::new(HoldReason::TurnLimit).unwrap();
+        assert_eq!(held.reason(), HoldReason::TurnLimit);
+        assert_eq!(
+            StopReason::from_id("turn_limit"),
+            Some(StopReason::Hold(held))
+        );
+        // SPEC-0002 AC41: every value is a `snake_case` identifier.
+        for stop in StopReason::ALL {
+            let id = stop.id();
+            assert!(
+                id.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+                "{id}"
+            );
+            assert_ne!(stop.meaning().trim(), "", "{id}");
+        }
+        let own = ids(&OwnStopReason::ALL);
+        assert_eq!(
+            own,
+            [
+                "approval_required",
+                "budget_exhausted",
+                "verification_reserve_exhausted",
+                "rejected_awaiting_input",
+                "engine_account_is_approver",
+                "run_not_started",
+                "awaiting_checks",
+                "no_active_sprint",
+                "ledger_broken",
+            ]
+        );
+    }
+
+    #[test]
+    fn stop_reason_serialises_as_its_identifier_with_the_meaning_of_its_source() {
+        for stop in StopReason::ALL {
+            let written = serde_json::to_value(stop).unwrap();
+            assert_eq!(written, json!(stop.id()));
+            assert_eq!(serde_json::from_value::<StopReason>(written).unwrap(), stop);
+        }
+        let category = StopReason::Question(QuestionCategory::RepeatedFailure);
+        assert_eq!(
+            category.meaning(),
+            QuestionCategory::RepeatedFailure.meaning()
+        );
+        assert!(serde_json::from_value::<StopReason>(json!("question")).is_err());
+        let mut generator = schemars::SchemaGenerator::default();
+        let schema = StopReason::json_schema(&mut generator).to_value();
+        let listed: Vec<&str> = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|choice| choice["const"].as_str().unwrap())
+            .collect();
+        let expected: Vec<&str> = StopReason::ALL.iter().map(|s| s.id()).collect();
+        assert_eq!(listed, expected);
+    }
+}

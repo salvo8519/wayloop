@@ -58,14 +58,19 @@ use crate::artifact::{
     Ruling, SpecCriterion, SpecReference, Specification, SpecificationStatus, Story,
     StoryCriterion, Task, Verification,
 };
+use crate::event::{Actor, ActorKind, EventKind};
 use crate::input::{Commit, PullRequest};
+use crate::state::{
+    ActionKind, GateKind, GateState, HoldReason, Integrity, IssueState, Phase, QuestionCategory,
+    ReconciliationCode, Resolution, RiskTier, StopReason,
+};
 use crate::validate::{
     BaseStatus, DocumentEntry, DocumentSummary, EntryFormat, InputKind, Origin, ParseError, Policy,
     Status, ValidateData, ValidateInput, Waiver, WaiverSource,
 };
 use crate::{
     Check, Code, DefaultApplied, DefaultReason, Diagnostics, Envelope, Error, ErrorReport,
-    InputHash, IssueStep, Meta, NotDone, NotDoneReason, Pointer, Reason, Related, Source,
+    IssueStep, Meta, NotDone, NotDoneReason, Pointer, Reason, Related, Source,
 };
 
 /// Deepest nesting of objects in a contract, the root object included (ADR 0009 C4).
@@ -273,7 +278,10 @@ pub use registry::{
 };
 
 /// Every contract type of this crate whose schema is derived, in the byte order of their names.
-pub const TYPES: [Registered; 70] = [
+pub const TYPES: [Registered; 84] = [
+    registered!(ActionKind),
+    registered!(Actor),
+    registered!(ActorKind),
     registered!(ArtifactKind),
     registered!(BaseStatus),
     registered!(Brief),
@@ -301,14 +309,19 @@ pub const TYPES: [Registered; 70] = [
     registered!(Epic),
     registered!(Error),
     registered!(ErrorReport),
+    registered!(EventKind),
     registered!(ExtraSection),
     registered!(Gate),
+    registered!(GateKind),
+    registered!(GateState),
     registered!(GateStatus),
     registered!(Handover),
     registered!(HandoverInput),
     registered!(HandoverReport),
-    registered!(InputHash),
+    registered!(HoldReason),
     registered!(InputKind),
+    registered!(Integrity),
+    registered!(IssueState),
     registered!(IssueStep),
     registered!(Meta),
     registered!(Milestone),
@@ -319,16 +332,21 @@ pub const TYPES: [Registered; 70] = [
     registered!(OperationKind),
     registered!(Origin),
     registered!(ParseError),
+    registered!(Phase),
     registered!(PlanItemStatus),
     registered!(Pointer),
     registered!(Policy),
     registered!(PullRequest),
+    registered!(QuestionCategory),
     registered!(Reason),
+    registered!(ReconciliationCode),
     registered!(RejectedAlternative),
     registered!(Related),
     registered!(Requirement),
     registered!(RequirementStatus),
+    registered!(Resolution),
     registered!(Risk),
+    registered!(RiskTier),
     registered!(Ruling),
     registered!(Source),
     registered!(SpecCriterion),
@@ -336,6 +354,7 @@ pub const TYPES: [Registered; 70] = [
     registered!(Specification),
     registered!(SpecificationStatus),
     registered!(Status),
+    registered!(StopReason),
     registered!(Story),
     registered!(StoryCriterion),
     registered!(Task),
