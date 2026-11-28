@@ -271,6 +271,37 @@ def test_new_issue_refuses_a_spec_that_is_not_a_specification_number() -> None:
         roadmap.new_issue(args)
 
 
+def test_new_issue_refuses_a_body_file_it_cannot_read_before_creating(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # 2026-11-28: `--body` given as text ended in a trace (#364); it is refused by name, and
+    # before GitHub is asked anything.
+    import argparse
+
+    asked: list[str] = []
+
+    def milestones() -> dict[str, int]:
+        asked.append("milestones")
+        return {}
+
+    monkeypatch.setattr(roadmap, "github_milestones", milestones)
+
+    epic = next(e["title"] for e in roadmap.load()["milestones"][0]["epics"] if e.get("issue"))
+    args = argparse.Namespace(
+        milestone="M0", epic=epic, title="T", labels="", spec=None, body=tmp_path / "Some text"
+    )
+    with pytest.raises(SystemExit, match="Cannot read the issue body from the file"):
+        roadmap.new_issue(args)
+    assert asked == []
+
+
+def test_edit_issue_refuses_a_body_file_it_cannot_read(tmp_path: Path) -> None:
+    asked: list[str] = []
+    with pytest.raises(SystemExit, match="Cannot read the issue body from the file"):
+        roadmap.edit_issue(1, None, tmp_path / "Some text", api=lambda p, **_k: asked.append(p))
+    assert asked == []
+
+
 def test_sync_refuses_a_milestone_missing_on_github(monkeypatch: pytest.MonkeyPatch) -> None:
     d = data()
     m, _e, t = roadmap.tasks(d)[0]
@@ -604,10 +635,8 @@ def test_links_reports_an_epic_without_an_issue_instead_of_failing(
     assert f"epic '{epic['title']}' has no issue on GitHub" in capsys.readouterr().out
 
 
-def test_check_reports_a_pull_request_body_file_it_cannot_read(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_check_reports_a_pull_request_body_file_it_cannot_read(tmp_path: Path) -> None:
     # `--pr-body` names a file; a body given as text is a missing file, reported, not a trace.
     missing = tmp_path / "Closes #1"
-    assert roadmap.check(missing) == 1
-    assert "Cannot read the pull request body" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="Cannot read the pull request body"):
+        roadmap.check(missing)

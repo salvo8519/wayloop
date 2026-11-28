@@ -38,8 +38,8 @@ Prerequisites outside these specifications:
   - Depends on: the decisions of the maintainer of 2026-11-25.
   - Size: not measured in code: specification text only. Small tier (documentation); the maintainer approves the specifications.
 
-- [ ] **T1 Align the descriptions of IssueStep with the issue states and ADR 0029**
-  - Covers: SPEC-0001 (amended on 2026-11-25), counter-review section 2 (step descriptions); SPEC-0002 table Issue states. Issue: new issue (D1).
+- [x] **T1 Align the descriptions of IssueStep with the issue states and ADR 0029**
+  - Covers: SPEC-0001 (amended on 2026-11-25), counter-review section 2 (step descriptions); SPEC-0002 table Issue states. Issue: #354, done in #362 with T2a (#354, decided by the maintainer on 2026-11-28); the test of the Meaning column is `tests/process/test_issue_states.py`, since a crate may not embed a file outside its folder.
   - Files: `crates/wayloop-schemas/src/cycle.rs`, the generated snapshots of `artifacts/handover` (`schemas/artifacts/handover/`, `crates/wayloop-schemas/snapshots/`).
   - Tests first: a test that the description of every `IssueStep` value equals the column Meaning of the table Issue states of `specs/0002-state-machine/spec.md`, read from the file; the description of `merge` names the waiver of ADR 0029.
   - Verification: contract test.
