@@ -1,0 +1,39 @@
+{
+  "description": "A pull request without the label no-issue, whose spelling No-Issue waives nothing, closes issue 12: the set is accepted and data.waivers is present and empty.",
+  "covers": [
+    "SPEC-0001 R10"
+  ],
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "input_kind": "pull_request",
+        "document": {
+          "schema_version": 1,
+          "title": "feat(core): record a time entry",
+          "body": "Closes #12\n",
+          "branch": "feat/12-record-entry",
+          "labels": [
+            "No-Issue"
+          ]
+        }
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/data/waivers": [],
+      "/meta/input_hash": "8f7f7608281fd735c0f2a377b811c54f98e1181f540f9ae8f55b3bb862c6ff8f"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/documents": 1,
+      "/data/waivers": 0
+    }
+  }
+}

@@ -22,7 +22,7 @@ use wayloop_schemas::artifact::ArtifactKind;
 use wayloop_schemas::contract::rules::{ID, KIND, STATUS};
 use wayloop_schemas::contract::{Part, VALIDATE};
 use wayloop_schemas::validate::{
-    ArtifactFolder, DocumentSummary, InputKind, Origin, Policy, ValidateData,
+    ArtifactFolder, DocumentSummary, InputKind, Origin, Policy, ValidateData, Waiver,
 };
 use wayloop_schemas::{DefaultApplied, Diagnostics, ErrorReport, NotDone, NotDoneReason, Outcome};
 
@@ -49,6 +49,9 @@ pub(crate) struct Validation {
     pub(crate) not_done: Vec<NotDone>,
     /// The checks run.
     pub(crate) checks: Vec<Check>,
+    /// The checks waived by a label on one document, in the order of the documents (#160,
+    /// decided by the maintainer on 2026-11-28).
+    pub(crate) waivers: Vec<Waiver>,
     /// The defaults applied to the documents, each with the index of its document, in the order
     /// of the documents, then in the byte order of their pointers.
     pub(crate) defaults_applied: Vec<DefaultApplied>,
@@ -212,6 +215,7 @@ fn across(
     validation
         .errors
         .extend(naming::errors(named, &policy, pointers, &issues));
+    validation.waivers = naming::waivers(named);
     // By document, then by stage: the stable sort keeps the order of the stages within each
     // document (plan of SPEC-0001, Entry point and validation function).
     validation.errors.sort_by_key(Error::document);
@@ -542,6 +546,7 @@ pub(crate) fn run_with(input: &Value, kinds: &[Kind]) -> Ran {
         Some(report) => refused(report),
         None => Outcome::success(ValidateData {
             documents: validation.documents,
+            waivers: validation.waivers,
         })
         .unwrap_or_else(not_an_outcome),
     };

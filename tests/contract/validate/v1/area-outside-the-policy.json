@@ -1,5 +1,5 @@
 {
-  "description": "The valid set against a policy whose areas are cli and docs: the epic and the task, whose area is core, are each refused with artifact_schema, reason enum at /area, and the areas of the policy in expected, without fix.",
+  "description": "The valid set against a policy whose areas are cli and docs: the epic and the task, whose area is core, are each refused with area_outside_policy, reason enum at /area, and the areas of the policy in expected, without fix.",
   "covers": [
     "SPEC-0001 R21"
   ],
@@ -319,7 +319,7 @@
     "values": {
       "/command": "validate",
       "/meta/command_version": 1,
-      "/error/code": "artifact_schema",
+      "/error/code": "area_outside_policy",
       "/error/document": 5,
       "/error/pointer": "/area",
       "/error/reason": "enum",
@@ -327,7 +327,7 @@
         "cli",
         "docs"
       ],
-      "/error/errors/1/code": "artifact_schema",
+      "/error/errors/1/code": "area_outside_policy",
       "/error/errors/1/document": 7,
       "/error/errors/1/pointer": "/area",
       "/error/errors/1/reason": "enum",

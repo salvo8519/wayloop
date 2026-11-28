@@ -1,5 +1,5 @@
 {
-  "description": "Three pull requests after the valid set: one closes the gate issue 2 of the brief, one refers to the task of issue 12 from the branch feat/12-record-entry, and one links no issue with the label no-issue, which waives the rule. The set is accepted.",
+  "description": "Three pull requests after the valid set: one closes the gate issue 2 of the brief, one refers to the task of issue 12 from the branch feat/12-record-entry, and one links no issue with the label no-issue, which waives the rule. The set is accepted, and data.waivers lists that waiver alone.",
   "covers": [
     "SPEC-0001 R10",
     "SPEC-0001 AC23"
@@ -358,14 +358,20 @@
       "/meta/command_version": 1,
       "/data/documents/8/input_kind": "pull_request",
       "/data/documents/10/input_kind": "pull_request",
-      "/meta/input_hash": "adb913726894a24c177f8f10f0b2b0338efa13221d0747dfe86330f26425cf7a"
+      "/meta/input_hash": "adb913726894a24c177f8f10f0b2b0338efa13221d0747dfe86330f26425cf7a",
+      "/data/waivers/0": {
+        "document": 10,
+        "check": "pull_request_link",
+        "label": "no-issue"
+      }
     },
     "absent": [
       "/error"
     ],
     "lengths": {
       "/data/documents": 11,
-      "/meta/defaults_applied": 1
+      "/meta/defaults_applied": 1,
+      "/data/waivers": 1
     }
   }
 }

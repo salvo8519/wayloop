@@ -9,13 +9,13 @@
 use serde_json::{Value, json};
 use wayloop_schemas::Source;
 use wayloop_schemas::examples::{commit, pull_request};
-use wayloop_schemas::validate::InputKind;
-use wayloop_schemas::value::IssueNumber;
+use wayloop_schemas::validate::{InputKind, Waiver};
+use wayloop_schemas::value::{IssueNumber, ToolName};
 
 use crate::artifacts::tests::{
     found, input_entry, linked, passed_with, read, read_input, the_only_error, validate, with,
 };
-use crate::artifacts::{Validation, codes};
+use crate::artifacts::{Validation, checks, codes};
 use crate::{Code, Pointer, Reason};
 
 /// The subset of the policy of `examples/policy.yaml`.
@@ -428,7 +428,54 @@ fn ac23_the_label_no_issue_waives_the_rule() {
         [coded(codes::BRANCH_NAME, "/branch", Reason::Syntax)]
     );
     let waived = with(waived, "branch", json!("docs/1-typo-fix"));
-    passed_with(&after_the_examples(waived), &["pull_request_link"]);
+    let validation = after_the_examples(waived);
+    passed_with(&validation, &["pull_request_link"]);
+    // The waiver is reported in `data.waivers` for the ledger writer (#160, decided by the
+    // maintainer on 2026-11-28): the pull request comes after the documents of the examples.
+    assert_eq!(
+        validation.waivers,
+        [Waiver {
+            document: u64::try_from(linked(Vec::new()).len()).unwrap(),
+            check: checks::PULL_REQUEST_LINK,
+            label: ToolName::new("no-issue"),
+        }]
+    );
+}
+
+#[test]
+fn a_pull_request_without_the_label_no_issue_reports_no_waiver() {
+    let other = with(
+        linking("Refs #12\n", "feat/12-record-entry"),
+        "labels",
+        json!(["bug", "No-Issue"]),
+    );
+    let validation = after_the_examples(other);
+    passed_with(&validation, &["pull_request_link"]);
+    assert_eq!(validation.waivers, []);
+}
+
+#[test]
+fn every_waived_pull_request_is_reported_once_in_the_order_of_the_documents() {
+    let waived = |branch: &str| {
+        with(
+            linking("A trivial change.", branch),
+            "labels",
+            json!(["no-issue", "no-issue"]),
+        )
+    };
+    let mut entries = linked(Vec::new());
+    let first = entries.len();
+    entries.push(pull_request_entry(waived("docs/1-typo-fix")));
+    entries.push(pull_request_entry(linking(
+        "Refs #12\n",
+        "feat/12-record-entry",
+    )));
+    entries.push(pull_request_entry(waived("docs/2-other-typo")));
+    let validation = validate(&read(entries));
+    passed_with(&validation, &["pull_request_link"]);
+    let documents: Vec<u64> = validation.waivers.iter().map(|w| w.document).collect();
+    let first = u64::try_from(first).unwrap();
+    assert_eq!(documents, [first, first + 2]);
 }
 
 #[test]

@@ -168,8 +168,8 @@ Prerequisites outside this specification:
   - Covers: R10, R21; AC11, AC23, AC30; AC1 (`pull_request.invalid.yaml`, and the whole example set passing). Issue: closes #160.
   - The default policy, its process test and its report in `meta.defaults_applied` were built in T16 (decided by the maintainer on 2026-11-25); T18 keeps the check `areas` and the links of pull requests, and reads the default policy of T16.
   - Files: `crates/wayloop-core/src/naming/pull_request.rs`, `tests/contract/validate/v1/`.
-  - Tests first: one test per AC; the label `no-issue` waives the rule and the waiver is returned in `data` for the ledger writer (the event itself is recorded with SPEC-0003); without `policy`, `meta.defaults_applied` lists the default policy.
-  - Builds the check `areas`: the `area` of epics and tasks against the policy (R21), which moves from `diagnostics.not_done` to `checks`.
+  - Tests first: one test per AC; the label `no-issue` waives the rule and the waiver is returned in `data.waivers` as `{document, check, label}` for the ledger writer (the event itself is recorded with SPEC-0003; #160, decided by the maintainer on 2026-11-28); without `policy`, `meta.defaults_applied` lists the default policy.
+  - Builds the check `areas`: the `area` of epics and tasks against the policy (R21), refused with the code `area_outside_policy` (#160, decided by the maintainer on 2026-11-28), which moves from `diagnostics.not_done` to `checks`.
   - Verification: TDD, contract test.
   - Depends on: T17, T12.
   - Size: M. Maintainer (crates).

@@ -34,13 +34,13 @@ fn the_areas_of_the_examples_are_areas_of_the_policy() {
 }
 
 #[test]
-fn an_area_outside_the_policy_is_refused_with_enum_and_the_areas_of_the_policy() {
+fn an_area_outside_the_policy_is_refused_with_its_own_code_and_the_areas_of_the_policy() {
     let validation = with_areas(vec![entry(epic()), entry(task())], &["cli", "docs"]);
     assert_eq!(
         found(&validation.errors),
         [
-            (codes::ARTIFACT_SCHEMA, "/area".into(), Reason::Enum),
-            (codes::ARTIFACT_SCHEMA, "/area".into(), Reason::Enum),
+            (codes::AREA_OUTSIDE_POLICY, "/area".into(), Reason::Enum),
+            (codes::AREA_OUTSIDE_POLICY, "/area".into(), Reason::Enum),
         ]
     );
     for (error, document) in validation.errors.iter().zip([0, 1]) {
@@ -63,6 +63,7 @@ fn the_default_policy_gives_its_areas_in_expected() {
     let [error] = &validation.errors[..] else {
         panic!("{:?}", validation.errors);
     };
+    assert_eq!(error.code(), &codes::AREA_OUTSIDE_POLICY);
     assert_eq!(error.pointer().as_str(), "/area");
     let expected: Vec<&str> = error
         .expected()
@@ -84,7 +85,7 @@ fn every_status_is_checked_and_a_document_refused_by_its_schema_is_not_read() {
     let validation = with_areas(vec![entry(done)], &["core"]);
     assert_eq!(
         found(&validation.errors),
-        [(codes::ARTIFACT_SCHEMA, "/area".into(), Reason::Enum)]
+        [(codes::AREA_OUTSIDE_POLICY, "/area".into(), Reason::Enum)]
     );
     // An area out of the form of a name is an error of the schema alone.
     let validation = with_areas(vec![entry(with(epic(), "area", json!("Core")))], &["core"]);

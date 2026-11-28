@@ -148,9 +148,10 @@ An `area` value is the area name without the label prefix: `core`, not `area:cor
 tracker adapter adds the prefix when it writes the label (SPEC-0005).
 
 The check `areas` reads the `area` of each epic and task that passed its schema, in every
-status, as the title rules do; an area outside the policy is refused with the code
-`artifact_schema`, the reason `enum` at `/area` and the areas of the policy in `expected`, as a
-value outside the accepted values of a member is, so that R21 needs no code of its own (#160, decided by the orchestrator on 2026-11-28 by the maintainer's criterion).
+status, as the title rules do; an area outside the policy is refused with its own code,
+`area_outside_policy`, the reason `enum` at `/area` and the areas of the policy in `expected`:
+one code, one meaning, rather than `artifact_schema` with the reason `enum` (#160, decided by
+the maintainer on 2026-11-28).
 
 ### Identifiers
 
@@ -660,6 +661,12 @@ the engine and the pull request workflow agree (#160, decided by the orchestrato
   in `pointers`. A body refused by its schema is not read.
 - The label `no-issue` waives the whole rule, whatever the body, in its exact spelling, as the
   script reads it.
+- A waiver is reported in the data of the result for the ledger writer, which records it
+  (SPEC-0003): `data.waivers` of `validate`, a list always present, empty when none, of
+  `{document, check, label}`, the index of the document, the check waived
+  (`pull_request_link`) and the label, once per waived document, in the order of the
+  documents; not a member of the summary of a document and not a warning (#160, decided by the
+  maintainer on 2026-11-28). A refused set has no data, so it reports no waiver.
 
 ## Naming grammar
 
@@ -823,7 +830,8 @@ C8).
 
 | Requirement | Code | Reasons |
 | --- | --- | --- |
-| R1, R6, R12, R21 | `artifact_schema` | `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `syntax`, `requires`, `duplicate` (a repeated section or a repeated paragraph of Scope of a Markdown specification); `unknown_field` also for a member refused by the `op` of an operation, and `enum` for `none` beside a technique in the `verification` of a task or of an acceptance criterion, at each `none`, with the techniques in `expected` (decided by the maintainer on 2026-11-23 and 2026-11-25); `enum` for an `area` outside the policy, with its areas in `expected` (#160, decided by the orchestrator on 2026-11-28 by the maintainer's criterion) |
+| R1, R6, R12 | `artifact_schema` | `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `syntax`, `requires`, `duplicate` (a repeated section or a repeated paragraph of Scope of a Markdown specification); `unknown_field` also for a member refused by the `op` of an operation, and `enum` for `none` beside a technique in the `verification` of a task or of an acceptance criterion, at each `none`, with the techniques in `expected` (decided by the maintainer on 2026-11-23 and 2026-11-25) |
+| R21 | `area_outside_policy` | `enum`, with the areas of the policy in `expected` (#160, decided by the maintainer on 2026-11-28) |
 | R3, R4, R9 | `link_missing` | `missing` |
 | R4 | `link_superseded` | `state` |
 | R3 (terminal holder) | `link_broken_terminal` (warning) | `missing`, `state` |

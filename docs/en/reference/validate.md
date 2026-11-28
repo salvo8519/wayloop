@@ -417,9 +417,9 @@ of Unicode: the sharp s `ß` equals `ss`, and the final sigma equals sigma.
 
 The `area` of each epic and task that passed its schema is an area of the policy, in every
 status. The schema checks the form of the name; the check `areas` checks that the policy holds
-it. An area outside the policy is refused with `artifact_schema`, the reason `enum` at `/area`,
-and the areas of the policy in `expected`: against the areas `cli` and `docs`, the area `core` is
-refused. Without `policy`, the areas are those of the default policy.
+it. An area outside the policy is refused with `area_outside_policy`, the reason `enum` at
+`/area`, and the areas of the policy in `expected`: against the areas `cli` and `docs`, the area
+`core` is refused. Without `policy`, the areas are those of the default policy.
 
 ### Branches and commit headers
 
@@ -517,7 +517,8 @@ compared; a branch with another fault of its grammar still names its issue. Thes
 no `fix` and no `expected`; the message of two issues names the first two, never the whole list.
 
 The label `no-issue`, spelt so, waives the rule for a trivial change without an issue: the body
-is not read for a link. The result does not report the waiver.
+is not read for a link. When the set is accepted, `data.waivers` reports the waiver, so that it
+can be recorded (see Output).
 
 ## Input
 
@@ -571,6 +572,7 @@ the set is accepted, `data` is:
 | Member | Meaning |
 | --- | --- |
 | `documents` | One summary per entry of the input, in its order: `kind`, `input_kind`, `id`, `status` (after migration) and `origin`, each left out when the document does not give it as a string |
+| `waivers` | Each check not run on a document because a label of the document waives it, always present, `[]` when none: `{document, check, label}`, the index of the document from 0, the check, as listed in `diagnostics.checks`, and the label. Today the only one is `pull_request_link`, waived by the label `no-issue` (see Issue links of pull requests), given once per pull request, in the order of the documents. A refused set has no `data`, so it reports no waiver |
 
 The output schema is open (ADR 0009 C5, amended on 2026-11-20): a client ignores members it
 does not know and accepts enum values it does not know.
@@ -649,7 +651,8 @@ absent when there is no other document, never `[]`.
 | Code | Reasons | Exit code | Meaning |
 | --- | --- | --- | --- |
 | `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | The canonical input is refused: it is not JSON, repeats a key, holds a number beyond a double, or breaks its schema or a rule of the section Input; or `--command-version` requests a version the engine does not run (`enum`, the known versions in `expected`) |
-| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | A document breaks the schema of its type or of its input (a pull request, a commit); also a document without a `kind`, or with a `kind` outside the list (`enum`, with the types in `expected`), a `schema_version` that is missing, not an integer (reported with every other error against the current version) or beyond plus or minus (2^53 - 1) (`range`), a file that did not parse (`syntax`, at the pointer of the whole document, with its line in `source`), the faults of a living specification in Markdown, among them a section given twice (`duplicate`; see Living specifications in Markdown), a member the `op` of an operation refuses (`unknown_field`), `none` beside a technique in the `verification` of a task or of an acceptance criterion (`enum`; see Parts) and an `area` of an epic or a task outside the policy (`enum`, with the areas in `expected`; see Areas of epics and tasks) |
+| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | A document breaks the schema of its type or of its input (a pull request, a commit); also a document without a `kind`, or with a `kind` outside the list (`enum`, with the types in `expected`), a `schema_version` that is missing, not an integer (reported with every other error against the current version) or beyond plus or minus (2^53 - 1) (`range`), a file that did not parse (`syntax`, at the pointer of the whole document, with its line in `source`), the faults of a living specification in Markdown, among them a section given twice (`duplicate`; see Living specifications in Markdown), a member the `op` of an operation refuses (`unknown_field`), and `none` beside a technique in the `verification` of a task or of an acceptance criterion (`enum`; see Parts) |
+| `area_outside_policy` | `enum` | 1 | The `area` of an epic or a task is not an area of the policy, or of the default policy without `policy`; `expected` lists the areas; see Areas of epics and tasks |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | A hand-over input breaks its schema, for example by setting a member that only the engine sets (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | The `schema_version` is not a version of the type or of the input; `expected` lists the known versions |
 | `identifier_format` | `syntax` | 1 | The `id` is not in the canonical form of its type; `fix` gives the corrected identifier when one can be derived |

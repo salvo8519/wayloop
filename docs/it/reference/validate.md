@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: bbad672ed4a5
+source_hash: c0a59477c8c3
 ---
 # wayloop validate
 
@@ -435,8 +435,8 @@ tranne `superseded`. Il case folding è quello completo di Unicode: la s tedesca
 
 L'`area` di ogni epic e di ogni task che ha superato il suo schema è un'area della policy, in
 ogni stato. Lo schema controlla la forma del nome; il controllo `areas` controlla che la policy
-lo contenga. Un'area fuori dalla policy è rifiutata con `artifact_schema`, il motivo `enum` in
-`/area` e le aree della policy in `expected`: rispetto alle aree `cli` e `docs`, l'area `core` è
+lo contenga. Un'area fuori dalla policy è rifiutata con `area_outside_policy`, il motivo `enum`
+in `/area` e le aree della policy in `expected`: rispetto alle aree `cli` e `docs`, l'area `core` è
 rifiutata. Senza `policy`, le aree sono quelle della policy predefinita.
 
 ### Branch e intestazioni dei commit
@@ -542,7 +542,8 @@ sua issue. Questi errori non hanno `fix` né `expected`; il messaggio di due iss
 prime due, mai l'intera lista.
 
 L'etichetta `no-issue`, scritta così, deroga alla regola per una modifica banale senza issue: il
-corpo non è letto per un collegamento. Il risultato non riporta la deroga.
+corpo non è letto per un collegamento. Quando l'insieme è accettato, `data.waivers` riporta la
+deroga, perché possa essere registrata (vedi Output).
 
 ## Input
 
@@ -597,6 +598,7 @@ Quando l'insieme è accettato, `data` è:
 | Membro | Significato |
 | --- | --- |
 | `documents` | Un riepilogo per ogni voce dell'input, nel suo ordine: `kind`, `input_kind`, `id`, `status` (dopo la migrazione) e `origin`, ciascuno omesso quando il documento non lo dà come stringa |
+| `waivers` | Ogni controllo non eseguito su un documento perché un'etichetta del documento vi deroga, sempre presente, `[]` quando non ce n'è nessuno: `{document, check, label}`, l'indice del documento a partire da 0, il controllo, come elencato in `diagnostics.checks`, e l'etichetta. Oggi l'unico è `pull_request_link`, a cui deroga l'etichetta `no-issue` (vedi Collegamenti alle issue delle pull request), dato una volta per pull request, nell'ordine dei documenti. Un insieme rifiutato non ha `data`, quindi non riporta alcuna deroga |
 
 Lo schema di output è aperto (ADR 0009 C5, modificato il 2026-11-20): un client ignora i membri
 che non conosce e accetta i valori di enum che non conosce.
@@ -679,7 +681,8 @@ livelli di oggetti (ADR 0009 C4). `related` è assente quando non c'è un altro 
 | Codice | Motivi | Codice di uscita | Significato |
 | --- | --- | --- | --- |
 | `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | L'input canonico è rifiutato: non è JSON, ripete una chiave, contiene un numero oltre un double, o viola il suo schema o una regola della sezione Input; oppure `--command-version` richiede una versione che il motore non esegue (`enum`, le versioni note in `expected`) |
-| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`), `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) e un'`area` di un epic o di un task fuori dalla policy (`enum`, con le aree in `expected`; vedi Aree di epic e task) |
+| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`) e `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) |
+| `area_outside_policy` | `enum` | 1 | L'`area` di un epic o di un task non è un'area della policy, o della policy predefinita senza `policy`; `expected` elenca le aree; vedi Aree di epic e task |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | Un input di passaggio di mano viola il suo schema, per esempio impostando un membro che solo il motore imposta (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | Lo `schema_version` non è una versione del tipo o dell'input; `expected` elenca le versioni note |
 | `identifier_format` | `syntax` | 1 | L'`id` non è nella forma canonica del suo tipo; `fix` dà l'identificativo corretto quando è possibile ricavarlo |

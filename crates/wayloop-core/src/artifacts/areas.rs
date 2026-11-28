@@ -6,10 +6,9 @@
 //! does, so an area is a name of the policy, at most 32 characters, and the cost of a lookup
 //! does not grow with the documents.
 //!
-//! An area outside the policy is refused with the code `artifact_schema` and the reason `enum`
-//! at `/area`, with the areas of the policy in `expected`, as a value outside the accepted values
-//! of a member is (#160, decided by the orchestrator on 2026-11-28 by the maintainer's
-//! criterion). The list is bounded by the schema of the policy, so no error copies a list that
+//! An area outside the policy is refused with its own code, `area_outside_policy`, and the
+//! reason `enum` at `/area`, with the areas of the policy in `expected` (#160, decided by the
+//! maintainer on 2026-11-28: one code, one meaning). The list is bounded by the schema of the policy, so no error copies a list that
 //! grows with the input. Every status is checked, as for titles (R21).
 
 use wayloop_schemas::artifact::ArtifactKind;
@@ -38,8 +37,13 @@ pub(super) fn errors(index: &[Indexed<'_>], areas: &[PolicyName]) -> Vec<Error> 
                 return None;
             }
             let message = format!("The area of {} is not an area of the policy.", artifact.id);
-            let error = Error::new(codes::ARTIFACT_SCHEMA, message, at.clone(), Reason::Enum)
-                .with_expected(names.expected());
+            let error = Error::new(
+                codes::AREA_OUTSIDE_POLICY,
+                message,
+                at.clone(),
+                Reason::Enum,
+            )
+            .with_expected(names.expected());
             Some(artifact.of(error))
         })
         .collect()

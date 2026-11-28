@@ -1,0 +1,77 @@
+{
+  "description": "Three pull requests and no artifact: the first and the third carry the label no-issue, the third twice, and link no issue; the second refers to issue 12, which the set does not hold. The set is accepted and data.waivers lists the check pull_request_link once for each labelled pull request, with its document and the label, in the order of the documents.",
+  "covers": [
+    "SPEC-0001 R10",
+    "SPEC-0001 AC23"
+  ],
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "input_kind": "pull_request",
+        "document": {
+          "schema_version": 1,
+          "title": "docs(specs): fix a typo",
+          "body": "Fixes a typo in the brief.",
+          "branch": "docs/1-typo-fix",
+          "labels": [
+            "no-issue"
+          ]
+        }
+      },
+      {
+        "format": "document",
+        "input_kind": "pull_request",
+        "document": {
+          "schema_version": 1,
+          "title": "feat(core): record a time entry",
+          "body": "Refs #12\n",
+          "branch": "feat/12-record-entry",
+          "labels": [
+            "enhancement"
+          ]
+        }
+      },
+      {
+        "format": "document",
+        "input_kind": "pull_request",
+        "document": {
+          "schema_version": 1,
+          "title": "docs(specs): fix another typo",
+          "body": "",
+          "branch": "docs/2-other-typo",
+          "labels": [
+            "documentation",
+            "no-issue",
+            "no-issue"
+          ]
+        }
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/data/waivers/0": {
+        "document": 0,
+        "check": "pull_request_link",
+        "label": "no-issue"
+      },
+      "/data/waivers/1": {
+        "document": 2,
+        "check": "pull_request_link",
+        "label": "no-issue"
+      },
+      "/meta/input_hash": "b71744ff90bdbfb529d0006526be22fcb7c747bf91d1ea0337174845e180a2d5"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/documents": 3,
+      "/data/waivers": 2
+    }
+  }
+}

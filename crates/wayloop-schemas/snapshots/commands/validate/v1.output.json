@@ -481,10 +481,43 @@
             "$ref": "#/$defs/DocumentSummary"
           },
           "type": "array"
+        },
+        "waivers": {
+          "description": "Each check waived by a label on one document, in the order of the documents, then of the checks; `[]` when none is waived.",
+          "items": {
+            "$ref": "#/$defs/Waiver"
+          },
+          "type": "array"
         }
       },
       "required": [
-        "documents"
+        "documents",
+        "waivers"
+      ],
+      "type": "object"
+    },
+    "Waiver": {
+      "description": "A check not run on one document because a label of the document waives it (SPEC-0021 R2), for the ledger writer, which records its use (SPEC-0021 R7; #160, decided by the maintainer on 2026-11-28).",
+      "properties": {
+        "check": {
+          "$ref": "#/$defs/Check",
+          "description": "Identifier of the check waived, as listed in `diagnostics.checks`."
+        },
+        "document": {
+          "description": "Index, from 0, in the input array `documents` of the document whose label waives the check.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "label": {
+          "description": "The label that waives the check, spelt as the tracker spells it.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "document",
+        "check",
+        "label"
       ],
       "type": "object"
     }

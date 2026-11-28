@@ -15,7 +15,7 @@
 //! - `pull_request_link`: the `body` of a pull request links exactly one issue, which the set,
 //!   when it holds that issue, holds as a planned task or a gate issue, and its `branch`, when
 //!   read and naming an issue, names the same one, by [`crate::naming::pull_request`]; the label
-//!   `no-issue` waives the rule.
+//!   `no-issue` waives the rule, and [`waivers`] reports each pull request it waives.
 //!
 //! The errors of a document come in the byte order of their pointers, as in the schema pass:
 //! `/body`, then `/branch` and `/header`, then `/title`; at one pointer, the error of a name
@@ -23,13 +23,15 @@
 
 use serde_json::{Map, Value};
 use wayloop_schemas::contract::rules::TITLE;
-use wayloop_schemas::validate::{DocumentSummary, InputKind, Policy};
+use wayloop_schemas::validate::{DocumentSummary, InputKind, Policy, Waiver};
+use wayloop_schemas::value::ToolName;
 
+use super::checks;
 use super::identifiers::Issues;
 use super::input::{Body, Entry};
 use super::members::{self, BODY, BRANCH, HEADER, LABELS};
 use crate::naming::commit::{self, HeaderNames};
-use crate::naming::pull_request::{self, At, Known};
+use crate::naming::pull_request::{self, At, Known, NO_ISSUE};
 use crate::naming::{Names, branch, titles};
 use crate::{Error, Pointer};
 
@@ -164,6 +166,22 @@ pub(super) fn reads_policy(documents: &[DocumentSummary]) -> bool {
     documents
         .iter()
         .any(|summary| summary.input_kind.is_some_and(|kind| NAMED.contains(&kind)))
+}
+
+/// The waiver of the check `pull_request_link` for each pull request of `named` labelled
+/// `no-issue`, in the order of `named`, whatever its body: the label waives the whole rule
+/// (R10; SPEC-0021 R2). The ledger writer records each one (SPEC-0021 R7; #160, decided by the
+/// maintainer on 2026-11-28).
+pub(super) fn waivers(named: &[Named<'_>]) -> Vec<Waiver> {
+    named
+        .iter()
+        .filter(|input| matches!(input.texts, Texts::PullRequest { waived: true, .. }))
+        .map(|input| Waiver {
+            document: input.document,
+            check: checks::PULL_REQUEST_LINK,
+            label: ToolName::new(NO_ISSUE),
+        })
+        .collect()
 }
 
 /// Every error of the names of `named`, against the types and scopes of `policy`, indexed

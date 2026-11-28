@@ -10,6 +10,9 @@ use crate::Code;
 /// A document breaks the schema of its type (SPEC-0001 R1, R6, R12); also a document without
 /// a known `kind` and a file that did not parse.
 pub const ARTIFACT_SCHEMA: Code = Code::new("artifact_schema");
+/// The `area` of an epic or a task is not an area of the project policy, or of the default
+/// policy (R21; #160, decided by the maintainer on 2026-11-28).
+pub const AREA_OUTSIDE_POLICY: Code = Code::new("area_outside_policy");
 /// A link of an artifact in a non-terminal status points to nothing (R3, R4, R9).
 pub const LINK_MISSING: Code = Code::new("link_missing");
 /// A link of an artifact in a non-terminal status points to a superseded artifact (R4), or
@@ -60,8 +63,9 @@ pub const HANDOVER_INPUT: Code = Code::new("handover_input");
 pub const ARTIFACT_LOCATION_MISSING: Code = Code::new("artifact_location_missing");
 
 /// Every code of SPEC-0001, in the order of its Errors table.
-pub const ALL: [Code; 22] = [
+pub const ALL: [Code; 23] = [
     ARTIFACT_SCHEMA,
+    AREA_OUTSIDE_POLICY,
     LINK_MISSING,
     LINK_SUPERSEDED,
     LINK_BROKEN_TERMINAL,
@@ -98,6 +102,7 @@ mod tests {
             ids,
             [
                 "artifact_schema",
+                "area_outside_policy",
                 "link_missing",
                 "link_superseded",
                 "link_broken_terminal",

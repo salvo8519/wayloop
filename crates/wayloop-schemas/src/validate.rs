@@ -14,13 +14,13 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::Pointer;
 use crate::artifact::ArtifactKind;
 use crate::contract::rules;
 use crate::value::{
-    AdrNumber, IssueNumber, LanguageTag, Line, MilestoneNumber, PolicyName, ProjectPath,
+    AdrNumber, IssueNumber, LanguageTag, Line, MilestoneNumber, PolicyName, ProjectPath, ToolName,
     free_object_schema,
 };
+use crate::{Check, Pointer};
 
 crate::contract_enum! {
     /// What an entry of `documents` holds; it chooses which other members are given.
@@ -316,12 +316,29 @@ pub struct DocumentSummary {
     pub origin: Option<Origin>,
 }
 
+/// A check not run on one document because a label of the document waives it (SPEC-0021 R2),
+/// for the ledger writer, which records its use (SPEC-0021 R7; #160, decided by the maintainer
+/// on 2026-11-28).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Waiver {
+    /// Index, from 0, in the input array `documents` of the document whose label waives the
+    /// check.
+    pub document: u64,
+    /// Identifier of the check waived, as listed in `diagnostics.checks`.
+    pub check: Check,
+    /// The label that waives the check, spelt as the tracker spells it.
+    pub label: ToolName,
+}
+
 /// The data of a result of `validate` that accepted the set.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct ValidateData {
     /// One summary per entry of the input `documents`, in the same order; `[]` when the input
     /// has none.
     pub documents: Vec<DocumentSummary>,
+    /// Each check waived by a label on one document, in the order of the documents, then of
+    /// the checks; `[]` when none is waived.
+    pub waivers: Vec<Waiver>,
 }
 
 #[cfg(test)]
@@ -409,6 +426,21 @@ mod tests {
     fn the_data_is_open() {
         let schema = schema_for::<ValidateData>(Direction::Output).unwrap();
         assert!(schema.get("additionalProperties").is_none());
+    }
+
+    #[test]
+    fn the_waivers_are_always_given_each_with_its_document_check_and_label() {
+        // #160, decided by the maintainer on 2026-11-28: `data.waivers`, a list always present,
+        // empty when none, of `{document, check, label}`.
+        let schema = schema_for::<ValidateData>(Direction::Output).unwrap();
+        assert_eq!(schema["required"], json!(["documents", "waivers"]));
+        assert_eq!(schema["properties"]["waivers"]["type"], "array");
+        let waiver = &schema["$defs"]["Waiver"];
+        assert_eq!(waiver["required"], json!(["document", "check", "label"]));
+        assert_eq!(waiver["properties"]["document"]["minimum"], 0);
+        assert_eq!(waiver["properties"]["label"]["minLength"], 1);
+        let written = serde_json::to_value(ValidateData::default()).unwrap();
+        assert_eq!(written, json!({"documents": [], "waivers": []}));
     }
 
     #[test]
