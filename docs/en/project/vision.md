@@ -16,7 +16,11 @@ plan file; agentic loops keep an agent working but do not know the plan.
    verifies every step with checks, not with the word of a model.
 2. **The tracker is the database.** The plan lives where the team already works. Remove
    Wayloop and the project still reads.
-3. **Humans at the gates.** The loop runs unattended between approval states and stops at them.
+3. **Configurable autonomy.** The project chooses with an autonomy profile where a person
+   decides (ADR 0032). The loop runs unattended between the gates it keeps and stops at them;
+   where it proceeds alone, deterministic checks, independent review and rollback carry the
+   safety, and every waived gate is recorded with the policy that waived it. Widening the
+   autonomy and security-sensitive actions always pass a person.
 4. **Cost is measured.** Every phase has a token budget, and the ledger records the cost of
    every issue.
 

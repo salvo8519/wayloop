@@ -1,6 +1,6 @@
 # ADR 0029: Merge of small changes waived by policy, recorded as a waiver
 
-Status: Accepted · 2026-11-17 (decided by the maintainer in #233)
+Status: Superseded by ADR 0032 · 2026-11-28 (accepted on 2026-11-17, decided by the maintainer in #233; superseded by [ADR 0032](0032-configurable-autonomy-profiles.md), which generalises this waiver into autonomy profiles)
 
 ## Context
 

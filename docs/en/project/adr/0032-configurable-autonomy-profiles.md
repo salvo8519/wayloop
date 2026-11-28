@@ -1,6 +1,6 @@
 # ADR 0032: Configurable autonomy: profiles of the loop, with verification and rollback in place of person gates
 
-Status: Proposed · 2026-11-28 (milestone M1 · Engine core; decided by the maintainer on 2026-11-28, decision tracked in #369; rollback specification planned in #370)
+Status: Accepted · 2026-11-28 (milestone M1 · Engine core; decided by the maintainer on 2026-11-28 in #369; rollback specification planned in #370; supersedes ADR 0029)
 
 ## Context
 
@@ -28,7 +28,8 @@ The forces are:
 - **Different projects, different risk.** A library maintained by one person, a product with
   contracts used by others and an exploratory prototype need different amounts of supervision.
 
-ADR 0029 answered these forces for one gate and one tier. This record generalises it.
+ADR 0029 answered these forces for one gate and one tier. This record generalises it and
+supersedes it.
 
 ### Options considered
 
@@ -76,14 +77,18 @@ project (for example, the rate of passed reviews).
 
 ## Decision
 
-Option (c). All decisions below were taken by the maintainer on 2026-11-28 (#369).
+Option (c). All decisions below were taken by the maintainer on 2026-11-28 (#369). The
+granularity of overrides (D1), the content of the profile `critical` (D1), the merge of
+security-sensitive paths in the floor (D3), the resolutions of waived questions (D4) and the
+enabling of profiles together with rollback (D7) were proposed in the draft of this record and
+confirmed by the maintainer on the same day.
 
 ### D1. Autonomy is a profile plus overrides in the project policy
 
 - The project policy (SPEC-0021) holds `autonomy` with a `profile` and a list of `overrides`.
   Each override adds or removes one gate class. A gate class is a gate kind of SPEC-0002,
   refined where the kind has a variant that matters: `merge` by tier (`small`, `substantial`,
-  `contract`) and `question` by category.
+  `contract`) and `question` by category (decided by the maintainer on 2026-11-28).
 - The effective set of person gates is the set of the profile, then the overrides applied in the
   order written, then the floor of D3 applied last. An override cannot remove a gate of the floor;
   a policy that tries is refused, and nothing is recorded.
@@ -103,7 +108,8 @@ Option (c). All decisions below were taken by the maintainer on 2026-11-28 (#369
   as `supervised` with the override that removes `merge` of tier `small`.
 - `critical` keeps a person where the loop needs a decision it cannot take from evidence: holds
   that need a decision (repeated failure, questions of agents), review not passed
-  (`needs_validation`), rejections, and the merge of contract changes.
+  (`needs_validation`), rejections, and the merge of contract changes (decided by the
+  maintainer on 2026-11-28).
 - `delegated` lets the engine proceed: every gate outside the floor is waived.
 - A rejection is always a person's act, because a waived gate is never rejected. Once a person
   has rejected, the stop of R12 waits for a person in every profile.
@@ -113,6 +119,7 @@ Option (c). All decisions below were taken by the maintainer on 2026-11-28 (#369
 `wayloop init` records the profile `delegated` in the first `policy_set` unless the person gives
 another. The default is listed in `meta.defaults_applied`, as every default of `genesis` is
 (SPEC-0002 R53). The person who runs `wayloop init` is the approver of that first revision.
+The default holds only with rollback in place: see D7.
 
 ### D3. The floor: what no profile or override waives
 
@@ -126,8 +133,8 @@ another. The default is listed in `meta.defaults_applied`, as every default of `
   `irreversible_action`, and every action that touches secrets, permissions, or performs a
   destructive or irreversible operation, keep a person gate in every profile. The merge of a
   change whose changed paths match the paths that the policy marks as security-sensitive (for
-  example workflow definitions and permission files) keeps its merge gate in every profile.
-  Marking a path tightens; unmarking it loosens.
+  example workflow definitions and permission files) keeps its merge gate in every profile
+  (decided by the maintainer on 2026-11-28). Marking a path tightens; unmarking it loosens.
 - **The engine account is never an approver** (SPEC-0002 R44, R46). No profile changes this.
 - Everything else is delegable, contract merges included.
 
@@ -138,7 +145,7 @@ another. The default is listed in `meta.defaults_applied`, as every default of `
   `approval_recorded`, `question_answered` by a person, or `gate_resolved` by a person.
 - A waived question takes a fixed resolution, stated per category in the specification and
   recorded in `gate_waived`. No resolution may pass work that neither a deterministic check nor
-  an agent review has accepted:
+  an agent review has accepted (resolutions decided by the maintainer on 2026-11-28):
   - `decision`, `methodology_choice`, `broken_plan`, `outside_worktree`: the recommendation of
     the question is taken and reaches the next brief;
   - `repeated_failure`: `stop`; the issue stays held, so that a failing issue never retries
@@ -178,6 +185,10 @@ allows it. A transition guarded by a gate of the floor never has this case.
   restore the status of an artifact through a compensating event. The ledger is never rewritten;
   a rollback is appended. A rollback narrows the state and needs no gate. It is not specified
   today; its specification is planned in #370.
+- **Profiles and rollback ship together.** The engine enables the profiles `critical` and
+  `delegated`, and every waiver beyond the merge of tier `small` that ADR 0029 already allowed,
+  only once rollback (#370) is delivered, in the same milestone. No project runs with waived
+  gates without rollback (decided by the maintainer on 2026-11-28).
 
 ### D8. Constitution principle IV is amended
 
@@ -197,8 +208,8 @@ change it.
 
 This record generalises ADR 0029: its rules hold as the case `supervised` with the override that
 removes `merge` of tier `small`, except the rule that only tier `small` may be waived, which this
-record replaces. On acceptance, the maintainer decides whether ADR 0029 becomes
-`Superseded by ADR 0032`.
+record replaces. ADR 0029 is therefore `Superseded by ADR 0032` (decided by the maintainer on
+2026-11-28); its text is kept as the record of the first step.
 
 ## Consequences
 
@@ -217,8 +228,9 @@ record replaces. On acceptance, the maintainer decides whether ADR 0029 becomes
   independence of reviewers and the explorer properties carry more weight; a gap in them is now
   merged without a person seeing it, under `delegated`.
 - The default `delegated` means a new project merges contract changes without a person unless the
-  person narrows it. The floor and the notification of critical waivers mitigate this; rollback
-  closes it only once #370 is delivered.
+  person narrows it. The floor and the notification of critical waivers mitigate this, and the
+  profiles are enabled only with rollback (D7), so the delivery of #370 is on the critical path
+  of the milestone that ships them.
 - The policy contract and the gate model grow: profiles, overrides, gate classes, security-sensitive
   paths and waived resolutions are new contract surface.
 
@@ -250,7 +262,8 @@ requires):
   critical mark and, for a question, the resolution taken. Where these contracts are already
   released, the change is a new version (ADR 0030).
 - **SPEC-0007.** The notification of critical waivers on the tracker.
-- **Rollback.** A new specification for the rollback of the work of an agent (#370).
+- **Rollback.** A new specification for the rollback of the work of an agent (#370), planned in
+  the milestone that enables the profiles.
 - **Implementation.** The slice of the state machine from T14 onward (`specs/0002-state-machine/tasks.md`)
   is built with profiles from the start, so that no code assumes that only the merge of tier
   `small` can be waived.

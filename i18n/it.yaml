@@ -2,7 +2,7 @@
 # docs/it holds tracked translations (see scripts/i18n.py).
 language: it
 name: Italiano
-site_description: "Spec-driven agentic loop. Dall'idea al codice unito, dentro le tue issue, con le persone ai gate."
+site_description: "Spec-driven agentic loop. Dall'idea al codice unito, dentro le tue issue, con l'autonomia che scegli tu."
 copyright: "Copyright &copy; 2026 The Wayloop Authors &middot; Apache License 2.0"
 sections:
   Home: Home

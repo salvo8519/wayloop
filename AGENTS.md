@@ -6,9 +6,11 @@ this repository. Humans: see `CONTRIBUTING.md`.
 ## What this project is
 
 Wayloop is a spec-driven agentic loop: a deterministic engine in Rust that runs a software
-project with coding agents, keeps the plan in the issue tracker and stops at human gates. It is
-built with the process it describes. Read `docs/en/project/vision.md` and the ADRs in
-`docs/en/project/adr/` before changing anything structural.
+project with coding agents, keeps the plan in the issue tracker and stops at the human gates
+that the autonomy profile of the project keeps (ADR 0032); where it proceeds alone,
+verification and rollback carry the safety. It is built with the process it describes. Read
+`docs/en/project/vision.md` and the ADRs in `docs/en/project/adr/` before changing anything
+structural.
 
 ## Repository map
 

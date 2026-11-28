@@ -5,7 +5,7 @@
 
 [project]
 site_name = "Wayloop"
-site_description = "Spec-driven agentic loop. From idea to merged code, in your issues, with humans at the gates."
+site_description = "Spec-driven agentic loop. From idea to merged code, in your issues, with the autonomy you choose."
 site_url = "https://salvo8519.github.io/wayloop/"
 docs_dir = "docs/en"
 site_dir = "site"

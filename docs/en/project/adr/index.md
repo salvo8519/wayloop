@@ -33,7 +33,7 @@ consequences. A decision is changed only by a new record that supersedes it.
 | [0026](0026-process-policy-in-the-core.md) | Process policy as registries, rules in the core and a ledger of results | Proposed |
 | [0027](0027-skills-agents-hooks-standard.md) | One standard and one source for skills, agents and hooks | Proposed |
 | [0028](0028-one-contract-on-every-channel.md) | One contract on every channel, translation adapters and a channel reconciler | Accepted |
-| [0029](0029-merge-waived-by-policy.md) | Merge of small changes waived by policy, recorded as a waiver | Accepted |
+| [0029](0029-merge-waived-by-policy.md) | Merge of small changes waived by policy, recorded as a waiver | Superseded by ADR 0032 |
 | [0030](0030-contracts-generated-from-rust-types.md) | Contracts generated from Rust types, versioned snapshots with a history | Accepted |
 | [0031](0031-unicode-crates-in-the-core.md) | Unicode normalisation and case folding in the core with two unicode-rs crates | Accepted |
-| [0032](0032-configurable-autonomy-profiles.md) | Configurable autonomy: profiles of the loop, with verification and rollback in place of person gates | Proposed |
+| [0032](0032-configurable-autonomy-profiles.md) | Configurable autonomy: profiles of the loop, with verification and rollback in place of person gates | Accepted |

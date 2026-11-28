@@ -3,7 +3,7 @@ hide:
 - navigation
 - toc
 source: index.md
-source_hash: af94d270a185
+source_hash: ebd2e966175d
 ---
 <div class="wl-hero" markdown>
 
@@ -13,11 +13,11 @@ source_hash: af94d270a185
 
 <p class="wl-tagline">Spec-driven agentic loop.</p>
 
-<p class="wl-promise">Dall'idea al codice unito, dentro le tue issue, con le persone ai gate.</p>
+<p class="wl-promise">Dall'idea al codice unito, dentro le tue issue, con l'autonomia che scegli tu.</p>
 
 Wayloop porta avanti un progetto software con gli agenti di programmazione, dalla prima idea
 fino alla pull request unita. Le specifiche fissano l'intento, un loop deterministico fa
-avanzare il lavoro, il piano vive nel tuo issue tracker e le persone decidono ai gate.
+avanzare il lavoro, il piano vive nel tuo issue tracker e le persone decidono ai gate che il progetto mantiene.
 
 [Come funziona il loop](concepts/the-loop.md){ .md-button .md-button--primary }
 [Architettura](concepts/architecture.md){ .md-button }
@@ -49,12 +49,13 @@ avanzare il lavoro, il piano vive nel tuo issue tracker e le persone decidono ai
 
     [Lo stato nel tracker](concepts/state-in-the-tracker.md)
 
--   __Le persone ai gate__
+-   __Autonomia configurabile__
 
     ---
 
-    Il loop gira senza sorveglianza tra uno stato di approvazione e l'altro e si ferma a
-    ciascuno, con una domanda in formato fisso sull'issue.
+    Il loop procede da solo dove il profilo di autonomia del progetto lo consente, verificato
+    da controlli e revisioni indipendenti, e si ferma ai gate che il profilo mantiene, con una
+    domanda in formato fisso sull'issue.
 
     [Gate](concepts/gates.md)
 

@@ -1,4 +1,4 @@
-<!-- i18n source: README.md source_hash: b206f176fb06 -->
+<!-- i18n source: README.md source_hash: 467f19f0632d -->
 <div align="center">
 
 <a href="https://salvo8519.github.io/wayloop/it/">
@@ -13,7 +13,7 @@
 <h3>Lo spec-driven agentic loop per interi progetti software.</h3>
 
 I tuoi agenti scrivono il codice. Wayloop guida il progetto intorno —<br/>
-dall'idea al codice unito, dentro le tue issue, con le persone ai gate.
+dall'idea al codice unito, dentro le tue issue, con l'autonomia che scegli.
 
 [![CI](https://github.com/salvo8519/wayloop/actions/workflows/ci.yml/badge.svg)](https://github.com/salvo8519/wayloop/actions/workflows/ci.yml)
 [![Docs](https://github.com/salvo8519/wayloop/actions/workflows/docs.yml/badge.svg)](https://salvo8519.github.io/wayloop/it/)
@@ -27,7 +27,7 @@ dall'idea al codice unito, dentro le tue issue, con le persone ai gate.
 [![uv](https://img.shields.io/badge/built%20with-uv-12325C)](https://docs.astral.sh/uv/)
 
 [![Spec-driven](https://img.shields.io/badge/development-spec--driven-0F766E)](https://salvo8519.github.io/wayloop/concepts/the-loop/)
-[![Agentic loop](https://img.shields.io/badge/agentic%20loop-human--gated-0F766E)](https://salvo8519.github.io/wayloop/concepts/gates/)
+[![Agentic loop](https://img.shields.io/badge/agentic%20loop-configurable%20autonomy-0F766E)](https://salvo8519.github.io/wayloop/concepts/gates/)
 [![Docs EN IT](https://img.shields.io/badge/docs-English%20%C2%B7%20Italiano-0F766E)](https://salvo8519.github.io/wayloop/it/)
 
 **[Documentazione](https://salvo8519.github.io/wayloop/it/)** ·
@@ -60,10 +60,11 @@ Due famiglie di strumenti affrontano ciascuna metà del problema.
   conoscono il piano del progetto su cui lavorano.
 
 Wayloop è progettato per unire le due cose alla scala di un intero progetto: un motore
-deterministico guida il loop, il piano vive nel tuo issue tracker e le persone decidono ai
-gate. Il loop ha quattro movimenti: scomporre un'idea o un codice esistente in milestone, epic,
-story, specifiche e issue; eseguire ogni issue con lo stesso ciclo; riconciliare ogni evento in
-una proposta di modifica del piano; ripianificare dopo l'approvazione di una persona. Il
+deterministico guida il loop, il piano vive nel tuo issue tracker e un profilo di autonomia
+decide dove le persone lo fermano. Il loop ha quattro movimenti: scomporre un'idea o un codice
+esistente in milestone, epic, story, specifiche e issue; eseguire ogni issue con lo stesso
+ciclo; riconciliare ogni evento in una proposta di modifica del piano; ripianificare dopo che
+la modifica è approvata, da una persona o secondo la policy registrata. Il
 progetto è descritto in
 [Come funziona il loop](https://salvo8519.github.io/wayloop/it/concepts/the-loop/).
 
@@ -117,9 +118,13 @@ richiede un nuovo ADR e l'approvazione del maintainer.
    modifica della vecchia. Un unico envelope per tutti i comandi, con codici di errore e codici
    di uscita stabili, è descritto
    nell'[ADR 0009](https://salvo8519.github.io/wayloop/project/adr/0009-contract-guidelines/).
-3. **Gate.** Il loop non può superare gli stati di approvazione: il verbale del comitato, la
-   roadmap, una specifica approvata, un merge. Gli agenti fanno domande sull'issue, in un
-   formato fisso. Nel core di oggi, `merge` è il passo di approvazione del ciclo di un'issue.
+3. **Gate.** Gli stati di approvazione (il verbale del comitato, la roadmap, una specifica
+   approvata, un merge) sono gate di una persona, salvo quando il profilo di autonomia del
+   progetto vi rinuncia
+   ([ADR 0032](https://salvo8519.github.io/wayloop/project/adr/0032-configurable-autonomy-profiles/)).
+   Ogni rinuncia è registrata con la policy che la consente, mai come approvazione di una
+   persona; l'ampliamento dell'autonomia e le azioni sensibili per la sicurezza passano sempre
+   da una persona. Gli agenti fanno domande sull'issue, in un formato fisso. Nel core di oggi, `merge` è il passo di approvazione del ciclo di un'issue.
 4. **Ledger.** Il ledger è in sola aggiunta, concatenato da hash e scritto solo dal motore.
    Lo stato è una funzione del ledger e si verifica con il replay. Le uscite dei modelli entrano
    nello stato solo dopo la validazione dello schema.

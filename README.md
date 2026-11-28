@@ -12,7 +12,7 @@
 <h3>The spec-driven agentic loop for whole software projects.</h3>
 
 Your agents write the code. Wayloop runs the project around it —<br/>
-from idea to merged code, in your issues, with humans at the gates.
+from idea to merged code, in your issues, with the autonomy you choose.
 
 [![CI](https://github.com/salvo8519/wayloop/actions/workflows/ci.yml/badge.svg)](https://github.com/salvo8519/wayloop/actions/workflows/ci.yml)
 [![Docs](https://github.com/salvo8519/wayloop/actions/workflows/docs.yml/badge.svg)](https://salvo8519.github.io/wayloop/)
@@ -26,7 +26,7 @@ from idea to merged code, in your issues, with humans at the gates.
 [![uv](https://img.shields.io/badge/built%20with-uv-12325C)](https://docs.astral.sh/uv/)
 
 [![Spec-driven](https://img.shields.io/badge/development-spec--driven-0F766E)](https://salvo8519.github.io/wayloop/concepts/the-loop/)
-[![Agentic loop](https://img.shields.io/badge/agentic%20loop-human--gated-0F766E)](https://salvo8519.github.io/wayloop/concepts/gates/)
+[![Agentic loop](https://img.shields.io/badge/agentic%20loop-configurable%20autonomy-0F766E)](https://salvo8519.github.io/wayloop/concepts/gates/)
 [![Docs EN IT](https://img.shields.io/badge/docs-English%20%C2%B7%20Italiano-0F766E)](https://salvo8519.github.io/wayloop/)
 
 **[Documentation](https://salvo8519.github.io/wayloop/)** ·
@@ -57,10 +57,11 @@ Two families of tools address half of the problem each.
   project they are working on.
 
 Wayloop is designed to join the two at the scale of a whole project: a deterministic engine
-runs the loop, the plan lives in your issue tracker, and people decide at the gates. The loop
-has four movements: decompose an idea or an existing codebase into milestones, epics, stories,
-specifications and issues; execute every issue through the same cycle; reconcile every event
-into a proposed change to the plan; re-plan once a person approves it. The design is described
+runs the loop, the plan lives in your issue tracker, and an autonomy profile decides where
+people stop it. The loop has four movements: decompose an idea or an existing codebase into
+milestones, epics, stories, specifications and issues; execute every issue through the same
+cycle; reconcile every event into a proposed change to the plan; re-plan once the change is
+approved, by a person or under the recorded policy. The design is described
 in [How the loop works](https://salvo8519.github.io/wayloop/concepts/the-loop/).
 
 ## Install
@@ -111,8 +112,12 @@ them needs a new ADR and the maintainer's approval.
    versioned schema; a breaking change is a new version, never an edit of the old one. One
    envelope for every command, with stable error codes and exit codes, is set out in
    [ADR 0009](https://salvo8519.github.io/wayloop/project/adr/0009-contract-guidelines/).
-3. **Gates.** Approval states cannot be passed by the loop: the council report, the roadmap,
-   an approved specification, a merge. Agents ask questions on the issue, in a fixed format.
+3. **Gates.** Approval states (the council report, the roadmap, an approved specification, a
+   merge) are person gates unless the autonomy profile of the project waives them
+   ([ADR 0032](https://salvo8519.github.io/wayloop/project/adr/0032-configurable-autonomy-profiles/)).
+   Each waiver is recorded with the policy that allows it, never as a person's approval;
+   widening the autonomy and security-sensitive actions always pass a person. Agents ask
+   questions on the issue, in a fixed format.
    In the core today, `merge` is the approval step of the issue cycle.
 4. **Ledger.** The ledger is append-only and hash-chained, and written only by the engine.
    The state is a function of the ledger and is tested by replay. Model output enters the
