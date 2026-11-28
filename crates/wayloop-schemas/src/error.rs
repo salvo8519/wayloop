@@ -271,7 +271,7 @@ impl JsonSchema for Source {
 /// checks only that `line` comes with `file`; the type refuses members of two forms.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Related {
-    /// Index, from 0, in the input array `documents` of the other document.
+    /// The other document: see [`RELATED_DOCUMENT`].
     document: u64,
     /// RFC 6901 pointer to the value involved, relative to that document.
     pointer: Pointer,
@@ -291,7 +291,8 @@ pub struct Related {
 #[derive(Deserialize, JsonSchema)]
 #[schemars(rename = "Related")]
 struct RelatedForm {
-    /// Index, from 0, in the input array `documents` of the other document.
+    /// The other document: see [`RELATED_DOCUMENT`].
+    #[schemars(description = RELATED_DOCUMENT)]
     document: u64,
     /// RFC 6901 pointer to the value involved, relative to that document.
     pointer: Pointer,
@@ -422,6 +423,9 @@ macro_rules! document_index {
     };
 }
 pub(crate) use document_index;
+
+/// The meaning of the member `document` of an entry of `related`.
+const RELATED_DOCUMENT: &str = document_index!("that holds the other place.");
 
 /// The meaning of the member `document` of an error and of an entry of `meta.defaults_applied`,
 /// one text for both.

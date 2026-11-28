@@ -628,7 +628,7 @@ prose, in the language of the project.
 | `body` | string, at least 1 character | no | Lines after the blank line, trailers included; absent when the message has one line |
 
 Issue links in the body (R10). A closing keyword (`Closes`, `Fixes`, `Resolves` and their
-forms, without regard to case) followed by `#<n>` links an issue the pull request completes;
+forms, without regard to ASCII case) followed by `#<n>` links an issue the pull request completes;
 `Refs #<n>` links an issue it does not complete, as the conventions page says. Exactly one issue
 is linked, and it is a planned task or a gate issue; with `Refs`, the task is not marked done.
 The issue number of the branch equals the linked issue. The label `no-issue` is the waiver of

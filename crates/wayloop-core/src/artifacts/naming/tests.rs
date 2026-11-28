@@ -500,11 +500,9 @@ fn an_issue_of_the_set_that_is_not_a_task_or_a_gate_is_refused_and_an_unknown_on
     );
 }
 
-#[test]
-fn a_task_of_an_issue_that_an_epic_carries_first_makes_it_a_task() {
-    // EPIC-0001 is issue 10 and comes first in the set; a task that carries issue 10 after it
-    // makes the issue one a pull request may link.
-    let task = with(
+/// A second task that carries issue 10, the issue of EPIC-0001.
+fn task_of_the_epic_issue() -> Value {
+    with(
         with(
             with(wayloop_schemas::examples::task(), "id", json!("TASK-0002")),
             "title",
@@ -512,16 +510,34 @@ fn a_task_of_an_issue_that_an_epic_carries_first_makes_it_a_task() {
         ),
         "issue",
         json!(10),
-    );
+    )
+}
+
+/// The set of the examples with `task` at `index`, and a pull request that closes issue 10.
+fn closing_the_epic_issue_with_the_task_at(index: usize) -> Vec<Value> {
     let mut entries = linked(Vec::new());
-    let epic = entries
+    entries.insert(
+        index,
+        crate::artifacts::tests::entry(task_of_the_epic_issue()),
+    );
+    entries.push(pull_request_entry(linking("Closes #10", "feat/10-x")));
+    entries
+}
+
+#[test]
+fn a_task_of_an_issue_that_an_epic_carries_makes_it_a_task_in_either_order() {
+    // EPIC-0001 is issue 10; a task that carries issue 10 makes the issue one a pull request
+    // may link, whether it comes after the epic or before it: the task wins, not the last entry.
+    let epic = linked(Vec::new())
         .iter()
         .position(|e| e["document"]["id"] == "EPIC-0001")
         .unwrap();
-    entries.push(crate::artifacts::tests::entry(task));
-    assert!(epic < entries.len() - 1);
-    entries.push(pull_request_entry(linking("Closes #10", "feat/10-x")));
-    passed_with(&validate(&read(entries)), &["pull_request_link"]);
+    let after = closing_the_epic_issue_with_the_task_at(epic + 1);
+    let before = closing_the_epic_issue_with_the_task_at(epic);
+    assert_eq!(before[epic + 1]["document"]["id"], "EPIC-0001");
+    assert_eq!(after[epic]["document"]["id"], "EPIC-0001");
+    passed_with(&validate(&read(after)), &["pull_request_link"]);
+    passed_with(&validate(&read(before)), &["pull_request_link"]);
 }
 
 #[test]
@@ -530,16 +546,19 @@ fn a_hand_over_gives_its_issue_no_kind() {
     // hand-over carries is not in the set, so a pull request may link it.
     let handover = wayloop_schemas::examples::handover();
     assert_eq!(handover["kind"], "handover");
+    let mut rewritten = 0;
     let mut entries: Vec<Value> = linked(Vec::new())
         .into_iter()
         .map(|e| {
             if e["document"]["kind"] == "handover" {
+                rewritten += 1;
                 crate::artifacts::tests::entry(with(e["document"].clone(), "issue", json!(77)))
             } else {
                 e
             }
         })
         .collect();
+    assert_eq!(rewritten, 1);
     entries.push(pull_request_entry(linking("Closes #77", "feat/77-x")));
     passed_with(&validate(&read(entries)), &["pull_request_link"]);
 }

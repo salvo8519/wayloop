@@ -334,8 +334,7 @@ const WAIVER_DOCUMENT: &str = document_index!("on which the check is waived.");
 /// 2026-11-28).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Waiver {
-    /// Index, in the input `documents`, of the document on which the check is waived; the
-    /// schema describes it with `WAIVER_DOCUMENT`.
+    /// The document on which the check is waived; its meaning is the text of `WAIVER_DOCUMENT`.
     #[schemars(description = WAIVER_DOCUMENT)]
     pub document: u64,
     /// Identifier of the check waived, as listed in `diagnostics.checks`.
