@@ -635,13 +635,11 @@ fn a_result_of_the_step_pull_request_without_a_head_does_not_validate() {
         found(&errors(&PULL_REQUEST_RESULT, &headless)),
         [("/head_sha".to_owned(), Reason::Missing)]
     );
+    // One error per value (#364): a head that is too short fails its length, not its format.
     let short = json!({"schema_version": 1, "number": 31, "head_sha": "3f1c2a9"});
     assert_eq!(
         found(&errors(&PULL_REQUEST_RESULT, &short)),
-        [
-            ("/head_sha".to_owned(), Reason::Length),
-            ("/head_sha".to_owned(), Reason::Syntax)
-        ]
+        [("/head_sha".to_owned(), Reason::Length)]
     );
     let upper = json!({"schema_version": 1, "number": 31, "head_sha": HEAD.to_uppercase()});
     assert_eq!(
