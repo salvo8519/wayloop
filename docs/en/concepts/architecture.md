@@ -282,7 +282,7 @@ silently ignored.
 | Keyword | Meaning | Reason of the error |
 | --- | --- | --- |
 | `type` | `boolean`, `integer`, `string`, `array` or `object`; an integer is a finite number without a fraction, so `2.0` is one | `type`, and nothing else is checked on that value |
-| `enum`, `const` | Accepted values: strings, integers, booleans or `null`, compared by value | `enum`, with the accepted values in `expected`, and the bounds and the format of that value are not checked |
+| `enum`, `const` | Accepted values: strings, integers, booleans or `null`, compared by value | `enum`, with the accepted values in `expected`, and nothing else is checked on that value or inside it |
 | `minLength`, `maxLength` | Bounds of a string, in Unicode code points | `length`, and the format of that string is not checked |
 | `minItems`, `maxItems` | Bounds of an array | `length` |
 | `minimum`, `maximum` | Inclusive integer bounds, beside `type: integer` | `range` |
@@ -296,10 +296,10 @@ silently ignored.
 | `$ref`, `$defs` | A reference to a definition of the same file, whose name has no `/`, `~` or `%` | |
 | `$schema`, `$id`, `$comment`, `title`, `description` | Annotations, at the root for `$schema` and `$id` | |
 
-One condition gives one error: a value is refused for its most basic broken rule, in the order
-`type`, then the accepted values (`enum`), then the bounds (`length` or `range`), then the
-format (`syntax`). The text `ab` where
-a `sha256` is expected is refused with `length` alone, not with `length` and `syntax`.
+One error per value; the name of a member is a value of its own. A value is refused for its
+most basic broken rule, in the order `type` (and the safe range of an integer, `range`), then
+`enum` or `const`, then length or range, then format (`syntax`). The text `ab` where a `sha256`
+is expected is refused with `length` alone, not with `length` and `syntax`.
 
 The condition of an `if` uses `type`, `properties`, `required`, `enum`, `const` and `contains`.
 `contains` holds for a value that is not an array, so a condition on a list states

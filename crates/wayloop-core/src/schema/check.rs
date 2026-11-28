@@ -100,11 +100,12 @@ impl Checker<'_> {
             self.push(message, pointer, Reason::Range);
             return;
         }
-        // One error per value (#364): the accepted values already fix the length and the form.
+        // One error per value (#364): a failing `enum` or `const` is the error of the value, and
+        // nothing else is checked on that value or inside it.
         if rules
             .values
             .as_ref()
-            .is_some_and(|values| !self.values(values, value, pointer))
+            .is_some_and(|values| !self.accepts_value(values, value, pointer))
         {
             return;
         }
@@ -118,7 +119,7 @@ impl Checker<'_> {
     }
 
     /// Whether `value` is one of the accepted `values`; reports `enum` when it is not.
-    fn values(&mut self, values: &Values, value: &Value, pointer: &Pointer) -> bool {
+    fn accepts_value(&mut self, values: &Values, value: &Value, pointer: &Pointer) -> bool {
         if values.list.iter().any(|accepted| same(accepted, value)) {
             return true;
         }

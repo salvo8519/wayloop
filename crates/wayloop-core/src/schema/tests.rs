@@ -805,8 +805,8 @@ fn format_maps_to_syntax_with_a_fix_when_one_can_be_derived() {
     assert_eq!(only(&errors).fix(), None);
 }
 
-/// One value, one error: the most basic rule it breaks, in the order type, length, format
-/// (#364, decided by the maintainer on 2026-11-28).
+/// One value, one error: the most basic rule it breaks, in the order type, enum, length,
+/// format (the order of the errors in `mod.rs`; #364, decided by the maintainer on 2026-11-28).
 #[test]
 fn a_failing_length_stops_the_check_of_the_format() {
     let schema = json!({"type": "string", "minLength": 10, "maxLength": 10, "format": "date"});
@@ -827,16 +827,18 @@ fn a_failing_length_stops_the_check_of_the_format() {
         [(String::new(), Reason::Type)]
     );
     // The name of a member follows the same order, at the pointer of the member.
-    let names = json!({"type": "object", "propertyNames": {"type": "string", "maxLength": 3, "format": "json-pointer"}});
+    let names = json!({
+        "type": "object",
+        "propertyNames": {"type": "string", "maxLength": 3, "format": "json-pointer"}
+    });
     assert_eq!(
         found(&check(&names, &json!({"abcd": 1}))),
         [("/abcd".to_owned(), Reason::Length)]
     );
 }
 
-/// A failing `enum` or `const` stops the other checks of the value: the accepted values already
-/// fix its length and its form (#364, decided by the orchestrator on 2026-11-28 by the
-/// maintainer's criterion).
+/// A failing `enum` or `const` stops every other check of the value and inside it: the accepted
+/// values already fix its length and its form (#364, decided by the maintainer on 2026-11-28).
 #[test]
 fn a_failing_enum_stops_the_bounds_and_the_format() {
     let formatted = json!({"type": "string", "enum": ["2026-11-28"], "format": "date"});
@@ -860,6 +862,29 @@ fn a_failing_enum_stops_the_bounds_and_the_format() {
     assert_eq!(
         found(&check(&formatted, &json!(7))),
         [(String::new(), Reason::Type)]
+    );
+    // Nothing inside the value is checked: no members of a closed object, no elements.
+    let closed = json!({
+        "type": "object",
+        "enum": ["never"],
+        "properties": {"a": {"type": "string"}},
+        "additionalProperties": false,
+        "required": ["a"],
+        "propertyNames": {"type": "string", "maxLength": 1}
+    });
+    assert_eq!(
+        found(&check(&closed, &json!({"a": 1, "bb": 2}))),
+        [(String::new(), Reason::Enum)]
+    );
+    let list = json!({
+        "type": "array",
+        "enum": ["never"],
+        "maxItems": 1,
+        "items": {"type": "string"}
+    });
+    assert_eq!(
+        found(&check(&list, &json!([1, 2]))),
+        [(String::new(), Reason::Enum)]
     );
 }
 

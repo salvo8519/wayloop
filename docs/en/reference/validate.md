@@ -631,9 +631,9 @@ Every error found is listed in `error.errors`; the first one is repeated at the 
    present ones, in the order in which the schema lists them as required. An error of the code
    `artifact_schema` found by the check `parts` comes in the stage of the parts. The errors of
    the name of a member come before the errors of its value, at the same pointer. The schema
-   pass gives one error per value, for its most basic broken rule, in the order `type`, then
-   `enum`, then `length` or `range`, then `syntax` of its format: a text too short for its format is
-   refused with `length` alone.
+   pass gives one error per value, for its most basic broken rule, in the order `type` (and
+   the safe range of an integer, `range`), then `enum` or `const`, then length or range, then
+   format (`syntax`): a text too short for its format is refused with `length` alone.
 
 Every `pointer` of the result is an RFC 6901 pointer; the schemas of the output and of the
 envelope give it the format `json-pointer`, which a JSON Schema validator checks when format

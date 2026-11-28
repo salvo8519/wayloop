@@ -138,10 +138,12 @@ at most a third of the key length, ties by the byte order of the key, because `s
 without `preserve_order` keeps no order of the keys of a schema and that feature would add
 crates to the allowlist), `type` to `type`, `enum` and `const` to `enum` with `expected`,
 length keywords to `length`, numeric bounds to `range`, `format` to `syntax`. A value gets one
-error, for its most basic broken rule in the order `type`, bounds, `format`: a failing bound of
-a string stops the check of its format (#364, decided by the maintainer on 2026-11-28; SPEC-0001
-Errors); a failing `enum` or `const` comes after `type` and stops the bounds and the format
-(#364, decided by the orchestrator on 2026-11-28 by the maintainer's criterion). Errors on `/id`
+error, for its most basic broken rule; the name of a member is a value of its own. The order is
+`type` (and the safe range of an integer, `range`; this plan and the decision of the maintainer
+of 2026-11-20), then `enum` or `const`, then length or range, then format (these three: #364,
+decided by the maintainer on 2026-11-28; SPEC-0001 Errors): a failing `type`, safe range,
+`enum` or `const` stops every other check on that value and inside it, and a failing length of
+a string stops the check of its format. Errors on `/id`
 are left to the identifier stage, so that each fault gets one error with its own code
 (`identifier_format`).
 
