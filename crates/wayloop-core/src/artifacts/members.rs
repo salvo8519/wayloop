@@ -11,6 +11,7 @@ pub(super) use wayloop_schemas::contract::rules::{ID, STATUS, SUPERSEDED_BY};
 
 // Members of artifacts.
 pub(super) const ACCEPTANCE_CRITERIA: &str = "acceptance_criteria";
+pub(super) const AREA: &str = "area";
 pub(super) const BRIEF: &str = "brief";
 pub(super) const CAPABILITY: &str = "capability";
 pub(super) const COMMIT_SCOPE: &str = "commit_scope";
@@ -22,6 +23,7 @@ pub(super) const EPIC: &str = "epic";
 pub(super) const EXPANDED_FROM: &str = "expanded_from";
 pub(super) const EXTRA_SECTIONS: &str = "extra_sections";
 pub(super) const INTERFACES: &str = "interfaces";
+pub(super) const ISSUE: &str = "issue";
 pub(super) const LANGUAGE: &str = "language";
 pub(super) const MILESTONE: &str = "milestone";
 pub(super) const OPEN_QUESTIONS: &str = "open_questions";
@@ -46,6 +48,7 @@ pub(super) const USER_STORIES: &str = "user_stories";
 pub(super) const BODY: &str = "body";
 pub(super) const BRANCH: &str = "branch";
 pub(super) const HEADER: &str = "header";
+pub(super) const LABELS: &str = "labels";
 
 // Members of the parts of artifacts: requirements, acceptance criteria, open questions, extra
 // sections, dissent and questions of a council report, operations of a change delta and

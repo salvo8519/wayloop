@@ -164,12 +164,12 @@ Prerequisites outside this specification:
   - Depends on: T10, T16.
   - Size: M. Maintainer (crates).
 
-- [ ] **T18 Check pull request links and apply the default policy**
+- [x] **T18 Check pull request links and apply the default policy**
   - Covers: R10, R21; AC11, AC23, AC30; AC1 (`pull_request.invalid.yaml`, and the whole example set passing). Issue: closes #160.
   - The default policy, its process test and its report in `meta.defaults_applied` were built in T16 (decided by the maintainer on 2026-11-25); T18 keeps the check `areas` and the links of pull requests, and reads the default policy of T16.
-  - Files: `crates/wayloop-core/src/naming/pull_request.rs`, `tests/contract/validate/v1/`.
-  - Tests first: one test per AC; the label `no-issue` waives the rule and the waiver is returned in `data` for the ledger writer (the event itself is recorded with SPEC-0003); without `policy`, `meta.defaults_applied` lists the default policy.
-  - Builds the check `areas`: the `area` of epics and tasks against the policy (R21), which moves from `diagnostics.not_done` to `checks`.
+  - Files: `crates/wayloop-core/src/naming/mod.rs`, `crates/wayloop-core/src/naming/pull_request.rs`, `crates/wayloop-core/src/naming/pull_request/tests.rs`, `crates/wayloop-core/src/naming/branch.rs`, `crates/wayloop-core/src/artifacts/areas.rs`, `crates/wayloop-core/src/artifacts/areas/tests.rs`, `crates/wayloop-core/src/artifacts/checks.rs`, `crates/wayloop-core/src/artifacts/codes.rs`, `crates/wayloop-core/src/artifacts/identifiers.rs`, `crates/wayloop-core/src/artifacts/members.rs`, `crates/wayloop-core/src/artifacts/mod.rs`, `crates/wayloop-core/src/artifacts/naming.rs`, `crates/wayloop-core/src/artifacts/naming/tests.rs`, `crates/wayloop-core/src/artifacts/tests.rs`, `crates/wayloop-core/src/artifacts/validate.rs`, `crates/wayloop-runtime/src/project/tests.rs`, `crates/wayloop-schemas/src/validate.rs`, `crates/wayloop-schemas/src/error.rs`, `crates/wayloop-schemas/src/contract/mod.rs`, `crates/wayloop-schemas/snapshots/commands/validate/v1.output.json`, `schemas/commands/validate/v1.output.json`, `schemas/commands/validate/index.json`, `scripts/conventions.py`, `tests/process/test_conventions.py`, `crates/wayloop-core/src/naming/pull_request/link_cases.json`, `tests/contract/validate/v1/`, `specs/0001-artifact-model/examples/pull_request.invalid.yaml`, `specs/0001-artifact-model/spec.md`, `specs/0001-artifact-model/tasks.md`, `docs/en/reference/validate.md` and its Italian edition, `docs/en/project/conventions.md`, `changes/160.feature.md` and `roadmap/roadmap.yaml`.
+  - Tests first: one test per AC; the label `no-issue` waives the rule and the waiver is returned in `data.waivers` as `{document, check, by, name}` for the ledger writer (the event itself is recorded with SPEC-0003; #160, decided by the maintainer on 2026-11-28); without `policy`, `meta.defaults_applied` lists the default policy.
+  - Builds the check `areas`: the `area` of epics and tasks against the policy (R21), refused with the code `area_outside_policy` (#160, decided by the maintainer on 2026-11-28), which moves from `diagnostics.not_done` to `checks`.
   - Verification: TDD, contract test.
   - Depends on: T17, T12.
   - Size: M. Maintainer (crates).

@@ -133,8 +133,8 @@ Signed-off-by: Name Surname <email>
 - **Body**: the template sections, and the linked issue with a closing keyword: `Closes #42`
   when the pull request completes the issue, `Refs #42` when it does not. The checks read the
   closing keywords as GitHub does: `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`,
-  `resolve`, `resolves` and `resolved`, in any case, with an optional colon, anywhere in the
-  body. Trivial changes without an issue (a typo) carry the label `no-issue`.
+  `resolve`, `resolves` and `resolved`, without regard to ASCII case, with an optional colon,
+  anywhere in the body, as the engine reads them (SPEC-0001 R10). Trivial changes without an issue (a typo) carry the label `no-issue`.
 - **Waiting for the maintainer**: a pull request whose work waits for an approval (a
   specification before `Approved`) links its issue with `Refs #42`, so its checks stay green.
   The change that records the approval switches the body to `Closes #42` and marks the task

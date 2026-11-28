@@ -61,7 +61,7 @@ use crate::artifact::{
 use crate::input::{Commit, PullRequest};
 use crate::validate::{
     BaseStatus, DocumentEntry, DocumentSummary, EntryFormat, InputKind, Origin, ParseError, Policy,
-    Status, ValidateData, ValidateInput,
+    Status, ValidateData, ValidateInput, Waiver, WaiverSource,
 };
 use crate::{
     Check, Code, DefaultApplied, DefaultReason, Diagnostics, Envelope, Error, ErrorReport,
@@ -273,7 +273,7 @@ pub use registry::{
 };
 
 /// Every contract type of this crate whose schema is derived, in the byte order of their names.
-pub const TYPES: [Registered; 68] = [
+pub const TYPES: [Registered; 70] = [
     registered!(ArtifactKind),
     registered!(BaseStatus),
     registered!(Brief),
@@ -342,4 +342,6 @@ pub const TYPES: [Registered; 68] = [
     registered!(ValidateData),
     registered!(ValidateInput),
     registered!(Verification),
+    registered!(Waiver),
+    registered!(WaiverSource),
 ];

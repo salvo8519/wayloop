@@ -147,6 +147,12 @@ are names of the policy and have the same form.
 An `area` value is the area name without the label prefix: `core`, not `area:core`. The
 tracker adapter adds the prefix when it writes the label (SPEC-0005).
 
+The check `areas` reads the `area` of each epic and task that passed its schema, in every
+status, as the title rules do; an area outside the policy is refused with its own code,
+`area_outside_policy`, the reason `enum` at `/area` and the areas of the policy in `expected`:
+one code, one meaning, rather than `artifact_schema` with the reason `enum` (#160, decided by
+the maintainer on 2026-11-28).
+
 ### Identifiers
 
 The rules below are those of ADR 0008, accepted with its amendment on the roles of the two
@@ -622,11 +628,51 @@ prose, in the language of the project.
 | `body` | string, at least 1 character | no | Lines after the blank line, trailers included; absent when the message has one line |
 
 Issue links in the body (R10). A closing keyword (`Closes`, `Fixes`, `Resolves` and their
-forms, without regard to case) followed by `#<n>` links an issue the pull request completes;
+forms, without regard to ASCII case) followed by `#<n>` links an issue the pull request completes;
 `Refs #<n>` links an issue it does not complete, as the conventions page says. Exactly one issue
 is linked, and it is a planned task or a gate issue; with `Refs`, the task is not marked done.
 The issue number of the branch equals the linked issue. The label `no-issue` is the waiver of
 this rule under SPEC-0021 R2, for trivial changes; its use is recorded (SPEC-0021 R7).
+
+The reading of a link is the one of `scripts/conventions.py` and the conventions page, so that
+the engine and the pull request workflow agree (#160, decided by the maintainer on 2026-11-28):
+
+- The keywords are `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`
+  and `resolved`, which complete the issue, and `ref` and `refs`, which do not, without regard
+  to ASCII case. A keyword is not preceded by an ASCII letter, digit or underscore; it is
+  followed by an optional colon, at least one space or tab, `#` and the number, which is not
+  followed by an ASCII letter, digit or underscore. The rule reads no table of Unicode.
+- A link counts anywhere in the body, code blocks included: the tracker and the script read the
+  body so, and one reading needs no Markdown parser.
+- The number is `[1-9][0-9]*` within the range of an issue number, as in a branch; any other
+  number links nothing.
+- The same issue linked twice is one issue. The body is read once and the reading stops at the
+  second distinct issue; the error of two issues names the first two, never the whole list.
+- The issue is checked against its kind only when the set holds it: when a gate issue, an epic,
+  a story or a task of the set carries it as its `issue`, one of them is a task or a gate issue.
+  A hand-over names the issue of its work, not an issue of its own, and is not read. An issue
+  the set does not hold is not checked further.
+- The branch is compared when it raised no error of its schema and names an issue: an exempt
+  branch, or one whose form gives no issue, is not compared, and a branch with another fault of
+  its grammar still names its issue.
+- Errors, with the code `pull_request_link` and no `fix` nor `expected`: no issue, `missing` at
+  `/body`; two issues, `conflict` at `/body`; an issue the set gives only as an epic or a story,
+  `enum` at `/body`, one reason for each condition (#160, decided by the maintainer on
+  2026-11-28); a branch that names another issue, `conflict` at `/branch` with `/branch` and
+  `/body` in `pointers`. A body refused by its schema is not read. The error `enum` has no
+  `expected`: `expected` lists the values accepted at the pointer, and the accepted kinds, a
+  task or a gate issue, are not values of the body, while the accepted issue numbers are a list
+  that grows with the input; its message names the artifact that carries the issue.
+- The label `no-issue` waives the whole rule, whatever the body, in its exact spelling, as the
+  script reads it.
+- A waiver is reported in the data of the result for the ledger writer, which records it
+  (SPEC-0003): `data.waivers` of `validate`, a list always present, empty when none, of
+  `{document, check, by, name}`, the index of the document, the check waived
+  (`pull_request_link`), where the waiver comes from, a documented enum whose only value today
+  is `label`, and the name of the label, once per waived document, in the order of the
+  documents; not a member of the summary of a document and not a warning (#160, decided by the
+  maintainer on 2026-11-28). ADR 0026 also foresees a commit trailer as a waiver, which will be
+  a new value of `by`, an additive change. A refused set has no data, so it reports no waiver.
 
 ## Naming grammar
 
@@ -791,13 +837,14 @@ C8).
 | Requirement | Code | Reasons |
 | --- | --- | --- |
 | R1, R6, R12 | `artifact_schema` | `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `syntax`, `requires`, `duplicate` (a repeated section or a repeated paragraph of Scope of a Markdown specification); `unknown_field` also for a member refused by the `op` of an operation, and `enum` for `none` beside a technique in the `verification` of a task or of an acceptance criterion, at each `none`, with the techniques in `expected` (decided by the maintainer on 2026-11-23 and 2026-11-25) |
+| R21 | `area_outside_policy` | `enum`, with the areas of the policy in `expected` (#160, decided by the maintainer on 2026-11-28) |
 | R3, R4, R9 | `link_missing` | `missing` |
 | R4 | `link_superseded` | `state` |
 | R3 (terminal holder) | `link_broken_terminal` (warning) | `missing`, `state` |
 | Q5 | `adr_citation_missing` (warning) | `missing` |
 | R7 | `title_format` | `syntax` |
 | R8 | `title_duplicate` | `duplicate` |
-| R10 | `pull_request_link` | `missing`, `conflict` |
+| R10 | `pull_request_link` | `missing`, `conflict`, `enum` (an issue of an epic or a story, without `expected`; #160, decided by the maintainer on 2026-11-28) |
 | R11 | `branch_name` | `syntax`, `length`, `enum` |
 | R11 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` |
 | R13 | `transition_refused` | `state` |

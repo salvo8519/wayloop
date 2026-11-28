@@ -4,10 +4,11 @@
 //! [`validate`] is a pure, total function: it never panics, never stops at the first error, and
 //! gives the same [`Validation`] for the same input. It is reached only through the entry point of
 //! the crate (ADR 0028). Errors come in the order of the documents, then of the stages (kind,
-//! version and schema; identifier; links; parts; titles; names), then within a stage in the order
-//! of the schema pass: the members of an object in the byte order of their keys, absent members
-//! after present ones. Each error of a document carries the index of the document. A check this
-//! version does not run is listed in [`Validation::not_done`], never skipped silently.
+//! version and schema; identifier; links; parts; titles; areas; names and links of inputs), then
+//! within a stage in the order of the schema pass: the members of an object in the byte order of
+//! their keys, absent members after present ones. Each error of a document carries the index of
+//! the document. A check this version does not run is listed in [`Validation::not_done`], never
+//! skipped silently.
 //!
 //! A document the interpreter has accepted, migrated to the current version of its type, is
 //! read into its contract type (ADR 0030 G1); a failure there is a defect of the engine.
@@ -21,7 +22,7 @@ use wayloop_schemas::artifact::ArtifactKind;
 use wayloop_schemas::contract::rules::{ID, KIND, STATUS};
 use wayloop_schemas::contract::{Part, VALIDATE};
 use wayloop_schemas::validate::{
-    ArtifactFolder, DocumentSummary, InputKind, Origin, Policy, ValidateData,
+    ArtifactFolder, DocumentSummary, InputKind, Origin, Policy, ValidateData, Waiver,
 };
 use wayloop_schemas::{DefaultApplied, Diagnostics, ErrorReport, NotDone, NotDoneReason, Outcome};
 
@@ -30,8 +31,8 @@ use super::input::{self, Body, Entry, Input, Place};
 use super::kinds::{self, Checked, Kind, Loaded};
 use super::naming::{self, Named, Pointers};
 use super::titles::{self, Titled};
+use super::{areas, links, parts};
 use super::{checks, codes, markdown};
-use super::{links, parts};
 use crate::command::COMMAND_INPUT;
 use crate::{Check, Error, Pointer, Reason};
 
@@ -48,6 +49,9 @@ pub(crate) struct Validation {
     pub(crate) not_done: Vec<NotDone>,
     /// The checks run.
     pub(crate) checks: Vec<Check>,
+    /// The checks waived by a label on one document, in the order of the documents (#160,
+    /// decided by the maintainer on 2026-11-28).
+    pub(crate) waivers: Vec<Waiver>,
     /// The defaults applied to the documents, each with the index of its document, in the order
     /// of the documents, then in the byte order of their pointers.
     pub(crate) defaults_applied: Vec<DefaultApplied>,
@@ -83,8 +87,10 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         checks::PARTS,
         checks::TITLE_FORMAT,
         checks::TITLE_DUPLICATE,
+        checks::AREAS,
         checks::BRANCH_NAME,
         checks::COMMIT_HEADER,
+        checks::PULL_REQUEST_LINK,
     ]);
     let mut validation = Validation {
         checks: run,
@@ -177,9 +183,10 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
 
 /// The stages across the set, on the artifacts of `index`, the titles of `titled` and the
 /// inputs of `named`, whose members are at `pointers`: the identifiers (stage 3), the links
-/// (stage 4), the parts (stage 5), the titles (stage 7), the names of pull requests and commits,
-/// the citations of ADRs when `adrs` is given, then the locations when `locations` is given; a
-/// check whose input is absent is added to `not_done`.
+/// (stage 4), the parts (stage 5), the titles (stage 7), the areas, the names of pull requests
+/// and commits with the links of pull requests, the citations of ADRs when `adrs` is given,
+/// then the locations when `locations` is given; a check whose input is absent is added to
+/// `not_done`.
 fn across(
     index: &[Indexed<'_>],
     titled: &[Titled<'_>],
@@ -190,6 +197,7 @@ fn across(
     not_done: &mut BTreeSet<NotDone>,
 ) {
     let carriers = identifiers::carriers(index);
+    let issues = identifiers::issues(index);
     let duplicates = identifiers::duplicates(index, &carriers);
     let warnings = identifiers::locations(index);
     let linked = links::check(index, &carriers);
@@ -203,7 +211,11 @@ fn across(
         .extend(titles::errors(titled, &policy.types));
     validation
         .errors
-        .extend(naming::errors(named, &policy, pointers));
+        .extend(areas::errors(index, &policy.areas));
+    validation
+        .errors
+        .extend(naming::errors(named, &policy, pointers, &issues));
+    validation.waivers = naming::waivers(named);
     // By document, then by stage: the stable sort keeps the order of the stages within each
     // document (plan of SPEC-0001, Entry point and validation function).
     validation.errors.sort_by_key(Error::document);
@@ -534,6 +546,7 @@ pub(crate) fn run_with(input: &Value, kinds: &[Kind]) -> Ran {
         Some(report) => refused(report),
         None => Outcome::success(ValidateData {
             documents: validation.documents,
+            waivers: validation.waivers,
         })
         .unwrap_or_else(not_an_outcome),
     };

@@ -325,7 +325,7 @@
       "description": "Another place of the condition of an error, in another document of the input: its index in `documents`, the pointer of the value relative to that document, and where the value is stored with the members of `source` (`file`, with `line` when known; `issue`; `milestone`), none of them when the document was sent directly. At most one form is given; the schema checks only that `line` comes with `file`.",
       "properties": {
         "document": {
-          "description": "Index, from 0, in the input array `documents` of the other document.",
+          "description": "Index, from 0, in the input array `documents` of the document that holds the other place.",
           "minimum": 0,
           "type": "integer"
         },

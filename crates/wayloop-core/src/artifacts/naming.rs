@@ -1,4 +1,4 @@
-//! The naming stage across the set (SPEC-0001 R11; plan, Naming rules).
+//! The naming stage across the set (SPEC-0001 R10, R11; plan, Naming rules).
 //!
 //! This stage reads the pull requests and the commits of the set, each member that is a string
 //! and raised no error, whatever the other errors of its document, so that the names are checked
@@ -12,17 +12,26 @@
 //!   commit whose header git wrote itself, such as `Merge ` or `Revert "`, is exempt. The
 //!   evidence of a breaking pull request title is its label `breaking-change`, checked by
 //!   SPEC-0021, not here.
+//! - `pull_request_link`: the `body` of a pull request links exactly one issue, which the set,
+//!   when it holds that issue, holds as a planned task or a gate issue, and its `branch`, when
+//!   read and naming an issue, names the same one, by [`crate::naming::pull_request`]; the label
+//!   `no-issue` waives the rule, and [`waivers`] reports each pull request it waives.
 //!
 //! The errors of a document come in the byte order of their pointers, as in the schema pass:
-//! `/body`, then `/branch` and `/header`, then `/title`.
+//! `/body`, then `/branch` and `/header`, then `/title`; at one pointer, the error of a name
+//! before the error of a link.
 
 use serde_json::{Map, Value};
 use wayloop_schemas::contract::rules::TITLE;
-use wayloop_schemas::validate::{DocumentSummary, InputKind, Policy};
+use wayloop_schemas::validate::{DocumentSummary, InputKind, Policy, Waiver, WaiverSource};
+use wayloop_schemas::value::ToolName;
 
+use super::checks;
+use super::identifiers::Issues;
 use super::input::{Body, Entry};
-use super::members::{self, BODY, BRANCH, HEADER};
+use super::members::{self, BODY, BRANCH, HEADER, LABELS};
 use crate::naming::commit::{self, HeaderNames};
+use crate::naming::pull_request::{self, At, Known, NO_ISSUE};
 use crate::naming::{Names, branch, titles};
 use crate::{Error, Pointer};
 
@@ -45,6 +54,9 @@ enum Texts<'a> {
     PullRequest {
         title: Option<&'a str>,
         branch: Option<&'a str>,
+        body: Option<&'a str>,
+        /// The labels waive the rule of the links (R10).
+        waived: bool,
     },
     Commit {
         header: Option<&'a str>,
@@ -91,6 +103,8 @@ pub(super) fn named<'a>(
         InputKind::PullRequest => Texts::PullRequest {
             title: read(&pointers.title, TITLE),
             branch: read(&pointers.branch, BRANCH),
+            body: read(&pointers.body, BODY),
+            waived: pull_request::waived(members::texts(body, LABELS).map(|(_, label)| label)),
         },
         InputKind::Commit => Texts::Commit {
             header: read(&pointers.header, HEADER),
@@ -154,9 +168,32 @@ pub(super) fn reads_policy(documents: &[DocumentSummary]) -> bool {
         .any(|summary| summary.input_kind.is_some_and(|kind| NAMED.contains(&kind)))
 }
 
+/// The waiver of the check `pull_request_link` for each pull request of `named` labelled
+/// `no-issue`, in the order of `named`, whatever its body: the label waives the whole rule
+/// (R10; SPEC-0021 R2). The ledger writer records each one (SPEC-0021 R7; #160, decided by the
+/// maintainer on 2026-11-28).
+pub(super) fn waivers(named: &[Named<'_>]) -> Vec<Waiver> {
+    named
+        .iter()
+        .filter(|input| matches!(input.texts, Texts::PullRequest { waived: true, .. }))
+        .map(|input| Waiver {
+            document: input.document,
+            check: checks::PULL_REQUEST_LINK,
+            by: WaiverSource::Label,
+            name: ToolName::new(NO_ISSUE),
+        })
+        .collect()
+}
+
 /// Every error of the names of `named`, against the types and scopes of `policy`, indexed
-/// once, in the order of `named`.
-pub(super) fn errors(named: &[Named<'_>], policy: &Policy, pointers: &Pointers) -> Vec<Error> {
+/// once, and of the links of its pull requests, whose issues are looked up in `issues`, in the
+/// order of `named`.
+pub(super) fn errors(
+    named: &[Named<'_>],
+    policy: &Policy,
+    pointers: &Pointers,
+    issues: &Issues<'_>,
+) -> Vec<Error> {
     let lists = HeaderNames {
         types: Names::new(&policy.types),
         scopes: Names::new(&policy.scopes),
@@ -164,14 +201,29 @@ pub(super) fn errors(named: &[Named<'_>], policy: &Policy, pointers: &Pointers) 
     let mut errors = Vec::new();
     for input in named {
         let own = match input.texts {
-            Texts::PullRequest { title, branch } => {
+            Texts::PullRequest {
+                title,
+                branch,
+                body,
+                waived,
+            } => {
                 let mut own = Vec::new();
                 if let Some(name) = branch {
                     own.extend(branch::errors(name, &lists.types, &pointers.branch));
                 }
+                if let Some(body) = body.filter(|_| !waived) {
+                    let at = At {
+                        body: &pointers.body,
+                        branch: &pointers.branch,
+                    };
+                    let known = |issue| issues.get(&issue).copied().unwrap_or(Known::Unknown);
+                    own.extend(pull_request::errors(body, branch, known, at));
+                }
                 if let Some(title) = title {
                     own.extend(commit::check(title, &lists, &pointers.title).errors);
                 }
+                // The byte order of the pointers; the stable sort keeps a name before a link.
+                own.sort_by(|a, b| a.pointer().cmp(b.pointer()));
                 own
             }
             Texts::Commit { header, body } => header

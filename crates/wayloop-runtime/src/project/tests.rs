@@ -719,6 +719,12 @@ fn the_examples_of_the_pull_request_and_the_commit_load_into_the_documents_of_th
         codes::COMMIT_HEADER,
     ];
     assert_errors_only_of(&envelope, &allowed);
+    // T18, AC1 and AC11: the case of the link sends the valid set, then the invalid pull request,
+    // whose body is quoted in YAML so that `#12` is not read as a comment.
+    assert_eq!(read[2]["body"], "Closes #12");
+    let mut link = case_entries("plan-valid");
+    link.push(input_entry(&read[2], "pull_request"));
+    assert_eq!(case_entries("pull-request-link-invalid"), link);
     // T17, AC21: the case of a scope outside the policy sends the invalid commit alone, with the
     // policy of the examples.
     let scope = case_input("commit-scope-outside-the-policy");
@@ -769,9 +775,10 @@ fn the_shared_naming_cases_give_the_reasons_the_script_gives() {
             input_entry(&commit, "commit")
         })
         .collect();
+    // The label `no-issue` waives the links of the body (R10), which the cases do not test.
     documents.extend(branches.iter().map(|case| {
         let pull_request = json!({
-            "schema_version": 1, "title": "feat(core): add x", "body": "", "labels": [],
+            "schema_version": 1, "title": "feat(core): add x", "body": "", "labels": ["no-issue"],
             "branch": case["branch"]
         });
         input_entry(&pull_request, "pull_request")

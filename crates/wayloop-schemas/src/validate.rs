@@ -14,13 +14,14 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::Pointer;
 use crate::artifact::ArtifactKind;
 use crate::contract::rules;
+use crate::error::document_index;
 use crate::value::{
-    AdrNumber, IssueNumber, LanguageTag, Line, MilestoneNumber, PolicyName, ProjectPath,
+    AdrNumber, IssueNumber, LanguageTag, Line, MilestoneNumber, PolicyName, ProjectPath, ToolName,
     free_object_schema,
 };
+use crate::{Check, Pointer};
 
 crate::contract_enum! {
     /// What an entry of `documents` holds; it chooses which other members are given.
@@ -316,12 +317,43 @@ pub struct DocumentSummary {
     pub origin: Option<Origin>,
 }
 
+crate::contract_enum! {
+    /// Where the waiver of a check comes from (SPEC-0021 R2; ADR 0026). A later source, such as
+    /// a commit trailer, is a new value, added without breaking a client (ADR 0009 C5).
+    pub enum WaiverSource {
+        /// A label of the pull request, named in `name`.
+        Label = "label",
+    }
+}
+
+/// The meaning of the member `document` of a waiver.
+const WAIVER_DOCUMENT: &str = document_index!("on which the check is waived.");
+
+/// A check not run on one document because the document waives it (SPEC-0021 R2), for the
+/// ledger writer, which records its use (SPEC-0021 R7; #160, decided by the maintainer on
+/// 2026-11-28).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Waiver {
+    /// The document on which the check is waived; its meaning is the text of `WAIVER_DOCUMENT`.
+    #[schemars(description = WAIVER_DOCUMENT)]
+    pub document: u64,
+    /// Identifier of the check waived, as listed in `diagnostics.checks`.
+    pub check: Check,
+    /// Where the waiver comes from.
+    pub by: WaiverSource,
+    /// Name of what waives the check: for `label`, the label, spelt as the tracker spells it.
+    pub name: ToolName,
+}
+
 /// The data of a result of `validate` that accepted the set.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct ValidateData {
     /// One summary per entry of the input `documents`, in the same order; `[]` when the input
     /// has none.
     pub documents: Vec<DocumentSummary>,
+    /// Each check waived by a label on one document, in the order of the documents, then of
+    /// the checks; `[]` when none is waived.
+    pub waivers: Vec<Waiver>,
 }
 
 #[cfg(test)]
@@ -409,6 +441,32 @@ mod tests {
     fn the_data_is_open() {
         let schema = schema_for::<ValidateData>(Direction::Output).unwrap();
         assert!(schema.get("additionalProperties").is_none());
+    }
+
+    #[test]
+    fn the_waivers_are_always_given_each_with_its_document_check_and_source() {
+        // #160, decided by the maintainer on 2026-11-28: `data.waivers`, a list always present,
+        // empty when none, of `{document, check, by, name}`, `by` a documented enum.
+        let schema = schema_for::<ValidateData>(Direction::Output).unwrap();
+        assert_eq!(schema["required"], json!(["documents", "waivers"]));
+        assert_eq!(schema["properties"]["waivers"]["type"], "array");
+        let waiver = &schema["$defs"]["Waiver"];
+        assert_eq!(
+            waiver["required"],
+            json!(["document", "check", "by", "name"])
+        );
+        assert_eq!(waiver["properties"]["document"]["minimum"], 0);
+        assert_eq!(
+            waiver["properties"]["document"]["description"],
+            json!(super::WAIVER_DOCUMENT)
+        );
+        assert_eq!(waiver["properties"]["name"]["minLength"], 1);
+        let by = &schema["$defs"]["WaiverSource"];
+        assert_eq!(by["enum"], json!(["label"]));
+        let description = by["description"].as_str().unwrap();
+        assert!(description.contains("- `label`:"), "{description}");
+        let written = serde_json::to_value(ValidateData::default()).unwrap();
+        assert_eq!(written, json!({"documents": [], "waivers": []}));
     }
 
     #[test]

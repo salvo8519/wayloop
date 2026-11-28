@@ -4,6 +4,6 @@
 # and /body.
 schema_version: 1
 title: "feat(core): append one entry per record command"
-body: Closes #12
+body: "Closes #12"
 branch: feat/11-record-time-entry
 labels: []

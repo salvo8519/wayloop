@@ -12,10 +12,12 @@ Markdown is first normalised into its document model (see Living specifications 
 below). Across documents, identifiers are checked for uniqueness and against the path of their
 file, the links between artifacts are resolved (see Links below), the parts of artifacts and the
 operations of change deltas are checked (see Parts below), the titles of epics and tasks are
-checked for their form and their uniqueness, and the branch names and commit headers of pull
-requests and commits are checked against their grammar (see Branches and commit headers below);
-the other checks across documents (statuses, the issue links of pull requests, areas) are not run
-by this version and are listed in `diagnostics.not_done`.
+checked for their form and their uniqueness, the areas of epics and tasks are checked against the
+policy (see Areas of epics and tasks below), the branch names and commit headers of pull requests
+and commits are checked against their grammar (see Branches and commit headers below), and the
+issue linked by each pull request is checked (see Issue links of pull requests below); the
+other check across documents, statuses, is not run by this version and is listed in
+`diagnostics.not_done`.
 
 This page describes version 1 of the command, as built from source. Its contract is the pair
 of schema snapshots `schemas/commands/validate/v1.json` (input) and
@@ -104,8 +106,10 @@ path, goes to standard error.
 | `adr_citations` | Each citation `ADR <NNNN>` in `related` of a living specification names an ADR of `adrs`; with `adrs` only |
 | `title_format` | The title of each epic and task has no type prefix, no bracket tag at its start or end and no final full stop (see Titles of epics and tasks below) |
 | `title_duplicate` | No two titles of epics and tasks, in any status except `superseded`, are equal after normalisation |
+| `areas` | The `area` of each epic and task is an area of the policy (see Areas of epics and tasks below) |
 | `branch_name` | The `branch` of each pull request follows the grammar of branches, with a type of the policy (see Branches and commit headers below) |
 | `commit_header` | The `header` of each commit and the `title` of each pull request follow the grammar of commit headers, with a type and a scope of the policy, and a commit whose header marks a breaking change has its paragraph |
+| `pull_request_link` | The `body` of each pull request links exactly one issue, a task or a gate issue when the set holds that issue, and the issue its branch names; the label `no-issue` waives the rule (see Issue links of pull requests below) |
 | `artifact_locations` | Some folder of a location exists in the project the documents were discovered in; with `locations` only, after the checks above |
 
 Each schema is one check, `schema_<kind>` or `schema_<input_kind>`, listed in
@@ -117,8 +121,6 @@ Any other check the engine did not run is never skipped silently:
 | Check | Not run on |
 | --- | --- |
 | `statuses` | The set: transitions and initial statuses against `base` |
-| `pull_request_link` | The set: the issue linked by the body of each pull request, and the issue of its branch |
-| `areas` | The set: the `area` of each epic and task against the areas of the project policy |
 
 A schema also states the members that a status, a verification or an operation requires; a
 document without one is refused with the reason `requires`, the member missing in `pointer` and
@@ -383,8 +385,8 @@ command line reads stored artifacts only; inputs are sent with `--input`.
 An empty text where one is required is refused with the reason `length`. The schema checks the
 shape only. The grammar of a branch name and of a commit header, and the issue links of a pull
 request, are later checks: the grammar is the checks `branch_name` and `commit_header` (see
-Branches and commit headers below), and the links are the check `pull_request_link`, which this
-version does not run.
+Branches and commit headers below), and the links are the check `pull_request_link` (see Issue
+links of pull requests below).
 
 ### Titles of epics and tasks
 
@@ -410,6 +412,14 @@ normalisation again, trimming and collapsing every run of white space into one s
 the café entries` and ` EXPORT of the  CAFÉ entries` are one title. Epic and task titles are
 compared with each other, in every status except `superseded`. Case folding is the full folding
 of Unicode: the sharp s `ß` equals `ss`, and the final sigma equals sigma.
+
+### Areas of epics and tasks
+
+The `area` of each epic and task that passed its schema is an area of the policy, in every
+status. The schema checks the form of the name; the check `areas` checks that the policy holds
+it. An area outside the policy is refused with `area_outside_policy`, the reason `enum` at
+`/area`, and the areas of the policy in `expected`: against the areas `cli` and `docs`, the area
+`core` is refused. Without `policy`, the areas are those of the default policy.
 
 ### Branches and commit headers
 
@@ -473,6 +483,47 @@ commit-msg hook and its pull request workflow, applies the same grammar; a test 
 cases, the headers of the history of its main branch and its remote branches through both and
 requires the same verdict.
 
+### Issue links of pull requests
+
+The `body` of a pull request links the issue it works on. A link is a keyword, an optional
+colon, at least one space or tab, then `#` and the issue number:
+
+| Keyword | Meaning |
+| --- | --- |
+| `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, `resolved` | The pull request completes the issue |
+| `ref`, `refs` | The pull request works on the issue without completing it |
+
+The keywords are read without regard to ASCII case, anywhere in the body, code blocks included,
+as the tracker reads them. A keyword after an ASCII letter, digit or underscore is part of
+another word, so `prefixes #12` links nothing; a number followed by one of them is not an issue
+number, so `#12abc` links nothing. The number is written as in a branch, from 1, without a
+leading zero, in ASCII digits, at most 9007199254740991; any other number links nothing. Only
+ASCII letters and digits are read so: the long s of `cloſes #12` is not an `s`, and the
+Arabic-Indic digits of `Closes #١٢` are not digits, so neither links an issue. `Closes #12` and
+`Refs: #12` link issue 12; `Closes#12`, `See #12` and `Closes #012` link nothing.
+
+The check `pull_request_link` reads each pull request whose `body` raised no error, whatever its
+other errors, and refuses it with the code `pull_request_link`:
+
+| Rule | Reason | Pointer |
+| --- | --- | --- |
+| The body links an issue | `missing` | `/body` |
+| The body links one issue only; the same issue linked twice is one | `conflict` | `/body` |
+| When an epic or a story of the set carries the issue as its `issue`, and no task or gate issue does, the pull request links neither a task nor a gate issue | `enum` | `/body` |
+| The branch, when its `branch` raised no error of the schema and names an issue, names the issue the body links | `conflict` | `/branch`, with `/branch` and `/body` in `pointers` |
+
+An issue that no gate issue, epic, story or task of the set carries is not checked further: the
+set does not say what it is. A hand-over names the issue of its work, not an issue of its own,
+so it is not read here. An exempt branch, or a branch whose form gives no issue, is not
+compared; a branch with another fault of its grammar still names its issue. These errors carry
+no `fix` and no `expected`; the message of two issues names the first two, never the whole list.
+The error `enum` has no `expected` either: the accepted kinds, a task or a gate issue, are not
+values of the body, and its message names the artifact that carries the issue.
+
+The label `no-issue`, spelt so, waives the rule for a trivial change without an issue: the body
+is not read for a link. When the set is accepted, `data.waivers` reports the waiver, so that it
+can be recorded (see Output).
+
 ## Input
 
 The canonical input is one JSON object. A member set to `null` is not given, exactly as an
@@ -482,7 +533,7 @@ absent member. The input schema is closed: a member it does not list is refused.
 | --- | --- | --- | --- |
 | `documents` | list of objects | yes | One entry per stored artifact or input; `[]` means none |
 | `base` | list of `{id, status}` | no | Statuses on the default branch of the artifacts of the set |
-| `policy` | object `{types, scopes, areas}`: at most 32 types, 256 scopes and 256 areas, each a name of the policy, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters (format `policy-name`) | no | The subset of the project policy the model reads. The checks `title_format` and `branch_name` read its `types`, the check `commit_header` its `types` and `scopes`; the check `areas` is listed as not done. Absent: the default policy applies, the policy of the Wayloop repository, and `meta.defaults_applied` lists it when the set holds an epic, a task, a pull request or a commit, whose checks read it. A policy with more names, or with a name out of its form or longer than 32 characters, is refused as a command input (`command_input`), at the list or at the name, and no check of the documents runs |
+| `policy` | object `{types, scopes, areas}`: at most 32 types, 256 scopes and 256 areas, each a name of the policy, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters (format `policy-name`) | no | The subset of the project policy the model reads. The checks `title_format` and `branch_name` read its `types`, the check `commit_header` its `types` and `scopes`, the check `areas` its `areas`. Absent: the default policy applies, the policy of the Wayloop repository, and `meta.defaults_applied` lists it when the set holds an epic, a task, a pull request or a commit, whose checks read it. A policy with more names, or with a name out of its form or longer than 32 characters, is refused as a command input (`command_input`), at the list or at the name, and no check of the documents runs |
 | `adrs` | list of integers from 1 | no | Numbers of the ADRs of the project, for the check `adr_citations`. Absent: citations are not checked, and the check is not done. The command line fills it from the file names of `docs/en/project/adr/` when that folder exists |
 | `locations` | list of `plan_briefs`, `plan_council`, `plan_items`, `specs`, for the folders `plan/briefs`, `plan/council`, `plan/items` and `specs` | no | The folders of the locations that exist in the project, when the documents were discovered there; their order and a repeated folder have no meaning, they are not compared with the `file` origins of the documents, and `[]` means none, which gives the warning `artifact_location_missing`. Absent: the documents were named or sent directly, and the check `artifact_locations` is not done |
 | `language` | BCP 47 tag, for example `it` or `en-GB` | no | The language of the project. No check of this version reads it, so no default is applied or reported when it is absent; a check that needs it lists the default in `meta.defaults_applied` |
@@ -525,6 +576,7 @@ the set is accepted, `data` is:
 | Member | Meaning |
 | --- | --- |
 | `documents` | One summary per entry of the input, in its order: `kind`, `input_kind`, `id`, `status` (after migration) and `origin`, each left out when the document does not give it as a string |
+| `waivers` | Each check not run on a document because the document waives it, always present, `[]` when none: `{document, check, by, name}`, the index of the document from 0, the check, as listed in `diagnostics.checks`, where the waiver comes from, and its name. `by` is an enum whose only value is `label`, a label of the pull request, whose name is `name`; a client accepts values it does not know (see below). Today the only one is `pull_request_link`, waived by the label `no-issue` (see Issue links of pull requests), given once per pull request, in the order of the documents. A refused set has no `data`, so it reports no waiver |
 
 The output schema is open (ADR 0009 C5, amended on 2026-11-20): a client ignores members it
 does not know and accepts enum values it does not know.
@@ -570,7 +622,8 @@ Every error found is listed in `error.errors`; the first one is repeated at the 
    order for the rules the schema cannot state.
 2. Otherwise, the errors of the documents, in the order of the documents; within a document, by
    stage (kind, version and schema first, then identifier, then the identifiers across the set,
-   then the links, then the parts, then the form of the title and the titles across the set);
+   then the links, then the parts, then the form of the title and the titles across the set, then
+   the areas, then the branch, the header and the links of an input);
    within a stage, in the order of the schema pass: the members of an object in the byte order
    of their keys (`/aa` before `/zz`), the elements of an array by index, absent members after
    present ones, in the order in which the schema lists them as required. An error of the code
@@ -602,7 +655,8 @@ absent when there is no other document, never `[]`.
 | Code | Reasons | Exit code | Meaning |
 | --- | --- | --- | --- |
 | `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | The canonical input is refused: it is not JSON, repeats a key, holds a number beyond a double, or breaks its schema or a rule of the section Input; or `--command-version` requests a version the engine does not run (`enum`, the known versions in `expected`) |
-| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | A document breaks the schema of its type or of its input (a pull request, a commit); also a document without a `kind`, or with a `kind` outside the list (`enum`, with the types in `expected`), a `schema_version` that is missing, not an integer (reported with every other error against the current version) or beyond plus or minus (2^53 - 1) (`range`), a file that did not parse (`syntax`, at the pointer of the whole document, with its line in `source`), the faults of a living specification in Markdown, among them a section given twice (`duplicate`; see Living specifications in Markdown), a member the `op` of an operation refuses (`unknown_field`) and `none` beside a technique in the `verification` of a task or of an acceptance criterion (`enum`; see Parts) |
+| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | A document breaks the schema of its type or of its input (a pull request, a commit); also a document without a `kind`, or with a `kind` outside the list (`enum`, with the types in `expected`), a `schema_version` that is missing, not an integer (reported with every other error against the current version) or beyond plus or minus (2^53 - 1) (`range`), a file that did not parse (`syntax`, at the pointer of the whole document, with its line in `source`), the faults of a living specification in Markdown, among them a section given twice (`duplicate`; see Living specifications in Markdown), a member the `op` of an operation refuses (`unknown_field`), and `none` beside a technique in the `verification` of a task or of an acceptance criterion (`enum`; see Parts) |
+| `area_outside_policy` | `enum` | 1 | The `area` of an epic or a task is not an area of the policy, or of the default policy without `policy`; `expected` lists the areas; see Areas of epics and tasks |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | A hand-over input breaks its schema, for example by setting a member that only the engine sets (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | The `schema_version` is not a version of the type or of the input; `expected` lists the known versions |
 | `identifier_format` | `syntax` | 1 | The `id` is not in the canonical form of its type; `fix` gives the corrected identifier when one can be derived |
@@ -616,6 +670,7 @@ absent when there is no other document, never `[]`.
 | `title_duplicate` | `duplicate` | 1 | Two epic or task titles or more, in any status except `superseded`, are equal after normalisation: each is refused at `/title`, and names one other in `related`, the first the second, each later one the first |
 | `branch_name` | `syntax`, `length`, `enum` | 1 | The `branch` of a pull request breaks the grammar of branches: its form or an issue number beyond its range (`syntax`), a slug of more than five words or a name of more than 100 characters (`length`), or a type outside the policy (`enum`, with the types in `expected`); see Branches and commit headers |
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | The `header` of a commit or the `title` of a pull request breaks the grammar of headers: its form or its subject (`syntax`), no scope (`missing`), a type or a scope outside the policy (`enum`), more than 72 characters (`length`); or a commit marks a breaking change without its paragraph or footer (`requires` at `/body`); a header that git writes is exempt; see Branches and commit headers |
+| `pull_request_link` | `missing`, `conflict`, `enum` | 1 | The `body` of a pull request links no issue (`missing`), more than one (`conflict` at `/body`), or an issue the set gives as an epic or a story (`enum` at `/body`, without `expected`), or its `branch` names another issue (`conflict` at `/branch`); the label `no-issue` waives the rule; see Issue links of pull requests |
 | `usage` | `syntax` | 2 | The command line is not understood; `command` is the command named, empty when none |
 | `input_unreadable` | `missing`, `state` | 3 | The input file, a file named or a folder of the project does not exist (`missing`) or cannot be read (`state`); the envelope holds no path |
 | `internal_error` | `internal` | 5 | The engine could not compute the result; the input may be valid |

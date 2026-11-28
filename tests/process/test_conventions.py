@@ -8,7 +8,7 @@ from typing import Any
 
 import conventions
 import pytest
-from _labels import AREA_PREFIX
+from _labels import AREA_PREFIX, NO_ISSUE
 from conftest import ROOT
 
 import roadmap
@@ -197,13 +197,18 @@ def test_breaking_label_needs_the_marker_in_the_title() -> None:
 POLICY_RS = (ROOT / "crates" / "wayloop-core" / "src" / "policy.rs").read_text(encoding="utf-8")
 
 
-def default_policy_list(name: str) -> tuple[str, ...]:
-    """The names of the constant `name` of crates/wayloop-core/src/policy.rs, in order."""
-    match = re.search(rf"const {name}: \[&str; (\d+)\] = \[(.*?)\];", POLICY_RS, re.DOTALL)
+def rust_list(text: str, name: str) -> tuple[str, ...]:
+    """The strings of the constant list `name` of the Rust source `text`, in order."""
+    match = re.search(rf"const {name}: \[&str; (\d+)\] = \[(.*?)\];", text, re.DOTALL)
     assert match, name
     names = tuple(re.findall(r'"([^"]*)"', match.group(2)))
     assert len(names) == int(match.group(1)), name
     return names
+
+
+def default_policy_list(name: str) -> tuple[str, ...]:
+    """The names of the constant `name` of crates/wayloop-core/src/policy.rs, in order."""
+    return rust_list(POLICY_RS, name)
 
 
 def test_the_default_policy_of_the_core_has_the_types_and_scopes_of_the_conventions() -> None:
@@ -241,6 +246,48 @@ def test_the_limits_and_the_generated_headers_of_the_core_are_those_of_the_conve
     assert starts == conventions.GENERATED
     assert breaking.group(1) == conventions.BREAKING_CHANGE_TEXT
     assert revert.group(1) == conventions.REVERT
+
+
+def test_the_links_of_a_pull_request_in_the_core_are_those_of_the_script() -> None:
+    # Deliberate copies (crates/wayloop-core/src/naming/pull_request.rs): the core embeds no
+    # script. The keyword lists are equal, so the script links exactly the core's keywords and
+    # the core exactly the script's; each links as the script reads it, and no near word does.
+    pull_request_rs = (NAMING / "pull_request.rs").read_text(encoding="utf-8")
+    label = re.search(r'const NO_ISSUE: &str = "([^"]*)";', pull_request_rs)
+    assert label and label.group(1) == NO_ISSUE
+    closing = rust_list(pull_request_rs, "CLOSING")
+    referring = rust_list(pull_request_rs, "REFERRING")
+    assert closing == conventions.CLOSING_KEYWORDS
+    assert referring == conventions.REFERRING_KEYWORDS
+    assert len(closing + referring) == len(set(closing + referring)) == 11
+    for keyword in closing:
+        assert conventions.closed_issues(f"{keyword} #7") == {7}, keyword
+    for keyword in referring:
+        assert conventions.closed_issues(f"{keyword} #7") == set(), keyword
+        assert conventions.linked_issues(f"{keyword} #7") == {7}, keyword
+    keywords = closing + referring
+    near = {w + s for w in keywords for s in ("s", "d", "ing", "es", "ed")} | {
+        w[:i] + w[i + 1 :] for w in keywords for i in range(len(w))
+    }
+    others = sorted(near - set(keywords))
+    assert [w for w in others if conventions.linked_issues(f"{w} #7")] == []
+
+
+LINK_CASES: list[dict[str, Any]] = json.loads(
+    (NAMING / "pull_request" / "link_cases.json").read_text(encoding="utf-8")
+)["links"]
+
+
+@pytest.mark.parametrize("case", LINK_CASES, ids=lambda c: repr(c["body"])[:40])
+def test_each_shared_link_case_gives_the_issues_of_the_engine(case: dict[str, Any]) -> None:
+    # The same table is read by crates/wayloop-core/src/naming/pull_request/tests.rs, which
+    # keeps the first two distinct issues in the order of the body; the script gives a set.
+    issues = conventions.linked_issues(case["body"])
+    expected = case["issues"]
+    if len(expected) < 2:
+        assert issues == set(expected)
+    else:
+        assert set(expected) <= issues
 
 
 def test_the_white_space_of_the_script_is_that_of_rust() -> None:
@@ -319,6 +366,8 @@ def test_the_history_of_main_and_the_remote_branches_get_one_verdict_from_both()
         }
         for h, b in commits
     ]
+    # The label `no-issue` waives the links of the body (SPEC-0001 R10), which this test does not
+    # compare: only the names are.
     documents += [
         {
             "format": "document",
@@ -328,7 +377,7 @@ def test_the_history_of_main_and_the_remote_branches_get_one_verdict_from_both()
                 "title": "feat(core): add x",
                 "body": "",
                 "branch": branch,
-                "labels": [],
+                "labels": [NO_ISSUE],
             },
         }
         for branch in branches

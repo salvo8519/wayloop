@@ -17,20 +17,24 @@
 //!
 //! The same index, and the map of [`carriers`] built from it once, is the one the links
 //! resolve through (`links`, stage 4): an identifier is looked up there, never a path (ADR
-//! 0008).
+//! 0008). The map of [`issues`], built from it once too, is the one the links of pull requests
+//! look their issue up in (R10).
 
 use core::cell::OnceCell;
+use core::num::NonZeroU64;
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 use wayloop_schemas::artifact::ArtifactKind;
 use wayloop_schemas::validate::Status;
+use wayloop_schemas::value::IssueNumber;
 
 use super::codes;
 use super::duplicates::{self, shared_in};
 use super::input::{Body, Entry, Place};
 use super::locations::named_identifier;
-use super::members::{self, ID, STATUS, SUPERSEDED_BY};
+use super::members::{self, ID, ISSUE, STATUS, SUPERSEDED_BY};
+use crate::naming::pull_request::Known;
 use crate::{Error, Pointer, Reason, Related, Source};
 
 /// An artifact of the index: a document of a known kind whose `id` raised no error, by its
@@ -66,6 +70,50 @@ pub(super) fn carriers<'i, 'a>(index: &'i [Indexed<'a>]) -> Carriers<'i, 'a> {
 /// target of every link and dependency that names `id`.
 pub(super) fn first<'i, 'a>(carriers: &Carriers<'i, 'a>, id: &str) -> Option<&'i Indexed<'a>> {
     carriers.get(id)?.first().copied()
+}
+
+/// The kinds that are tracker items with an issue of their own. A hand-over names the issue of
+/// its work, not an issue of its own, so it is not one of them.
+const TRACKED: [ArtifactKind; 4] = [
+    ArtifactKind::Gate,
+    ArtifactKind::Epic,
+    ArtifactKind::Story,
+    ArtifactKind::Task,
+];
+
+/// The kinds whose issue a pull request may link: a planned task or a gate issue (R10).
+const PLANNED: [ArtifactKind; 2] = [ArtifactKind::Task, ArtifactKind::Gate];
+
+/// What the set says of each issue that a tracker item of the index carries: built once and
+/// read by the links of pull requests (R10).
+pub(super) type Issues<'i> = BTreeMap<IssueNumber, Known<'i>>;
+
+/// The issues of the tracker items of `index` that passed their schema: [`Known::Planned`]
+/// when a task or a gate issue carries the issue, else [`Known::Other`] with the identifier of
+/// the first carrier.
+pub(super) fn issues<'i>(index: &'i [Indexed<'_>]) -> Issues<'i> {
+    let mut issues = Issues::new();
+    for artifact in index.iter().filter(|a| TRACKED.contains(&a.kind)) {
+        let issue = artifact
+            .read
+            .as_ref()
+            .and_then(|read| read.get(ISSUE)?.as_u64())
+            .and_then(NonZeroU64::new)
+            .map(IssueNumber::new);
+        let Some(issue) = issue else {
+            continue;
+        };
+        let known = if PLANNED.contains(&artifact.kind) {
+            Known::Planned
+        } else {
+            Known::Other(artifact.id.as_str())
+        };
+        let slot = issues.entry(issue).or_insert(known);
+        if known == Known::Planned {
+            *slot = known;
+        }
+    }
+    issues
 }
 
 /// The pointer of the identifier of an artifact.

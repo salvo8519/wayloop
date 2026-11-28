@@ -1,0 +1,192 @@
+//! Issue links of a pull request (SPEC-0001 R10; Inputs, Issue links in the body).
+//!
+//! [`linked`] reads the issues a body links: a keyword of [`CLOSING`] or [`REFERRING`], without
+//! regard to ASCII case, not preceded by an ASCII letter, digit or underscore, an optional
+//! colon, at least one space or tab, then `#` and an issue number not followed by an ASCII
+//! letter, digit or underscore. A link counts anywhere in the body, code blocks included, as
+//! the conventions page and `scripts/conventions.py` read it (#160, decided by the maintainer
+//! on 2026-11-28). The number is `[1-9][0-9]*` within the range of an issue number, as in a
+//! branch; any other number links nothing.
+//!
+//! [`errors`] checks that the body links exactly one issue, that the set, when it holds that
+//! issue, holds it as a planned task or a gate issue, and that the branch, when it names an
+//! issue, names the same one. The label [`NO_ISSUE`] waives the rule ([`waived`]).
+//!
+//! The body is read once: each `#` is looked at with the blanks and the keyword before it and
+//! the digits after it, and no two `#` share them, so the cost grows with the length of the
+//! body and never with its square. The reading stops at the second issue, and no error copies
+//! the issues of the body.
+
+use wayloop_schemas::value::IssueNumber;
+
+use super::branch::{self, issue_number};
+use crate::artifacts::codes;
+use crate::{Error, Pointer, Reason};
+
+/// The label that waives the rule, for a trivial change without an issue (SPEC-0021 R2). A
+/// deliberate copy of `NO_ISSUE` of `scripts/_labels.py`, which the process scripts read;
+/// `tests/process/test_conventions.py` keeps the two equal.
+pub(crate) const NO_ISSUE: &str = "no-issue";
+
+/// The keywords that link an issue the pull request completes, as the tracker reads them. A
+/// deliberate copy of the closing keywords of `scripts/conventions.py`, kept equal by
+/// `tests/process/test_conventions.py`.
+pub(crate) const CLOSING: [&str; 9] = [
+    "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved",
+];
+
+/// The keywords that link an issue the pull request does not complete; a deliberate copy of
+/// `scripts/conventions.py`, kept equal by the same test.
+pub(crate) const REFERRING: [&str; 2] = ["ref", "refs"];
+
+/// The issues a body links, up to the second distinct one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Linked {
+    /// No issue.
+    None,
+    /// One issue, linked once or more.
+    One(IssueNumber),
+    /// The first two distinct issues, in the order of the body.
+    Several(IssueNumber, IssueNumber),
+}
+
+/// What the set says of an issue linked by a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Known<'s> {
+    /// No artifact of the set carries the issue: the set does not say what it is.
+    Unknown,
+    /// A task or a gate issue of the set carries it.
+    Planned,
+    /// Only artifacts of other kinds carry it; the identifier of the first.
+    Other(&'s str),
+}
+
+/// Whether `labels` hold the label [`NO_ISSUE`], spelt as the tracker spells it.
+pub(crate) fn waived<'l>(mut labels: impl Iterator<Item = &'l str>) -> bool {
+    labels.any(|label| label == NO_ISSUE)
+}
+
+/// The issues that `body` links.
+pub(crate) fn linked(body: &str) -> Linked {
+    let bytes = body.as_bytes();
+    let mut first = None;
+    for (hash, _) in body.match_indices('#') {
+        let Some(issue) = link_at(bytes, hash) else {
+            continue;
+        };
+        match first {
+            None => first = Some(issue),
+            Some(one) if one == issue => {}
+            Some(one) => return Linked::Several(one, issue),
+        }
+    }
+    first.map_or(Linked::None, Linked::One)
+}
+
+/// The issue linked by the `#` at the byte `hash` of `bytes`, when a keyword comes before it.
+fn link_at(bytes: &[u8], hash: usize) -> Option<IssueNumber> {
+    let after = bytes.get(hash + 1..)?;
+    let digits = after.iter().take_while(|b| b.is_ascii_digit()).count();
+    if after.get(digits).is_some_and(|b| is_word(*b)) {
+        return None;
+    }
+    let issue = issue_number(core::str::from_utf8(after.get(..digits)?).ok()?)?;
+    let before = bytes.get(..hash)?;
+    let blanks = before
+        .iter()
+        .rev()
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count();
+    if blanks == 0 {
+        return None;
+    }
+    let head = before.get(..before.len() - blanks)?;
+    let head = head.strip_suffix(b":").unwrap_or(head);
+    CLOSING
+        .iter()
+        .chain(&REFERRING)
+        .any(|keyword| ends_with_word(head, keyword))
+        .then_some(issue)
+}
+
+/// Whether `head` ends with the word `keyword`, without regard to ASCII case.
+fn ends_with_word(head: &[u8], keyword: &str) -> bool {
+    let Some(start) = head.len().checked_sub(keyword.len()) else {
+        return false;
+    };
+    let ends = head
+        .get(start..)
+        .is_some_and(|end| end.eq_ignore_ascii_case(keyword.as_bytes()));
+    ends && !start
+        .checked_sub(1)
+        .and_then(|i| head.get(i))
+        .is_some_and(|b| is_word(*b))
+}
+
+/// Whether `byte` is a character of a word: an ASCII letter, digit or underscore. The rule
+/// reads no table of Unicode, so its verdict is the same under every version of Unicode.
+fn is_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Where the members a link error names are.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct At<'p> {
+    pub(crate) body: &'p Pointer,
+    pub(crate) branch: &'p Pointer,
+}
+
+/// Every error of the link of a pull request whose body is `body` and whose branch is `branch`,
+/// when the branch is read, with what the set says of an issue from `known`: none when the
+/// body links one issue that the set does not give as another kind and the branch names that
+/// issue or none; else `missing` at the body for no issue, `conflict` at the body for two
+/// issues, `enum` at the body for an issue of another kind, then `conflict` at the branch for
+/// another issue (#160, decided by the maintainer on 2026-11-28: one reason, one condition).
+/// The caller has already left out a pull request [`waived`] by its labels.
+pub(crate) fn errors<'s>(
+    body: &str,
+    branch: Option<&str>,
+    known: impl Fn(IssueNumber) -> Known<'s>,
+    at: At<'_>,
+) -> Vec<Error> {
+    let error = |message: String, pointer: &Pointer, reason| {
+        Error::new(codes::PULL_REQUEST_LINK, message, pointer.clone(), reason)
+    };
+    let issue = match linked(body) {
+        Linked::None => {
+            let message = format!(
+                "The body links no issue: write `Closes #<n>` or `Refs #<n>`, or label the pull \
+                 request `{NO_ISSUE}` for a trivial change."
+            );
+            return vec![error(message, at.body, Reason::Missing)];
+        }
+        Linked::Several(one, other) => {
+            let message = format!(
+                "The body links more than one issue, #{one} and #{other} first; a pull request \
+                 links exactly one."
+            );
+            return vec![error(message, at.body, Reason::Conflict)];
+        }
+        Linked::One(issue) => issue,
+    };
+    let mut errors = Vec::new();
+    if let Known::Other(id) = known(issue) {
+        let message = format!(
+            "The body links #{issue}, the issue of {id}, which is neither a task nor a gate \
+             issue."
+        );
+        errors.push(error(message, at.body, Reason::Enum));
+    }
+    let named = branch.and_then(branch::issue);
+    if let Some(named) = named.filter(|named| *named != issue) {
+        let message = format!("The branch names the issue #{named}, and the body links #{issue}.");
+        errors.push(
+            error(message, at.branch, Reason::Conflict)
+                .with_pointers([at.branch.clone(), at.body.clone()]),
+        );
+    }
+    errors
+}
+
+#[cfg(test)]
+mod tests;
