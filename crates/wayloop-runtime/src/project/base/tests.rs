@@ -93,7 +93,7 @@ fn a_named_reference_that_names_no_commit_is_not_found() {
 
 #[test]
 fn a_root_outside_a_work_tree_or_ignored_there_has_no_base_even_with_a_reference() {
-    // #6, decided by the orchestrator on 2026-11-28 by the maintainer's criterion: the files
+    // #6, decided by the maintainer on 2026-11-29: the files
     // of such a root are not versioned, so the default branch says nothing of them.
     let project = repository("base-ignored", true);
     std::fs::create_dir_all(project.root().join("build/plan/items")).unwrap();

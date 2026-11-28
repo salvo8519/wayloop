@@ -142,7 +142,7 @@ Prerequisites outside this specification:
   - Files: `crates/wayloop-core/src/artifacts/statuses.rs`, `crates/wayloop-runtime/src/project.rs` (`base` from the default branch through git), `crates/wayloop-cli/src/main.rs` (`--base <ref>`), `tests/contract/validate/v1/`.
   - Tests first: a task from `draft` to `done` refused with `state` and `expected` `approved`, `superseded`; a new task in `implementing` refused with `state` and `expected` `draft`; a new specification in `surveyed` passes; without `base`, the check is listed in `diagnostics.not_done`.
   - `validate` checks the form of a change against the transitions of every actor, since it sees a change of a document, not who made it; the engine will check the actor against the ledger, as planned in #376 (SPEC-0002, #376; #6, decided by the maintainer on 2026-11-28). An identifier given twice in `base` is refused as a command input.
-  - No base when the root of the project is outside the work tree of a repository or ignored by git there; a project newly added on a branch keeps the comparison, every artifact new (#6, decided by the orchestrator on 2026-11-28 by the maintainer's criterion).
+  - No base when the root of the project is outside the work tree of a repository or ignored by git there; a project newly added on a branch keeps the comparison, every artifact new (#6, decided by the maintainer on 2026-11-29).
   - Verification: TDD, end-to-end.
   - Depends on: T7, T8, T6; merges after T12, T13 and T14, so that it closes #6 last.
   - Size: M. Maintainer (crates).
