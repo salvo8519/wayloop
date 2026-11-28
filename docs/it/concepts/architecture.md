@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 2fb9dd459428
+source_hash: 1c1c21db0703
 ---
 # Architettura
 
@@ -12,7 +12,7 @@ nell'[ADR 0001](https://salvo8519.github.io/wayloop/project/adr/0001-rust-engine
 
 | Componente | Percorso | Cosa fa oggi |
 | --- | --- | --- |
-| Schemi | `crates/wayloop-schemas` | Libreria Rust senza I/O, sede dei tipi dei contratti che rispecchiano gli schemi JSON: il report degli errori ([sotto](#gli-errori-sono-valori)), l'envelope con i suoi codici di uscita ([sotto](#lenvelope)), il brief e l'input e i dati di `validate`, con un tipo per ogni forma di valore (identificativi, percorsi del progetto, tag di lingua, numeri da 1). Ognuno deriva il proprio JSON Schema dentro il sottoinsieme del core ([sotto](#schemi-derivati-dai-tipi-dei-contratti)). |
+| Schemi | `crates/wayloop-schemas` | Libreria Rust senza I/O, sede dei tipi dei contratti che rispecchiano gli schemi JSON: il report degli errori ([sotto](#gli-errori-sono-valori)), l'envelope con i suoi codici di uscita ([sotto](#lenvelope)), il brief e l'input e i dati di `validate`, l'intestazione degli eventi del ledger con il payload di ogni tipo che il motore registra, e il risultato del passo `pull_request`, con un tipo per ogni forma di valore (identificativi, percorsi del progetto, tag di lingua, numeri da 1, commit). Ognuno deriva il proprio JSON Schema dentro il sottoinsieme del core ([sotto](#schemi-derivati-dai-tipi-dei-contratti)). |
 | Core | `crates/wayloop-core` | Libreria Rust senza I/O. Fissa il vocabolario del ciclo di un'issue: i nove passi in ordine, i loro identificativi stabili e quale passo è uno stato di approvazione. Riesporta l'errore di ogni rifiuto e l'envelope, e calcola l'hash di un input dal suo JSON canonico ([sotto](#lenvelope)). Legge gli schemi JSON dei contratti con un proprio interprete ([sotto](#linterprete-degli-schemi)). Il suo punto di ingresso esegue il comando `validate`, che controlla i brief rispetto al loro schema ([riferimento](../reference/validate.md)). |
 | Runtime | `crates/wayloop-runtime` | Libreria Rust che esegue il lavoro deciso dal core ([sotto](#core-sincrono-runtime-asincrono)). Oggi legge gli artefatti salvati di un progetto nell'input canonico di `validate` ([sotto](#lettura-degli-artefatti-salvati)). |
 | Riga di comando | `crates/wayloop-cli` | Il binario `wayloop`, solo un adattatore: legge gli argomenti, chiama il core e stampa JSON. Comandi: `version` e `steps` ([riferimento](../reference/index.md)), e `validate`, che legge gli artefatti del progetto con il runtime, oppure un input canonico in JSON, e stampa l'envelope del punto di ingresso ([riferimento](../reference/validate.md)). |
@@ -327,7 +327,8 @@ La condizione di un `if` usa `type`, `properties`, `required`, `enum`, `const` e
 `fix` preciso. I formati con nome sono `date`, `utc-date-time` (con il suffisso `Z`),
 `timestamp` (un `utc-date-time` in secondi interi, senza frazione: il tempo del ledger), `sha256`
 (64 cifre esadecimali minuscole), `session-id` (`session-<ledger>-<YYYY-MM-DD>-<NN>`),
-`language-tag` (lingua, scrittura, regione e varianti di BCP 47), `tracker-handle`,
+`language-tag` (lingua, scrittura, regione e varianti di BCP 47), `tracker-handle` (`@` e il
+nome utente in minuscolo, l'unica grafia di una persona),
 `project-path` (un percorso relativo alla radice del progetto in una sola grafia: segmenti uniti
 da `/`, nessuno vuoto, `.` o `..`; nessun `\` e nessuna lettera di unità), `common-dir-path` (un
 percorso relativo alla directory comune di git, nella stessa grafia), `capability` (parole
@@ -338,8 +339,13 @@ tipo di artefatto (`brief-id`, `council-id`, `gate-id`,
 `epic-id`, `story-id`, `spec-id`, `change-id`, `task-id`, `milestone-id`, `handover-id`),
 `brief-or-council-id` (l'uno o l'altro dei primi due, l'oggetto di una issue di gate) e gli
 identificativi delle parti (`requirement-id`, `criterion-id`, `decision-id`, `question-id`), con
-le forme canoniche della SPEC-0001, e `json-pointer` (un puntatore RFC 6901, la forma di ogni
-`pointer` dei contratti). La documentazione del modulo elenca ogni forma e ogni correzione.
+le forme canoniche della SPEC-0001, `json-pointer` (un puntatore RFC 6901, la forma di ogni
+`pointer` dei contratti), e le forme degli eventi del ledger: `commit-sha` (il nome completo di
+un commit git, 40 o 64 cifre esadecimali minuscole), `coverage-unit` (`<spec>/R<k>/AC<k>`),
+`currency` (un codice ISO 4217), `uuid` (in cifre esadecimali minuscole), `semantic-version`
+(Semantic Versioning 2.0.0), `project-name` (lo slug del progetto, nella forma di `capability`),
+`artifact-id` (l'identificativo di qualsiasi tipo di artefatto, uno dei formati di
+identificativo sopra) e `subject-id` (un `artifact-id` o `configuration`). La documentazione del modulo elenca ogni forma e ogni correzione.
 L'elenco dei formati con nome è un solo enum, `wayloop_schemas::Format`, e il controllo dei
 formati del core lo esamina in modo esaustivo: un formato aggiunto all'enum non compila finché
 il core non lo controlla.

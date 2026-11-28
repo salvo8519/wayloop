@@ -65,7 +65,7 @@
 //! | `sha256` | 64 lower-case hexadecimal digits | none |
 //! | `session-id` | `session-` then 8 lower-case hexadecimal digits, `-`, a `date`, `-` and a number from 1 of at least two digits (`01` to `99`, then without a leading zero) | none |
 //! | `language-tag` | A BCP 47 tag of language (2 or 3 letters), optional script (4 letters), optional region (2 letters or 3 digits) and variants (5 to 8 letters or digits, or a digit and 3 letters or digits), any case; no extension, private use or grandfathered tag | `_` written `-` |
-//! | `tracker-handle` | `@` then 1 to 39 letters, digits or single hyphens, not at either end | `@` added |
+//! | `tracker-handle` | `@` then 1 to 39 lower-case letters, digits or single hyphens, not at either end: the one spelling of a person (#356) | `@` added, the user name in lower case |
 //! | `project-path` | A path relative to the root of the project in one spelling: segments joined by `/`, none empty, `.` or `..`; no `\`, no drive letter (`C:`) | `\` written `/`, empty and `.` segments dropped; none for a path that starts with `/` or `\` |
 //! | `common-dir-path` | A path relative to the git common directory, in the spelling of `project-path` | as for `project-path` |
 //! | `capability` | Lower-case words of `a` to `z` and `0` to `9` joined by single hyphens, for example `time-entries`: the capability of a living specification | an ASCII text in lower case with every run of other characters written as one hyphen, none at either end; none for a text outside ASCII |
@@ -76,6 +76,14 @@
 //! | `handover-id` | `HANDOVER-<issue>-<k>`, both numbers from 1 without a leading zero | prefix in upper case, leading zeros removed |
 //! | `requirement-id`, `criterion-id`, `decision-id`, `question-id` | `R`, `AC`, `D` or `Q` then a number from 1 without a leading zero | prefix in upper case, leading zeros removed |
 //! | `json-pointer` | An RFC 6901 pointer: empty, or reference tokens each after `/`, in which `~` is followed by `0` or `1` | none |
+//! | `commit-sha` | The full name of a git commit: 40 or 64 lower-case hexadecimal digits | none |
+//! | `coverage-unit` | `<spec>/R<k>/AC<k>`: the sequence of a specification (four digits, or five or more without a leading zero), then `R` and `AC` each with a number from 1 without a leading zero | none |
+//! | `currency` | An ISO 4217 code: three upper-case ASCII letters | none |
+//! | `uuid` | A UUID in lower-case hexadecimal digits, in groups of 8, 4, 4, 4 and 12 joined by hyphens | none |
+//! | `project-name` | The name of a project, the slug of its worktrees, in the form of `capability` | as for `capability` |
+//! | `artifact-id` | An identifier of any kind of artifact: a `brief-id`, `council-id`, `gate-id`, `milestone-id`, `epic-id`, `story-id`, `spec-id`, `change-id`, `task-id` or `handover-id` | the first fix of those formats |
+//! | `subject-id` | An `artifact-id`, or the word `configuration` | as for `artifact-id` |
+//! | `semantic-version` | A version of Semantic Versioning 2.0.0: `MAJOR.MINOR.PATCH`, each `0` or without a leading zero, then optionally `-` and dot-separated pre-release identifiers of ASCII letters, digits and hyphens (a numeric one without a leading zero), then optionally `+` and dot-separated build identifiers of the same characters | none |
 //!
 //! # Order of the errors
 //!

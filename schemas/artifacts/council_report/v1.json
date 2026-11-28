@@ -243,7 +243,7 @@
     "roles": {
       "description": "The roles that gave an opinion; at least one.",
       "items": {
-        "description": "The name of a role of the council, as the project configures it, for example `critic`; an identifier rather than prose, of at least one character.",
+        "description": "The name of a role, as the project configures it: a role of the council, for example `critic`, or the role an executor plays in a step, for example `implementer` or `reviewer`; an identifier rather than prose, of at least one character.",
         "minLength": 1,
         "type": "string"
       },

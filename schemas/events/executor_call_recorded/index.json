@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/executor_call_recorded/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "1912616247b4a67af9c5cce7c1ecdbdb47dd99fcfe2d626dcf6488cac394f757"
+    }
+  }
+}

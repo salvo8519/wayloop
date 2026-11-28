@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/handover_recorded/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "fa22516f3059b96162eca49ea797f3fedf831b55770bc7b538b5595e2ba7bb15"
+    }
+  }
+}

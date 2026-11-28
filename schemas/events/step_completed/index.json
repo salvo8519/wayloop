@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/step_completed/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "e9f2505603e62b32d759648b355244abbcc0282ce94fdca3938bc4d208d79e92"
+    }
+  }
+}

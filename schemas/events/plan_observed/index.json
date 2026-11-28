@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/plan_observed/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "991b26ee78ef636bca5dbda5b85a33eab3d5a6ab3e5ba197bd0b0d7efbdf937d"
+    }
+  }
+}

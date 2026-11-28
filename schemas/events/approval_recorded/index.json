@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/approval_recorded/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "2e4aeb061d0a9aa7cff381572a47062c8d4dca840880e1968a393a7b92a2b0c9"
+    }
+  }
+}

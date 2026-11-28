@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/question_answered/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "4bfb92f5ba538e3e0f263b379af680a8ddee44f990f26ddcd1e89f3dc7ead414"
+    }
+  }
+}

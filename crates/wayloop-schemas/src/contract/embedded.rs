@@ -66,11 +66,191 @@ pub const EMBEDDED: &[Embedded] = &[
         text: include_str!("../../snapshots/envelope/result/v1.json"),
     },
     Embedded {
+        path: "events/approval_recorded/v1.json",
+        text: include_str!("../../snapshots/events/approval_recorded/v1.json"),
+    },
+    Embedded {
+        path: "events/artifact_status_changed/v1.json",
+        text: include_str!("../../snapshots/events/artifact_status_changed/v1.json"),
+    },
+    Embedded {
+        path: "events/attempt_failed/v1.json",
+        text: include_str!("../../snapshots/events/attempt_failed/v1.json"),
+    },
+    Embedded {
+        path: "events/branch_changes_observed/v1.json",
+        text: include_str!("../../snapshots/events/branch_changes_observed/v1.json"),
+    },
+    Embedded {
+        path: "events/budget_exhausted/v1.json",
+        text: include_str!("../../snapshots/events/budget_exhausted/v1.json"),
+    },
+    Embedded {
+        path: "events/budget_restored/v1.json",
+        text: include_str!("../../snapshots/events/budget_restored/v1.json"),
+    },
+    Embedded {
+        path: "events/checkout_acquired/v1.json",
+        text: include_str!("../../snapshots/events/checkout_acquired/v1.json"),
+    },
+    Embedded {
+        path: "events/checkout_released/v1.json",
+        text: include_str!("../../snapshots/events/checkout_released/v1.json"),
+    },
+    Embedded {
+        path: "events/coverage_planned/v1.json",
+        text: include_str!("../../snapshots/events/coverage_planned/v1.json"),
+    },
+    Embedded {
+        path: "events/coverage_verdict/v1.json",
+        text: include_str!("../../snapshots/events/coverage_verdict/v1.json"),
+    },
+    Embedded {
+        path: "events/executor_call_recorded/v1.json",
+        text: include_str!("../../snapshots/events/executor_call_recorded/v1.json"),
+    },
+    Embedded {
+        path: "events/gate_bypassed/v1.json",
+        text: include_str!("../../snapshots/events/gate_bypassed/v1.json"),
+    },
+    Embedded {
+        path: "events/gate_opened/v1.json",
+        text: include_str!("../../snapshots/events/gate_opened/v1.json"),
+    },
+    Embedded {
+        path: "events/gate_resolved/v1.json",
+        text: include_str!("../../snapshots/events/gate_resolved/v1.json"),
+    },
+    Embedded {
+        path: "events/gate_waived/v1.json",
+        text: include_str!("../../snapshots/events/gate_waived/v1.json"),
+    },
+    Embedded {
+        path: "events/gate_withdrawn/v1.json",
+        text: include_str!("../../snapshots/events/gate_withdrawn/v1.json"),
+    },
+    Embedded {
+        path: "events/handover_recorded/v1.json",
+        text: include_str!("../../snapshots/events/handover_recorded/v1.json"),
+    },
+    Embedded {
+        path: "events/input_ignored/v1.json",
+        text: include_str!("../../snapshots/events/input_ignored/v1.json"),
+    },
+    Embedded {
+        path: "events/issue_blocked/v1.json",
+        text: include_str!("../../snapshots/events/issue_blocked/v1.json"),
+    },
+    Embedded {
+        path: "events/issue_done/v1.json",
+        text: include_str!("../../snapshots/events/issue_done/v1.json"),
+    },
+    Embedded {
+        path: "events/issue_unblocked/v1.json",
+        text: include_str!("../../snapshots/events/issue_unblocked/v1.json"),
+    },
+    Embedded {
+        path: "events/lease_renewed/v1.json",
+        text: include_str!("../../snapshots/events/lease_renewed/v1.json"),
+    },
+    Embedded {
+        path: "events/ledger_created/v1.json",
+        text: include_str!("../../snapshots/events/ledger_created/v1.json"),
+    },
+    Embedded {
+        path: "events/limits_set/v1.json",
+        text: include_str!("../../snapshots/events/limits_set/v1.json"),
+    },
+    Embedded {
+        path: "events/min_engine_version_raised/v1.json",
+        text: include_str!("../../snapshots/events/min_engine_version_raised/v1.json"),
+    },
+    Embedded {
+        path: "events/plan_observed/v1.json",
+        text: include_str!("../../snapshots/events/plan_observed/v1.json"),
+    },
+    Embedded {
+        path: "events/policy_set/v1.json",
+        text: include_str!("../../snapshots/events/policy_set/v1.json"),
+    },
+    Embedded {
+        path: "events/pull_request_checks_completed/v1.json",
+        text: include_str!("../../snapshots/events/pull_request_checks_completed/v1.json"),
+    },
+    Embedded {
+        path: "events/pull_request_closed/v1.json",
+        text: include_str!("../../snapshots/events/pull_request_closed/v1.json"),
+    },
+    Embedded {
+        path: "events/pull_request_merged/v1.json",
+        text: include_str!("../../snapshots/events/pull_request_merged/v1.json"),
+    },
+    Embedded {
+        path: "events/pull_request_opened/v1.json",
+        text: include_str!("../../snapshots/events/pull_request_opened/v1.json"),
+    },
+    Embedded {
+        path: "events/pull_request_reopened/v1.json",
+        text: include_str!("../../snapshots/events/pull_request_reopened/v1.json"),
+    },
+    Embedded {
+        path: "events/pull_request_review_submitted/v1.json",
+        text: include_str!("../../snapshots/events/pull_request_review_submitted/v1.json"),
+    },
+    Embedded {
+        path: "events/pull_request_synchronized/v1.json",
+        text: include_str!("../../snapshots/events/pull_request_synchronized/v1.json"),
+    },
+    Embedded {
+        path: "events/question_answered/v1.json",
+        text: include_str!("../../snapshots/events/question_answered/v1.json"),
+    },
+    Embedded {
+        path: "events/reconciliation_required/v1.json",
+        text: include_str!("../../snapshots/events/reconciliation_required/v1.json"),
+    },
+    Embedded {
+        path: "events/result_rejected/v1.json",
+        text: include_str!("../../snapshots/events/result_rejected/v1.json"),
+    },
+    Embedded {
+        path: "events/session_ended/v1.json",
+        text: include_str!("../../snapshots/events/session_ended/v1.json"),
+    },
+    Embedded {
+        path: "events/session_started/v1.json",
+        text: include_str!("../../snapshots/events/session_started/v1.json"),
+    },
+    Embedded {
+        path: "events/step_completed/v1.json",
+        text: include_str!("../../snapshots/events/step_completed/v1.json"),
+    },
+    Embedded {
+        path: "events/step_failed/v1.json",
+        text: include_str!("../../snapshots/events/step_failed/v1.json"),
+    },
+    Embedded {
+        path: "events/step_retried/v1.json",
+        text: include_str!("../../snapshots/events/step_retried/v1.json"),
+    },
+    Embedded {
+        path: "events/step_started/v1.json",
+        text: include_str!("../../snapshots/events/step_started/v1.json"),
+    },
+    Embedded {
+        path: "events/torn_tail_discarded/v1.json",
+        text: include_str!("../../snapshots/events/torn_tail_discarded/v1.json"),
+    },
+    Embedded {
         path: "inputs/commit/v1.json",
         text: include_str!("../../snapshots/inputs/commit/v1.json"),
     },
     Embedded {
         path: "inputs/pull_request/v1.json",
         text: include_str!("../../snapshots/inputs/pull_request/v1.json"),
+    },
+    Embedded {
+        path: "results/pull_request/v1.json",
+        text: include_str!("../../snapshots/results/pull_request/v1.json"),
     },
 ];

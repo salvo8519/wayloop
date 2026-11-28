@@ -2,15 +2,15 @@
 # R39, AC17, AC43; ADR 0029). A trace, not an event fixture.
 scenario: issue_cycle_small_tier_waiver
 configuration:
-  approvers: [maintainer]
+  approvers: ["@maintainer"]
   limits: {turns_per_issue: 20, attempts: 3, same_failure: 2, executor_retries: 2, lease_minutes: 120}
   policy:
     policy_revision: P2
-    approved_by: maintainer
+    approved_by: "@maintainer"
     areas: [{name: docs, paths: ["docs/"], tier: small}]
     path_tiers: [{pattern: "crates/**", tier: substantial}]
     skips: [{tier: small, steps: [counter_review]}]
-    merge_waived_tiers: [small]
+    waived_gates: [{kind: merge, tiers: [small]}]
     required_checks: [docs]
 initial:
   issues:
@@ -23,8 +23,8 @@ steps:
       issue_state: merge
       checkout: null
       record: [pull_request_checks_completed, gate_waived, checkout_released]
-      gate_waived: {kind: merge, tier: small, policy_revision: P2, policy_approved_by: maintainer}
+      gate_waived: {kind: merge, tier: small, policy_revision: P2, policy_approved_by: "@maintainer"}
   - next_steps: {now: "2026-11-17T14:05:05Z", free_workers: 0}
     expect: {actions: [{kind: merge, issue: 21}]}
-  - input: {name: pull_request_merged, class: observation, external_id: "pull_request:44:merged", actor: wayloop-bot, head_sha: H1, changed_paths: ["docs/en/guide.md"], at: "2026-11-17T14:06:00Z"}
+  - input: {name: pull_request_merged, class: observation, external_id: "pull_request:44:merged", actor: "@wayloop-bot", head_sha: H1, changed_paths: ["docs/en/guide.md"], at: "2026-11-17T14:06:00Z"}
     expect: {issue_state: done, record: [pull_request_merged, issue_done, artifact_status_changed]}

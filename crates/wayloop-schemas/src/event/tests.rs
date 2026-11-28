@@ -5,8 +5,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Actor, ActorKind, Cause, Event, EventKind, Seq};
-use crate::contract::{Direction, schema_for};
+use core::num::NonZeroU32;
+
+use super::{
+    Actor, ActorKind, Cause, Event, EventKind, Payload, RULE_REASONS, Rules, Seq, refusal_reason,
+};
+use crate::Reason;
+use crate::contract::{Area, Contract, Direction, schema_for};
 use crate::fixtures::number;
 use crate::hash::{DispatchRef, Sha256};
 use crate::time::Timestamp;
@@ -19,6 +24,31 @@ use crate::value::{
 struct Probe {
     /// A member of the test kind.
     note: String,
+}
+
+/// The contract of a test kind `name`, with no file.
+const fn probe_contract(name: &'static str) -> Contract {
+    Contract {
+        area: Area::Events,
+        name,
+        version: NonZeroU32::MIN,
+        files: &[],
+    }
+}
+
+impl Payload for Probe {
+    const CONTRACT: Contract = probe_contract("probe_recorded");
+}
+
+/// The rule of the test kind: its note is never `broken`.
+impl Rules for Probe {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        if self.note == "broken" {
+            Err("the note of a probe is never broken")
+        } else {
+            Ok(())
+        }
+    }
 }
 
 const ZEROS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -114,13 +144,61 @@ fn each_cause_is_written_as_its_one_member() {
     }
 }
 
+/// The reason with which reading `value` as an event of the test kind is refused.
+fn refused(value: Value) -> Option<Reason> {
+    let error = serde_json::from_value::<Event<Probe>>(value).unwrap_err();
+    refusal_reason(&error.to_string())
+}
+
 #[test]
-fn an_event_with_two_causes_is_refused() {
+fn an_event_with_two_causes_is_refused_with_conflict() {
     let mut value = written(&event(None));
     value["input_hash"] = json!(ZEROS);
     value["external_id"] = json!("comment:1");
-    let refused = serde_json::from_value::<Event<Probe>>(value).unwrap_err();
-    assert!(refused.to_string().contains("at most one"), "{refused}");
+    assert_eq!(refused(value), Some(Reason::Conflict));
+}
+
+#[test]
+fn a_payload_that_breaks_its_rule_is_refused_with_conflict() {
+    let mut value = written(&event(None));
+    value["payload"]["note"] = json!("broken");
+    assert_eq!(refused(value), Some(Reason::Conflict));
+}
+
+#[test]
+fn a_person_is_spelt_as_a_tracker_handle_in_lower_case() {
+    // D1 of #356, decided by the maintainer on 2026-11-28: one spelling of a person.
+    for (id, accepted) in [
+        ("@example-owner", true),
+        ("example-owner", false),
+        ("@Example-Owner", false),
+        ("@", false),
+    ] {
+        let mut value = written(&event(None));
+        value["actor"] = json!({"kind": "person", "id": id});
+        let read = serde_json::from_value::<Event<Probe>>(value.clone());
+        assert_eq!(read.is_ok(), accepted, "{id}");
+        if !accepted {
+            assert_eq!(refused(value), Some(Reason::Syntax), "{id}");
+        }
+    }
+    // Any other kind of actor keeps the spelling of its kind.
+    let mut value = written(&event(None));
+    value["actor"] = json!({"kind": "agent", "id": "Agent-Lane-1"});
+    assert!(serde_json::from_value::<Event<Probe>>(value).is_ok());
+}
+
+#[test]
+fn a_failure_that_is_not_a_refusal_of_a_rule_has_no_reason() {
+    let mut value = written(&event(None));
+    value["seq"] = json!("first");
+    assert_eq!(refused(value), None);
+    assert_eq!(refusal_reason("refused with the reason missing: x"), None);
+    assert_eq!(refusal_reason("refused with the reason conflict"), None);
+    for reason in RULE_REASONS {
+        let message = format!("refused with the reason {reason}: why");
+        assert_eq!(refusal_reason(&message), Some(reason));
+    }
 }
 
 #[test]
@@ -197,6 +275,10 @@ struct OtherProbe {
     flag: bool,
 }
 
+impl Payload for OtherProbe {
+    const CONTRACT: Contract = probe_contract("other_probe_recorded");
+}
+
 /// A document that holds events of two kinds.
 #[derive(JsonSchema)]
 #[expect(dead_code, reason = "only its schema is generated")]
@@ -260,4 +342,120 @@ fn the_header_is_named_after_its_payload_whatever_the_order_of_the_types() {
         assert_eq!(definition_of(&schema, "other"), "Event_OtherProbe");
         assert!(schema["$defs"]["Event_Probe"].is_object(), "{schema}");
     }
+}
+
+#[test]
+fn a_sorted_set_reads_only_a_list_sorted_by_code_point_without_duplicates() {
+    use super::values::SortedSet;
+    use crate::value::ToolName;
+    let names = |list: &[&str]| list.iter().map(|n| ToolName::new(*n)).collect::<Vec<_>>();
+    let sorted = SortedSet::new(names(&["Zeta", "alpha", "beta"])).unwrap();
+    assert_eq!(sorted.items().len(), 3);
+    assert_eq!(
+        serde_json::to_value(&sorted).unwrap(),
+        json!(["Zeta", "alpha", "beta"])
+    );
+    assert_eq!(
+        SortedSet::<ToolName>::new(Vec::new()).map(|s| s.items().len()),
+        Ok(0)
+    );
+    // D6 of #356: a repeated key is `duplicate`, a list out of order is `syntax`.
+    assert_eq!(
+        SortedSet::new(names(&["beta", "alpha"])),
+        Err(Reason::Syntax)
+    );
+    assert_eq!(
+        SortedSet::new(names(&["alpha", "alpha"])),
+        Err(Reason::Duplicate)
+    );
+    assert_eq!(SortedSet::new(names(&["a", "b", "a"])), Err(Reason::Syntax));
+    let read: SortedSet<ToolName> = serde_json::from_value(json!(["a", "b"])).unwrap();
+    assert_eq!(read, SortedSet::new(names(&["a", "b"])).unwrap());
+    for (list, reason) in [
+        (json!(["b", "a"]), Reason::Syntax),
+        (json!(["a", "a"]), Reason::Duplicate),
+    ] {
+        let refused = serde_json::from_value::<SortedSet<ToolName>>(list).unwrap_err();
+        assert_eq!(refusal_reason(&refused.to_string()), Some(reason));
+    }
+    // Its schema is the schema of the list, inlined.
+    assert!(<SortedSet<ToolName> as JsonSchema>::inline_schema());
+    let mut generator = schemars::SchemaGenerator::default();
+    let schema = SortedSet::<ToolName>::json_schema(&mut generator).to_value();
+    assert_eq!(schema["type"], "array");
+}
+
+/// The names of the members that the schema of `T` declares, in byte order.
+fn members_of<T: JsonSchema>() -> Vec<String> {
+    let schema = schema_for::<T>(Direction::Input).unwrap();
+    schema["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_change_of_the_configuration_has_the_members_of_the_configuration_each_optional() {
+    use super::machine::{
+        Budgets, BudgetsChange, ConfigurationChange, LedgerBudgets, LedgerBudgetsChange, Limits,
+        LimitsChange, LimitsSet, PolicyRules, PolicyRulesChange, PolicySet, Settings,
+        SettingsChange,
+    };
+    let pairs = [
+        (members_of::<Limits>(), members_of::<LimitsChange>()),
+        (members_of::<Budgets>(), members_of::<BudgetsChange>()),
+        (
+            members_of::<LedgerBudgets>(),
+            members_of::<LedgerBudgetsChange>(),
+        ),
+        (members_of::<Settings>(), members_of::<SettingsChange>()),
+        (
+            members_of::<PolicyRules>(),
+            members_of::<PolicyRulesChange>(),
+        ),
+    ];
+    for (full, partial) in &pairs {
+        assert_eq!(full, partial);
+    }
+    for schema in [
+        schema_for::<LimitsChange>(Direction::Input).unwrap(),
+        schema_for::<SettingsChange>(Direction::Input).unwrap(),
+        schema_for::<PolicyRulesChange>(Direction::Input).unwrap(),
+        schema_for::<ConfigurationChange>(Direction::Input).unwrap(),
+    ] {
+        assert!(schema.get("required").is_none(), "{schema}");
+    }
+    // A configuration change proposes the keys of `limits_set` and of `policy_set`, and only
+    // those.
+    let mut keys: Vec<String> = members_of::<Settings>()
+        .into_iter()
+        .chain(members_of::<PolicyRules>())
+        .collect();
+    keys.sort();
+    assert_eq!(members_of::<ConfigurationChange>(), keys);
+    let mut recorded: Vec<String> = members_of::<LimitsSet>()
+        .into_iter()
+        .chain(members_of::<PolicySet>())
+        .filter(|k| !["approved_by", "gate", "policy_revision"].contains(&k.as_str()))
+        .collect();
+    recorded.sort();
+    assert_eq!(recorded, keys);
+}
+
+#[test]
+fn the_kinds_of_budget_scope_are_the_budgets_of_limits_set() {
+    use super::machine::{BudgetKind, Budgets};
+    let mut kinds: Vec<String> = BudgetKind::ALL.iter().map(|k| k.id().to_owned()).collect();
+    kinds.sort();
+    assert_eq!(members_of::<Budgets>(), kinds);
+}
+
+#[test]
+fn the_header_of_a_kind_holds_its_kind_and_its_version_as_constants() {
+    let schema = schema_for::<Event<Probe>>(Direction::Input).unwrap();
+    assert_eq!(schema["properties"]["kind"]["const"], "probe_recorded");
+    assert_eq!(schema["properties"]["schema_version"]["const"], 1);
+    assert_eq!(Probe::KIND, EventKind::new("probe_recorded"));
 }

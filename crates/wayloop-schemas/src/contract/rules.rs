@@ -128,11 +128,7 @@ pub fn version(schema: &mut Schema, contract: &Contract) {
 /// `properties` gets them, so that the rule is never lost; `properties` that are not an object
 /// are kept, for the loader of the core to refuse by their place.
 fn constant(schema: &mut Schema, member: &str, value: Value, kind: Option<&str>) {
-    let properties = schema
-        .ensure_object()
-        .entry("properties")
-        .or_insert_with(|| Value::Object(Map::new()));
-    let Value::Object(properties) = properties else {
+    let Some(properties) = properties(schema) else {
         return;
     };
     let description = properties
@@ -148,6 +144,46 @@ fn constant(schema: &mut Schema, member: &str, value: Value, kind: Option<&str>)
     }
     replaced.insert("const".to_owned(), value);
     properties.insert(member.to_owned(), Value::Object(replaced));
+}
+
+/// The integer member `member` of `schema` is at least `min`, which replaces the bound its type
+/// gives, for a value whose least is a rule of its contract rather than of its form, such as
+/// the line limit of a ledger. A member the schema does not declare gets a schema without a
+/// description, which the checks of the generator refuse, so that the rule is never lost.
+pub fn at_least(schema: &mut Schema, member: &str, min: u64) {
+    let Some(properties) = properties(schema) else {
+        return;
+    };
+    let declared = properties
+        .entry(member)
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Value::Object(declared) = declared {
+        declared.insert("minimum".to_owned(), min.into());
+    }
+}
+
+/// The optional boolean member `member` of `schema` is only ever `true`: a flag that is left
+/// out when it does not hold (ADR 0009 C2), so that `false` has no second spelling.
+pub fn only_true(schema: &mut Schema, member: &str) {
+    constant(schema, member, true.into(), Some("boolean"));
+}
+
+/// An object without members declares that it has none, `properties: {}`, so that an input
+/// closes it as it closes every object that declares its members: the derive writes no
+/// `properties` for a struct without fields.
+pub fn no_members(schema: &mut Schema) {
+    properties(schema);
+}
+
+/// The `properties` of `schema`, added empty when it has none, so that a rule written into them
+/// is never lost; `None` when they are not an object, which the loader of the core refuses by
+/// its place.
+fn properties(schema: &mut Schema) -> Option<&mut Map<String, Value>> {
+    let properties = schema
+        .ensure_object()
+        .entry("properties")
+        .or_insert_with(|| Value::Object(Map::new()));
+    properties.as_object_mut()
 }
 
 /// The schema of a string in the named `format`, with its `description`, and its `maxLength`

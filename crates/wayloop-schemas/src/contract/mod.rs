@@ -60,9 +60,10 @@ use crate::artifact::{
 };
 use crate::event::{Actor, ActorKind, EventKind};
 use crate::input::{Commit, PullRequest};
+use crate::result::PullRequestResult;
 use crate::state::{
-    ActionKind, GateKind, GateState, HoldReason, Integrity, IssueState, Phase, QuestionCategory,
-    ReconciliationCode, Resolution, RiskTier, StopReason,
+    ActionKind, GateKind, GateState, HoldReason, Integrity, IssueState, Phase, ProjectStep,
+    QuestionCategory, ReconciliationCode, Resolution, RiskTier, Step, StopReason,
 };
 use crate::validate::{
     BaseStatus, DocumentEntry, DocumentSummary, EntryFormat, InputKind, Origin, ParseError, Policy,
@@ -269,16 +270,56 @@ const ENVELOPE: Registered = registered!(Envelope<Value> as "Envelope");
 const VALIDATE_OUTPUT: Registered = registered!(Envelope<ValidateData> as "Envelope<ValidateData>");
 
 mod embedded;
+mod events;
 mod registry;
 
 pub use embedded::EMBEDDED;
+pub use events::{EVENT_COUNT, EVENTS};
 pub use registry::{
     Area, BRIEF, CHANGE, COMMIT, CONTRACTS, COUNCIL_REPORT, Contract, ContractFile, EPIC, Embedded,
-    GATE, HANDOVER, MILESTONE, PULL_REQUEST, Part, SPECIFICATION, STORY, TASK, VALIDATE,
+    GATE, HANDOVER, MILESTONE, PULL_REQUEST, PULL_REQUEST_RESULT, Part, SPECIFICATION, STORY, TASK,
+    VALIDATE,
 };
 
-/// Every contract type of this crate whose schema is derived, in the byte order of their names.
-pub const TYPES: [Registered; 84] = [
+/// `parts` joined in their order into one array of `N` elements, for the lists of the registry
+/// built from other lists; `fill` is overwritten. A length `N` other than the sum of the lengths
+/// of the parts fails when the constant is compiled.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "evaluated when compiled: an index out of bounds does not compile"
+)]
+const fn joined<T: Copy, const N: usize>(parts: &[&[T]], fill: T) -> [T; N] {
+    let mut all = [fill; N];
+    let mut n = 0;
+    let mut p = 0;
+    while p < parts.len() {
+        let mut i = 0;
+        while i < parts[p].len() {
+            all[n] = parts[p][i];
+            n += 1;
+            i += 1;
+        }
+        p += 1;
+    }
+    assert!(n == N, "the parts do not fill the list");
+    all
+}
+
+/// Every contract type of this crate whose schema is derived, in the byte order of their names:
+/// the types below, with the header of every kind of event, `Event_<Payload>`, after
+/// `EventKind`.
+pub const TYPES: [Registered; TYPES_BEFORE_EVENTS.len() + EVENT_COUNT + TYPES_AFTER_EVENTS.len()] =
+    joined(
+        &[
+            &TYPES_BEFORE_EVENTS,
+            &events::EVENT_TYPES,
+            &TYPES_AFTER_EVENTS,
+        ],
+        ENVELOPE,
+    );
+
+/// The types of [`TYPES`] whose names sort before the headers of the events.
+const TYPES_BEFORE_EVENTS: [Registered; 31] = [
     registered!(ActionKind),
     registered!(Actor),
     registered!(ActorKind),
@@ -310,6 +351,10 @@ pub const TYPES: [Registered; 84] = [
     registered!(Error),
     registered!(ErrorReport),
     registered!(EventKind),
+];
+
+/// The types of [`TYPES`] whose names sort after the headers of the events.
+const TYPES_AFTER_EVENTS: [Registered; 56] = [
     registered!(ExtraSection),
     registered!(Gate),
     registered!(GateKind),
@@ -336,7 +381,9 @@ pub const TYPES: [Registered; 84] = [
     registered!(PlanItemStatus),
     registered!(Pointer),
     registered!(Policy),
+    registered!(ProjectStep),
     registered!(PullRequest),
+    registered!(PullRequestResult),
     registered!(QuestionCategory),
     registered!(Reason),
     registered!(ReconciliationCode),
@@ -354,6 +401,7 @@ pub const TYPES: [Registered; 84] = [
     registered!(Specification),
     registered!(SpecificationStatus),
     registered!(Status),
+    registered!(Step),
     registered!(StopReason),
     registered!(Story),
     registered!(StoryCriterion),

@@ -1,0 +1,1256 @@
+//! The payloads of the kinds whose schema SPEC-0002 owns (section Events), version 1, for the
+//! kinds that the slice of its plan registers. Each is the `payload` of an
+//! [`Event`](super::Event); the header carries the issue, the session, the actor and the cause
+//! of SPEC-0002 R3, and no payload repeats them: a gate, a hold or a reconciliation whose subject
+//! is an issue names it by the member `issue` of the header. A member that is not given is left
+//! out, never written `null`, and a list is written `[]` when empty (ADR 0009 C2).
+
+use schemars::{JsonSchema, Schema};
+use serde::{Deserialize, Serialize};
+
+use super::values::{
+    Attempts, Lens, Minutes, PartNumber, Retries, RetryNumber, SortKey, SortedSet, StoredFile,
+    Turns,
+};
+use super::{Rules, rule};
+use crate::artifact::{ArtifactKind, SpecReference};
+use crate::contract::rules;
+use crate::hash::{CommitSha, GateRef, Sha256};
+use crate::state::{
+    GateKind, HoldReason, IssueState, ProjectStep, QuestionCategory, ReconciliationCode,
+    Resolution, RiskTier, Step,
+};
+use crate::tokens::{ProviderTokens, SizeTokens};
+use crate::validate::Status;
+use crate::value::{
+    ActorId, ArtifactId, BriefId, BriefOrCouncilId, CouncilId, CoverageUnit, EpicId, ExecutorName,
+    IssueNumber, MilestoneId, PathPattern, PolicyName, ProjectName, ProjectPath, PullRequestNumber,
+    QuestionId, ScopeId, SprintId, StoryId, SubjectId, TaskId, Text, ToolName, TrackerHandle,
+};
+use crate::{Code, IssueStep, Pointer};
+
+/// A group of members of the recorded configuration, written once for two types: `$full`, the
+/// members as `limits_set` or `policy_set` records them, every one given; and `$partial`, the
+/// same members each optional, as a configuration gate proposes the keys that loosen, the
+/// members not proposed left out (SPEC-0002, Configuration in the state). A member of a group
+/// holds the full type of a nested group, and its partial type in the partial group.
+macro_rules! configuration_group {
+    (
+        $(#[doc = $doc:literal])*
+        pub struct $full:ident;
+        $(#[doc = $partial_doc:literal])*
+        pub struct $partial:ident;
+        {
+            $(
+                $(#[doc = $member_doc:literal])*
+                $(#[schemars($($rule:tt)*)])?
+                $member:ident: $ty:ty => $partial_ty:ty,
+            )*
+        }
+    ) => {
+        $(#[doc = $doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+        pub struct $full {
+            $(
+                $(#[doc = $member_doc])*
+                $(#[schemars($($rule)*)])?
+                pub $member: $ty,
+            )*
+        }
+
+        $(#[doc = $partial_doc])*
+        #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+        pub struct $partial {
+            $(
+                $(#[doc = $member_doc])*
+                $(#[schemars($($rule)*)])?
+                #[serde(skip_serializing_if = "Option::is_none")]
+                pub $member: Option<$partial_ty>,
+            )*
+        }
+    };
+}
+
+configuration_group! {
+    /// The limits of an issue (SPEC-0002, Limits and budgets).
+    pub struct Limits;
+    /// The limits that a configuration gate proposes, each absent when not proposed.
+    pub struct LimitsChange;
+    {
+        /// The most turns of an issue, from 1.
+        turns_per_issue: Turns => Turns,
+        /// The failed attempt number at which a question `repeated_failure` opens, from 1.
+        attempts: Attempts => Attempts,
+        /// The consecutive attempts on which one check fails at which a question
+        /// `repeated_failure` opens, from 1.
+        same_failure: Attempts => Attempts,
+        /// The most retries of an executor step, from 0.
+        executor_retries: Retries => Retries,
+        /// The length of the lease of a session, in minutes, from 1.
+        lease_minutes: Minutes => Minutes,
+    }
+}
+
+configuration_group! {
+    /// The token budgets of the steps, in provider tokens, each per scope (SPEC-0002, Limits and
+    /// budgets).
+    pub struct Budgets;
+    /// The budgets that a configuration gate proposes, each absent when not proposed.
+    pub struct BudgetsChange;
+    {
+        /// The budget of the `council` steps of one brief, in provider tokens.
+        council: ProviderTokens => ProviderTokens,
+        /// The budget of the `plan` steps of one brief, in provider tokens.
+        planning: ProviderTokens => ProviderTokens,
+        /// The budget of one sprint, in provider tokens.
+        sprint: ProviderTokens => ProviderTokens,
+        /// The budget of one milestone, in provider tokens.
+        milestone: ProviderTokens => ProviderTokens,
+    }
+}
+
+configuration_group! {
+    /// The budgets of the documents of the ledger, in size tokens (SPEC-0003, Budgets).
+    pub struct LedgerBudgets;
+    /// The budgets of the ledger that a configuration gate proposes, each absent when not
+    /// proposed.
+    pub struct LedgerBudgetsChange;
+    {
+        /// The budget of a hand-over, in size tokens.
+        handover: SizeTokens => SizeTokens,
+        /// The budget of a session summary, in size tokens.
+        session: SizeTokens => SizeTokens,
+        /// The budget of an issue summary, in size tokens.
+        issue: SizeTokens => SizeTokens,
+        /// The budget of a milestone summary, in size tokens.
+        milestone: SizeTokens => SizeTokens,
+    }
+}
+
+configuration_group! {
+    /// The approvers, limits and budgets that `limits_set` records (SPEC-0002 R7, R53).
+    pub struct Settings;
+    /// The approvers, limits and budgets that a configuration gate proposes, each absent when
+    /// not proposed.
+    pub struct SettingsChange;
+    {
+        /// The tracker handles of the approvers, sorted by code point, each once, at least one.
+        #[schemars(length(min = 1))]
+        approvers: SortedSet<TrackerHandle> => SortedSet<TrackerHandle>,
+        /// The limits of an issue.
+        limits: Limits => LimitsChange,
+        /// The token budgets of the steps, in provider tokens.
+        budgets: Budgets => BudgetsChange,
+        /// The budgets of the documents of the ledger, in size tokens.
+        ledger_budgets: LedgerBudgets => LedgerBudgetsChange,
+    }
+}
+
+/// An area of the policy, with its paths and its tier (SPEC-0021).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PolicyArea {
+    /// The name of the area, without the `area:` prefix.
+    pub name: PolicyName,
+    /// The patterns of the paths of the area.
+    pub paths: Vec<PathPattern>,
+    /// The risk tier of the area.
+    pub tier: RiskTier,
+}
+
+/// The areas of the policy are ordered by name, each once.
+impl SortKey for PolicyArea {
+    fn sort_key(&self) -> &str {
+        self.name.as_str()
+    }
+}
+
+/// The tier of the paths that match a pattern (SPEC-0002, Risk tier).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PathTier {
+    /// The pattern of the paths.
+    pub pattern: PathPattern,
+    /// The risk tier of those paths.
+    pub tier: RiskTier,
+}
+
+/// The steps that the policy skips for a tier (SPEC-0002 R25).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TierSkip {
+    /// The risk tier.
+    pub tier: RiskTier,
+    /// The steps skipped for it; the only step a policy may skip is `counter_review` (R52).
+    pub steps: Vec<IssueStep>,
+}
+
+/// The skips of the policy are ordered by tier, each tier once.
+impl SortKey for TierSkip {
+    fn sort_key(&self) -> &str {
+        self.tier.id()
+    }
+}
+
+/// The gates of one kind that the policy waives (SPEC-0002 R17, R52; ADR 0032): a gate class is
+/// a kind of gate, refined by tier for `merge`. The policy is flat, so that the profile of ADR
+/// 0032 and its overrides can sit at its root within the four levels of objects of ADR 0009 C4
+/// (#356, decided by the maintainer on 2026-11-28).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = waived_gate_rules)]
+pub struct WaivedGate {
+    /// The kind of the gates waived; in this version only `merge` is accepted, any other kind
+    /// is refused with `policy_waiver_not_allowed` (R52).
+    pub kind: GateKind,
+    /// The risk tiers whose gates of `kind` are waived, sorted by code point, each once;
+    /// required when `kind` is `merge`, absent otherwise. In this version only `small` is
+    /// accepted (R52).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tiers: Option<SortedSet<RiskTier>>,
+}
+
+/// The rules of a waived gate: the tiers of a merge gate.
+fn waived_gate_rules(schema: &mut Schema) {
+    rules::require_if_equals(schema, "kind", GateKind::Merge.id(), &["tiers"]);
+}
+
+impl WaivedGate {
+    /// The rule of a waived gate the schema cannot state: tiers only for `merge`.
+    fn check(&self) -> Result<(), &'static str> {
+        rule(
+            self.tiers.is_none() || self.kind == GateKind::Merge,
+            "the tiers of a waived gate are given only for the kind merge",
+        )
+    }
+}
+
+/// The waived gates are ordered by kind, each kind once.
+impl SortKey for WaivedGate {
+    fn sort_key(&self) -> &str {
+        self.kind.id()
+    }
+}
+
+/// The rules of the waived gates of a policy, each in turn.
+fn check_waived(gates: &SortedSet<WaivedGate>) -> Result<(), &'static str> {
+    gates.items().iter().try_for_each(WaivedGate::check)
+}
+
+configuration_group! {
+    /// The rules of the recorded policy (SPEC-0002 R7, R17, R25; SPEC-0021).
+    pub struct PolicyRules;
+    /// The rules of the policy that a configuration gate proposes, each absent when not
+    /// proposed.
+    pub struct PolicyRulesChange;
+    {
+        /// The name of the project, which names its worktrees (SPEC-0002, Names of a checkout).
+        project_name: ProjectName => ProjectName,
+        /// The areas of the project, with their paths and tiers, sorted by name in code point
+        /// order, each name once.
+        areas: SortedSet<PolicyArea> => SortedSet<PolicyArea>,
+        /// The tiers of the paths that match each pattern.
+        path_tiers: Vec<PathTier> => Vec<PathTier>,
+        /// The steps skipped for each tier, sorted by tier in code point order, each tier once.
+        skips: SortedSet<TierSkip> => SortedSet<TierSkip>,
+        /// The gates the policy waives, by kind, sorted by kind in code point order, each kind
+        /// once; `[]` waives none (R17, R52).
+        waived_gates: SortedSet<WaivedGate> => SortedSet<WaivedGate>,
+        /// The names of the required checks, sorted by code point, each once.
+        required_checks: SortedSet<ToolName> => SortedSet<ToolName>,
+    }
+}
+
+/// `limits_set`: the approvers, limits and budgets in force (SPEC-0002 R7, R53).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LimitsSet {
+    /// The approvers, limits and budgets.
+    #[serde(flatten)]
+    pub settings: Settings,
+    /// The tracker handle of the approver who set them.
+    pub approved_by: TrackerHandle,
+    /// The configuration gate whose approval set them; absent when `wayloop init` or a
+    /// tightening set them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<GateRef>,
+}
+
+/// `policy_set`: the policy in force and its revision (SPEC-0002 R7, R17, R25).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PolicySet {
+    /// SHA-256 of the canonical JSON of the policy, 64 lower-case hexadecimal digits.
+    pub policy_revision: Sha256,
+    /// The rules of the policy.
+    #[serde(flatten)]
+    pub rules: PolicyRules,
+    /// The tracker handle of the approver who set it.
+    pub approved_by: TrackerHandle,
+    /// The configuration gate whose approval set it; absent when `wayloop init` or a tightening
+    /// set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<GateRef>,
+}
+
+impl Rules for PolicySet {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        check_waived(&self.rules.waived_gates)
+    }
+}
+
+/// One item of the plan, with the members that apply to its type; the others are left out
+/// (SPEC-0002, Configuration in the state). A member given for a type it does not apply to is
+/// refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = plan_item_rules)]
+pub struct PlanItem {
+    /// The identifier of the item, in the form of its type.
+    pub id: ArtifactId,
+    /// The type of the item.
+    #[serde(rename = "type")]
+    pub kind: ArtifactKind,
+    /// The status of the item on the tracker.
+    pub status: Status,
+    /// The tracker number of its issue, once it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue: Option<IssueNumber>,
+    /// For a council report, its brief; absent for the other types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brief: Option<BriefId>,
+    /// For a milestone, the council report it was generated from; absent for the other types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub council_report: Option<CouncilId>,
+    /// For a gate issue, the brief or the council report it submits for approval; absent for
+    /// the other types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<BriefOrCouncilId>,
+    /// For a story or a task, its epic; absent for the other types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub epic: Option<EpicId>,
+    /// For an epic or a task, its milestone; absent for the other types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<MilestoneId>,
+    /// For a task, the story it serves; absent for the other types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub story: Option<StoryId>,
+    /// For a task, the specifications and requirements it cites, as the task records them;
+    /// `[]` means none; required for a task, absent for the other types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub specification: Option<Vec<SpecReference>>,
+    /// For a task, the tasks it depends on; `[]` means none; required for a task, absent for
+    /// the other types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depends_on: Option<Vec<TaskId>>,
+    /// For an epic or a task, its area of the policy, without the `area:` prefix; absent for
+    /// the other types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area: Option<PolicyName>,
+    /// For a specification, its coverage units, sorted by code point, each once; `[]` when it
+    /// has none, as before its approval; required for a specification, absent for the other
+    /// types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub units: Option<SortedSet<CoverageUnit>>,
+}
+
+/// The rules of a plan item: the lists of a task and of a specification are required, so that
+/// none has one spelling, `[]`.
+fn plan_item_rules(schema: &mut Schema) {
+    rules::require_if_equals(
+        schema,
+        "type",
+        ArtifactKind::Task.id(),
+        &["specification", "depends_on"],
+    );
+    rules::require_if_equals(schema, "type", ArtifactKind::Specification.id(), &["units"]);
+}
+
+impl PlanItem {
+    /// The rule of a plan item the schema cannot state: each member that applies to some types
+    /// only, whether it is given, the types it applies to, and the rule it breaks otherwise.
+    fn check(&self) -> Result<(), &'static str> {
+        use ArtifactKind::{CouncilReport, Epic, Gate, Milestone, Specification, Story, Task};
+        let typed: [(bool, &[ArtifactKind], &'static str); 10] = [
+            (
+                self.brief.is_some(),
+                &[CouncilReport],
+                "brief is given only for a council report",
+            ),
+            (
+                self.council_report.is_some(),
+                &[Milestone],
+                "council_report is given only for a milestone",
+            ),
+            (
+                self.subject.is_some(),
+                &[Gate],
+                "subject is given only for a gate",
+            ),
+            (
+                self.epic.is_some(),
+                &[Story, Task],
+                "epic is given only for a story or a task",
+            ),
+            (
+                self.milestone.is_some(),
+                &[Epic, Task],
+                "milestone is given only for an epic or a task",
+            ),
+            (
+                self.story.is_some(),
+                &[Task],
+                "story is given only for a task",
+            ),
+            (
+                self.specification.is_some(),
+                &[Task],
+                "specification is given only for a task",
+            ),
+            (
+                self.depends_on.is_some(),
+                &[Task],
+                "depends_on is given only for a task",
+            ),
+            (
+                self.area.is_some(),
+                &[Epic, Task],
+                "area is given only for an epic or a task",
+            ),
+            (
+                self.units.is_some(),
+                &[Specification],
+                "units is given only for a specification",
+            ),
+        ];
+        typed
+            .into_iter()
+            .try_for_each(|(given, kinds, why)| rule(!given || kinds.contains(&self.kind), why))
+    }
+}
+
+/// A lane of a sprint: the paths it may change and its issues (`sprints/`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Lane {
+    /// The name of the lane, as the sprint names it.
+    pub name: ToolName,
+    /// The patterns of the paths of the lane.
+    pub paths: Vec<PathPattern>,
+    /// The tracker numbers of its issues.
+    pub issues: Vec<IssueNumber>,
+}
+
+/// The active sprint, with its lanes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Sprint {
+    /// The identifier of the sprint.
+    pub id: SprintId,
+    /// Its lanes.
+    pub lanes: Vec<Lane>,
+}
+
+/// `plan_observed`: one part of the plan, as the plan adapter observed it (SPEC-0002,
+/// Configuration in the state; SPEC-0003 R59).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PlanObserved {
+    /// SHA-256 of the plan observed before; absent for the baseline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_plan_sha256: Option<Sha256>,
+    /// SHA-256 of the whole observed plan, 64 lower-case hexadecimal digits.
+    pub plan_sha256: Sha256,
+    /// The number of this part, from 1, not above `parts`.
+    pub part: PartNumber,
+    /// The number of parts of the plan, from 1.
+    pub parts: PartNumber,
+    /// The items of this part.
+    pub items: Vec<PlanItem>,
+    /// The active sprint; absent when no sprint is active.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sprint: Option<Sprint>,
+}
+
+/// The rule of a part of an observation split by its adapter: its number is not above the
+/// number of parts (SPEC-0003 R59).
+fn part_of(part: PartNumber, parts: PartNumber) -> Result<(), &'static str> {
+    rule(part <= parts, "part is not above parts")
+}
+
+impl Rules for PlanObserved {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        part_of(self.part, self.parts)?;
+        self.items.iter().try_for_each(PlanItem::check)
+    }
+}
+
+/// `branch_changes_observed`: one part of the paths changed on a branch at a head (SPEC-0002
+/// R25; SPEC-0003 R59).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BranchChangesObserved {
+    /// The branch.
+    pub branch: ToolName,
+    /// The commit at its head.
+    pub head_sha: CommitSha,
+    /// The number of this part, from 1, not above `parts`.
+    pub part: PartNumber,
+    /// The number of parts, from 1; 1 when the paths fit one line.
+    pub parts: PartNumber,
+    /// The changed paths of this part, relative to the root of the project, in Unicode NFC,
+    /// sorted by code point, each once.
+    pub paths: SortedSet<ProjectPath>,
+}
+
+impl Rules for BranchChangesObserved {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        part_of(self.part, self.parts)
+    }
+}
+
+/// A question that a gate of kind `question` asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Question {
+    /// The category of the question.
+    pub category: QuestionCategory,
+    /// The question, with its context.
+    pub text: Text,
+    /// The possible answers, each with its cost; `[]` for a free-text answer.
+    pub options: Vec<Text>,
+    /// The answer the asker recommends, one of `options`, so absent for a free-text answer;
+    /// absent when the engine asks a question with fixed options.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recommendation: Option<Text>,
+}
+
+impl Question {
+    /// The rule of a question the schema cannot state: a recommendation is one of the options.
+    fn check(&self) -> Result<(), &'static str> {
+        rule(
+            self.recommendation
+                .as_ref()
+                .is_none_or(|recommended| self.options.contains(recommended)),
+            "the recommendation of a question is one of its options",
+        )
+    }
+}
+
+/// The keys of the configuration that a gate of kind `configuration` proposes, with their
+/// proposed values, in the shape of `limits_set` and `policy_set`; the keys not proposed are left
+/// out (SPEC-0002, Configuration in the state).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ConfigurationChange {
+    /// The approvers, limits and budgets proposed.
+    #[serde(flatten)]
+    pub settings: SettingsChange,
+    /// The rules of the policy proposed.
+    #[serde(flatten)]
+    pub policy: PolicyRulesChange,
+}
+
+/// The rule of the subject that the schema states, for `gate_opened` and `gate_waived`: a gate
+/// of a kind that names its subject requires it ([`GateKind::names_subject`]).
+fn gate_subject_rules(schema: &mut Schema) {
+    let kinds: Vec<&str> = GateKind::ALL
+        .into_iter()
+        .filter(|kind| kind.names_subject())
+        .map(GateKind::id)
+        .collect();
+    rules::require_if_in(schema, "kind", &kinds, &["subject"]);
+}
+
+/// The rules of the subject that the schema cannot state, for `gate_opened` and `gate_waived`:
+/// a `merge` gate names none, since its subject is the issue of the header; a gate without a
+/// subject is about the issue of the header, which is then given (#356, decided by the
+/// maintainer on 2026-11-28); and the subject is `configuration` exactly for a gate of that
+/// kind.
+fn check_gate_subject(
+    kind: GateKind,
+    subject: Option<&SubjectId>,
+    issue: Option<IssueNumber>,
+) -> Result<(), &'static str> {
+    match subject {
+        None => rule(
+            issue.is_some(),
+            "a gate without subject is about the issue of the header, which is given",
+        ),
+        Some(subject) => {
+            rule(
+                kind != GateKind::Merge,
+                "a merge gate has no subject: it is the issue of the header",
+            )?;
+            rule(
+                subject.is_configuration() == (kind == GateKind::Configuration),
+                "the subject is configuration exactly for a gate of kind configuration",
+            )
+        }
+    }
+}
+
+/// `gate_opened`: a pending decision of a person (SPEC-0002, Gates and approval states).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = gate_opened_rules)]
+pub struct GateOpened {
+    /// The kind of the gate.
+    pub kind: GateKind,
+    /// The artifact the gate decides, or `configuration` for a gate of kind `configuration`;
+    /// required for every kind but `merge` and `question`, and for a question about an
+    /// artifact; absent for `merge`, and absent only when the subject is the issue of the
+    /// header, which is then given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<SubjectId>,
+    /// The question; required when `kind` is `question`, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<Question>,
+    /// The report, plan or change proposed, as stored; absent when the gate proposes none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<StoredFile>,
+    /// The keys that loosen and their proposed values; required when `kind` is
+    /// `configuration`, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub configuration: Option<ConfigurationChange>,
+}
+
+/// The rules of `gate_opened`: the subject, the question and the configuration of their kinds.
+fn gate_opened_rules(schema: &mut Schema) {
+    gate_subject_rules(schema);
+    rules::require_if_equals(schema, "kind", GateKind::Question.id(), &["question"]);
+    rules::require_if_equals(
+        schema,
+        "kind",
+        GateKind::Configuration.id(),
+        &["configuration"],
+    );
+}
+
+impl Rules for GateOpened {
+    fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
+        check_gate_subject(self.kind, self.subject.as_ref(), issue)?;
+        rule(
+            self.question.is_some() == (self.kind == GateKind::Question),
+            "question is given only when kind is question",
+        )?;
+        rule(
+            self.configuration.is_some() == (self.kind == GateKind::Configuration),
+            "configuration is given only when kind is configuration",
+        )?;
+        self.question.as_ref().map_or(Ok(()), Question::check)?;
+        self.configuration
+            .as_ref()
+            .and_then(|change| change.policy.waived_gates.as_ref())
+            .map_or(Ok(()), check_waived)
+    }
+}
+
+/// `gate_resolved`: a recorded approver decided a gate (SPEC-0002 G2 to G4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GateResolved {
+    /// The gate, by the hash of its `gate_opened` event.
+    pub gate: GateRef,
+    /// How it was decided.
+    pub resolution: Resolution,
+    /// The tracker handle of the approver.
+    pub by: TrackerHandle,
+}
+
+crate::contract_enum! {
+    /// Why the engine withdrew a gate, `reason` (SPEC-0002, Events). It serialises as its
+    /// identifier.
+    pub enum WithdrawalReason {
+        /// The subject of the gate was superseded.
+        SubjectSuperseded = "subject_superseded",
+        /// The head of the pull request changed.
+        HeadChanged = "head_changed",
+        /// A required check failed.
+        ChecksFailed = "checks_failed",
+        /// The pull request was closed without a merge.
+        PullRequestClosed = "pull_request_closed",
+        /// The pull request merged without the gate.
+        Bypassed = "bypassed",
+        /// The structured block of the tracker validates again.
+        BlockValid = "block_valid",
+        /// A new configuration replaced the one the gate proposed.
+        ConfigurationReplaced = "configuration_replaced",
+        /// The issue left `review` while the question of I46 was pending.
+        ReviewLeft = "review_left",
+    }
+}
+
+/// `gate_withdrawn`: the engine withdrew a pending gate (SPEC-0002 G5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GateWithdrawn {
+    /// The gate, by the hash of its `gate_opened` event.
+    pub gate: GateRef,
+    /// Why it was withdrawn.
+    pub reason: WithdrawalReason,
+}
+
+/// `gate_waived`: a gate is waived by the policy instead of being opened (ADR 0029, ADR 0032;
+/// SPEC-0002 R17, R39); it is never recorded as a decision of a person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = gate_waived_rules)]
+pub struct GateWaived {
+    /// The kind of the waived gate; in this version only `merge` (R52).
+    pub kind: GateKind,
+    /// The artifact the waived gate decides, or `configuration`, as in `gate_opened`: required
+    /// for a kind that names its subject, absent for `merge`, and absent only when the subject
+    /// is the issue of the header, which is then given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<SubjectId>,
+    /// The risk tier of the issue, which the policy waives; required when `kind` is `merge`,
+    /// absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier: Option<RiskTier>,
+    /// The revision of the policy that waives it.
+    pub policy_revision: Sha256,
+    /// The tracker handle of the approver of that policy.
+    pub policy_approved_by: TrackerHandle,
+}
+
+/// The rules of `gate_waived` the schema states: the subject of its kind, the tier of a merge.
+fn gate_waived_rules(schema: &mut Schema) {
+    gate_subject_rules(schema);
+    rules::require_if_equals(schema, "kind", GateKind::Merge.id(), &["tier"]);
+}
+
+impl Rules for GateWaived {
+    fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
+        check_gate_subject(self.kind, self.subject.as_ref(), issue)?;
+        rule(
+            self.tier.is_none() || self.kind == GateKind::Merge,
+            "tier is given only when kind is merge",
+        )
+    }
+}
+
+/// `gate_bypassed`: a pull request merged without its approval (SPEC-0002 I24).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GateBypassed {
+    /// The pending merge gate that was bypassed; absent when none was open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<GateRef>,
+    /// The merge commit on the default branch.
+    pub merge_commit: CommitSha,
+}
+
+crate::contract_enum! {
+    /// What an approver decided, `decision` (SPEC-0001 R17). It serialises as its identifier.
+    pub enum ApprovalDecision {
+        /// The subject is approved.
+        Approve = "approve",
+        /// The subject is rejected.
+        Reject = "reject",
+    }
+}
+
+/// `approval_recorded`: an approval or a rejection by a person (SPEC-0001 R17; SPEC-0002 G2,
+/// G3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ApprovalRecorded {
+    /// The gate decided.
+    pub gate: GateRef,
+    /// The decision.
+    pub decision: ApprovalDecision,
+    /// The tracker handle of the person.
+    pub by: TrackerHandle,
+    /// For a `roadmap` or `roadmap_change` gate, SHA-256 of the content of the proposal the
+    /// approval carries; absent for the other kinds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal_sha256: Option<Sha256>,
+}
+
+/// `question_answered`: a person answered a question gate (SPEC-0002 G4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QuestionAnswered {
+    /// The question gate.
+    pub gate: GateRef,
+    /// The answer, as written.
+    pub text: Text,
+    /// The option the answer names, one of the options of the question; absent when it names
+    /// none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub option: Option<Text>,
+    /// For a question of a council report, its identifier `Q<k>`; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question_id: Option<QuestionId>,
+    /// The tracker handle of the person who answered.
+    pub by: TrackerHandle,
+}
+
+crate::contract_enum! {
+    /// The name of an input of the engine, `input` (SPEC-0002, Events, table Inputs). It
+    /// serialises as its identifier.
+    pub enum InputName {
+        /// The runtime starts a run.
+        RunStartRequested = "run_start_requested",
+        /// A session is requested.
+        SessionStartRequested = "session_start_requested",
+        /// A claim of an issue is requested.
+        ClaimRequested = "claim_requested",
+        /// A step of an issue is requested.
+        StepRequested = "step_requested",
+        /// A step of the project is requested.
+        ProjectStepRequested = "project_step_requested",
+        /// The holder renews its lease.
+        LeaseRenewalRequested = "lease_renewal_requested",
+        /// The holder ends its session.
+        SessionEndRequested = "session_end_requested",
+        /// A late hand-over is submitted.
+        HandoverSubmitted = "handover_submitted",
+        /// A specification is submitted.
+        SpecificationSubmitted = "specification_submitted",
+        /// The result of a step.
+        StepResult = "step_result",
+        /// The result of `verify`.
+        VerificationResult = "verification_result",
+        /// An executor failed or timed out.
+        ExecutorFailure = "executor_failure",
+        /// The report of the council.
+        CouncilReport = "council_report",
+        /// A plan proposed from a council report.
+        PlanProposal = "plan_proposal",
+        /// A change of the roadmap proposed by a reconciliation.
+        RoadmapChangeProposal = "roadmap_change_proposal",
+        /// The plan as observed.
+        PlanObserved = "plan_observed",
+        /// The paths changed on a branch.
+        BranchChangesObserved = "branch_changes_observed",
+        /// A brief submitted on its gate issue.
+        BriefSubmitted = "brief_submitted",
+        /// An approval or a rejection by a person.
+        Approval = "approval",
+        /// An answer by a person.
+        Answer = "answer",
+        /// A person asks to remove a hold.
+        UnblockRequested = "unblock_requested",
+        /// A person stops an issue or a brief.
+        StopRequested = "stop_requested",
+        /// A person asks for a transition of an artifact.
+        StatusChangeRequested = "status_change_requested",
+        /// A pull request was opened.
+        PullRequestOpened = "pull_request_opened",
+        /// The head of a pull request changed.
+        PullRequestSynchronized = "pull_request_synchronized",
+        /// A run of the checks of a pull request ended.
+        PullRequestChecksCompleted = "pull_request_checks_completed",
+        /// A review of a pull request was submitted.
+        PullRequestReviewSubmitted = "pull_request_review_submitted",
+        /// A pull request merged.
+        PullRequestMerged = "pull_request_merged",
+        /// A pull request was closed without a merge.
+        PullRequestClosed = "pull_request_closed",
+        /// A pull request was reopened.
+        PullRequestReopened = "pull_request_reopened",
+        /// An issue was closed.
+        IssueClosed = "issue_closed",
+        /// An issue was reopened.
+        IssueReopened = "issue_reopened",
+        /// A push to the default branch that no pull request merged.
+        DefaultBranchPushed = "default_branch_pushed",
+        /// A structured block of the tracker does not validate.
+        TrackerBlockInvalid = "tracker_block_invalid",
+    }
+}
+
+/// `input_ignored`: an observation with no effect, with the code that says why (SPEC-0002,
+/// Input classes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InputIgnored {
+    /// The name of the input.
+    pub input: InputName,
+    /// Why it had no effect, a code of section Errors.
+    pub code: Code,
+    /// RFC 6901 pointer into the input, at the member that carries the reason; absent when the
+    /// reason is the whole input.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<Pointer>,
+    /// The values accepted at `pointer`, with the meaning of `expected` of an error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(description = crate::error::EXPECTED)]
+    pub expected: Option<Vec<serde_json::Value>>,
+}
+
+/// The agent that runs a lens of `review`: its executor and its holder (SPEC-0002 R49).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Verifier {
+    /// The executor of the verifier.
+    pub executor: ExecutorName,
+    /// The holder of the verifier.
+    pub holder: ActorId,
+}
+
+/// `step_started`: the dispatch of a step (SPEC-0002 I3, P3); its hash names the dispatch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = step_started_rules)]
+pub struct StepStarted {
+    /// The step dispatched.
+    pub step: Step,
+    /// For a step of the project, the brief or the report it runs on; absent for a step of an
+    /// issue, whose subject is the issue of the header, which is then given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<ArtifactId>,
+    /// The executor of the step; absent for a step the engine runs itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor: Option<ExecutorName>,
+    /// Whether the dispatch counts as a turn of the issue.
+    pub turn: bool,
+    /// The number of the attempt, from 1.
+    pub attempt: Attempts,
+    /// For `review`, the lens of the dispatch; required for `review`, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lens: Option<Lens>,
+    /// For `review`, the agent that runs the lens; required for `review`, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verifier: Option<Verifier>,
+}
+
+impl Rules for StepStarted {
+    fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
+        let review = self.step == Step::Issue(IssueStep::Review);
+        rule(
+            review || (self.lens.is_none() && self.verifier.is_none()),
+            "lens and verifier are given only for review",
+        )?;
+        rule(
+            matches!(self.step, Step::Project(_)) || (self.subject.is_none() && issue.is_some()),
+            "a step of an issue names no subject: it is the issue of the header, which is given",
+        )
+    }
+}
+
+/// The rules of `step_started`: the lens and the verifier of `review`, and the subject of a
+/// step of the project.
+fn step_started_rules(schema: &mut Schema) {
+    rules::require_if_equals(
+        schema,
+        "step",
+        IssueStep::Review.id(),
+        &["lens", "verifier"],
+    );
+    rules::require_if_in(
+        schema,
+        "step",
+        &ProjectStep::ALL.map(ProjectStep::id),
+        &["subject"],
+    );
+}
+
+crate::contract_enum! {
+    /// How a step ended, `outcome` (SPEC-0002, Inputs, `step_result`). It serialises as its
+    /// identifier.
+    pub enum StepOutcome {
+        /// The step completed.
+        Completed = "completed",
+        /// The step asks for changes.
+        ChangesRequested = "changes_requested",
+        /// The step raised a question.
+        QuestionRaised = "question_raised",
+    }
+}
+
+/// The steps whose `step_completed` names a head: `verify`, the head it verified (I10), and
+/// `pull_request`, the head of the branch of the issue on the tracker after the step (I44).
+const HEAD_STEPS: [IssueStep; 2] = [IssueStep::Verify, IssueStep::PullRequest];
+
+/// `step_completed`: a step completed, or was skipped (SPEC-0002 I5 to I14, I27, I44).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = step_completed_rules)]
+pub struct StepCompleted {
+    /// The step.
+    pub step: Step,
+    /// How it ended.
+    pub outcome: StepOutcome,
+    /// The steps skipped after it, in order; `[]` means none.
+    pub skipped: Vec<IssueStep>,
+    /// The output of the step, as stored; absent when the step stored none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<StoredFile>,
+    /// For `verify`, the head it verified; for `pull_request`, the head the result names, the
+    /// head of the branch of the issue on the tracker after the step; required for these two
+    /// steps, absent for the other steps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_sha: Option<CommitSha>,
+}
+
+impl Rules for StepCompleted {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        rule(
+            self.head_sha.is_none()
+                || matches!(self.step, Step::Issue(step) if HEAD_STEPS.contains(&step)),
+            "head_sha is given only for verify and pull_request",
+        )
+    }
+}
+
+/// The rules of `step_completed`: the head of the steps that name one.
+fn step_completed_rules(schema: &mut Schema) {
+    rules::require_if_in(
+        schema,
+        "step",
+        &HEAD_STEPS.map(IssueStep::id),
+        &["head_sha"],
+    );
+}
+
+crate::contract_enum! {
+    /// How an executor failed, `error` (SPEC-0002, Inputs, `executor_failure`). It serialises
+    /// as its identifier.
+    pub enum ExecutorError {
+        /// The executor reported an error.
+        Error = "error",
+        /// The executor did not answer in time.
+        Timeout = "timeout",
+    }
+}
+
+/// `step_retried`: an executor failed with retries left (SPEC-0002 I28).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StepRetried {
+    /// The step.
+    pub step: Step,
+    /// How the executor failed.
+    pub error: ExecutorError,
+    /// The retries of the step, this one included, from 1.
+    pub retries: RetryNumber,
+}
+
+crate::contract_enum! {
+    /// Why the retries of a step ran out, `cause` (SPEC-0002 I29). It serialises as its
+    /// identifier.
+    pub enum FailureCause {
+        /// The last result was rejected.
+        ResultRejected = "result_rejected",
+        /// The executor reported an error.
+        Error = "error",
+        /// The executor did not answer in time.
+        Timeout = "timeout",
+    }
+}
+
+/// `step_failed`: the retries of a step are exhausted (SPEC-0002 I29).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StepFailed {
+    /// The step.
+    pub step: Step,
+    /// Why its last try failed.
+    pub cause: FailureCause,
+    /// The retries of the step, from 0.
+    pub retries: Retries,
+}
+
+crate::contract_enum! {
+    /// What ended an attempt, `source` (SPEC-0002 R26). It serialises as its identifier.
+    pub enum FailureSource {
+        /// The deterministic checks of `verify` failed.
+        Verification = "verification",
+        /// A required check of the pull request failed.
+        PullRequestChecks = "pull_request_checks",
+        /// `review` found uncovered units.
+        Review = "review",
+        /// The merge was rejected.
+        MergeRejected = "merge_rejected",
+    }
+}
+
+/// The failure note of an attempt, which the next brief carries (SPEC-0006 R8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FailureNote {
+    /// What was tried.
+    pub tried: Text,
+    /// What failed.
+    pub failed: Text,
+    /// The first error, as reported.
+    pub first_error: Text,
+    /// What to try next.
+    pub next: Text,
+}
+
+/// `attempt_failed`: an attempt of an issue failed, with its failure note (SPEC-0002 R26).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = attempt_failed_rules)]
+pub struct AttemptFailed {
+    /// The number of the attempt that failed, from 1.
+    pub attempt: Attempts,
+    /// What ended it.
+    pub source: FailureSource,
+    /// The names of the failing checks, sorted by code point, each once; `[]` when no check
+    /// failed, as for `review` and `merge_rejected`.
+    pub failing_checks: SortedSet<ToolName>,
+    /// For `review`, the coverage units found uncovered, sorted by code point, each once, at
+    /// least one; required when `source` is `review`, absent otherwise (#356, decided by the maintainer on
+    /// 2026-11-28).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub uncovered_units: Option<SortedSet<CoverageUnit>>,
+    /// The failure note.
+    pub note: FailureNote,
+}
+
+/// The rules of `attempt_failed`: the uncovered units of a review.
+fn attempt_failed_rules(schema: &mut Schema) {
+    rules::require_if_equals(
+        schema,
+        "source",
+        FailureSource::Review.id(),
+        &["uncovered_units"],
+    );
+}
+
+impl Rules for AttemptFailed {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        rule(
+            self.uncovered_units.is_none() || self.source == FailureSource::Review,
+            "uncovered_units is given only when source is review",
+        )
+    }
+}
+
+/// `issue_blocked`: a hold was added to the issue of the header (SPEC-0002, Holds); no target,
+/// since the target is computed at the removal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = issue_blocked_rules)]
+pub struct IssueBlocked {
+    /// The reason of the hold.
+    pub reason: HoldReason,
+    /// The question gate of a hold `question`; required for that reason, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<GateRef>,
+}
+
+/// The rules of `issue_blocked`: the gate of a question.
+fn issue_blocked_rules(schema: &mut Schema) {
+    rules::require_if_equals(schema, "reason", HoldReason::Question.id(), &["gate"]);
+}
+
+impl Rules for IssueBlocked {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        rule(
+            self.gate.is_none() || self.reason == HoldReason::Question,
+            "gate is given only when reason is question",
+        )
+    }
+}
+
+/// `issue_unblocked`: the last hold of the issue of the header was removed (SPEC-0002, Holds).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IssueUnblocked {
+    /// The reason of the hold removed.
+    pub removed: HoldReason,
+    /// The state the issue resumes at.
+    pub resumed_at: IssueState,
+}
+
+/// `issue_done`: the cycle of the issue of the header completed by a merge (SPEC-0002 I18,
+/// I24).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IssueDone {
+    /// The number of the pull request that closed it.
+    pub pull_request: PullRequestNumber,
+    /// The merge commit on the default branch.
+    pub merge_commit: CommitSha,
+}
+
+/// `artifact_status_changed`: the status of an artifact changed (SPEC-0002 R43).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ArtifactStatusChanged {
+    /// The artifact.
+    pub artifact: ArtifactId,
+    /// Its status before.
+    pub from: Status,
+    /// Its status after, never `from`.
+    pub to: Status,
+    /// The tracker handle of the person who changed it; absent for a transition of the engine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<TrackerHandle>,
+}
+
+impl Rules for ArtifactStatusChanged {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        rule(self.from != self.to, "to differs from from")
+    }
+}
+
+crate::contract_enum! {
+    /// The kind of the scope of a token budget, one per budget of `limits_set` (SPEC-0002,
+    /// Limits and budgets). It serialises as its identifier.
+    pub enum BudgetKind {
+        /// The `council` steps of one brief.
+        Council = "council",
+        /// The `plan` steps of one brief.
+        Planning = "planning",
+        /// One sprint.
+        Sprint = "sprint",
+        /// One milestone.
+        Milestone = "milestone",
+    }
+}
+
+/// The scope of a token budget.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BudgetScope {
+    /// The kind of the scope.
+    pub kind: BudgetKind,
+    /// The brief, the sprint or the milestone of the scope.
+    pub id: ScopeId,
+}
+
+/// A budget of a scope and the provider tokens it counted, the members of `budget_exhausted`
+/// and `budget_restored`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BudgetCount {
+    /// The scope.
+    pub scope: BudgetScope,
+    /// The budget of the scope, in provider tokens.
+    pub budget: ProviderTokens,
+    /// The provider tokens the scope counted.
+    pub provider_tokens: ProviderTokens,
+}
+
+/// `budget_exhausted`: the provider tokens of a scope reached its budget (SPEC-0002 R29).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BudgetExhausted {
+    /// The scope, its budget and its count, which is not below the budget.
+    #[serde(flatten)]
+    pub count: BudgetCount,
+}
+
+impl Rules for BudgetExhausted {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        rule(
+            self.count.provider_tokens >= self.count.budget,
+            "the provider tokens of an exhausted budget are not below the budget",
+        )
+    }
+}
+
+/// `budget_restored`: the budget of an exhausted scope was raised above its count (SPEC-0002
+/// R29).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BudgetRestored {
+    /// The scope, its new budget and its count, which is below the budget.
+    #[serde(flatten)]
+    pub count: BudgetCount,
+}
+
+impl Rules for BudgetRestored {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        rule(
+            self.count.budget > self.count.provider_tokens,
+            "a restored budget is above the provider tokens counted",
+        )
+    }
+}
+
+/// `reconciliation_required`: an observation is not consistent with the state (SPEC-0002 R32;
+/// SPEC-0007).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReconciliationRequired {
+    /// The artifact found inconsistent; absent only when it is the issue of the header, which
+    /// is then given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<SubjectId>,
+    /// The inconsistency found.
+    pub code: ReconciliationCode,
+    /// What was observed, for a person; absent when the code says enough.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Text>,
+}
+
+impl Rules for ReconciliationRequired {
+    fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
+        rule(
+            self.subject.is_some() || issue.is_some(),
+            "a reconciliation without subject is about the issue of the header, which is given",
+        )
+    }
+}

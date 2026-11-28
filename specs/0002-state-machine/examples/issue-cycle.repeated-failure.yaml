@@ -2,7 +2,7 @@
 # A trace, not an event fixture: inputs, events and fields of SPEC-0002.
 scenario: issue_cycle_repeated_failure
 configuration:
-  approvers: [maintainer]
+  approvers: ["@maintainer"]
   limits: {turns_per_issue: 20, attempts: 3, same_failure: 2, executor_retries: 2, lease_minutes: 120}
 initial:
   issues:
@@ -28,7 +28,7 @@ steps:
       question: {category: repeated_failure, options: [retry, stop]}
   - input: {name: step_requested, class: command, issue: 12, step: build, at: "2026-11-17T10:46:00Z"}
     expect: {refused: [issue_on_hold], record: []}
-  - input: {name: answer, class: observation, external_id: "comment:901", actor: maintainer, gate: G1, text: "retry", option: retry, at: "2026-11-17T11:00:00Z"}
+  - input: {name: answer, class: observation, external_id: "comment:901", actor: "@maintainer", gate: G1, text: "retry", option: retry, at: "2026-11-17T11:00:00Z"}
     expect:
       issue_state: build
       attempt: 1

@@ -1,0 +1,235 @@
+//! The value forms that only the payloads of the events use (SPEC-0002, Events; SPEC-0003,
+//! Payloads): counts with their unit, the reference to a stored file, the lists sorted by code
+//! point without duplicates, and the enums that more than one kind shares. A form that other
+//! contracts use too lives in [`value`](crate::value), [`hash`](crate::hash),
+//! [`time`](crate::time), [`tokens`](crate::tokens) or [`state`](crate::state).
+
+use std::borrow::Cow;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use super::refuse;
+use crate::Reason;
+use crate::hash::Sha256;
+use crate::state::RiskTier;
+use crate::value::{CommonDirPath, CoverageUnit, ProjectPath, ToolName, TrackerHandle};
+
+crate::positive_integer! {
+    /// The number of an attempt of an issue, from 1, or a number of attempts (SPEC-0002,
+    /// Limits and budgets).
+    pub struct Attempts;
+}
+
+crate::positive_integer! {
+    /// A number of turns of an issue, from 1: a turn is one executor step started for the
+    /// issue (SPEC-0002, Limits and budgets).
+    pub struct Turns;
+}
+
+crate::count_integer! {
+    /// A number of retries of an executor step, from 0 (SPEC-0002, Limits and budgets).
+    pub struct Retries;
+}
+
+crate::positive_integer! {
+    /// The number of a retry of an executor step, from 1: the retries of the step, the one
+    /// recorded included (SPEC-0002 I28).
+    pub struct RetryNumber;
+}
+
+crate::positive_integer! {
+    /// A duration in whole minutes, from 1.
+    pub struct Minutes;
+}
+
+crate::count_integer! {
+    /// The turns of the model inside one executor call, a count from 0; never the turns of an
+    /// issue (SPEC-0003 R45).
+    pub struct ModelTurns;
+}
+
+crate::count_integer! {
+    /// A duration in whole milliseconds, from 0.
+    pub struct DurationMs;
+}
+
+crate::count_integer! {
+    /// An amount of money in integer micro-units of its currency, from 0: one millionth of a
+    /// unit, so `420000` is 0.42 of the currency (SPEC-0003, Common fields).
+    pub struct Micros;
+}
+
+crate::count_integer! {
+    /// A size in bytes, from 0.
+    pub struct ByteCount;
+}
+
+crate::count_integer! {
+    /// A number of errors, from 0.
+    pub struct ErrorCount;
+}
+
+crate::positive_integer! {
+    /// The occurrence of an act on a pull request, from 1: the first close, the second close.
+    pub struct Occurrence;
+}
+
+crate::positive_integer! {
+    /// The number of a part of an observation split by its adapter, or the number of its parts,
+    /// from 1 (SPEC-0003 R59).
+    pub struct PartNumber;
+}
+
+crate::positive_integer! {
+    /// The version of the format of the lines of a ledger, from 1 (SPEC-0003 R23).
+    pub struct FormatVersion;
+}
+
+crate::positive_integer! {
+    /// A size limit in bytes, from 1.
+    pub struct ByteLimit;
+}
+
+/// A file stored once under the git common directory and named by its content (SPEC-0003,
+/// Common fields): content larger than an event is never inlined.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StoredFile {
+    /// Path of the file relative to the git common directory, for example
+    /// `wayloop/blobs/<sha256>`.
+    pub file: CommonDirPath,
+    /// SHA-256 of the bytes of the file, 64 lower-case hexadecimal digits.
+    pub sha256: Sha256,
+}
+
+crate::contract_enum! {
+    /// How a session or a run is attended, `mode`. It serialises as its identifier.
+    pub enum ExecutionMode {
+        /// Inside a session of a person, who answers at the terminal.
+        InSession = "in_session",
+        /// Without a person; questions wait on the tracker.
+        Unattended = "unattended",
+    }
+}
+
+crate::contract_enum! {
+    /// The question a verifier answers about a coverage unit, `lens` (SPEC-0003, Coverage and
+    /// verification). It serialises as its identifier.
+    pub enum Lens {
+        /// Is there code that implements the unit, cited by file and line.
+        Presence = "presence",
+        /// Does that code do what the criterion says, edge cases included.
+        Behaviour = "behaviour",
+        /// Does a test fail without that code and pass with it.
+        Proof = "proof",
+    }
+}
+
+/// The key that orders the elements of a [`SortedSet`]: a text compared by code point, which
+/// is the byte order of UTF-8.
+pub trait SortKey {
+    /// The key of the element.
+    fn sort_key(&self) -> &str;
+}
+
+/// [`SortKey`] for value forms whose key is their own text.
+macro_rules! keyed_by_text {
+    ($($name:ty),*) => {
+        $(impl SortKey for $name {
+            fn sort_key(&self) -> &str {
+                self.as_str()
+            }
+        })*
+    };
+}
+
+keyed_by_text!(ToolName, TrackerHandle, ProjectPath, CoverageUnit);
+
+/// [`SortKey`] for the enums of the contracts, whose key is their spelling.
+macro_rules! keyed_by_id {
+    ($($name:ty),*) => {
+        $(impl SortKey for $name {
+            fn sort_key(&self) -> &str {
+                self.id()
+            }
+        })*
+    };
+}
+
+keyed_by_id!(RiskTier);
+
+/// Why a list with a repeated key is not read as a [`SortedSet`].
+const REPEATED: &str = "a list sorted by code point holds each key once";
+
+/// Why a list out of order is not read as a [`SortedSet`].
+const NOT_SORTED: &str = "a list must be sorted by code point";
+
+/// A list sorted by the code points of the key of its elements, without two elements of one
+/// key, as the specifications require of approvers, check names, coverage units, paths, tiers
+/// and the entries of the policy keyed by a name (SPEC-0002, Events; SPEC-0003, Payloads). Its
+/// schema is that of the list: JSON Schema cannot state the order, so reading refuses a list in
+/// order whose key repeats with the reason `duplicate`, and any other list out of order with the
+/// reason `syntax`, which the loader reports with the code `event_schema` (SPEC-0003 AC46; #356,
+/// decided by the maintainer on 2026-11-28). It is written `[]` when empty.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SortedSet<T>(Vec<T>);
+
+impl<T: SortKey> SortedSet<T> {
+    /// The list `items` when it is sorted by key without a repeated key; otherwise the reason
+    /// of the refusal: `duplicate` for a list in order whose key repeats, `syntax` for a list
+    /// out of order.
+    ///
+    /// # Errors
+    ///
+    /// The reason, `duplicate` or `syntax`, when `items` is not sorted by key without a repeated
+    /// key.
+    pub fn new(items: Vec<T>) -> Result<Self, Reason> {
+        if items.is_sorted_by(|a, b| a.sort_key() < b.sort_key()) {
+            Ok(Self(items))
+        } else if items.is_sorted_by(|a, b| a.sort_key() <= b.sort_key()) {
+            Err(Reason::Duplicate)
+        } else {
+            Err(Reason::Syntax)
+        }
+    }
+
+    /// The elements, in order.
+    #[must_use]
+    pub fn items(&self) -> &[T] {
+        &self.0
+    }
+}
+
+impl<T: Serialize> Serialize for SortedSet<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de, T: SortKey + Deserialize<'de>> Deserialize<'de> for SortedSet<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let items = Vec::<T>::deserialize(deserializer)?;
+        Self::new(items).map_err(|reason| {
+            let why = if reason == Reason::Duplicate {
+                REPEATED
+            } else {
+                NOT_SORTED
+            };
+            refuse(reason, why)
+        })
+    }
+}
+
+impl<T: JsonSchema> JsonSchema for SortedSet<T> {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        format!("SortedSet_{}", T::schema_name()).into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        Vec::<T>::json_schema(generator)
+    }
+}

@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/issue_unblocked/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "698393f134cb353e8b73e5fab7790c3be99a2253f6e1b9b078afb7722eca8ab7"
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "$id": "https://salvo8519.github.io/wayloop/schemas/results/pull_request/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The result of the step `pull_request` (SPEC-0002, Inputs, `step_result`; I44), as the runtime hands it to the engine with the outcome `completed`: the pull request of the issue and the head of its branch on the tracker after the step, the head it pushed or, when it pushed nothing, the head already there. The head is required, so a result without it is refused with `result_schema` (decided by the maintainer on 2026-11-28, final check 5).",
+  "properties": {
+    "head_sha": {
+      "description": "The head of the branch of the issue on the tracker after the step.",
+      "format": "commit-sha",
+      "maxLength": 64,
+      "minLength": 40,
+      "type": "string"
+    },
+    "number": {
+      "description": "The number of the pull request of the issue.",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "Version of the schema of the result the document was written against.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "number",
+    "head_sha"
+  ],
+  "title": "PullRequestResult",
+  "type": "object"
+}

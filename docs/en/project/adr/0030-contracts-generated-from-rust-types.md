@@ -297,6 +297,24 @@ with its tests and the architecture page.
   accepted is internal, holds for every other failure. Each such rule is written in the
   description of the schema, so that a client reads it, and a test shows that the type refuses
   a document that breaks it.
+- 2026-11-28, with #356 (G1, G5), decided by the maintainer on 2026-11-28: every other rule of a
+  contract that the subset cannot express, a member given only under a condition ("absent
+  otherwise", "only when") or a relation between two values (a recommendation among the options,
+  the last line of a citation not before the first, a part not above the number of parts), is a
+  further case of the amendment above, refused by one mechanism: the trait `event::Rules` of each
+  payload, which reading an `Event<P>` calls where it refuses two causes, and which the loader of
+  the ledger reports as `event_schema` with the reason `conflict`. The identifier of an actor of
+  kind `person` is a tracker handle in lower case, and the type refuses another spelling with the
+  reason `syntax`. A list that a contract requires sorted by code point without a repeated key
+  (the approvers, the checks of a run by name, the required and failing checks, the coverage
+  units, the changed paths, the areas, skips and waived gates of the policy) is the type
+  `event::values::SortedSet`, which refuses a list in order whose key repeats with the reason
+  `duplicate` and any other list out of order with the reason `syntax` (SPEC-0003 AC46). The
+  reason travels in the message of the error of reading, written and read by one pair of
+  functions of `event` (`refuse`, `refusal_reason`). A new area `results` holds the results of
+  steps that the runtime hands to the engine, one contract per step under the name of its step,
+  from `results/pull_request`; it follows rule (B), as the area `inputs`, whose contracts stay
+  the input kinds of `wayloop validate`.
 
 ## Consequences
 

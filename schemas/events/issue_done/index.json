@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/issue_done/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "966530f13b114f5aba0e48078fff410d6263a993333f2dbe345b67e94a77536f"
+    }
+  }
+}

@@ -5,12 +5,12 @@
 # `step_started` events.
 scenario: issue_cycle_happy_path
 configuration:
-  approvers: [maintainer]
+  approvers: ["@maintainer"]
   limits: {turns_per_issue: 20, attempts: 3, same_failure: 2, executor_retries: 2, lease_minutes: 120}
   policy:
     areas: [{name: core, paths: ["crates/"], tier: substantial}]
     skips: [{tier: small, steps: [counter_review]}]
-    merge_waived_tiers: []
+    waived_gates: []
     required_checks: [rust]
 initial:
   phase: delivery
@@ -21,7 +21,7 @@ initial:
     - {id: EPIC-0001, status: approved}
     - {id: STORY-0001, status: approved}
     - {id: SPEC-0001, status: approved}
-    - {id: TASK-0001, issue: 12, status: approved, area: core, depends_on: [], specifications: [SPEC-0001], requirements: ["SPEC-0001 R1"]}
+    - {id: TASK-0001, issue: 12, status: approved, area: core, depends_on: [], specification: [{spec: SPEC-0001, requirements: [R1]}]}
   issues:
     - {issue: 12, issue_state: open, holds: [], turns: 0, attempt: 1}
 steps:
@@ -81,13 +81,13 @@ steps:
       record: [pull_request_checks_completed, gate_opened, checkout_released]
       checkout_released: {reason: awaiting_merge}
       artifacts: {TASK-0001: implementing}
-  - input: {name: approval, class: observation, external_id: "comment:9001", actor: agent-b, decision: approve, at: "2026-11-17T11:21:00Z"}
+  - input: {name: approval, class: observation, external_id: "comment:9001", actor: "@agent-b", decision: approve, at: "2026-11-17T11:21:00Z"}
     expect: {issue_state: merge, gate: pending, record: [input_ignored], code: actor_not_authorised}
-  - input: {name: approval, class: observation, external_id: "comment:9002", actor: maintainer, decision: approve, at: "2026-11-17T11:30:00Z"}
+  - input: {name: approval, class: observation, external_id: "comment:9002", actor: "@maintainer", decision: approve, at: "2026-11-17T11:30:00Z"}
     expect: {issue_state: merge, gate: resolved, record: [approval_recorded, gate_resolved]}
   - next_steps: {now: "2026-11-17T11:30:05Z", free_workers: 1}
     expect: {actions: [{kind: merge, issue: 12}]}
-  - input: {name: pull_request_merged, class: observation, external_id: "pull_request:40:merged", actor: maintainer, head_sha: H1, changed_paths: ["crates/wayloop-core/src/record.rs"], at: "2026-11-17T11:31:00Z"}
+  - input: {name: pull_request_merged, class: observation, external_id: "pull_request:40:merged", actor: "@maintainer", head_sha: H1, changed_paths: ["crates/wayloop-core/src/record.rs"], at: "2026-11-17T11:31:00Z"}
     note: Every verdict of the unit 0001/R1/AC1 was produced on the merged head H1, so no coverage_stale is recorded (R51, SPEC-0003 R16).
     expect:
       issue_state: done

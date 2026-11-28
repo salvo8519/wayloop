@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/pull_request_reopened/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "75d57ef23e2ca8ec9f9dfb02803cc2cc78a9ad44a2e17e6149e3332a25aed3d6"
+    }
+  }
+}

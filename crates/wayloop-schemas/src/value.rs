@@ -580,14 +580,100 @@ crate::formatted_text! {
 }
 
 crate::formatted_text! {
-    /// A tracker handle: `@` followed by the user name of the tracker, 1 to 39 letters, digits
-    /// or single hyphens, not starting or ending with a hyphen, for example `@example-owner`.
+    /// A tracker handle, the one spelling of a person: `@` followed by the user name of the
+    /// tracker in lower case, 1 to 39 lower-case letters, digits or single hyphens, not starting
+    /// or ending with a hyphen, for example `@example-owner`.
     pub struct TrackerHandle = Format::TrackerHandle;
+}
+
+/// The most characters of the user name of a [`TrackerHandle`], after its `@`.
+pub const TRACKER_USER_MAX_CHARS: usize = 39;
+
+impl TrackerHandle {
+    /// Whether `text` is a tracker handle: `@`, then 1 to [`TRACKER_USER_MAX_CHARS`] lower-case
+    /// ASCII letters, digits or single hyphens, none at either end. A person has one spelling,
+    /// so a handle in upper case is refused (#356, decided by the maintainer on 2026-11-28). The
+    /// format checker of the core and the reading of an actor of kind `person` call it.
+    #[must_use]
+    pub fn accepts(text: &str) -> bool {
+        text.strip_prefix('@').is_some_and(|name| {
+            (1..=TRACKER_USER_MAX_CHARS).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && !name.starts_with('-')
+                && !name.ends_with('-')
+                && !name.contains("--")
+        })
+    }
+}
+
+crate::formatted_text! {
+    /// A coverage unit, one acceptance criterion of an active requirement:
+    /// `<spec>/<requirement>/<criterion>`, the sequence of the specification (four digits, or
+    /// five or more without a leading zero), `R` and a number from 1, `AC` and a number from 1,
+    /// for example `0009/R6/AC3` (SPEC-0003, Coverage and verification).
+    pub struct CoverageUnit = Format::CoverageUnit;
+}
+
+crate::formatted_text! {
+    /// An ISO 4217 code of a currency, three upper-case letters, for example `USD` or `EUR`.
+    pub struct Currency = Format::Currency;
+}
+
+crate::formatted_text! {
+    /// The identity of a ledger, a UUID chosen when the ledger is created, in its canonical
+    /// text of lower-case hexadecimal digits, for example `5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54`;
+    /// its first eight digits name the sessions of the ledger (SPEC-0003 R47).
+    pub struct LedgerId = Format::Uuid;
+}
+
+crate::formatted_text! {
+    /// A version of the engine, in Semantic Versioning 2.0.0, for example `0.1.0`.
+    pub struct EngineVersion = Format::SemanticVersion;
+}
+
+crate::formatted_text! {
+    /// The name of the project, the slug that names its worktrees `<project>-<issue>`:
+    /// lower-case words of `a` to `z` and `0` to `9` joined by single hyphens, for example
+    /// `wayloop`; `wayloop init` refuses more than five words (SPEC-0002, Names of a checkout).
+    pub struct ProjectName = Format::ProjectName;
+}
+
+crate::formatted_text! {
+    /// The identifier of an artifact, in the form of its type (SPEC-0001, Identifiers): `BRIEF-`,
+    /// `COUNCIL-`, `GATE-`, `EPIC-`, `STORY-`, `SPEC-`, `CHANGE-` or `TASK-` and a sequence, `M`
+    /// and a number, or `HANDOVER-<issue>-<k>`, for example `TASK-0001`, `SPEC-0003` or `M1`.
+    pub struct ArtifactId = Format::ArtifactId;
+}
+
+/// The subject of a gate of kind `configuration`: the configuration of a run, which has no
+/// identifier of an artifact.
+pub const CONFIGURATION_SUBJECT: &str = crate::state::GateKind::Configuration.id();
+
+crate::formatted_text! {
+    /// The subject of a gate or of a reconciliation that is not an issue: the identifier of an
+    /// artifact in the form of its type, or `configuration` for the configuration of a run. An
+    /// issue is named by the member `issue` of the header of the event.
+    pub struct SubjectId = Format::SubjectId;
+}
+
+impl SubjectId {
+    /// Whether the subject is the configuration of a run rather than an artifact.
+    #[must_use]
+    pub fn is_configuration(&self) -> bool {
+        self.as_str() == CONFIGURATION_SUBJECT
+    }
 }
 
 crate::positive_integer! {
     /// Number of a tracker issue, from 1.
     pub struct IssueNumber;
+}
+
+crate::positive_integer! {
+    /// Number of a pull request on the tracker, from 1.
+    pub struct PullRequestNumber;
 }
 
 crate::positive_integer! {
@@ -680,8 +766,9 @@ non_empty_text! {
 }
 
 non_empty_text! {
-    /// The name of a role of the council, as the project configures it, for example `critic`;
-    /// an identifier rather than prose, of at least one character.
+    /// The name of a role, as the project configures it: a role of the council, for example
+    /// `critic`, or the role an executor plays in a step, for example `implementer` or
+    /// `reviewer`; an identifier rather than prose, of at least one character.
     pub struct RoleName;
 }
 
@@ -707,6 +794,31 @@ non_empty_text! {
     /// observes it so that a repeated delivery of one fact gives the same value and two facts
     /// never share one, for example `pull_request:12:opened` (SPEC-0003, Common fields).
     pub struct ExternalId <= EXTERNAL_ID_MAX_CHARS;
+}
+
+non_empty_text! {
+    /// The name of an executor, as the project configures it, for example `claude_code`; an
+    /// identifier rather than prose, of at least one character.
+    pub struct ExecutorName;
+}
+
+non_empty_text! {
+    /// A pattern of paths of the project, as the policy writes it (SPEC-0021), for example
+    /// `crates/wayloop-core/**`; of at least one character.
+    pub struct PathPattern;
+}
+
+non_empty_text! {
+    /// The identifier of a sprint, as the plan names it, for example `S03`; of at least one
+    /// character.
+    pub struct SprintId;
+}
+
+non_empty_text! {
+    /// The identifier of the scope of a budget, as the plan writes it: the brief for `council`
+    /// and `planning`, the sprint for `sprint`, the milestone for `milestone`, for example
+    /// `BRIEF-0001`, `S03` or `M1`; of at least one character.
+    pub struct ScopeId;
 }
 
 /// The schema of an object whose members the contract does not describe, with its

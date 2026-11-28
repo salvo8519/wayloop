@@ -112,43 +112,87 @@ fn oracle_format(name: &str, text: &str) -> bool {
         }
         "tracker-handle" => {
             HANDLE
-                .get_or_init(|| full("@[A-Za-z0-9](-?[A-Za-z0-9])*"))
+                .get_or_init(|| full("@[a-z0-9](-?[a-z0-9])*"))
                 .is_match(text)
                 && text.len() <= 40
         }
-        _ => panic!("the oracle has no check for the format {name}"),
+        _ => oracle_ledger_format(name, text)
+            .unwrap_or_else(|| panic!("the oracle has no check for the format {name}")),
     }
 }
 
-const FORMATS: [&str; 27] = [
-    "date",
-    "utc-date-time",
-    "timestamp",
-    "sha256",
-    "session-id",
-    "language-tag",
-    "tracker-handle",
-    "project-path",
-    "common-dir-path",
-    "capability",
-    "policy-name",
-    "brief-id",
-    "council-id",
-    "brief-or-council-id",
-    "gate-id",
-    "epic-id",
-    "story-id",
-    "spec-id",
-    "change-id",
-    "task-id",
-    "milestone-id",
-    "handover-id",
-    "requirement-id",
-    "criterion-id",
-    "decision-id",
-    "question-id",
-    "json-pointer",
-];
+/// The checks of the oracle for the formats of the ledger and of the events, written from
+/// SPEC-0003 (Common fields, Coverage and verification) and the standards they cite; `None` for
+/// another format.
+fn oracle_ledger_format(name: &str, text: &str) -> Option<bool> {
+    let accepted = match name {
+        "commit-sha" => {
+            static COMMIT: OnceLock<Regex> = OnceLock::new();
+            COMMIT
+                .get_or_init(|| full("[0-9a-f]{40}|[0-9a-f]{64}"))
+                .is_match(text)
+        }
+        "coverage-unit" => {
+            static UNIT: OnceLock<Regex> = OnceLock::new();
+            UNIT.get_or_init(|| full("([0-9]{4}|[1-9][0-9]{4,})/R[1-9][0-9]*/AC[1-9][0-9]*"))
+                .is_match(text)
+        }
+        "project-name" => {
+            static PROJECT: OnceLock<Regex> = OnceLock::new();
+            PROJECT
+                .get_or_init(|| full("[a-z0-9]+(-[a-z0-9]+)*"))
+                .is_match(text)
+        }
+        "artifact-id" => is_artifact_id(text),
+        "subject-id" => text == "configuration" || is_artifact_id(text),
+        "currency" => {
+            static CURRENCY: OnceLock<Regex> = OnceLock::new();
+            CURRENCY.get_or_init(|| full("[A-Z]{3}")).is_match(text)
+        }
+        "uuid" => {
+            static UUID: OnceLock<Regex> = OnceLock::new();
+            UUID.get_or_init(|| {
+                full("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+            })
+            .is_match(text)
+        }
+        "semantic-version" => {
+            // The regular expression that semver.org suggests for Semantic Versioning 2.0.0.
+            static SEMVER: OnceLock<Regex> = OnceLock::new();
+            SEMVER
+                .get_or_init(|| {
+                    full(
+                        r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?",
+                    )
+                })
+                .is_match(text)
+        }
+        _ => return None,
+    };
+    Some(accepted)
+}
+
+/// Whether `text` is the identifier of an artifact, by the oracle, written from SPEC-0001
+/// (Identifiers).
+fn is_artifact_id(text: &str) -> bool {
+    static ARTIFACT: OnceLock<Regex> = OnceLock::new();
+    ARTIFACT
+        .get_or_init(|| {
+            full(
+                "(BRIEF|COUNCIL|GATE|EPIC|STORY|SPEC|CHANGE|TASK)-([0-9]{4}|[1-9][0-9]{4,})|M(0|[1-9][0-9]*)|HANDOVER-[1-9][0-9]*-[1-9][0-9]*",
+            )
+        })
+        .is_match(text)
+}
+
+/// Every named format, by its name: the one list of `wayloop_schemas::Format`. The oracle
+/// checks each with its own regular expression, and `FORMAT_EXAMPLES` gives each its examples.
+fn formats() -> Vec<&'static str> {
+    wayloop_schemas::Format::ALL
+        .iter()
+        .map(|f| f.id())
+        .collect()
+}
 
 /// The formats the oracle checks with its own builtin check, independent of the core.
 const BUILTIN: [&str; 2] = ["date", "json-pointer"];
@@ -171,7 +215,7 @@ pub(crate) fn oracle(schema: &Value) -> jsonschema::Validator {
     let mut options = jsonschema::draft202012::options()
         .should_validate_formats(true)
         .should_ignore_unknown_formats(false);
-    for name in FORMATS.into_iter().filter(|n| !BUILTIN.contains(n)) {
+    for name in formats().into_iter().filter(|n| !BUILTIN.contains(n)) {
         options = options.with_format(name, move |text: &str| oracle_format(name, text));
     }
     options.build(schema).unwrap()
@@ -901,22 +945,23 @@ fn a_format_applies_to_strings_only() {
 
 #[test]
 fn the_formats_of_the_tests_are_every_named_format() {
-    let named: Vec<&str> = wayloop_schemas::Format::ALL
-        .iter()
-        .map(|f| f.id())
-        .collect();
-    assert_eq!(named, FORMATS);
+    let named = formats();
     let examples: Vec<&str> = FORMAT_EXAMPLES.iter().map(|(name, _, _)| *name).collect();
     let mut sorted = examples.clone();
     sorted.sort_unstable();
     let mut all = named.clone();
     all.sort_unstable();
     assert_eq!(sorted, all);
+    // The oracle has a check of its own for every format it does not know as a builtin; it
+    // panics on a format it has none for.
+    for name in named.into_iter().filter(|n| !BUILTIN.contains(n)) {
+        oracle_format(name, "");
+    }
 }
 
 #[test]
 fn every_named_format_is_known_to_the_interpreter_and_to_the_oracle() {
-    for name in FORMATS {
+    for name in formats() {
         let schema = json!({"type": "string", "format": name});
         assert!(Schema::load(&schema).is_ok(), "{name}");
         check(&schema, &json!("not one of them"));
@@ -924,7 +969,111 @@ fn every_named_format_is_known_to_the_interpreter_and_to_the_oracle() {
 }
 
 /// Accepted and refused examples of each named format.
-const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 27] = [
+const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 35] = [
+    (
+        "commit-sha",
+        &[
+            "3f1c2a9b7d4e5f60718293a4b5c6d7e8f9012345",
+            "0008101820283038404850586068707880889098a0a8b0b8c0c8d0d8e0e8f0f8",
+        ],
+        &[
+            "3F1C2A9B7D4E5F60718293A4B5C6D7E8F9012345",
+            "3f1c2a9",
+            "3f1c2a9b7d4e5f60718293a4b5c6d7e8f90123450",
+            "g f1c2a9b7d4e5f60718293a4b5c6d7e8f901234",
+            "",
+        ],
+    ),
+    (
+        "coverage-unit",
+        &["0009/R6/AC3", "0001/R12/AC10", "12345/R1/AC1"],
+        &[
+            "0009/R6",
+            "009/R6/AC3",
+            "01234/R6/AC3",
+            "0009/R0/AC3",
+            "0009/R6/AC03",
+            "SPEC-0009/R6/AC3",
+            "0009/r6/ac3",
+            "0009/R6/AC3/",
+        ],
+    ),
+    (
+        "project-name",
+        &["wayloop", "time-tracker-2"],
+        &["", "Wayloop", "way_loop", "way--loop", "-way", "loop-"],
+    ),
+    (
+        "artifact-id",
+        &[
+            "BRIEF-0001",
+            "COUNCIL-0001",
+            "GATE-0001",
+            "M0",
+            "M12",
+            "EPIC-0003",
+            "STORY-0042",
+            "SPEC-0003",
+            "CHANGE-0012",
+            "TASK-10000",
+            "HANDOVER-12-3",
+        ],
+        &[
+            "",
+            "configuration",
+            "TASK-1",
+            "task-0001",
+            "M02",
+            "HANDOVER-12",
+            "RULING-0001",
+            "12",
+        ],
+    ),
+    (
+        "subject-id",
+        &["configuration", "SPEC-0003", "M1", "BRIEF-0001"],
+        &["", "Configuration", "configurations", "SPEC-3", "12"],
+    ),
+    (
+        "currency",
+        &["USD", "EUR"],
+        &["usd", "US", "USDT", "US1", ""],
+    ),
+    (
+        "uuid",
+        &[
+            "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+            "00000000-0000-0000-0000-000000000000",
+        ],
+        &[
+            "5B0C7A1E-3D4F-4E8A-9B2C-6D1E0F3A7B54",
+            "5b0c7a1e3d4f4e8a9b2c6d1e0f3a7b54",
+            "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b5",
+            "{5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54}",
+            "",
+        ],
+    ),
+    (
+        "semantic-version",
+        &[
+            "0.1.0",
+            "1.20.3",
+            "1.0.0-rc.1",
+            "1.0.0-alpha-1+build.7",
+            "1.0.0+20270115",
+        ],
+        &[
+            "0.1",
+            "01.0.0",
+            "1.0.0-01",
+            "1.0.0-",
+            "1.0.0+",
+            "1.0.0-a..b",
+            "v1.0.0",
+            "1.0.0.0",
+            "",
+        ],
+    ),
     (
         "timestamp",
         &[
@@ -1117,8 +1266,19 @@ const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 27] = [
     ),
     (
         "tracker-handle",
-        &["@a", "@example-owner", "@A1-b2-c3"],
-        &["a", "@", "@-a", "@a-", "@a--b", "@a_b", "@a.b", "example"],
+        &["@a", "@example-owner", "@a1-b2-c3"],
+        &[
+            "a",
+            "@",
+            "@-a",
+            "@a-",
+            "@a--b",
+            "@a_b",
+            "@a.b",
+            "example",
+            "@A1-b2-c3",
+            "@Example",
+        ],
     ),
     (
         "brief-id",
@@ -1258,6 +1418,13 @@ fn fixes_of_formats() {
         ("policy-name", "2fa", None),
         ("tracker-handle", "example", Some("@example")),
         ("tracker-handle", "@@example", None),
+        ("tracker-handle", "@Example-Owner", Some("@example-owner")),
+        ("tracker-handle", "Example", Some("@example")),
+        ("artifact-id", "task 107", Some("TASK-0107")),
+        ("artifact-id", "m02", Some("M2")),
+        ("artifact-id", "RULING-0001", None),
+        ("subject-id", "spec-3", Some("SPEC-0003")),
+        ("project-name", "Way Loop", Some("way-loop")),
         ("language-tag", "en_GB", Some("en-GB")),
         ("language-tag", "english", None),
         ("date", "2026-11-20T08:00:00Z", None),
@@ -1874,7 +2041,7 @@ proptest! {
     /// value the format accepts.
     #[test]
     fn formats_agree_with_the_oracle_and_fixes_are_accepted(
-        format in proptest::sample::select(FORMATS.to_vec()),
+        format in proptest::sample::select(formats()),
         text in prop_oneof![
             "[A-Za-z]{0,9}[ _-]?[0-9]{0,6}(-[0-9]{1,3})?",
             "@?[A-Za-z0-9-]{0,42}",

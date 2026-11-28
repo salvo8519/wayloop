@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/ledger_created/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "79f5eaea818570a9981f37cc9a713afe938ebb9e86e2fe8b46a2427efcdf6fc2"
+    }
+  }
+}
