@@ -2,12 +2,12 @@
 
 | | |
 | --- | --- |
-| Status | Draft |
+| Status | Approved |
 | Milestone | M1 · Engine core |
 | Owner | @salvo8519 |
 | Related | #12, #48, #50, #51, #52, #58, #161, #162, #309, #316; ADR 0002, ADR 0003, ADR 0006, ADR 0007, ADR 0008, ADR 0009, ADR 0010, ADR 0013, ADR 0028, ADR 0029, ADR 0030; SPEC-0001, SPEC-0002, SPEC-0004, SPEC-0005, SPEC-0006, SPEC-0007, SPEC-0008, SPEC-0009, SPEC-0010, SPEC-0020, SPEC-0021 |
 | Commit scope | ledger |
-| History | Reopened on 2026-11-25 for the counter-review; approval pending |
+| History | Reopened on 2026-11-25 for the counter-review; approved by the maintainer on 2026-11-28 after six counter-review checks (#351), by the merge of this change (Q14) |
 
 ## Problem
 Agent sessions end, crash and hand over to each other, often in parallel worktrees of one
