@@ -769,7 +769,9 @@ One condition gives one error. A value that breaks its schema is refused for its
 broken rule, in the order type, then length or range, then format: a wrong type stops every
 other rule of the value, and a string outside its length bounds is not checked against its
 format, so the text `ab` where a digest of 64 characters is expected gets `length` alone, not
-`length` and `syntax` (#364, decided by the maintainer on 2026-11-28).
+`length` and `syntax` (#364, decided by the maintainer on 2026-11-28). A value outside its
+accepted values (`enum`, `const`) is refused with `enum` alone, after its type and before its
+length or range and its format, which the accepted values already fix (#364, decided by the orchestrator on 2026-11-28 by the maintainer's criterion).
 
 No error copies a list that grows with the input; it points to where the list is (decided by the
 maintainer on 2026-11-25, superseding the earlier decision of the same day that each error of

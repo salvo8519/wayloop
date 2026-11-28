@@ -100,8 +100,13 @@ impl Checker<'_> {
             self.push(message, pointer, Reason::Range);
             return;
         }
-        if let Some(values) = &rules.values {
-            self.values(values, value, pointer);
+        // One error per value (#364): the accepted values already fix the length and the form.
+        if rules
+            .values
+            .as_ref()
+            .is_some_and(|values| !self.values(values, value, pointer))
+        {
+            return;
         }
         match value {
             Value::String(text) => self.string(rules, text, pointer),
@@ -112,9 +117,10 @@ impl Checker<'_> {
         }
     }
 
-    fn values(&mut self, values: &Values, value: &Value, pointer: &Pointer) {
+    /// Whether `value` is one of the accepted `values`; reports `enum` when it is not.
+    fn values(&mut self, values: &Values, value: &Value, pointer: &Pointer) -> bool {
         if values.list.iter().any(|accepted| same(accepted, value)) {
-            return;
+            return true;
         }
         let message = if values.is_const {
             format!("The value must be {}.", quoted(&values.list))
@@ -125,6 +131,7 @@ impl Checker<'_> {
             .error(message, pointer, Reason::Enum)
             .with_expected(values.list.iter().cloned());
         self.errors.push(error);
+        false
     }
 
     /// Checks the name `key` of the member at `at` against the node `names`, a schema of

@@ -834,6 +834,35 @@ fn a_failing_length_stops_the_check_of_the_format() {
     );
 }
 
+/// A failing `enum` or `const` stops the other checks of the value: the accepted values already
+/// fix its length and its form (#364, decided by the orchestrator on 2026-11-28 by the
+/// maintainer's criterion).
+#[test]
+fn a_failing_enum_stops_the_bounds_and_the_format() {
+    let formatted = json!({"type": "string", "enum": ["2026-11-28"], "format": "date"});
+    assert_eq!(check(&formatted, &json!("2026-11-28")), []);
+    assert_eq!(
+        found(&check(&formatted, &json!("2026-02-30"))),
+        [(String::new(), Reason::Enum)]
+    );
+    let bounded = json!({"type": "string", "const": "ab", "maxLength": 2});
+    assert_eq!(check(&bounded, &json!("ab")), []);
+    assert_eq!(
+        found(&check(&bounded, &json!("abc"))),
+        [(String::new(), Reason::Enum)]
+    );
+    let integer = json!({"type": "integer", "enum": [1, 2], "maximum": 2});
+    assert_eq!(
+        found(&check(&integer, &json!(3))),
+        [(String::new(), Reason::Enum)]
+    );
+    // The type comes first.
+    assert_eq!(
+        found(&check(&formatted, &json!(7))),
+        [(String::new(), Reason::Type)]
+    );
+}
+
 #[test]
 fn a_format_applies_to_strings_only() {
     let schema = json!({"format": "date"});

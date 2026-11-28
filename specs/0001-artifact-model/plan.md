@@ -140,7 +140,8 @@ crates to the allowlist), `type` to `type`, `enum` and `const` to `enum` with `e
 length keywords to `length`, numeric bounds to `range`, `format` to `syntax`. A value gets one
 error, for its most basic broken rule in the order `type`, bounds, `format`: a failing bound of
 a string stops the check of its format (#364, decided by the maintainer on 2026-11-28; SPEC-0001
-Errors). Errors on `/id`
+Errors); a failing `enum` or `const` comes after `type` and stops the bounds and the format
+(#364, decided by the orchestrator on 2026-11-28 by the maintainer's criterion). Errors on `/id`
 are left to the identifier stage, so that each fault gets one error with its own code
 (`identifier_format`).
 

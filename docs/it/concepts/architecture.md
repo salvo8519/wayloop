@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 9663e52de821
+source_hash: 84d514c32c77
 ---
 # Architettura
 
@@ -301,7 +301,7 @@ posto, è rifiutato quando viene caricato: nessuna regola di uno schema è ignor
 | Parola chiave | Significato | Motivo dell'errore |
 | --- | --- | --- |
 | `type` | `boolean`, `integer`, `string`, `array` o `object`; un intero è un numero finito senza parte frazionaria, quindi `2.0` lo è | `type`, e su quel valore non si controlla altro |
-| `enum`, `const` | Valori accettati: stringhe, interi, booleani o `null`, confrontati per valore | `enum`, con i valori accettati in `expected` |
+| `enum`, `const` | Valori accettati: stringhe, interi, booleani o `null`, confrontati per valore | `enum`, con i valori accettati in `expected`, e i limiti e il formato di quel valore non sono controllati |
 | `minLength`, `maxLength` | Limiti di una stringa, in code point Unicode | `length`, e il formato di quella stringa non è controllato |
 | `minItems`, `maxItems` | Limiti di un array | `length` |
 | `minimum`, `maximum` | Limiti interi inclusi, accanto a `type: integer` | `range` |
@@ -316,7 +316,8 @@ posto, è rifiutato quando viene caricato: nessuna regola di uno schema è ignor
 | `$schema`, `$id`, `$comment`, `title`, `description` | Annotazioni, alla radice per `$schema` e `$id` | |
 
 Una condizione dà un solo errore: un valore è rifiutato per la regola più elementare che viola,
-nell'ordine `type`, poi i limiti (`length` o `range`), poi il formato (`syntax`). Il testo `ab`
+nell'ordine `type`, poi i valori accettati (`enum`), poi i limiti (`length` o `range`), poi il
+formato (`syntax`). Il testo `ab`
 dove è atteso uno `sha256` è rifiutato con il solo `length`, non con `length` e `syntax`.
 
 La condizione di un `if` usa `type`, `properties`, `required`, `enum`, `const` e `contains`.

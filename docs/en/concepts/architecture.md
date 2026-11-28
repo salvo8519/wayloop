@@ -282,7 +282,7 @@ silently ignored.
 | Keyword | Meaning | Reason of the error |
 | --- | --- | --- |
 | `type` | `boolean`, `integer`, `string`, `array` or `object`; an integer is a finite number without a fraction, so `2.0` is one | `type`, and nothing else is checked on that value |
-| `enum`, `const` | Accepted values: strings, integers, booleans or `null`, compared by value | `enum`, with the accepted values in `expected` |
+| `enum`, `const` | Accepted values: strings, integers, booleans or `null`, compared by value | `enum`, with the accepted values in `expected`, and the bounds and the format of that value are not checked |
 | `minLength`, `maxLength` | Bounds of a string, in Unicode code points | `length`, and the format of that string is not checked |
 | `minItems`, `maxItems` | Bounds of an array | `length` |
 | `minimum`, `maximum` | Inclusive integer bounds, beside `type: integer` | `range` |
@@ -297,7 +297,8 @@ silently ignored.
 | `$schema`, `$id`, `$comment`, `title`, `description` | Annotations, at the root for `$schema` and `$id` | |
 
 One condition gives one error: a value is refused for its most basic broken rule, in the order
-`type`, then the bounds (`length` or `range`), then the format (`syntax`). The text `ab` where
+`type`, then the accepted values (`enum`), then the bounds (`length` or `range`), then the
+format (`syntax`). The text `ab` where
 a `sha256` is expected is refused with `length` alone, not with `length` and `syntax`.
 
 The condition of an `if` uses `type`, `properties`, `required`, `enum`, `const` and `contains`.

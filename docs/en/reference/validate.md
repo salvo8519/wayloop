@@ -632,7 +632,7 @@ Every error found is listed in `error.errors`; the first one is repeated at the 
    `artifact_schema` found by the check `parts` comes in the stage of the parts. The errors of
    the name of a member come before the errors of its value, at the same pointer. The schema
    pass gives one error per value, for its most basic broken rule, in the order `type`, then
-   `length` or `range`, then `syntax` of its format: a text too short for its format is
+   `enum`, then `length` or `range`, then `syntax` of its format: a text too short for its format is
    refused with `length` alone.
 
 Every `pointer` of the result is an RFC 6901 pointer; the schemas of the output and of the

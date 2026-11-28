@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 1fb20beef89c
+source_hash: 9464f69c24df
 ---
 # wayloop validate
 
@@ -661,7 +661,7 @@ Ogni errore trovato è elencato in `error.errors`; il primo è ripetuto al livel
    parti. Gli errori del nome
    di un membro vengono prima degli errori del suo valore, allo stesso puntatore. Il passaggio
    dello schema dà un solo errore per valore, per la regola più elementare che viola,
-   nell'ordine `type`, poi `length` o `range`, poi `syntax` del suo formato: un testo troppo
+   nell'ordine `type`, poi `enum`, poi `length` o `range`, poi `syntax` del suo formato: un testo troppo
    corto per il suo formato è rifiutato con il solo `length`.
 
 Ogni `pointer` del risultato è un puntatore RFC 6901; gli schemi dell'output e dell'envelope gli
