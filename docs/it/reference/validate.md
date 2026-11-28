@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 4984d454537c
+source_hash: 1fb20beef89c
 ---
 # wayloop validate
 
@@ -659,7 +659,10 @@ Ogni errore trovato è elencato in `error.errors`; il primo è ripetuto al livel
    assenti dopo quelli presenti, nell'ordine in cui lo schema li elenca come obbligatori. Un
    errore del codice `artifact_schema` trovato dal controllo `parts` viene nella fase delle
    parti. Gli errori del nome
-   di un membro vengono prima degli errori del suo valore, allo stesso puntatore.
+   di un membro vengono prima degli errori del suo valore, allo stesso puntatore. Il passaggio
+   dello schema dà un solo errore per valore, per la regola più elementare che viola,
+   nell'ordine `type`, poi `length` o `range`, poi `syntax` del suo formato: un testo troppo
+   corto per il suo formato è rifiutato con il solo `length`.
 
 Ogni `pointer` del risultato è un puntatore RFC 6901; gli schemi dell'output e dell'envelope gli
 danno il formato `json-pointer`, che un validatore JSON Schema controlla quando la verifica dei

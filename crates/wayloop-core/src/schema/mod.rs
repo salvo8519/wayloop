@@ -17,7 +17,7 @@
 //! | --- | --- | --- |
 //! | `type` | One of `boolean`, `integer`, `string`, `array`, `object`; an integer is a number without a fraction, so `2.0` is one | `type`; the other keywords of the value are not checked |
 //! | `enum`, `const` | Accepted values: strings, integers, booleans or `null`; numbers compare by value, so `4364.0` equals `4364` | `enum`, with the accepted values in `expected` |
-//! | `minLength`, `maxLength` | Bounds of a string, in Unicode code points | `length` |
+//! | `minLength`, `maxLength` | Bounds of a string, in Unicode code points | `length`; the format of the string is not checked |
 //! | `minItems`, `maxItems` | Bounds of an array | `length` |
 //! | `minimum`, `maximum` | Inclusive integer bounds, compared by value; the schema must also say `type: integer` | `range` |
 //! | `format` | One of the named formats below, checked on strings | `syntax`, with a corrected value in `fix` when one can be derived |
@@ -78,6 +78,12 @@
 //! | `json-pointer` | An RFC 6901 pointer: empty, or reference tokens each after `/`, in which `~` is followed by `0` or `1` | none |
 //!
 //! # Order of the errors
+//!
+//! A value breaks one rule at a time: its most basic one, in the order `type`, then the bounds
+//! (`length` or `range`), then `format` (`syntax`), so that one condition gives one error at a
+//! pointer (#364, decided by the maintainer on 2026-11-28). A failing `type` stops every other
+//! keyword of the value, and a failing bound of a string stops the check of its format: the
+//! text `ab` where a `sha256` of 64 characters is expected is refused with `length` alone.
 //!
 //! Every error is found in one pass, in document order: a value's own errors come before the
 //! errors inside it; the members of an object are visited in the byte order of their keys

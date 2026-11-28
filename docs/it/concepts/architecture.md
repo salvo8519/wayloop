@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: d26a1665d774
+source_hash: 9663e52de821
 ---
 # Architettura
 
@@ -302,7 +302,7 @@ posto, è rifiutato quando viene caricato: nessuna regola di uno schema è ignor
 | --- | --- | --- |
 | `type` | `boolean`, `integer`, `string`, `array` o `object`; un intero è un numero finito senza parte frazionaria, quindi `2.0` lo è | `type`, e su quel valore non si controlla altro |
 | `enum`, `const` | Valori accettati: stringhe, interi, booleani o `null`, confrontati per valore | `enum`, con i valori accettati in `expected` |
-| `minLength`, `maxLength` | Limiti di una stringa, in code point Unicode | `length` |
+| `minLength`, `maxLength` | Limiti di una stringa, in code point Unicode | `length`, e il formato di quella stringa non è controllato |
 | `minItems`, `maxItems` | Limiti di un array | `length` |
 | `minimum`, `maximum` | Limiti interi inclusi, accanto a `type: integer` | `range` |
 | `format` | Un formato con nome del core, sulle stringhe | `syntax`, con un valore corretto in `fix` quando si può ricavare |
@@ -314,6 +314,10 @@ posto, è rifiutato quando viene caricato: nessuna regola di uno schema è ignor
 | `if` e `then`, `allOf` | Requisiti condizionali: quando il valore soddisfa la condizione di `if`, i membri del `required` di `then` devono essere presenti; `allOf` elenca coppie di questo tipo | `requires`, con i membri verificati dalla condizione in `pointers` |
 | `$ref`, `$defs` | Un riferimento a una definizione dello stesso file, il cui nome non contiene `/`, `~` o `%` | |
 | `$schema`, `$id`, `$comment`, `title`, `description` | Annotazioni, alla radice per `$schema` e `$id` | |
+
+Una condizione dà un solo errore: un valore è rifiutato per la regola più elementare che viola,
+nell'ordine `type`, poi i limiti (`length` o `range`), poi il formato (`syntax`). Il testo `ab`
+dove è atteso uno `sha256` è rifiutato con il solo `length`, non con `length` e `syntax`.
 
 La condizione di un `if` usa `type`, `properties`, `required`, `enum`, `const` e `contains`.
 `contains` è vera per un valore che non è un array, quindi una condizione su una lista dichiara

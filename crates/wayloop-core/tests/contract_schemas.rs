@@ -399,15 +399,14 @@ fn the_meta_schema_refuses_an_input_hash_that_is_not_a_digest() {
     assert_eq!(errors(&meta), [("/input_hash".to_owned(), Reason::Syntax)]);
     assert!((named("Meta").reread)(&meta).is_err());
     // Too short: the length, which a client that ignores named formats also checks (#355,
-    // decided by the maintainer on 2026-11-28), and the format.
+    // decided by the maintainer on 2026-11-28), and only the length: a failing bound stops the
+    // check of the format, one error per value (#364, decided by the maintainer on 2026-11-28).
     meta["input_hash"] = json!("ab");
-    assert_eq!(
-        errors(&meta),
-        [
-            ("/input_hash".to_owned(), Reason::Length),
-            ("/input_hash".to_owned(), Reason::Syntax)
-        ]
-    );
+    assert_eq!(errors(&meta), [("/input_hash".to_owned(), Reason::Length)]);
+    assert!((named("Meta").reread)(&meta).is_err());
+    // Not a string: the type alone.
+    meta["input_hash"] = json!(42);
+    assert_eq!(errors(&meta), [("/input_hash".to_owned(), Reason::Type)]);
     assert!((named("Meta").reread)(&meta).is_err());
 }
 

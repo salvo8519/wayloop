@@ -765,6 +765,12 @@ issue, `{milestone}` for a tracker milestone.
 `source` is absent when the document was sent directly in the normalised form. `source` has no
 tag naming its form, on purpose: it is output only, and its field names tell the forms apart.
 
+One condition gives one error. A value that breaks its schema is refused for its most basic
+broken rule, in the order type, then length or range, then format: a wrong type stops every
+other rule of the value, and a string outside its length bounds is not checked against its
+format, so the text `ab` where a digest of 64 characters is expected gets `length` alone, not
+`length` and `syntax` (#364, decided by the maintainer on 2026-11-28).
+
 No error copies a list that grows with the input; it points to where the list is (decided by the
 maintainer on 2026-11-25, superseding the earlier decision of the same day that each error of
 `identifier_duplicate` names every other carrier, and the one that no error of a link carries

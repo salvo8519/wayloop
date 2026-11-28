@@ -805,6 +805,35 @@ fn format_maps_to_syntax_with_a_fix_when_one_can_be_derived() {
     assert_eq!(only(&errors).fix(), None);
 }
 
+/// One value, one error: the most basic rule it breaks, in the order type, length, format
+/// (#364, decided by the maintainer on 2026-11-28).
+#[test]
+fn a_failing_length_stops_the_check_of_the_format() {
+    let schema = json!({"type": "string", "minLength": 10, "maxLength": 10, "format": "date"});
+    assert_eq!(check(&schema, &json!("2026-11-28")), []);
+    for short_or_long in ["26-1-1", "not-a-date-at-all"] {
+        assert_eq!(
+            found(&check(&schema, &json!(short_or_long))),
+            [(String::new(), Reason::Length)],
+            "{short_or_long}"
+        );
+    }
+    assert_eq!(
+        found(&check(&schema, &json!("2026-02-30"))),
+        [(String::new(), Reason::Syntax)]
+    );
+    assert_eq!(
+        found(&check(&schema, &json!(20_261_128))),
+        [(String::new(), Reason::Type)]
+    );
+    // The name of a member follows the same order, at the pointer of the member.
+    let names = json!({"type": "object", "propertyNames": {"type": "string", "maxLength": 3, "format": "json-pointer"}});
+    assert_eq!(
+        found(&check(&names, &json!({"abcd": 1}))),
+        [("/abcd".to_owned(), Reason::Length)]
+    );
+}
+
 #[test]
 fn a_format_applies_to_strings_only() {
     let schema = json!({"format": "date"});
@@ -1206,11 +1235,11 @@ fn a_policy_name_is_bounded_and_its_fix_never_exceeds_the_bound() {
     assert_eq!(check(&schema, &json!("a".repeat(max))).len(), 0);
     let long = check(&schema, &json!("a".repeat(max + 1)));
     assert_eq!(only(&long).reason(), Reason::Length);
-    // The lower-case form would fix the case but not the length: no fix is offered.
+    // Too long and out of the form: the length alone, so no fix of the form is offered that
+    // would still be too long (#364, decided by the maintainer on 2026-11-28).
     let both = check(&schema, &json!("A".repeat(max + 1)));
-    let reasons: Vec<Reason> = both.iter().map(Error::reason).collect();
-    assert_eq!(reasons, [Reason::Length, Reason::Syntax]);
-    assert_eq!(both[1].fix(), None);
+    assert_eq!(only(&both).reason(), Reason::Length);
+    assert_eq!(only(&both).fix(), None);
     let short = check(&schema, &json!(format!("F{}", "a".repeat(max - 1))));
     assert_eq!(
         only(&short).fix(),

@@ -136,6 +136,9 @@ impl Checker<'_> {
         self.naming = false;
     }
 
+    /// Checks the bounds of `text`, then its format: one error per value, so a failing bound
+    /// stops the check of the format (#364, decided by the maintainer on 2026-11-28). The
+    /// loader refuses `minLength` above `maxLength`, so at most one bound fails.
     fn string(&mut self, rules: &Rules, text: &str, pointer: &Pointer) {
         let subject = if self.naming {
             "The name of the member"
@@ -147,10 +150,12 @@ impl Checker<'_> {
             let message =
                 format!("{subject} has {length} characters; at least {min} are required.");
             self.push(message, pointer, Reason::Length);
+            return;
         }
         if let Some(max) = rules.max_length.filter(|max| length > *max) {
             let message = format!("{subject} has {length} characters; at most {max} are accepted.");
             self.push(message, pointer, Reason::Length);
+            return;
         }
         if let Some(format) = rules.format {
             if !format::accepts(format, text) {
