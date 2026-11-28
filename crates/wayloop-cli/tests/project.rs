@@ -305,3 +305,108 @@ fn a_project_of_more_than_max_files_is_a_usage_error() {
     assert!(message.contains(&MAX_FILES.to_string()), "{message}");
     assert!(stderr.contains(&MAX_FILES.to_string()), "{stderr}");
 }
+
+/// Runs git with `args` in `root`, with an identity of its own, and stops the test when it
+/// fails.
+fn git(root: &Path, args: &[&str]) {
+    let output = Process::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn validate_checks_the_statuses_against_the_default_branch_end_to_end() {
+    // SPEC-0001 T15 (R13, R19): the approved brief is on the default branch, `origin/HEAD`.
+    let brief = example("brief.valid.yaml");
+    let project = Project::new(
+        "statuses",
+        &[("plan/briefs/BRIEF-0001.yaml", brief.clone())],
+    );
+    let root = project.0.root();
+    git(root, &["init", "--quiet"]);
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "--quiet", "-m", "base"]);
+    git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(
+        root,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    // Unchanged: the check runs and passes.
+    let (_, envelope, _, code) = project.validate(&[]);
+    assert_eq!(code, 0, "{envelope}");
+    assert!(ran(&envelope, "statuses"), "{envelope}");
+    // Moved back to `draft`, and a new brief created `approved`.
+    fs::write(
+        root.join("plan/briefs/BRIEF-0001.yaml"),
+        brief.replace("status: approved", "status: draft"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("plan/briefs/BRIEF-0002.yaml"),
+        brief.replace("BRIEF-0001", "BRIEF-0002"),
+    )
+    .unwrap();
+    let (_, envelope, _, code) = project.validate(&[]);
+    assert_eq!(code, 1, "{envelope}");
+    let errors = &envelope["error"]["errors"];
+    assert_eq!(errors.as_array().unwrap().len(), 2, "{envelope}");
+    assert_eq!(errors[0]["code"], "transition_refused");
+    assert_eq!(errors[0]["pointer"], "/status");
+    assert_eq!(errors[0]["reason"], "state");
+    assert_eq!(errors[0]["expected"], json!(["superseded"]));
+    assert_eq!(errors[0]["source"]["file"], "plan/briefs/BRIEF-0001.yaml");
+    assert_eq!(errors[1]["code"], "initial_status");
+    assert_eq!(errors[1]["expected"], json!(["draft"]));
+    // The same with a named reference and a named file.
+    let (_, envelope, _, code) =
+        project.validate(&["--base", "main", "plan/briefs/BRIEF-0002.yaml"]);
+    assert_eq!(code, 1, "{envelope}");
+    assert_eq!(envelope["error"]["code"], "initial_status");
+    // A reference that names no commit cannot be read; the envelope holds no reference.
+    let (text, envelope, stderr, code) = project.validate(&["--base", "no-such-branch"]);
+    assert_eq!(code, 3, "{envelope}");
+    assert_eq!(envelope["error"]["code"], "input_unreadable");
+    assert_eq!(envelope["error"]["reason"], "missing");
+    assert!(!text.contains("no-such-branch"), "{text}");
+    assert!(stderr.contains("no-such-branch"), "{stderr}");
+    // `--base` belongs to the project, not to an input sent with `--input`; given twice, it is
+    // not understood either.
+    for args in [
+        &["--input", "-", "--base", "main"][..],
+        &["--base", "main", "--base", "main"][..],
+        &["--base"][..],
+    ] {
+        let (_, envelope, _, code) = project.validate(args);
+        assert_eq!(code, 2, "{args:?} {envelope}");
+    }
+}
+
+#[test]
+fn without_a_default_branch_the_statuses_are_not_done() {
+    let project = briefs("no-default-branch");
+    git(project.0.root(), &["init", "--quiet"]);
+    let (_, envelope, _, _) = project.validate(&[]);
+    let not_done = envelope["diagnostics"]["not_done"].as_array().unwrap();
+    let absent = json!({"check": "statuses", "reason": "input_absent"});
+    assert!(not_done.contains(&absent), "{not_done:?}");
+}

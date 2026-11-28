@@ -15,9 +15,9 @@ operations of change deltas are checked (see Parts below), the titles of epics a
 checked for their form and their uniqueness, the areas of epics and tasks are checked against the
 policy (see Areas of epics and tasks below), the branch names and commit headers of pull requests
 and commits are checked against their grammar (see Branches and commit headers below), and the
-issue linked by each pull request is checked (see Issue links of pull requests below); the
-other check across documents, statuses, is not run by this version and is listed in
-`diagnostics.not_done`.
+issue linked by each pull request is checked (see Issue links of pull requests below), and the
+status of each artifact is checked against its status on the default branch (see Statuses
+against the default branch below).
 
 This page describes version 1 of the command, as built from source. Its contract is the pair
 of schema snapshots `schemas/commands/validate/v1.json` (input) and
@@ -31,7 +31,7 @@ of each input is `schemas/inputs/<input_kind>/v1.json`, for example
 ## Usage
 
 ```console
-$ wayloop validate [<path>...] [--command-version <n>]
+$ wayloop validate [<path>...] [--base <ref>] [--command-version <n>]
 $ wayloop validate --input <file> [--command-version <n>]
 $ wayloop validate --input - [--command-version <n>]
 ```
@@ -80,8 +80,20 @@ documents built; a file beyond that is refused the same way. Such a file is not 
 alias bomb or a large value repeated by aliases is refused before it is built, and the envelope
 is always printed. A message quotes at most 80 characters of a key or a value.
 
+Discovered or named, the command also gives in `base` the statuses of the stored artifacts on
+the default branch, read through git: the stored artifacts of the commit that `--base` names,
+a branch, a tag or a commit, or, without it, of `origin/HEAD`, the default branch of the remote
+`origin`. They are listed at the same locations and read with the same bounds as the files of
+the project, and the identifier and the status of each are read as `validate` reads them; a
+file of the commit that is beyond its bound, does not parse or gives no identifier or no
+status of the artifact model gives no status. When several files of the commit give one
+identifier, the first in the byte order of their paths is kept. Without `--base`, when git,
+the repository or `origin/HEAD` is missing, `base` is not given and the check `statuses` is not
+done. A reference that names no commit is an input that cannot be read (exit code 3); the
+reference is named on standard error only.
+
 `--input` names a file holding the canonical input as JSON, or `-` for standard input; it takes
-no path. `--command-version` requests a version of the command; without it the current version
+no path and no `--base`. `--command-version` requests a version of the command; without it the current version
 runs, and `meta.defaults_applied` says so. The command prints one envelope on one line of
 standard output, exactly as the engine wrote it, and exits with the exit code of the envelope.
 It prints an envelope also when the command line is not understood, a path outside the project
@@ -102,6 +114,7 @@ path, goes to standard error.
 | `identifier_duplicate` | No two artifacts of the set carry one identifier |
 | `identifier_location` | The file name of a brief, a council report or a plan item, and the folder number of a living specification, name the `id` of the artifact; a warning otherwise |
 | `links` | Each link of an artifact resolves to an artifact of the set, not superseded where that matters, each requirement it cites is in force, and a task or a story belongs to the milestone and the epic of its parents (see Links below) |
+| `statuses` | The status of each artifact against its status on the default branch, in `base`: a change that its type allows, and a new artifact in an initial status of its type (see Statuses against the default branch below); with `base` only |
 | `parts` | No part identifier is given twice in its list, a dissent names a decision of its report, a recommendation or an answer is one of the options of its question, a task depends neither on itself, nor on a superseded task, nor on a cycle, a change delta has at most one operation per requirement and no member its `op` refuses, and neither a task nor an acceptance criterion is verified by `none` beside a technique (see Parts below) |
 | `adr_citations` | Each citation `ADR <NNNN>` in `related` of a living specification names an ADR of `adrs`; with `adrs` only |
 | `title_format` | The title of each epic and task has no type prefix, no bracket tag at its start or end and no final full stop (see Titles of epics and tasks below) |
@@ -116,11 +129,8 @@ Each schema is one check, `schema_<kind>` or `schema_<input_kind>`, listed in
 `diagnostics.checks` when it ran; every artifact type and input has its schema in this version.
 A document of a type whose schema the engine has not loaded is a failure of the engine, the
 error `internal_error` naming the check it could not run (exit code 5), never a check not run.
-Any other check the engine did not run is never skipped silently:
-
-| Check | Not run on |
-| --- | --- |
-| `statuses` | The set: transitions and initial statuses against `base` |
+Every check of the set is built in this version; a check whose input is absent is never
+skipped silently, but listed in `diagnostics.not_done` (see below).
 
 A schema also states the members that a status, a verification or an operation requires; a
 document without one is refused with the reason `requires`, the member missing in `pointer` and
@@ -179,7 +189,9 @@ hand-over has no title and no status; the summary of an input in `data.documents
 `artifact_locations` is listed in `diagnostics.not_done` with the reason `input_absent` when
 `locations` is not given: the documents were named or sent directly. `adr_citations` is listed
 there with the same reason when `adrs` is not given: the input was sent directly without it,
-or the project has no folder `docs/en/project/adr/`.
+or the project has no folder `docs/en/project/adr/`. `statuses` is listed there with the same
+reason when `base` is not given: the input was sent directly without it, or the command found
+no default branch.
 
 ### Links
 
@@ -388,6 +400,30 @@ request, are later checks: the grammar is the checks `branch_name` and `commit_h
 Branches and commit headers below), and the links are the check `pull_request_link` (see Issue
 links of pull requests below).
 
+### Statuses against the default branch
+
+The check `statuses` compares the `status` of each artifact that passed its schema with its
+status in `base`, matched by identifier, never by path, so a file moved or renamed keeps its
+status on the default branch. An entry of `base` that names no artifact of the set is not
+read. A hand-over record has no status and is not checked.
+
+| Case | Rule | Code | Reason | `expected` |
+| --- | --- | --- | --- | --- |
+| The identifier is in `base` with another status | The change is a transition its type allows | `transition_refused` | `state` at `/status` | The statuses the artifact may reach from its status in `base`, in the order of the table of transitions; none from `done` or `superseded` |
+| The identifier is not in `base`: a new artifact | The status is an initial status of its type | `initial_status` | `state` at `/status` | The initial statuses of its type |
+
+The transitions are those of the artifact model (SPEC-0001, Statuses and transitions): a task
+moved from `draft` to `done` is refused, with `approved` and `superseded` in `expected`; a task
+moved from `approved` to `implementing` passes. `done` and `superseded` are terminal: an
+artifact in either is not changed again. An unchanged status is no change and passes. The
+command sees a change of a document, not who made it, so it accepts a change that any actor
+may take, a person or the engine; who may take each transition is checked when the engine
+records it. Every artifact type starts in `draft`, and a living specification also in
+`surveyed`, written by the survey of an existing project: a new task in `implementing` is
+refused with `draft` in `expected`, and a new specification in `surveyed` passes. These errors
+carry no `fix`: the status to write depends on the work, not on the document. A status the
+type does not have is an error of the schema alone, with the reason `enum`.
+
 ### Titles of epics and tasks
 
 The title of an epic or a task names the work, without its type and without the markers of a
@@ -532,7 +568,7 @@ absent member. The input schema is closed: a member it does not list is refused.
 | Member | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `documents` | list of objects | yes | One entry per stored artifact or input; `[]` means none |
-| `base` | list of `{id, status}` | no | Statuses on the default branch of the artifacts of the set |
+| `base` | list of `{id, status}` | no | Statuses on the default branch of the artifacts of the set, for the check `statuses`; one entry per identifier: an identifier given a second time is refused as a command input (`command_input`, `duplicate` at its `id`, the `id` of the first entry and then its own in `pointers`), since the engine does not choose between two statuses. An entry that names no artifact of the set is not read. Absent: the check is not done. The command line reads it from git (see Usage) |
 | `policy` | object `{types, scopes, areas}`: at most 32 types, 256 scopes and 256 areas, each a name of the policy, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters (format `policy-name`) | no | The subset of the project policy the model reads. The checks `title_format` and `branch_name` read its `types`, the check `commit_header` its `types` and `scopes`, the check `areas` its `areas`. Absent: the default policy applies, the policy of the Wayloop repository, and `meta.defaults_applied` lists it when the set holds an epic, a task, a pull request or a commit, whose checks read it. A policy with more names, or with a name out of its form or longer than 32 characters, is refused as a command input (`command_input`), at the list or at the name, and no check of the documents runs |
 | `adrs` | list of integers from 1 | no | Numbers of the ADRs of the project, for the check `adr_citations`. Absent: citations are not checked, and the check is not done. The command line fills it from the file names of `docs/en/project/adr/` when that folder exists |
 | `locations` | list of `plan_briefs`, `plan_council`, `plan_items`, `specs`, for the folders `plan/briefs`, `plan/council`, `plan/items` and `specs` | no | The folders of the locations that exist in the project, when the documents were discovered there; their order and a repeated folder have no meaning, they are not compared with the `file` origins of the documents, and `[]` means none, which gives the warning `artifact_location_missing`. Absent: the documents were named or sent directly, and the check `artifact_locations` is not done |
@@ -624,8 +660,8 @@ Every error found is listed in `error.errors`; the first one is repeated at the 
    order for the rules the schema cannot state.
 2. Otherwise, the errors of the documents, in the order of the documents; within a document, by
    stage (kind, version and schema first, then identifier, then the identifiers across the set,
-   then the links, then the parts, then the form of the title and the titles across the set, then
-   the areas, then the branch, the header and the links of an input);
+   then the links, then the parts, then the statuses, then the form of the title and the titles
+   across the set, then the areas, then the branch, the header and the links of an input);
    within a stage, in the order of the schema pass: the members of an object in the byte order
    of their keys (`/aa` before `/zz`), the elements of an array by index, absent members after
    present ones, in the order in which the schema lists them as required. An error of the code
@@ -673,6 +709,8 @@ of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carr
 | `link_superseded` | `state` | 1 | A link names a superseded artifact: with exactly one replacement, it is in `expected` and `fix`; with several, `related` names the `superseded_by` of the target; or a removed requirement, with neither |
 | `hierarchy_mismatch` | `conflict` | 1 | A task or a story names a milestone or an epic other than the one reached through its parent |
 | `part_invalid` | `duplicate`, `missing`, `enum`, `conflict` | 1 | A part identifier given twice in its list, a dissent naming no decision of its report, a recommendation or an answer outside the options of its question, or a dependency of a task on itself, on a superseded task or on a cycle (see Parts) |
+| `transition_refused` | `state` | 1 | The status of an artifact changed from its status in `base` in a way its type does not allow; `expected` lists the statuses it may reach, none from a terminal status; see Statuses against the default branch |
+| `initial_status` | `state` | 1 | An artifact that `base` does not give is created in a status that is not an initial status of its type; `expected` lists the initial statuses |
 | `delta_conflict` | `conflict` | 1 | Two operations of a change delta or more on one requirement: each after the first is refused, with the first in `pointers` |
 | `title_format` | `syntax` | 1 | The title of an epic or a task has a type prefix, a bracket tag at its start or end, or a final full stop: one error per rule at `/title`, each with `fix` the title with every rule applied, when anything is left |
 | `title_duplicate` | `duplicate` | 1 | Two epic or task titles or more, in any status except `superseded`, are equal after normalisation: each is refused at `/title`, and names one other in `related`, the first the second, each later one the first |
@@ -680,7 +718,7 @@ of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carr
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | The `header` of a commit or the `title` of a pull request breaks the grammar of headers: its form or its subject (`syntax`), no scope (`missing`), a type or a scope outside the policy (`enum`), more than 72 characters (`length`); or a commit marks a breaking change without its paragraph or footer (`requires` at `/body`); a header that git writes is exempt; see Branches and commit headers |
 | `pull_request_link` | `missing`, `conflict`, `enum` | 1 | The `body` of a pull request links no issue (`missing`), more than one (`conflict` at `/body`), or an issue the set gives as an epic or a story (`enum` at `/body`, without `expected`), or its `branch` names another issue (`conflict` at `/branch`); the label `no-issue` waives the rule; see Issue links of pull requests |
 | `usage` | `syntax` | 2 | The command line is not understood; `command` is the command named, empty when none |
-| `input_unreadable` | `missing`, `state` | 3 | The input file, a file named or a folder of the project does not exist (`missing`) or cannot be read (`state`); the envelope holds no path |
+| `input_unreadable` | `missing`, `state` | 3 | The input file, a file named or a folder of the project does not exist (`missing`) or cannot be read (`state`), or the reference of `--base` names no commit (`missing`) or git cannot read it (`state`); the envelope holds no path and no reference |
 | `internal_error` | `internal` | 5 | The engine could not compute the result; the input may be valid |
 
 Warnings are listed in `diagnostics.warnings`, in the shape of an error; the result is not

@@ -4,8 +4,10 @@ The lines "Transitions:" of every artifact type in `specs/0001-artifact-model/sp
 which status changes the type allows and who takes each one, a person or the engine. The core
 holds them as data in `crates/wayloop-core/src/artifacts/transitions.rs`. A crate embeds no
 file outside its folder, so the comparison runs here: both sides are read into one set of
-`(kind, from, to, actor)` and compared, each side read by its own reader. Each reader fails on
-text it cannot read instead of skipping it.
+`(kind, from, to, actor)` and compared, each side read by its own reader. The table Initial
+statuses of the specification and the initial statuses of the core (R19, T15 of SPEC-0001) are
+compared the same way, as `(kind, status)`. Each reader fails on text it cannot read instead of
+skipping it.
 """
 
 from __future__ import annotations
@@ -281,3 +283,66 @@ def test_the_readers_fail_on_what_they_cannot_read() -> None:
     assert ROW.fullmatch("        Approved=>Done by PERSON;") is None
     joined = entries(["- Transitions: `a` to `b` (person);", "  `b` to `c` (engine).", ""])
     assert joined[0] == "- Transitions: `a` to `b` (person); `b` to `c` (engine)."
+
+
+# The names of the table Initial statuses of SPEC-0001, with their `kind`.
+INITIAL_NAMES = {
+    "brief": "brief",
+    "council report": "council_report",
+    "milestone": "milestone",
+    "epic": "epic",
+    "user story": "story",
+    "change delta": "change",
+    "task": "task",
+    "gate issue": "gate",
+    "living specification": "specification",
+    "hand-over record": "handover",
+}
+INITIAL_HEADER = "| Type | Initial statuses |"
+INITIAL_ROW = re.compile(r"\s*(\w+): (\w+) \[(\w+(?:, \w+)*)\];")
+
+
+def specification_initial() -> set[tuple[str, str]]:
+    """The `(kind, status)` of the table Initial statuses of SPEC-0001 (R19)."""
+    text = SPEC.read_text(encoding="utf-8")
+    pairs: set[tuple[str, str]] = set()
+    named: list[str] = []
+    for line in text.split(INITIAL_HEADER, 1)[1].splitlines()[2:]:
+        if not line.startswith("|"):
+            break
+        cells = [cell.strip() for cell in line.split("|")]
+        kinds = [INITIAL_NAMES[name.strip().lower()] for name in cells[1].split(",")]
+        named += kinds
+        statuses = re.findall(r"`(\w+)`", cells[2])
+        if not statuses:
+            assert cells[2].startswith("none"), line
+        pairs |= {(kind, status) for kind in kinds for status in statuses}
+    assert sorted(named) == sorted(INITIAL_NAMES.values()), "every type once"
+    return pairs
+
+
+def core_initial() -> set[tuple[str, str]]:
+    """The `(kind, status)` of the table of initial statuses of the core."""
+    text = TABLE.read_text(encoding="utf-8")
+    body = re.search(r"initial! \{(.*?)\n\}", text, re.DOTALL)
+    assert body, "the initial statuses of transitions.rs"
+    pairs: set[tuple[str, str]] = set()
+    for line in body.group(1).splitlines():
+        if not line.strip():
+            continue
+        row = INITIAL_ROW.fullmatch(line)
+        assert row, f"a row the reader cannot read: {line!r}"
+        kind, enum, statuses = row.groups()
+        known = current_snapshot(snake(kind))["$defs"]
+        assert isinstance(known, dict), kind
+        for status in statuses.split(", "):
+            assert snake(status) in known[enum]["enum"], (kind, status)
+            pairs.add((snake(kind), snake(status)))
+    return pairs
+
+
+def test_the_initial_statuses_of_the_core_are_those_of_the_specification() -> None:
+    spec, table = specification_initial(), core_initial()
+    assert sorted(spec - table) == [], "in SPEC-0001, not in the core"
+    assert sorted(table - spec) == [], "in the core, not in SPEC-0001"
+    assert ("specification", "surveyed") in spec

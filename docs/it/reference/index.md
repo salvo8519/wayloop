@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 8ec31fa17d68
+source_hash: 4fe4c8fa78f3
 ---
 # Riferimento
 
@@ -33,7 +33,7 @@ d'uso sullo standard error ed esce con codice 2:
 
 ```console
 $ cargo run -q -p wayloop-cli 2>&1 >/dev/null
-wayloop: No command was given. Commands: version, steps, validate --input <file|-> [--command-version <n>].
+wayloop: No command was given. Commands: version, steps, validate [<path>...] [--base <ref>] [--command-version <n>], validate --input <file|-> [--command-version <n>].
 ```
 
 Quando lo standard output non si può scrivere, per esempio perché l'estremità in lettura di

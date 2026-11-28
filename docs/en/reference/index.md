@@ -29,7 +29,7 @@ standard error, and exits with code 2:
 
 ```console
 $ cargo run -q -p wayloop-cli 2>&1 >/dev/null
-wayloop: No command was given. Commands: version, steps, validate --input <file|-> [--command-version <n>].
+wayloop: No command was given. Commands: version, steps, validate [<path>...] [--base <ref>] [--command-version <n>], validate --input <file|-> [--command-version <n>].
 ```
 
 When standard output cannot be written, for example because the reading end of a pipe is

@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 0cf8eebd6ab6
+source_hash: e2c746086540
 ---
 # wayloop validate
 
@@ -20,9 +20,9 @@ più sotto), i titoli di epic e task sono controllati per la loro forma e la lor
 di epic e task sono controllate rispetto alla policy (vedi Aree di epic e task più sotto), i nomi
 dei branch e le intestazioni dei commit di pull request e commit sono controllati rispetto alla
 loro grammatica (vedi Branch e intestazioni dei commit più sotto), e la issue collegata da ogni
-pull request è controllata (vedi Collegamenti alle issue delle pull request più sotto); l'altro
-controllo tra documenti, gli stati, non è eseguito da questa versione ed è elencato in
-`diagnostics.not_done`.
+pull request è controllata (vedi Collegamenti alle issue delle pull request più sotto), e lo
+stato di ogni artefatto è controllato rispetto al suo stato sul branch predefinito (vedi Stati
+rispetto al branch predefinito più sotto).
 
 Questa pagina descrive la versione 1 del comando, compilata dai sorgenti. Il suo contratto è la
 coppia di snapshot di schema `schemas/commands/validate/v1.json` (input) e
@@ -36,7 +36,7 @@ Questa pagina li spiega.
 ## Uso
 
 ```console
-$ wayloop validate [<path>...] [--command-version <n>]
+$ wayloop validate [<path>...] [--base <ref>] [--command-version <n>]
 $ wayloop validate --input <file> [--command-version <n>]
 $ wayloop validate --input - [--command-version <n>]
 ```
@@ -85,8 +85,20 @@ Un file così non viene caricato, quindi una alias bomb o un valore grande ripet
 rifiutato prima di essere costruito, e l'envelope viene sempre stampato. Un messaggio cita al
 massimo 80 caratteri di una chiave o di un valore.
 
+Trovati o indicati, il comando dà anche in `base` gli stati degli artefatti salvati sul branch
+predefinito, letti attraverso git: gli artefatti salvati del commit che `--base` indica, un
+branch, un tag o un commit, oppure, senza, di `origin/HEAD`, il branch predefinito del remoto
+`origin`. Sono elencati nelle stesse posizioni e letti con gli stessi limiti dei file del
+progetto, e l'identificativo e lo stato di ognuno sono letti come li legge `validate`; un file
+del commit che supera il suo limite, non si analizza o non dà un identificativo o uno stato del
+modello degli artefatti non dà nessuno stato. Quando più file del commit danno lo stesso
+identificativo, si tiene il primo nell'ordine per byte dei loro percorsi. Senza `--base`, quando
+mancano git, il repository o `origin/HEAD`, `base` non è dato e il controllo `statuses` non è
+eseguito. Un riferimento che non indica alcun commit è un input che non può essere letto (codice
+di uscita 3); il riferimento è nominato solo sullo standard error.
+
 `--input` indica un file che contiene l'input canonico in JSON, oppure `-` per lo standard
-input; non accetta percorsi. `--command-version` richiede una versione del comando; senza, viene
+input; non accetta percorsi né `--base`. `--command-version` richiede una versione del comando; senza, viene
 eseguita la versione corrente, e `meta.defaults_applied` lo dice. Il comando stampa un envelope
 su una riga dello standard output, esattamente come il motore l'ha scritto, ed esce con il
 codice di uscita dell'envelope. Stampa un envelope anche quando la riga di comando non è
@@ -107,6 +119,7 @@ letto; il messaggio per una persona, con il percorso, va sullo standard error.
 | `identifier_duplicate` | Due artefatti dell'insieme non portano mai lo stesso identificativo |
 | `identifier_location` | Il nome del file di un brief, di un verbale del comitato o di un elemento del piano, e il numero della cartella di una specifica viva, indicano l'`id` dell'artefatto; altrimenti un avviso |
 | `links` | Ogni collegamento di un artefatto porta a un artefatto dell'insieme, non in stato `superseded` dove conta, ogni requisito citato è in vigore, e un task o una user story appartengono alla milestone e all'epic dei loro genitori (vedi Collegamenti più sotto) |
+| `statuses` | Lo stato di ogni artefatto rispetto al suo stato sul branch predefinito, in `base`: un cambiamento che il suo tipo ammette, e un artefatto nuovo in uno stato iniziale del suo tipo (vedi Stati rispetto al branch predefinito più sotto); solo con `base` |
 | `parts` | Nessun identificativo di parte è dato due volte nella sua lista, un dissenso nomina una decisione del suo verbale, una raccomandazione o una risposta è una delle opzioni della sua domanda, un task non dipende da sé stesso, né da un task sostituito, né da un ciclo, una modifica a delta ha al più un'operazione per requisito e nessun membro che il suo `op` rifiuta, e né un task né un criterio di accettazione è verificato da `none` accanto a una tecnica (vedi Parti più sotto) |
 | `adr_citations` | Ogni citazione `ADR <NNNN>` in `related` di una specifica viva indica un ADR di `adrs`; solo con `adrs` |
 | `title_format` | Il titolo di ogni epic e di ogni task non ha un prefisso di tipo, né un tag tra parentesi quadre all'inizio o alla fine, né un punto finale (vedi Titoli di epic e task più sotto) |
@@ -121,12 +134,9 @@ Ogni schema è un controllo, `schema_<kind>` o `schema_<input_kind>`, elencato i
 `diagnostics.checks` quando è stato eseguito; ogni tipo di artefatto e ogni input ha il suo
 schema in questa versione. Un documento di un tipo il cui schema il motore non ha caricato è un
 errore del motore, l'errore `internal_error` che nomina il controllo che non ha potuto eseguire
-(codice di uscita 5), mai un controllo non eseguito. Ogni altro controllo che il motore non ha
-eseguito non è mai saltato in silenzio:
-
-| Controllo | Non eseguito su |
-| --- | --- |
-| `statuses` | L'insieme: transizioni e stati iniziali rispetto a `base` |
+(codice di uscita 5), mai un controllo non eseguito. Ogni controllo dell'insieme è costruito in
+questa versione; un controllo il cui input è assente non è mai saltato in silenzio, ma elencato
+in `diagnostics.not_done` (vedi sotto).
 
 Uno schema indica anche i membri che uno stato, una verifica o un'operazione richiedono; un
 documento che ne è privo è rifiutato con il motivo `requires`, il membro mancante in `pointer` e
@@ -187,6 +197,8 @@ quando è noto, la sua `origin`; nessun `kind`, `id` o `status`.
 `locations` non è dato: i documenti sono stati indicati per nome o inviati direttamente.
 `adr_citations` vi è elencato con lo stesso motivo quando `adrs` non è dato: l'input è stato
 inviato direttamente senza di esso, o il progetto non ha la cartella `docs/en/project/adr/`.
+`statuses` vi è elencato con lo stesso motivo quando `base` non è dato: l'input è stato inviato
+direttamente senza di esso, o il comando non ha trovato un branch predefinito.
 
 ### Collegamenti
 
@@ -405,6 +417,31 @@ controlli `branch_name` e `commit_header` (vedi Branch e intestazioni dei commit
 collegamenti sono il controllo `pull_request_link` (vedi Collegamenti alle issue delle pull
 request più sotto).
 
+### Stati rispetto al branch predefinito
+
+Il controllo `statuses` confronta lo `status` di ogni artefatto che ha superato il suo schema con
+il suo stato in `base`, abbinati per identificativo, mai per percorso, quindi un file spostato o
+rinominato mantiene il suo stato sul branch predefinito. Una voce di `base` che non indica alcun
+artefatto dell'insieme non viene letta. Un record di passaggio di mano non ha stato e non è
+controllato.
+
+| Caso | Regola | Codice | Motivo | `expected` |
+| --- | --- | --- | --- | --- |
+| L'identificativo è in `base` con un altro stato | Il cambiamento è una transizione che il suo tipo ammette | `transition_refused` | `state` in `/status` | Gli stati che l'artefatto può raggiungere dal suo stato in `base`, nell'ordine della tabella delle transizioni; nessuno da `done` o `superseded` |
+| L'identificativo non è in `base`: un artefatto nuovo | Lo stato è uno stato iniziale del suo tipo | `initial_status` | `state` in `/status` | Gli stati iniziali del suo tipo |
+
+Le transizioni sono quelle del modello degli artefatti (SPEC-0001, Statuses and transitions): un
+task spostato da `draft` a `done` è rifiutato, con `approved` e `superseded` in `expected`; un
+task spostato da `approved` a `implementing` passa. `done` e `superseded` sono terminali: un
+artefatto in uno dei due non cambia più. Uno stato invariato non è un cambiamento e passa. Il
+comando vede un cambiamento di un documento, non chi l'ha fatto, quindi accetta un cambiamento
+che un qualunque attore può fare, una persona o il motore; chi può fare ogni transizione è
+controllato quando il motore la registra. Ogni tipo di artefatto inizia in `draft`, e una
+specifica viva anche in `surveyed`, scritta dal rilievo di un progetto esistente: un task nuovo
+in `implementing` è rifiutato con `draft` in `expected`, e una specifica nuova in `surveyed`
+passa. Questi errori non hanno `fix`: lo stato da scrivere dipende dal lavoro, non dal
+documento. Uno stato che il tipo non ha è un errore del solo schema, con il motivo `enum`.
+
 ### Titoli di epic e task
 
 Il titolo di un epic o di un task nomina il lavoro, senza il suo tipo e senza i marcatori di un
@@ -557,7 +594,7 @@ un membro assente. Lo schema di input è chiuso: un membro che non elenca è rif
 | Membro | Tipo | Obbligatorio | Significato |
 | --- | --- | --- | --- |
 | `documents` | lista di oggetti | sì | Una voce per ogni artefatto o input memorizzato; `[]` significa nessuno |
-| `base` | lista di `{id, status}` | no | Stati sul branch predefinito degli artefatti dell'insieme |
+| `base` | lista di `{id, status}` | no | Stati sul branch predefinito degli artefatti dell'insieme, per il controllo `statuses`; una voce per identificativo: un identificativo dato una seconda volta è rifiutato come input del comando (`command_input`, `duplicate` nel suo `id`, l'`id` della prima voce e poi il proprio in `pointers`), perché il motore non sceglie tra due stati. Una voce che non indica alcun artefatto dell'insieme non viene letta. Assente: il controllo non è eseguito. La riga di comando lo legge da git (vedi Uso) |
 | `policy` | oggetto `{types, scopes, areas}`: al massimo 32 tipi, 256 scope e 256 aree, ciascuno un nome della policy, una parola minuscola di lettere ASCII, cifre e trattini che inizia con una lettera, di al massimo 32 caratteri (formato `policy-name`) | no | La parte della policy del progetto che il modello legge. I controlli `title_format` e `branch_name` ne leggono i `types`, il controllo `commit_header` i `types` e gli `scopes`, il controllo `areas` le `areas`. Assente: vale la policy predefinita, la policy del repository di Wayloop, e `meta.defaults_applied` la elenca quando l'insieme contiene un epic, un task, una pull request o un commit, i cui controlli la leggono. Una policy con più nomi, o con un nome fuori dalla sua forma o più lungo di 32 caratteri, è rifiutata come input del comando (`command_input`), nella lista o nel nome, e nessun controllo dei documenti viene eseguito |
 | `adrs` | lista di interi da 1 | no | Numeri degli ADR del progetto, per il controllo `adr_citations`. Assente: le citazioni non sono controllate, e il controllo non è eseguito. La riga di comando lo compila dai nomi dei file di `docs/en/project/adr/` quando quella cartella esiste |
 | `locations` | lista di `plan_briefs`, `plan_council`, `plan_items`, `specs`, per le cartelle `plan/briefs`, `plan/council`, `plan/items` e `specs` | no | Le cartelle delle posizioni che esistono nel progetto, quando i documenti vi sono stati scoperti; il loro ordine e una cartella ripetuta non hanno significato, non sono confrontate con le origini `file` dei documenti, e `[]` significa nessuna, e dà l'avviso `artifact_location_missing`. Assente: i documenti sono stati indicati per nome o inviati direttamente, e il controllo `artifact_locations` non è eseguito |
@@ -652,8 +689,8 @@ Ogni errore trovato è elencato in `error.errors`; il primo è ripetuto al livel
    in ordine per le regole che lo schema non può esprimere.
 2. Altrimenti, gli errori dei documenti, nell'ordine dei documenti; dentro un documento, per
    fase (prima tipo, versione e schema, poi identificativo, poi gli identificativi dell'insieme,
-   poi i collegamenti, poi le parti, poi la forma del titolo e i titoli dell'insieme, poi le
-   aree, poi il branch, l'intestazione e i collegamenti di un input); dentro
+   poi i collegamenti, poi le parti, poi gli stati, poi la forma del titolo e i titoli
+   dell'insieme, poi le aree, poi il branch, l'intestazione e i collegamenti di un input); dentro
    una fase, nell'ordine del passaggio dello schema: i membri di un oggetto nell'ordine dei byte
    delle loro chiavi (`/aa` prima di `/zz`), gli elementi di un array per indice, i membri
    assenti dopo quelli presenti, nell'ordine in cui lo schema li elenca come obbligatori. Un
@@ -705,6 +742,8 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 | `link_superseded` | `state` | 1 | Un collegamento indica un artefatto in stato `superseded`: con esattamente un sostituto, questo è in `expected` e `fix`; con più sostituti, `related` indica il `superseded_by` della destinazione; o un requisito rimosso, senza né l'uno né l'altro |
 | `hierarchy_mismatch` | `conflict` | 1 | Un task o una user story indicano una milestone o un'epic diversa da quella raggiunta attraverso il loro genitore |
 | `part_invalid` | `duplicate`, `missing`, `enum`, `conflict` | 1 | Un identificativo di parte dato due volte nella sua lista, un dissenso che non nomina una decisione del suo verbale, una raccomandazione o una risposta fuori dalle opzioni della sua domanda, o una dipendenza di un task da sé stesso, da un task sostituito o da un ciclo (vedi Parti) |
+| `transition_refused` | `state` | 1 | Lo stato di un artefatto è cambiato rispetto al suo stato in `base` in un modo che il suo tipo non ammette; `expected` elenca gli stati che può raggiungere, nessuno da uno stato terminale; vedi Stati rispetto al branch predefinito |
+| `initial_status` | `state` | 1 | Un artefatto che `base` non dà è creato in uno stato che non è uno stato iniziale del suo tipo; `expected` elenca gli stati iniziali |
 | `delta_conflict` | `conflict` | 1 | Due o più operazioni di una modifica a delta sullo stesso requisito: ognuna dopo la prima è rifiutata, con la prima in `pointers` |
 | `title_format` | `syntax` | 1 | Il titolo di un epic o di un task ha un prefisso di tipo, un tag tra parentesi quadre all'inizio o alla fine, o un punto finale: un errore per regola in `/title`, ciascuno con `fix` il titolo con tutte le regole applicate, quando ne resta qualcosa |
 | `title_duplicate` | `duplicate` | 1 | Due o più titoli di epic o task, in qualunque stato tranne `superseded`, sono uguali dopo la normalizzazione: ciascuno è rifiutato in `/title`, e nomina un altro in `related`, il primo il secondo, ogni successivo il primo |
@@ -712,7 +751,7 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | L'`header` di un commit o il `title` di una pull request viola la grammatica delle intestazioni: la sua forma o il suo oggetto (`syntax`), nessuno scope (`missing`), un tipo o uno scope fuori dalla policy (`enum`), più di 72 caratteri (`length`); o un commit segnala una modifica incompatibile senza il suo paragrafo o footer (`requires` in `/body`); un'intestazione scritta da git è esente; vedi Branch e intestazioni dei commit |
 | `pull_request_link` | `missing`, `conflict`, `enum` | 1 | Il `body` di una pull request non collega nessuna issue (`missing`), ne collega più di una (`conflict` in `/body`), o collega una issue che l'insieme dà come epic o story (`enum` in `/body`, senza `expected`), oppure il suo `branch` nomina un'altra issue (`conflict` in `/branch`); l'etichetta `no-issue` deroga alla regola; vedi Collegamenti alle issue delle pull request |
 | `usage` | `syntax` | 2 | La riga di comando non è compresa; `command` è il comando indicato, vuoto quando nessuno |
-| `input_unreadable` | `missing`, `state` | 3 | Il file di input, un file indicato o una cartella del progetto non esiste (`missing`) o non può essere letto (`state`); l'envelope non contiene percorsi |
+| `input_unreadable` | `missing`, `state` | 3 | Il file di input, un file indicato o una cartella del progetto non esiste (`missing`) o non può essere letto (`state`), oppure il riferimento di `--base` non indica alcun commit (`missing`) o git non può leggerlo (`state`); l'envelope non contiene percorsi né riferimenti |
 | `internal_error` | `internal` | 5 | Il motore non ha potuto calcolare il risultato; l'input può essere valido |
 
 Gli avvisi sono elencati in `diagnostics.warnings`, nella forma di un errore; il risultato non

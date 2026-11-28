@@ -12,8 +12,18 @@
 //! (SPEC-0002 G2, G3, I34) is taken with the actor `person` (SPEC-0001, Statuses and
 //! transitions; #347). A change outside the table is refused with `transition_refused`, the
 //! reason `state` at `/status` and the targets that actor may reach from the source status in
-//! `expected` (R13), which is empty from a terminal status. The engine takes its own transitions only on the triggers of
-//! SPEC-0002 (R43); the guards of P10, P11 and I34 call [`check`] for a person.
+//! `expected` (R13), which is empty from a terminal status. The engine takes its own
+//! transitions only on the triggers of SPEC-0002 (R43); the guards of P10, P11 and I34 call
+//! [`check`] for a person.
+//!
+//! `validate` sees a change of a document against the default branch, not who made it, so
+//! [`change`] checks it against the rows of every actor: a change that no row of the type
+//! holds is refused, with the statuses any actor may reach in `expected`; who may take it is
+//! checked where the actor is known, by [`check`] (#6, decided by the orchestrator on
+//! 2026-11-28 by the maintainer's criterion). An unchanged status is no change.
+//!
+//! The initial statuses of each type are data too, in [`INITIAL`] (R19): an artifact created
+//! in another status is refused by [`created`] with the code `initial_status`.
 
 use wayloop_schemas::artifact::{
     ArtifactKind, BriefStatus, ChangeStatus, CouncilStatus, GateStatus, PlanItemStatus,
@@ -134,13 +144,25 @@ pub const TRANSITIONS: &[Transition] = transitions! {
     }
 };
 
+/// The rows of the table that leave the status `from` of an artifact of `kind`, in its order.
+fn leaving(kind: ArtifactKind, from: Status) -> impl Iterator<Item = &'static Transition> {
+    TRANSITIONS
+        .iter()
+        .filter(move |t| t.kind == kind && t.from == from)
+}
+
 /// The statuses that `by` may move an artifact of `kind` to from the status `from`, in the
 /// order of the table; none from a terminal status or a status the type does not have.
 pub fn targets(kind: ArtifactKind, from: Status, by: ActorKind) -> impl Iterator<Item = Status> {
-    TRANSITIONS
-        .iter()
-        .filter(move |t| t.kind == kind && t.from == from && t.by.contains(&by))
+    leaving(kind, from)
+        .filter(move |t| t.by.contains(&by))
         .map(|t| t.to)
+}
+
+/// The statuses that any actor may move an artifact of `kind` to from the status `from`, each
+/// once, in the order of the table: the table holds one row per kind, source and target.
+pub fn reachable(kind: ArtifactKind, from: Status) -> impl Iterator<Item = Status> {
+    leaving(kind, from).map(|t| t.to)
 }
 
 /// Whether `by` may move an artifact of `kind` from `from` to `to` (R13): `Ok` when the table
@@ -169,14 +191,108 @@ pub fn check(
              reach are listed."
         )
     };
-    let error = Error::new(
-        codes::TRANSITION_REFUSED,
-        message,
-        Pointer::root().join(STATUS),
-        Reason::State,
-    )
-    .with_expected(allowed.into_iter().map(Status::id));
-    Err(Box::new(error))
+    Err(refused(codes::TRANSITION_REFUSED, message, allowed))
+}
+
+/// Whether a document may change the status of an artifact of `kind` from `from`, its status
+/// on the default branch, to `to` (R13), whoever made the change: `Ok` when the status is
+/// unchanged or some row of the table holds the change; otherwise the error
+/// `transition_refused` with the reason `state` at `/status` and the statuses of [`reachable`]
+/// in `expected`.
+///
+/// # Errors
+///
+/// The refusal above, boxed.
+pub fn change(kind: ArtifactKind, from: Status, to: Status) -> Result<(), Box<Error>> {
+    if from == to {
+        return Ok(());
+    }
+    let allowed: Vec<Status> = reachable(kind, from).collect();
+    if allowed.contains(&to) {
+        return Ok(());
+    }
+    let message = if allowed.is_empty() {
+        format!("The {kind} cannot move from `{from}` to any status.")
+    } else {
+        format!(
+            "The {kind} cannot move from `{from}` to `{to}`; the statuses it may reach are \
+             listed."
+        )
+    };
+    Err(refused(codes::TRANSITION_REFUSED, message, allowed))
+}
+
+/// The initial statuses of an artifact type (R19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Initial {
+    /// The artifact type.
+    pub kind: ArtifactKind,
+    /// The statuses an artifact of the type may be created in, in the order of its enum.
+    pub statuses: &'static [Status],
+}
+
+/// The rows of the initial statuses, one per kind: its status enum and its statuses, each
+/// named in the enum of the kind, as in [`TRANSITIONS`].
+macro_rules! initial {
+    ($($kind:ident: $status:ident [$($s:ident),+];)+) => {
+        &[$(
+            Initial {
+                kind: ArtifactKind::$kind,
+                statuses: &[$({ let _ = $status::$s; Status::$s }),+],
+            },
+        )+]
+    };
+}
+
+/// The initial statuses of every artifact type, in the order of SPEC-0001 (Statuses and
+/// transitions). A living specification written by the survey starts in `surveyed`
+/// (SPEC-0011 R4). The hand-over record has no status, so no row.
+pub const INITIAL: &[Initial] = initial! {
+    Brief: BriefStatus [Draft];
+    CouncilReport: CouncilStatus [Draft];
+    Gate: GateStatus [Draft];
+    Milestone: PlanItemStatus [Draft];
+    Epic: PlanItemStatus [Draft];
+    Story: PlanItemStatus [Draft];
+    Specification: SpecificationStatus [Draft, Surveyed];
+    Change: ChangeStatus [Draft];
+    Task: PlanItemStatus [Draft];
+};
+
+/// The initial statuses of `kind`; none for a type without a status.
+#[must_use]
+pub fn initial(kind: ArtifactKind) -> &'static [Status] {
+    INITIAL
+        .iter()
+        .find(|i| i.kind == kind)
+        .map_or(&[], |i| i.statuses)
+}
+
+/// Whether an artifact of `kind` may be created in the status `status` (R19): `Ok` when it is
+/// one of [`initial`]; otherwise the error `initial_status` with the reason `state` at
+/// `/status` and the initial statuses in `expected`.
+///
+/// # Errors
+///
+/// The refusal above, boxed.
+pub fn created(kind: ArtifactKind, status: Status) -> Result<(), Box<Error>> {
+    let allowed = initial(kind);
+    if allowed.contains(&status) {
+        return Ok(());
+    }
+    let message = format!(
+        "A new {kind} starts in an initial status of its type, not in `{status}`; the initial \
+         statuses are listed."
+    );
+    Err(refused(codes::INITIAL_STATUS, message, allowed.to_vec()))
+}
+
+/// The refusal `code` of a status, with the reason `state` at `/status` and `allowed` in
+/// `expected`.
+fn refused(code: crate::Code, message: String, allowed: Vec<Status>) -> Box<Error> {
+    let error = Error::new(code, message, Pointer::root().join(STATUS), Reason::State)
+        .with_expected(allowed.into_iter().map(Status::id));
+    Box::new(error)
 }
 
 #[cfg(test)]

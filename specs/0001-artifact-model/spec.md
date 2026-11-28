@@ -283,6 +283,12 @@ SPEC-0002, and confirmed with Q7 (decided by the maintainer on 2026-11-28). Wher
 transition of a living specification to `approved` is taken at the merge of the pull request that
 sets it to `Approved` (SPEC-0002, section Gates and approval states).
 
+`validate` compares each artifact with its status on the default branch and sees a change of
+a document, not who made it: it refuses a change that no actor may take, with the statuses any
+actor may reach in `expected`, and an unchanged status is no change. Who may take each
+transition is checked where the actor is known, when the engine records it (#6, decided by the
+orchestrator on 2026-11-28 by the maintainer's criterion).
+
 | Type | Initial statuses |
 | --- | --- |
 | Brief, council report, milestone, epic, user story, change delta, task, gate issue | `draft` |

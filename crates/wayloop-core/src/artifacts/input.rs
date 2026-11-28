@@ -5,8 +5,9 @@
 //! with the code `command_input`, a member of an entry that belongs to another format
 //! (`conflict`), an `origin` with no member (`missing`) or more than one (`conflict`), `lines`
 //! without a file origin (`requires`, or `conflict` with another origin), an `unreadable` entry
-//! without a file origin (the same reasons: only a file can fail to parse). The keys and the
-//! lines of `lines` are rules of the schema (#307).
+//! without a file origin (the same reasons: only a file can fail to parse), and an identifier
+//! given a second time in `base` (`duplicate`, #6). The keys and the lines of `lines` are rules
+//! of the schema (#307).
 //!
 //! The schema and these rules are two stages: the rules run only on an input the schema
 //! accepts, each stage finding all its errors in one pass, entry by entry. An input the schema
@@ -21,8 +22,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize as _;
 use serde_json::{Map, Value};
+use wayloop_schemas::contract::rules::ID;
 use wayloop_schemas::validate::{
-    ArtifactFolder, DocumentEntry, EntryFormat, InputKind, Origin, Policy, ValidateInput,
+    ArtifactFolder, BaseStatus, DocumentEntry, EntryFormat, InputKind, Origin, Policy,
+    ValidateInput,
 };
 use wayloop_schemas::value::{IssueNumber, Line, MilestoneNumber, ProjectPath};
 
@@ -34,6 +37,9 @@ use crate::{Error, Pointer, Reason, Source};
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Input {
     pub(crate) documents: Vec<Entry>,
+    /// The statuses of the artifacts on the default branch, when they are given (R13, R19);
+    /// one per identifier, which [`rules`] checks.
+    pub(crate) base: Option<Vec<BaseStatus>>,
     /// The folders of the locations that exist, when the documents were discovered.
     pub(crate) locations: Option<Vec<ArtifactFolder>>,
     /// The subset of the project policy, when it is given.
@@ -91,7 +97,34 @@ pub(crate) fn rules(input: &Value) -> Vec<Error> {
             entry_rules(members, &at.join_index(i), &mut errors);
         }
     }
+    base_rules(input, &mut errors);
     errors
+}
+
+/// The rule of `base` the schema cannot state: one status per artifact. Each entry whose `id`
+/// an earlier entry gives is refused with the reason `duplicate` at its `id`, with the `id` of
+/// the first entry, then its own, in `pointers`; the engine does not choose between two
+/// statuses (#6). The first entries are found through one map, built once.
+fn base_rules(input: &Value, errors: &mut Vec<Error>) {
+    let Some(base) = input.get("base").and_then(Value::as_array) else {
+        return;
+    };
+    let at = Pointer::root().join("base");
+    let mut first: BTreeMap<&str, usize> = BTreeMap::new();
+    for (i, status) in base.iter().enumerate() {
+        let Some(id) = status.get(ID).and_then(Value::as_str) else {
+            continue;
+        };
+        let earlier = *first.entry(id).or_insert(i);
+        if earlier != i {
+            let message = "The base gives a second status to an artifact; give one.".to_owned();
+            let own = at.join_index(i).join(ID);
+            errors.push(
+                Error::new(COMMAND_INPUT, message, own.clone(), Reason::Duplicate)
+                    .with_pointers([at.join_index(earlier).join(ID), own]),
+            );
+        }
+    }
 }
 
 /// `input`, which passed its schema and [`rules`], read without its members set to null into
@@ -114,6 +147,7 @@ pub(crate) fn read(input: &Value) -> Result<Input, Box<Error>> {
         .map(|numbers| numbers.into_iter().map(|n| n.get().get()).collect());
     Ok(Input {
         documents,
+        base: typed.base,
         locations: typed.locations,
         policy: typed.policy,
         adrs,

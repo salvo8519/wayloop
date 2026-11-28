@@ -137,10 +137,11 @@ Prerequisites outside this specification:
   - Depends on: T8, T6.
   - Size: M. Maintainer (crates).
 
-- [ ] **T15 Check statuses against the default branch**
+- [x] **T15 Check statuses against the default branch**
   - Covers: R5, R13, R19; AC8 (first half), AC28. Issue: closes #6.
   - Files: `crates/wayloop-core/src/artifacts/statuses.rs`, `crates/wayloop-runtime/src/project.rs` (`base` from the default branch through git), `crates/wayloop-cli/src/main.rs` (`--base <ref>`), `tests/contract/validate/v1/`.
   - Tests first: a task from `draft` to `done` refused with `state` and `expected` `approved`, `superseded`; a new task in `implementing` refused with `state` and `expected` `draft`; a new specification in `surveyed` passes; without `base`, the check is listed in `diagnostics.not_done`.
+  - `validate` sees a change of a document, not who made it: the change is checked against the transitions of every actor, and who may take each one is checked where the actor is known (#6, decided by the orchestrator on 2026-11-28 by the maintainer's criterion); an identifier given twice in `base` is refused as a command input.
   - Verification: TDD, end-to-end.
   - Depends on: T7, T8, T6; merges after T12, T13 and T14, so that it closes #6 last.
   - Size: M. Maintainer (crates).

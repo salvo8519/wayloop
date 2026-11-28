@@ -1959,16 +1959,25 @@ fn checks_not_built_are_listed_once_with_their_reason() {
     // Each check not done is listed once, in the order of its identifier.
     let mut expected_not_done: Vec<String> = checks::NOT_BUILT
         .iter()
-        .chain([&checks::ARTIFACT_LOCATIONS, &checks::ADR_CITATIONS])
+        .chain([
+            &checks::ARTIFACT_LOCATIONS,
+            &checks::ADR_CITATIONS,
+            &checks::STATUSES,
+        ])
         .map(|c| c.id().to_owned())
         .collect();
     expected_not_done.sort();
     let not_done: Vec<&str> = validation.not_done.iter().map(|n| n.check().id()).collect();
     assert_eq!(not_done, expected_not_done);
     // The locations were not given: the documents were not discovered (AC37); nor were the
-    // ADRs of the project. Every other check is not built.
+    // ADRs of the project, nor the statuses of the default branch (#6). Every other check is
+    // not built.
     for not in &validation.not_done {
-        let given = [&checks::ARTIFACT_LOCATIONS, &checks::ADR_CITATIONS];
+        let given = [
+            &checks::ARTIFACT_LOCATIONS,
+            &checks::ADR_CITATIONS,
+            &checks::STATUSES,
+        ];
         let expected = if given.contains(&not.check()) {
             NotDoneReason::InputAbsent
         } else {

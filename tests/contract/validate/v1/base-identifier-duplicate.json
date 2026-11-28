@@ -1,0 +1,44 @@
+{
+  "description": "A base that gives the identifier BRIEF-0001 twice is refused as a command input with the reason duplicate at the id of the second entry, the id of the first and then its own in pointers: the engine does not choose between two statuses, and no document is checked.",
+  "covers": [
+    "SPEC-0001 R13",
+    "SPEC-0001 R19"
+  ],
+  "input": {
+    "documents": [],
+    "base": [
+      {
+        "id": "BRIEF-0001",
+        "status": "draft"
+      },
+      {
+        "id": "BRIEF-0001",
+        "status": "approved"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/error/code": "command_input",
+      "/error/pointer": "/base/1/id",
+      "/error/reason": "duplicate",
+      "/error/pointers": [
+        "/base/0/id",
+        "/base/1/id"
+      ],
+      "/meta/input_hash": "59b75b2b15b187ee0c91b1b690fd09bc1b53b81e4deab4972786d01506548b55"
+    },
+    "absent": [
+      "/data",
+      "/error/document",
+      "/error/expected",
+      "/error/fix"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

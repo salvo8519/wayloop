@@ -26,6 +26,8 @@
 //!   bound of the set or of a document, is not UTF-8 or does not parse becomes an `unreadable`
 //!   entry with the line of the fault and a message, which the core reports as a `syntax`
 //!   error of the file (R12); it is never loaded and never aborts the run.
+//! - [`base`] reads the statuses of the stored artifacts at a git reference, by default the
+//!   default branch, for the checks of transitions and initial statuses (SPEC-0001 R13, R19).
 //! - [`adrs`] lists the files of the folder of the ADRs that the core names, as a location is
 //!   listed and within the same bound, and passes their paths to the core, which keeps the
 //!   numbers of the ADRs; with no such folder, `adrs` stays absent and the core does not check
@@ -53,6 +55,9 @@ use wayloop_schemas::value::{AdrNumber, ProjectPath};
 
 use crate::refusal::fault;
 use crate::yaml;
+
+mod base;
+pub use base::{BaseError, base};
 
 /// A file or a folder of the project that the environment did not let the runtime read, with
 /// the error of the platform: an error of the environment (exit code 3).
@@ -108,6 +113,15 @@ pub enum LoadError {
         /// Why.
         refused: Refused,
     },
+    /// The statuses of the base, a git reference, could not be read: an error of the
+    /// environment.
+    Base(BaseError),
+}
+
+impl From<BaseError> for LoadError {
+    fn from(error: BaseError) -> Self {
+        LoadError::Base(error)
+    }
 }
 
 impl From<ReadError> for LoadError {
@@ -355,7 +369,7 @@ pub(crate) enum Content {
 
 impl Content {
     /// The bytes kept.
-    fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         match self {
             Content::Bytes(bytes) => bytes.len(),
             Content::TooLarge | Content::BeyondTheSet(_) => 0,

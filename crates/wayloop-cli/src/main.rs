@@ -1,9 +1,11 @@
 //! `wayloop` command-line interface. An adapter: it parses arguments, calls the core and
 //! prints JSON. It holds no decision logic (ADR 0001, ADR 0028).
 //!
-//! `wayloop validate [<path>...] [--command-version <n>]` reads the stored artifacts of the
-//! project in the current folder with `wayloop-runtime`: every artifact at the locations of the
-//! core, or the files named, as one set. `wayloop validate --input <file|->` reads the
+//! `wayloop validate [<path>...] [--base <ref>] [--command-version <n>]` reads the stored
+//! artifacts of the project in the current folder with `wayloop-runtime`: every artifact at the
+//! locations of the core, or the files named, as one set, with the statuses of the stored
+//! artifacts at the git reference `--base`, by default the default branch (SPEC-0001 R13,
+//! R19). `wayloop validate --input <file|->` reads the
 //! canonical input as JSON instead. Either way the input goes to the entry point of the core
 //! with the requested version in the context, and the command line prints the envelope exactly
 //! as the core writes it and exits with the exit code of the envelope. A command line that is
@@ -35,12 +37,12 @@ use wayloop_runtime::project::{self, LoadError};
 
 /// The usage line, for a person, on standard error.
 const USAGE_LINE: &str = "Commands: version, steps, \
-     validate [<path>...] [--command-version <n>], \
+     validate [<path>...] [--base <ref>] [--command-version <n>], \
      validate --input <file|-> [--command-version <n>].";
 
 /// The options of `validate`, for a person.
-const VALIDATE_OPTIONS: &str = "The options are --input <file|-> and --command-version <n>, each once, and paths without \
-     --input.";
+const VALIDATE_OPTIONS: &str = "The options are --input <file|->, --base <ref> and --command-version <n>, each once; paths \
+     and --base without --input.";
 
 /// What a run did: its exit code and a message for a person, if any, for standard error.
 #[derive(Debug)]
@@ -156,6 +158,7 @@ fn run(args: &[String], stdin: &mut impl Read, out: &mut impl Write) -> Result<R
 fn validate(args: &[String], stdin: &mut impl Read, out: &mut impl Write) -> Result<Ran, Failure> {
     let command = Command::Validate;
     let mut input = None;
+    let mut reference = None;
     let mut context = Context::default();
     let mut version_given = false;
     let mut paths = Vec::new();
@@ -167,6 +170,12 @@ fn validate(args: &[String], stdin: &mut impl Read, out: &mut impl Write) -> Res
                     return usage(command.id(), VALIDATE_OPTIONS, out);
                 };
                 input = Some(path);
+            }
+            "--base" if reference.is_none() => {
+                let Some(named) = args.next() else {
+                    return usage(command.id(), VALIDATE_OPTIONS, out);
+                };
+                reference = Some(named.as_str());
             }
             "--command-version" if !version_given => {
                 let Some(version) = args
@@ -187,9 +196,11 @@ fn validate(args: &[String], stdin: &mut impl Read, out: &mut impl Write) -> Res
         }
     }
     match input {
-        Some(_) if !paths.is_empty() => usage(command.id(), VALIDATE_OPTIONS, out),
+        Some(_) if !paths.is_empty() || reference.is_some() => {
+            usage(command.id(), VALIDATE_OPTIONS, out)
+        }
         Some(path) => from_input(command, path, context, stdin, out),
-        None => from_project(command, &paths, context, out),
+        None => from_project(command, &paths, reference, context, out),
     }
 }
 
@@ -220,10 +231,12 @@ fn from_input(
 }
 
 /// Validates the stored artifacts of the project in the current folder: those at the
-/// locations of the core, or the files at `paths`.
+/// locations of the core, or the files at `paths`, against the statuses of the git reference
+/// `reference`, or of the default branch when it is `None`.
 fn from_project(
     command: Command,
     paths: &[&str],
+    reference: Option<&str>,
     context: Context,
     out: &mut impl Write,
 ) -> Result<Ran, Failure> {
@@ -240,6 +253,10 @@ fn from_project(
             }
         }
     };
+    let loaded = loaded.and_then(|mut input| {
+        input.base = project::base(root, reference)?;
+        Ok(input)
+    });
     let input = match loaded {
         Ok(input) => input,
         Err(LoadError::Refused { path, refused }) => {
@@ -249,6 +266,11 @@ fn from_project(
         Err(LoadError::Read(error)) => {
             let message = format!("cannot read {error}");
             return unreadable(command, error.error(), message, out);
+        }
+        Err(LoadError::Base(error)) => {
+            let message = format!("cannot read {error}");
+            let kind = io::Error::from(error.kind());
+            return unreadable(command, &kind, message, out);
         }
     };
     // By value: the typed input is freed before the command runs.
