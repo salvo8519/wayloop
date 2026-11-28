@@ -10,7 +10,8 @@
 //! (R7, R8), the areas of epics and tasks (R21), and the branch names, commit headers and issue
 //! links of pull requests and commits (R10, R11) across the set. A living specification sent as
 //! Markdown is first normalised into its document model (R12). The other checks across
-//! documents are listed in `diagnostics.not_done` until they are built.
+//! documents are listed in `diagnostics.not_done` until they are built. The status transitions
+//! that each type allows, with who takes them, are data in [`transitions`] (R13).
 
 mod areas;
 pub mod checks;
@@ -26,6 +27,7 @@ mod members;
 mod naming;
 mod parts;
 mod titles;
+pub mod transitions;
 mod validate;
 
 #[cfg(test)]

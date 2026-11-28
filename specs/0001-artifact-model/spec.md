@@ -243,6 +243,14 @@ state that the loop cannot pass (constitution IV). `done` and `superseded` are t
 every type: an artifact in a terminal status is not changed again, and its broken links are
 warnings, not errors (R3).
 
+A transition is allowed only to the actor it names, person or engine, so that the engine never
+takes an approval and a person never bypasses the guard of an engine transition. The actor is
+who decides the change: a person transition that the engine records on the approval of a person
+(SPEC-0002 G2) has the actor person. A change by another actor, or to the status the artifact
+already has, is not listed and is refused under R13, with the targets that actor may reach from
+the current status in `expected`, none from a terminal status (#347, decided by the
+orchestrator on 2026-11-28 by the maintainer's criterion).
+
 | Type | Initial statuses |
 | --- | --- |
 | Brief, council report, milestone, epic, user story, change delta, task, gate issue | `draft` |
