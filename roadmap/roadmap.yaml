@@ -172,7 +172,7 @@ milestones:
           - { issue: 48, title: "Implement the transition table and guards", spec: "0002", status: open }
           - { issue: 49, title: "Next step and ready work", spec: "0002", status: open }
           - { issue: 58, title: "Dry run of the issue cycle on local fixtures", spec: "0002", status: open }
-          - { issue: 347, title: "Allowed status transitions of artifacts as data in the core", spec: "0001", status: open }
+          - { issue: 347, title: "Allowed status transitions of artifacts as data in the core", spec: "0001", status: done }
           - { issue: 354, title: "Align the IssueStep descriptions with the issue states", spec: "0002", status: done }
           - { issue: 357, title: "Transition table of the slice as data", spec: "0002", status: open }
           - { issue: 358, title: "Guard predicates, selectors and the model of the state machine", spec: "0002", status: open }

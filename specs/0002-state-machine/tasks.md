@@ -113,7 +113,7 @@ within the time budget of plan rule 10.
 
 ## Step 3: artifact transitions as data (#347)
 
-- [ ] **T4 [P] Hold the allowed status transitions of SPEC-0001 as data in the core**
+- [x] **T4 [P] Hold the allowed status transitions of SPEC-0001 as data in the core**
   - Covers: SPEC-0001 Statuses and transitions of every kind (as amended on 2026-11-25: task `approved` to `done`, gate issue of a rejected gate); SPEC-0002 R43 and the guards `transition_refused` of P10, P11, I34; counter-review section 2 (`STATUSES` not built). Issue: #347.
   - Files: `crates/wayloop-core/src/artifacts/transitions.rs`, `crates/wayloop-core/src/artifacts/checks.rs` (`STATUSES` leaves `NOT_BUILT` only if T15 of SPEC-0001 uses it; otherwise unchanged), `crates/wayloop-core/src/artifacts/mod.rs`.
   - Tests first: a test that reads the lines "Transitions:" of every kind in `specs/0001-artifact-model/spec.md` and compares them with the table, each with its actor (person or engine); a transition outside the table gives `transition_refused` with the reason `state` and the allowed targets in `expected`.

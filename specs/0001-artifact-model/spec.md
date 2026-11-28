@@ -243,6 +243,14 @@ state that the loop cannot pass (constitution IV). `done` and `superseded` are t
 every type: an artifact in a terminal status is not changed again, and its broken links are
 warnings, not errors (R3).
 
+A transition is allowed only to the actor it names, person or engine, so that the engine never
+takes an approval and a person never bypasses the guard of an engine transition. The actor is
+who decides the change: a transition that the engine records on the approval or the rejection
+of a person (SPEC-0002 G2, G3, I34) has the actor person. A change by another actor, or to the
+status the artifact already has, is not listed and is refused under R13, with the targets that
+actor may reach from the current status in `expected`, none from a terminal status (#347,
+decided by the maintainer on 2026-11-28).
+
 | Type | Initial statuses |
 | --- | --- |
 | Brief, council report, milestone, epic, user story, change delta, task, gate issue | `draft` |
@@ -308,7 +316,7 @@ issue to close (R10).
 
 - Identifier: `GATE-<seq>`.
 - Statuses: `draft`, `done`, `superseded`.
-- Transitions: `draft` to `done` (person: approval on the issue, recorded by the engine, R17); `draft` to `superseded` (person, or engine when the subject is superseded, or engine when a person rejects the gate, so that a rejected gate issue never stays in `draft`; rejection: decided by the maintainer on 2026-11-25, counter-review of SPEC-0002 and SPEC-0003, item 25). When the subject is superseded, the engine always creates a new gate for the replacement subject; a gate still in `draft` becomes `superseded` with `superseded_by` naming the new gate, while a gate in `done` stays `done`, since it records an approval that took place (decided by the maintainer on 2026-11-23). SPEC-0002 G5 applies this rule, and G3 the rejection (decided by the maintainer on 2026-11-25, item 25).
+- Transitions: `draft` to `done` (person: approval on the issue, recorded by the engine, R17); `draft` to `superseded` (person, also when a person rejects the gate, so that a rejected gate issue never stays in `draft`, the engine recording the rejection; or engine when the subject is superseded; rejection: decided by the maintainer on 2026-11-25, counter-review of SPEC-0002 and SPEC-0003, item 25; the rejection is an action of the person: #347, decided by the maintainer on 2026-11-28). When the subject is superseded, the engine always creates a new gate for the replacement subject; a gate still in `draft` becomes `superseded` with `superseded_by` naming the new gate, while a gate in `done` stays `done`, since it records an approval that took place (decided by the maintainer on 2026-11-23). SPEC-0002 G5 applies this rule, and G3 the rejection (decided by the maintainer on 2026-11-25, item 25).
 - Required links: `subject`, which must exist.
 
 Flow. The pull request that adds the brief or the report closes the gate issue (R10). The
@@ -530,7 +538,7 @@ A reviewable change of a living specification (ADR 0014, SPEC-0009 R2).
 - Identifier: `TASK-<seq>`. Title rules: R7 and R8.
 - The member `branch_type` is an additive change of the contract `artifacts/task`; until it is built, the engine uses `feat` for every task (decided by the maintainer on 2026-11-25, SPEC-0002 Q16).
 - Statuses: `draft`, `approved`, `implementing`, `done`, `superseded`.
-- Transitions: `draft` to `approved` (person: roadmap approval); `approved` to `implementing` (engine: claim); `implementing` to `approved` (engine: lease expired, SPEC-0003 R11, only while no `step_completed` of the step `pull_request` is recorded for the issue, SPEC-0002 R22; decided by the maintainer on 2026-11-25, second counter-review of SPEC-0002 and SPEC-0003, B1); `implementing` to `done` (engine: closing pull request merged); `approved` to `done` (engine: closing pull request merged while the task is `approved`, as when the merge is observed before any claim, SPEC-0002 I24; decided by the maintainer on 2026-11-25, counter-review of SPEC-0002 and SPEC-0003, item 27); `draft`, `approved` or `implementing` to `superseded` (person, or engine when the task is expanded into subtasks).
+- Transitions: `draft` to `approved` (person: roadmap approval); `approved` to `implementing` (engine: claim); `implementing` to `approved` (engine: lease expired, SPEC-0003 R11, only while no `step_completed` of the step `pull_request` is recorded for the issue, SPEC-0002 R22; decided by the maintainer on 2026-11-25, second counter-review of SPEC-0002 and SPEC-0003, B1); `implementing` to `done` (engine: closing pull request merged); `approved` to `done` (engine: closing pull request merged while the task is `approved`, as when the merge is observed before any claim, SPEC-0002 I24; decided by the maintainer on 2026-11-25, counter-review of SPEC-0002 and SPEC-0003, item 27); `draft`, `approved` or `implementing` to `superseded` (person, also when a person approves the expansion of the task into subtasks through a `roadmap_change` gate, SPEC-0002 I34, the engine recording it; #347, decided by the maintainer on 2026-11-28).
 - Required links: `epic`, `milestone`; every cited specification and requirement; `expanded_from`, when present.
 
 ### Hand-over record

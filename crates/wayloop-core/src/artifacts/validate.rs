@@ -449,10 +449,10 @@ fn read_document(
     match (loaded.reread)(&Value::Object(current)) {
         Ok(Value::Object(read)) => Ok(read),
         Ok(_) => Err(Box::new(Error::internal(format!(
-            "A {kind} is not written as an object."
+            "The {kind} document is not written as an object."
         )))),
         Err(e) => Err(Box::new(Error::internal(format!(
-            "A {kind} the schema accepts does not read into its type: {e}."
+            "The {kind} document the schema accepts does not read into its type: {e}."
         )))),
     }
 }

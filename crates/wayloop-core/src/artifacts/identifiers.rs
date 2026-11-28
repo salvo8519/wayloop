@@ -198,8 +198,7 @@ impl Indexed<'_> {
     /// Whether the artifact is not changed again: `done` and `superseded` are terminal for every
     /// type, and a hand-over record, which has no status, is never changed (R3).
     pub(super) fn terminal(&self) -> bool {
-        self.kind == ArtifactKind::Handover
-            || matches!(self.status(), Some(Status::Done | Status::Superseded))
+        self.kind == ArtifactKind::Handover || self.status().is_some_and(Status::is_terminal)
     }
 }
 
