@@ -13,6 +13,14 @@ and out, and its order of steps 0 to 9, ending with #58. One plan covers both sp
 because the slice is one path through both: `specs/0003-ledger/spec.md` points here. The
 decisions D1 to D3 were adopted by the maintainer on 2026-11-25.
 
+The first work of the implementation on the state machine builds the transition table as data
+together with an automatic explorer of input sequences, before `apply` and the rest of `decide`:
+tasks T14 to T16, step 1a of `tasks.md`, under plan rule 10. `apply` (T5) and every task of
+`decide` (T6a to T7c) build on the explored table (decided by the maintainer on 2026-11-25:
+reading-based reviews converge slowly; the explorer finds row interactions). Five reading-based
+checks of SPEC-0002 each found one or two new interactions between rows; an explorer finds them
+by enumeration, on the table, before code depends on a row.
+
 ## What the slice proves
 
 One issue of tier `substantial`:
@@ -109,6 +117,8 @@ recommendation of the specification, and Q21 with its option (a) (decided by the
 | Canonical bytes, hashing, line and chain verification, finishing events | `wayloop-core::ledger` | Decision logic, pure (SPEC-0003 section One writer) |
 | Allowed status transitions of SPEC-0001 | `wayloop-core::artifacts::transitions` (#347) | Used by the guards of SPEC-0002 and by SPEC-0001 R13 |
 | State, `apply`, invariants, transition table, guards, `decide`, `genesis`, `due_events`, `next_steps` | `wayloop-core::state` | All decision logic in the core (constitution IV) |
+| Views of an issue and of an input, on which every selector and guard is evaluated | `wayloop-core::state::view` | One predicate per guard, used by the explorer and by `decide` alike (plan rule 10) |
+| Model step, model of the environment, explorer and its properties | `wayloop-core::state::explore`, compiled for tests only | A test oracle of the table: it decides nothing at run time, and the conformance tests keep `decide` and `apply` equal to it |
 | Clock, lock, files, flush, storage interface, loader, writer loop | `wayloop-runtime::ledger` | I/O only; decides nothing (ADR 0006) |
 | Scenario runner, fake executor and fake tracker | `wayloop-runtime` tests | A test harness of #58 |
 
@@ -147,8 +157,14 @@ crates/wayloop-core/src/
   state/model.rs          State, Issue, Stage (illegal states unrepresentable)
   state/apply.rs          apply
   state/invariants.rs     State::check_invariants
-  state/transitions.rs    TRANSITIONS: &[Transition], TransitionId
+  state/transitions.rs    TRANSITIONS: &[Transition], TransitionId, Target and its effects
+  state/view.rs           IssueView, InputView: what selectors and guards read
+  state/codes.rs          the codes of the guards, as constants of Code
   state/guards.rs         one named predicate per guard, each with its Code
+  state/selectors.rs      one named predicate per selector, without a code
+  state/conditions.rs     the seven conditions of section Named conditions, one predicate each
+  state/explore/          #[cfg(test)]: model, model step, environment, explorer,
+                          properties E1 to E5, regressions, conformance (plan rule 10)
   state/decide.rs         decide
   state/due.rs            due_events
   state/next.rs           next_steps
@@ -179,12 +195,16 @@ pub struct Transition {
     pub input: InputKind,
     pub selectors: &'static [SelectorId], // choose the row; no code (R55)
     pub guards: &'static [GuardId],
-    pub to: Target,
-    pub records: &'static [EventKind],
+    pub to: Target,                // issue state, checkout, dispatch, holds and fields the row sets
+    pub records: &'static [Record], // event kinds in order, and the chained rows (I39, the row of the checks)
 }
 
-pub struct Guard { pub id: GuardId, pub code: Code, pub check: fn(&State, &Input) -> bool }
-pub struct Selector { pub id: SelectorId, pub check: fn(&State, &Input) -> bool }
+// Selectors and guards read views, never the state itself, so that the explorer (T16) and
+// `decide` (T6a to T7c) evaluate the same predicate. `decide` projects the state and the input
+// once; a fact that compares concrete values (an approver, a current dispatch, an independent
+// verifier) is computed by the projection and read by the predicate.
+pub struct Guard { pub id: GuardId, pub code: Code, pub check: fn(&IssueView, &InputView) -> bool }
+pub struct Selector { pub id: SelectorId, pub check: fn(&IssueView, &InputView) -> bool }
 
 // wayloop-runtime::ledger
 pub trait Storage {
@@ -202,11 +222,15 @@ not.
 
 ### Order inside `decide`
 
+0. The projection of the state and the input to `IssueView` and `InputView` (plan rule 10),
+   computed once.
 1. The class of the input (R4); for an observation, I0 (R33).
 2. The source `issue_state` of the row and `step_mismatch` (R6, level 1): the first failure
    stops. A condition on the checkout is not checked here (second counter-review B2).
 3. The selectors of the rows of that source state and input pick exactly one row (R55).
 4. The guards of the row, in the order of the Guard column, collected in one pass (R6, level 2).
+   For an observation, a failed guard records `input_ignored` with the code of that guard and
+   nothing else (section Input classes; final check 5), built in T7a.
 5. The effects: the events of the column Recorded, in order; each event is built, its size is
    checked against the line limit before it is hashed (SPEC-0003 R59, item 74), then it is
    finished from the last `(seq, hash)` and applied before the next is computed (R1, item 1;
@@ -235,7 +259,8 @@ task applies them, and the review checks them.
    `BTreeMap` keyed by `(reason, gate)`. `State::check_invariants` checks the invariants of
    SPEC-0002 section Invariants and runs after every `apply` in tests (R56, AC56).
 4. **Guards as named predicates.** Each guard is a `Guard` with its `GuardId` and one `Code`
-   constant; each selector is a `Selector` without a code; a test checks the map from guards to
+   constant; each selector is a `Selector` without a code; both read the views of plan rule 10,
+   so that one predicate serves the explorer and `decide`; a test checks the map from guards to
    the table Errors both ways (R55, AC55), and AC1 checks that the selectors of one source state
    and input are exclusive and complete (second counter-review B6).
 5. **Distinct types.** `Timestamp`, `Revision`, `DispatchRef`, `GateRef`, `SessionId`,
@@ -251,11 +276,109 @@ task applies them, and the review checks them.
    goes through `Storage` (SPEC-0003 R62, AC63); the tests inject failures at each operation and
    at each byte of an append (AC22, AC48, AC64, AC65).
 8. **A mutation-score floor** for `state/transitions.rs` and `state/guards.rs`, checked by
-   `just mutants` before the pull requests of T6a, T6b, T7a, T7b and T7c: no surviving mutant, except the
+   `just mutants` before the pull requests of T15, T6a, T6b, T7a, T7b and T7c: no surviving mutant, except the
    equivalent mutants listed in the configuration of `cargo-mutants` of the repository, each with
    a comment that says why it is equivalent, reviewed in the pull request that adds it (D3).
 9. **A trace schema and a runner** for `examples/` (R58, AC43), built in T11; the schema is a test
    fixture, `specs/0002-state-machine/examples/trace.schema.json`.
+10. **The table is explored before code builds on it** (decided by the maintainer on 2026-11-25:
+    reading-based reviews converge slowly; the explorer finds row interactions). Tasks T14 to
+    T16 come before `apply` (T5) and every task of `decide`:
+    - **Table.** The rows of the slice, I0 to I51, S1 to S6 and G1 to G7, are one constant table
+      (rule 1), kept equal to `spec.md` by the test of AC54, with the map of guards and codes of
+      AC55 (T14). The table also holds the seven conditions of section Named conditions of the
+      specification (`new_head`, `stale_head`, `at_verified_head`, `moved_after_verify`,
+      `verified_head_unpublished`, `required_checks_green`, `required_check_failed`), each
+      defined once and cited by the rows of its column Cited by, so that each condition is one
+      predicate in code. I40 is a chained row: no input selects it directly; I15, I22, I26
+      and I44 chain it (final check 5). P1 to P13 are outside the slice; the test names them as
+      absent until R45 to R48 are built.
+    - **Model.** The model of one issue is its `IssueView` (state, checkout, dispatch, holds,
+      gates, pull request, `heads`, `verified_head`, `head_pending`, `checks`, `pending_checks`,
+      `closed_pull_request`, the flags of section Machines and state, and each counter as below
+      its limit or at it). `apply` appends every observed head to `heads`, a repeated head
+      included, and keeps the conclusions of the checks per head in `seen_checks` (final check
+      5); the named conditions read only whether a head is in `heads` and which head is
+      recorded, so the model holds `heads` as a set beside the recorded head, which keeps the
+      model states finite, and the projection of T5 maps the list to that set. The model step
+      copies the rule of `seen_checks` as the specification writes it (save `checks` under the
+      replaced head, take the entry of the new head or empty, apply its pending checks), so that
+      E4 covers a force-push back to a head whose checks will not run again; the conformance
+      tests keep that copy equal to the one function of `apply` (T5). On the state, the growth
+      is linear in the observed heads: one entry of `heads` per recorded head, at most one entry
+      of `seen_checks` per distinct head. The model has two sessions, so that S1 to
+      S6 and invariant 6 are explored, and covers the configurations of the slice: tier `small` or `substantial`, merge waiver for `small` or
+      none, policy with two required checks or none, task with or without coverage units. Heads
+      are abstract values `H1` to `H3`; the conclusion of each required check is `success`,
+      `failure`, `timed_out` or `cancelled`. The model step interprets the row of the table:
+      selectors, guards in the order of R6, then `to` and `records` with their chained rows
+      (T15).
+    - **Environment.** The explorer models what the actors outside the engine can produce, and
+      only that: the agent and the engine produce results of the open dispatch; the runtime
+      produces the due events of an ended lease; a person (a recorded approver, or not) produces
+      approvals, answers, stops, unblocks and a `limits_set` that raises a limit; the tracker
+      produces observations only of heads that were pushed, and of pull requests that were
+      opened. The head named by a `verification_result` and by the `step_result` of
+      `pull_request` is a free choice among the recorded head, an earlier head of `heads`, an
+      unpublished head (committed, never pushed) and nothing pushed (last check of the critic,
+      item (a); AC86). The schema of the result of `pull_request` requires a head (T2b), so
+      "nothing pushed" is the head the step found already on the branch; a result without a head
+      is a `result_schema` rejection, explored as an input the schema refuses. A tracker may
+      also push back an earlier head, which `new_head` treats as new.
+    - **Search.** From the initial state of each configuration, the explorer applies every
+      input of the alphabet to every model state reached, breadth first, to a depth of 40
+      inputs, and expands each distinct model state once; the properties hold after each step,
+      so this covers every sequence of that depth. Then 2,000 random walks of 400 inputs each,
+      from a seed fixed in the test (`SplitMix64` of `test_support`), reach deeper states. Every
+      failure prints the seed, the depth and the shortest sequence that reaches it.
+    - **Properties**, checked after every step:
+      - E1: exactly one row is selected for each pair of model state and input, or one refusal,
+        or one recorded rejection of section Input classes (R6, R18, R32); two rows, or none for
+        a pair the tables list, fail. This is the selector clause of AC1, on the model.
+      - E2: the invariants 1 to 4, 6, 7 and 9 of section Invariants, and the conditions that
+        the table of section Machines and state states for each field ("only while", "cleared
+        when", "set by"), each a named predicate that cites its row; holds and fields are never
+        stale. Invariant 5 needs two issues in one lane and invariant 8 the ledger: AC20 and
+        AC56 check them on the state.
+      - E3 (AC86): no `gate_opened` of kind `merge`, no `gate_waived` and no I18 at a recorded head
+        other than `verified_head`. I24 records an observed merge at any head, with
+        `merged_without_approval`, and is not a merge of the engine.
+      - E4 (AC86): no stuck state. From every reached state other than `done` and `superseded`, some
+        sequence of inputs of the modelled actors changes the `issue_state` or removes a hold,
+        through a row other than I24, I34 and I36. A state that waits for an event of the
+        tracker that no modelled actor will produce, such as an observation of a head never
+        pushed, is stuck, not `awaiting_external` (item (b) of the critic). The exclusion of I24, I34 and
+        I36 is confirmed by the maintainer on 2026-11-28 (criterion: stability and
+        maintainability).
+      - E5 (AC86): no unbounded loop. A cycle of the explored graph that passes through two issue states
+        or more, or through a dispatch, and along which no counter grows (turns, attempts,
+        retries, new external heads), fails (item (c) of the critic). A cycle of observations
+        alone within one issue state is bounded by the tracker and is not reported. This definition
+        of a cycle is confirmed by the maintainer on 2026-11-28 (criterion: stability and
+        maintainability).
+    - **Counterexamples.** Each one becomes a regression test in `state/explore/regressions.rs`,
+      with the sequence the explorer printed. Where it shows a defect of a rule, the task stops
+      and the specification is amended at the row, with its date and origin, before any later
+      task builds on that row; where it shows a defect of the table or a predicate, the fix is
+      in the same pull request. A counterexample that needs an input no modelled actor can
+      produce narrows the alphabet only by a decision of the maintainer recorded in the
+      specification with its reason, never in the test alone.
+    - **Conformance.** T5 adds the projection of the state to `IssueView`. Each task of `decide`
+      (T6a to T7c) adds, for its rows, a conformance test: the sequences of the explorer,
+      concretised with fixed values, are decided and applied on the state, and the projection of
+      each state reached equals the model state of the model step. The model is an independent
+      oracle, a deliberate copy of the effects of `apply` (AGENTS.md, one source), kept equal by
+      this test (confirmed by the maintainer on 2026-11-28; criterion: stability and
+      maintainability).
+    - **CI and time budget.** `cargo test` runs the search with a depth of 12 and 50 walks, so
+      that the instrumented run of CI and `just check` stay fast. The full search, with the
+      seed, depth and walks above, runs in release mode as its own step of the Rust job of
+      `.github/workflows/ci.yml` (`uv run just explore`) and must finish within 5 minutes on the
+      runner of CI; the step has a timeout of 10 minutes. T16 measures the time and the number
+      of model states and reports both in its pull request; when the measure exceeds the budget,
+      the depth or the number of walks is lowered in that pull request and this rule amended
+      with the measure, never silently. A change of seed, depth or walks is a change of this
+      plan.
 
 Also: `BTreeMap` and `BTreeSet` only in the pure crates; the `clippy.toml` of AC2 disallows the
 clock, the environment, the file system, random sources and the hashed collections in the core.
@@ -298,7 +421,10 @@ All new or additive; no released contract changes. Every task that adds a snapsh
   `integrity`: new, inside the event contracts and, later, the outputs of `wayloop next` and
   `wayloop status` (SPEC-0004).
 - Error codes: the codes of SPEC-0002 Errors and SPEC-0003 Errors used by the slice, as constants
-  of `Code`; listed in the reference page of errors.
+  of `Code`; listed in the reference page of errors. `result_head_mismatch` (final check 5) is
+  added by T2b with its `found` shape, a SHA, from the start: a contract change, of contracts
+  that no release holds.
+- The result of the step `pull_request` requires its head (SPEC-0002 I44, final check 5), in T2b.
 - No command contract is added: `wayloop next`, `status` and `history` belong to SPEC-0004
   (#57). The slice drives the core through the runtime in tests. The clauses of SPEC-0002 AC45
   and AC61 that need the input schema of a command at the entry point are therefore out of the
@@ -309,7 +435,9 @@ All new or additive; no released contract changes. Every task that adds a snapsh
 - **Test first.** Every acceptance criterion is a test named after it (`ac23_stale_dispatch`),
   written and committed before the code, failing for the expected reason. Expected values come
   from the specifications, never from running the code.
-- **Techniques.** TDD for the rows and guards; property tests for the invariants of plan rule 6;
+- **Techniques.** Model exploration of the table (plan rule 10) before any row is decided on
+  the state, then conformance of `decide` and `apply` to the model; TDD for the rows and guards;
+  property tests for the invariants of plan rule 6;
   contract tests for the snapshots, the table equality (AC54) and the fixtures of SPEC-0003
   `examples/`; end-to-end for the scenario runner (AC43) and the two-process writer (AC13 of
   SPEC-0003); manual check for AC52 of SPEC-0003.
@@ -328,14 +456,17 @@ Acceptance criteria per task:
 | --- | --- | --- |
 | T1 | (descriptions of `IssueStep`) | |
 | T2a | (value types, header, `found` and `Source`) | AC61 |
-| T2b | (payloads of the 44 kinds) | AC46 |
+| T2b | (payloads of the 44 kinds; the head required in the result of `pull_request`; `result_head_mismatch` with its `found` shape) | AC46 |
 | T3 | AC58 (finishing part) | AC2, AC10, AC11, AC12 (genesis and format), AC17, AC26, AC49, AC50, AC56, AC57, AC58, AC65 (malformed line), each on the regenerated fixtures (B11) |
 | T4 | (dependency of P10, P11, I34, R43) | |
+| T14 | AC54, AC55 | |
+| T15 | AC1 (selector clause, and a positive and a negative case of each guard, for every row of the slice, on the model) | |
+| T16 | AC86 (E3 to E5, with items (a) and (b) of its environment), and E1, E2 of plan rule 10 | |
 | T5 | AC56, AC57, AC2 (`apply`) | AC16 (state part) |
-| T6a | AC1 (rows I0 to I4), AC18, AC22, AC31 (first half), AC40, AC44, AC45 (first two clauses), AC47 (causes), AC52, AC53, AC54, AC55, AC58, AC62, AC63, AC64 (except the clause of `branch_type` `fix`), AC79 | AC14 (revision rule) |
+| T6a | AC1 (rows I0 to I4), AC18, AC22, AC31 (first half), AC40, AC44, AC45 (first two clauses), AC47 (causes), AC52, AC53, AC58, AC62, AC63, AC64 (except the clause of `branch_type` `fix`), AC79 | AC14 (revision rule) |
 | T6b | AC1 (rows I5 to I14, I27 to I29, I38, I46, I48, I50), AC5, AC6, AC7, AC23, AC25, AC26, AC27, AC28, AC29, AC31 (second half, by a fixture `limits_set`), AC32 (second half and the clause of S8, by a fixture `limits_set`), AC51, AC59, AC60, AC67, AC78 (except the clause of the answer), AC80 | AC9, AC16, AC43 (refusal), AC59, AC72 |
 | T7a | AC1 (rows I15 to I17, I20 to I23, I39 to I44, I47, I49, I51), AC35, AC38, AC65, AC66, AC68 (except its last clause), AC74, AC75 | AC27 |
-| T7b | AC1 (rows I18, I19, I24 to I26, I32 to I37, I45, G1 to G7 for merge and question gates), AC13, AC14, AC17, AC30, AC33, AC34, AC36, AC37, AC68 (last clause), AC69, AC70 (first and third parts), AC72, AC73, AC76, AC78 (clause of the answer, and the clause of `review_left`), AC84 (its clauses of I16 and I39 rest on T7a), AC85 | |
+| T7b | AC1 (rows I18, I19, I24 to I26, I32 to I37, I45, G1 to G7 for merge and question gates), AC13, AC14, AC17, AC30, AC33, AC34, AC36, AC37, AC68 (last clause), AC69, AC70 (first and third parts), AC72, AC73, AC76, AC78 (clause of the answer, and the clause of `review_left`), AC84 (its clauses of I16 and I39, and its six clauses of 2026-11-28 on `result_head_mismatch`, the rejected push, the check run while `verified_head` is not in `heads`, the force-push back with `seen_checks`, and `head_stale` at the recorded head, rest on T5, T6b and T7a), AC85 | |
 | T7c | AC1 (rows I30, I31, S1 to S6), AC71, AC81 | AC44, AC45, AC47 (without the quarantine) |
 | T8 | AC3, AC19, AC20, AC21, AC24, AC39, AC41, AC77, AC82 | AC5 (decision part), AC41 (due events part), AC70 |
 | T9 | AC61 (except its last clause) | AC13, AC14, AC15, AC22 (rewrite), AC24, AC48, AC63, AC64, AC65, AC68, AC71 |
@@ -344,7 +475,9 @@ Acceptance criteria per task:
 | T13 (after the slice) | AC64 (clause of `branch_type` `fix`) | |
 
 Every row of the tables Issue transitions and Session transitions, and every row G1 to G7 for
-merge and question gates, is in exactly one AC1 list above (second counter-review S11).
+merge and question gates, is in exactly one AC1 list of T6a to T7c above (second counter-review
+S11); T15 checks the selector clause of AC1 for all of them on the model first, and each task of
+`decide` checks it again on the state.
 
 Out of the slice, with their requirements: SPEC-0002 AC4, AC8 to AC12, AC83 (Q18 and Q22, with the increment of `unassigned_provider_tokens`; the member itself, always present with 0, is in the slice through T5, final check 2), AC15, AC16, AC42, AC45
 (last clause: the input schema of a command at the entry point, SPEC-0004), AC48, AC49, AC50,
@@ -356,7 +489,9 @@ part), AC51 to AC55, AC60, AC62, AC66.
 ## Documentation
 
 - `docs/en/reference/errors.md` (or the error page of the reference): every code of the slice
-  with its reason and severity (T2a, T6a to T7c, T9); Italian edition stamped.
+  with its reason and severity (T2a, T2b for `result_head_mismatch`, T14 for the codes of the
+  guards, T6a to T7c for the codes
+  of the rules, T9); Italian edition stamped.
 - `docs/en/concepts/architecture.md`: the state module, the transition table as data, the
   storage interface of the runtime (T5, T9); Italian edition.
 - The concept pages of the issue cycle and of the ledger belong to #59 (engine documentation),
@@ -367,12 +502,28 @@ part), AC51 to AC55, AC60, AC62, AC66.
 
 - **The table drifts from the specification.** Mitigation: AC54 reads `spec.md`; a change of a
   row needs a change of the specification first (specs/README.md, rule 6).
-- **`decide` grows beyond one task.** The rows are split between T6a (table and guard machinery,
-  claims and step requests), T6b (steps, results, retries), T7a (pull request and checks), T7b
-  (merge gate and holds) and T7c (sessions), each at most size M; all use the table, guard and
-  selector types of T6a (second counter-review S10).
+- **`decide` grows beyond one task.** The rows are split between T6a (claims and step requests,
+  `genesis`), T6b (steps, results, retries), T7a (pull request and checks), T7b (merge gate and
+  holds) and T7c (sessions), each at most size M; all use the table of T14 and the views,
+  selectors and guards of T15 (second counter-review S10; plan rule 10).
+- **Row interactions found late.** Five reading-based checks each found one or two new
+  interactions between rows. Mitigation: the explorer of T16 runs on the table before `apply`
+  and `decide` exist, and every counterexample is answered before a task builds on its row (plan
+  rule 10).
+- **The explored space exceeds the time budget.** Pending checks per head and two sessions
+  multiply the model states. Mitigation: each distinct model state is expanded once; T16
+  measures time and states and lowers the depth or the walks in its pull request, with the
+  measure written into plan rule 10.
+- **The model and the code drift.** The model step is a second statement of the effects of
+  `apply`. Mitigation: the conformance tests of T6a to T7c compare the projection of every state
+  reached with the model step; a difference fails with the sequence that shows it.
+- **An explorer that reports everything safe.** A model too generous to the engine hides
+  defects that depend on the environment (critic, last check, section 3). Mitigation: the free
+  choice of heads in results, the tracker that observes only pushed heads, and the definitions
+  of stuck and of an unbounded loop in plan rule 10; T16 first runs each property against a
+  table with a planted defect.
 - **The projection is slow under the lock.** Every append rewrites `state.yaml`, and the state
-  grows with every `external_id`. Mitigation: T10 measures the rewrite on a ledger of 10,000
+  grows with every `external_id`, and linearly with the observed heads (`heads`, `seen_checks`). Mitigation: T10 measures the rewrite on a ledger of 10,000
   events against `lock_timeout_seconds` (10 seconds) and reports it in its pull request;
   SPEC-0003 Q16 decides the content.
 - **Approval first.** Every task can start once the maintainer approves the amended
@@ -381,6 +532,10 @@ part), AC51 to AC55, AC60, AC62, AC66.
   T11 rewrites them; T6a to T7c test the rows with their own cases. The ledger fixtures of
   SPEC-0003 are not normative until T3 regenerates them (SPEC-0003 section Examples, second
   counter-review B11).
+- **Rejected alternative: explore the real state after `decide` is built.** The explorer could
+  run `decide` and `apply` on the state with small sets of values, with no model to keep equal.
+  It would find the interactions of a row only after code is built on it, against the decision
+  of the maintainer of 2026-11-25 (plan rule 10).
 - **Rejected alternative: `decide` as nested matches without a table.** It cannot be compared with
   the specification by a test, and AC1 could not enumerate its rows (counter-review section 3).
 - **Rejected alternative: `apply` that refuses inconsistent events.** A recorded event is a fact;

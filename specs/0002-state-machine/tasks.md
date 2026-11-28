@@ -12,7 +12,11 @@ contract change and needs the maintainer's approval. The decisions D1 to D3, ado
 maintainer on 2026-11-25, are in `plan.md`; no open question blocks a task.
 
 Steps: the order 0 to 9 of the slice decided by the maintainer on 2026-11-25 (counter-review
-section 4). A step may hold more than one task, so that no task exceeds size M.
+section 4). A step may hold more than one task, so that no task exceeds size M. Step 1a, the
+transition table and its explorer, comes before `apply` and the rest of `decide` (decided by the
+maintainer on 2026-11-25: reading-based reviews converge slowly; the explorer finds row
+interactions; plan rule 10). Task numbers are identities, not an order: T14 to T16 are placed in
+step 1a, before T5.
 
 Issues: under D1, a task marked "new issue" gets one with `scripts/roadmap.py new` before it
 starts; "part of" names the issue that the last task of the group closes.
@@ -21,6 +25,7 @@ Prerequisites outside these specifications:
 - The maintainer approves the amended SPEC-0002 and SPEC-0003 (after T0). Every question of the
   slice was answered on 2026-11-25.
 - #267 (SPEC-0001 T17, the producer of branch names) before T6a.
+- No counterexample of the explorer (T16) unanswered before T5 and T6a.
 - The body of #58 names #161 before it (D2, an edit by the orchestrator).
 
 ## Step 0: specifications
@@ -54,12 +59,47 @@ T2 is split in two, so that no task exceeds size M (second counter-review S10).
   - Size: M. Maintainer (crates, contract change).
 
 - [ ] **T2b Add the payloads of the 44 kinds of the slice to the contracts**
-  - Covers: SPEC-0003 section Payloads, R9 (payloads of #161), R10 to R12 (payloads of #162), R45 (`model_turns`); SPEC-0002 section Events (payloads of the kinds of the slice); the 44 kinds of `plan.md`, `min_engine_version_raised` included (second counter-review B9); SPEC-0003 AC46. Issue: new issue (D1), part of #50.
-  - Files: `crates/wayloop-schemas/src/event/kinds.rs`, `crates/wayloop-schemas/src/contract/` (one contract per kind), `schemas/events/<kind>/v1.json` for the 44 kinds of `plan.md`, `crates/wayloop-schemas/snapshots/`.
-  - Tests first: every payload of the slice serialises to its schema and back; a kind outside the 44 is not registered; a `pull_request_checks_completed` whose checks are not sorted is refused with `syntax` (AC46); `checkout_released` has no reason `awaiting_merge`; `executor_call_recorded` has `model_turns` and no `turns`.
+  - Covers: SPEC-0003 section Payloads, R9 (payloads of #161), R10 to R12 (payloads of #162), R45 (`model_turns`); SPEC-0002 section Events (payloads of the kinds of the slice); the 44 kinds of `plan.md`, `min_engine_version_raised` included (second counter-review B9); the head of the result of the step `pull_request` required, and `head_sha` of its `step_completed` (SPEC-0002 I44, final check 5); the code `result_head_mismatch` and `head_unchanged` (SPEC-0002 R37, I10, I44, final check 5) as a constant of `Code`, with its `found` shape, a SHA, written from the start, since no release holds these contracts; SPEC-0003 AC46. Issue: new issue (D1), part of #50.
+  - Files: `crates/wayloop-schemas/src/event/kinds.rs`, `crates/wayloop-schemas/src/contract/` (one contract per kind), `schemas/events/<kind>/v1.json` for the 44 kinds of `plan.md`, the result type of the step `pull_request` and its snapshot, `crates/wayloop-schemas/src/error.rs` (`result_head_mismatch` and its `found` shape), `crates/wayloop-schemas/snapshots/`, `docs/en/reference/errors.md` and its Italian edition (the row of `result_head_mismatch`).
+  - Tests first: every payload of the slice serialises to its schema and back; a kind outside the 44 is not registered; a `pull_request_checks_completed` whose checks are not sorted is refused with `syntax` (AC46); `checkout_released` has no reason `awaiting_merge`; `executor_call_recorded` has `model_turns` and no `turns`; a result of the step `pull_request` without a head does not validate; the `found` of `result_head_mismatch` is a SHA, and any other shape is refused.
   - Verification: contract test.
   - Depends on: T2a.
   - Size: M. Maintainer (crates, contract change).
+
+## Step 1a: the transition table as data and its explorer (#48, part 1)
+
+The table depends on the contracts, so step 1a follows T2b: its columns From and To are typed by
+the contract enums of T2a (`issue_state`, `hold_reason`, `gate_kind`, `gate_state`), its column
+Recorded by the event kinds of T2b, and its guards by the codes of section Errors. A table written
+over strings would be rewritten when those types land, and AC54 compares the recorded events by
+the spelling of their contract (one source). It needs nothing else: not the ledger (T3), not the
+state or `apply` (T5), which build on it. The three tasks are sequential, each at most size M; each
+has its own issue under D1, part of #48, which T6b still closes (D1). The full search runs in CI
+within the time budget of plan rule 10.
+
+- [ ] **T14 [P] Hold the transition table of the slice as data, equal to the specification**
+  - Covers: SPEC-0002 R54 (rows I0 to I51, S1 to S6 and G1 to G7, each with its identifier, source states, input, selectors, guards, target with its effects and recorded events with their chained rows; I40 a chained row with no direct input, reached from I15, I22, I26 and I44, final check 5), the seven conditions of section Named conditions (`new_head`, `stale_head`, `at_verified_head`, `moved_after_verify`, `verified_head_unpublished`, `required_checks_green`, `required_check_failed`), held once and cited by the rows that use them, as the column Cited by of that section lists, so that each condition is one predicate in code (T15), R55 (each guard with exactly one code, each selector with none), plan rules 1, 2, 4 and 10 (Table); SPEC-0002 AC54, AC55. P1 to P13 are outside the slice: the test names them as absent until R45 to R48. Issue: new issue (D1), part of #48.
+  - Files: `crates/wayloop-core/src/state/{mod,transitions,guards,selectors}.rs` (the table, `TransitionId`, `GuardId` with its code, `SelectorId`; predicates come in T15), `crates/wayloop-core/src/lib.rs`, `crates/wayloop-core/src/state/conditions.rs` (`ConditionId`, the seven named conditions), `crates/wayloop-core/src/state/codes.rs` (the codes named by the guards, as constants of `Code`; `result_head_mismatch` is imported from T2b, never declared twice), `crates/wayloop-core/tests/state_table.rs` (AC54, AC55), `docs/en/reference/errors.md` and its Italian edition (a row for each code of the guards).
+  - Tests first: AC54 reads the tables Issue transitions, Session transitions and Gate transitions of `spec.md` and fails, with the identifier of the row, on a row added, removed or changed on one side; AC55 maps every guard to one code of the table Errors and every selector to none, and every code with the severity `refusal` or `recorded` to a guard or a named rule of its row, `result_head_mismatch` to the guards of I10 and I44; each named condition is cited by exactly the rows of the transition tables that its column Cited by in section Named conditions lists, read from `spec.md`; I40 has no input kind and is reached only from I15, I22, I26 and I44; the module denies `clippy::wildcard_enum_match_arm`.
+  - Verification: contract test (AC54), TDD (AC55).
+  - Depends on: T2b (the types above). Parallel with T4; not with T3, since both add a module to `crates/wayloop-core/src/lib.rs` (lanes of disjoint paths).
+  - Size: M. Maintainer (crates).
+
+- [ ] **T15 Evaluate the table on a model of one issue: views, selectors, guards and the model step**
+  - Covers: SPEC-0002 R54 (`decide` takes the row, evaluates its guards and applies its effects, here on the model), R55, R6 (the two levels of guards and their order), R18 (pairs absent from the table), plan rules 4 and 10 (Model); SPEC-0002 AC1, its selector clause and a positive and a negative case of each guard, for every row of the slice, on the model. Issue: new issue (D1), part of #48.
+  - Files: `crates/wayloop-core/src/state/view.rs` (`IssueView`, `InputView`), `crates/wayloop-core/src/state/{conditions,guards,selectors}.rs` (the predicates, on the views; each of the seven named conditions one predicate, which the guards and selectors that cite it call), `crates/wayloop-core/src/state/explore/{mod,model,step}.rs` (compiled for tests only: the model of one issue with two sessions and the configurations of plan rule 10, the model step).
+  - Tests first: while `verified_head` is set and a pull request is recorded, exactly one of `at_verified_head`, `moved_after_verify` and `verified_head_unpublished` holds, and with a required check `required_checks_green` and `required_check_failed` never hold together (section Named conditions), over every model state; for every pair of source state and input kind of the slice, every model state and input of that pair select exactly one row, one refusal or one recorded rejection; each guard has a positive case and a negative case that gives its code, the level-1 checks stopping at the first failure and the others reported in one pass in the order of the Guard column; the model step of each row gives the To and the Recorded of its row, chained rows included (I39 at once, the row of the checks after I15, I22, I26 and I44, I40 only by a chain).
+  - Verification: property test (exhaustive enumeration of the pairs on the model), TDD; `just mutants` meets the floor of D3 on `state/transitions.rs` and `state/guards.rs`.
+  - Depends on: T14.
+  - Size: M. If the review finds it larger, it splits by the row groups of T6a to T7c. Maintainer (crates).
+
+- [ ] **T16 Explore every sequence of inputs on the model and check the properties of the table**
+  - Covers: plan rule 10 (Environment, Search, Properties E1 to E5, Counterexamples, CI and time budget); SPEC-0002 R54, R56 (invariants 1 to 4, 6, 7 and 9 on the model), section Machines and state (the conditions of each field), the notes of section Issue cycle on heads (no head that `verify` never checked reaches `merge`); the last check of the critic, section 3, items (a) to (c); SPEC-0002 AC86 (the properties E3 to E5, with the free choice of heads (a) and the definition of a stuck state (b)). Issue: new issue (D1), part of #48.
+  - Files: `crates/wayloop-core/src/state/explore/{environment,search,properties,regressions}.rs`, `justfile` (recipe `explore`: seed, depth and walks of plan rule 10, release mode), `.github/workflows/ci.yml` (the step of the full search in the Rust job, timeout 10 minutes), and, for each counterexample that shows a defect of a rule, `specs/0002-state-machine/spec.md` at its row with date and origin, after the maintainer decides.
+  - Tests first: each property E1 to E5 fails first on a table with a planted defect: two selectors that overlap (E1); a removal of a hold that keeps `closed_pull_request` (E2); I16 without its condition on `verified_head` (E3); a row that waits for an observation of an unpublished head (E4, item (b)); a return to `verify` that counts nothing on a head named by a result (E5, item (c)); the model offers, for the head of a `verification_result` and of the `step_result` of `pull_request`, the recorded head, an earlier head of `heads`, an unpublished head and nothing pushed (item (a)); a failure prints the seed, the depth and the shortest sequence. Then the search on the real table: every counterexample becomes a regression test before it is fixed.
+  - Verification: model exploration (breadth first to depth 40, each model state expanded once, and 2,000 seeded random walks of 400 inputs, within 5 minutes on the CI runner), property test; the pull request reports the measured time and the number of model states.
+  - Depends on: T15. The tasks of `decide` start only when no counterexample of this task is unanswered.
+  - Size: M. Maintainer (crates); `.github/workflows/ci.yml` changes no permission and adds no dependency.
 
 ## Step 2: ledger encoding in the core (#50, part 2)
 
@@ -78,62 +118,67 @@ T2 is split in two, so that no task exceeds size M (second counter-review S10).
   - Files: `crates/wayloop-core/src/artifacts/transitions.rs`, `crates/wayloop-core/src/artifacts/checks.rs` (`STATUSES` leaves `NOT_BUILT` only if T15 of SPEC-0001 uses it; otherwise unchanged), `crates/wayloop-core/src/artifacts/mod.rs`.
   - Tests first: a test that reads the lines "Transitions:" of every kind in `specs/0001-artifact-model/spec.md` and compares them with the table, each with its actor (person or engine); a transition outside the table gives `transition_refused` with the reason `state` and the allowed targets in `expected`.
   - Verification: contract test, TDD.
-  - Depends on: T0 approved; disjoint from T3.
+  - Depends on: T0 approved; disjoint from T3 and T14.
   - Size: S. Maintainer (crates).
 
-## Step 4: state model and apply (#48, part 1)
+## Step 4: state model and apply (#48, part 2)
 
 - [ ] **T5 Model the state with its invariants and fold events with apply**
-  - Covers: SPEC-0002 section Machines and state (with `unassigned_provider_tokens` always present and 0 until AC83 is built, and `closed_pull_request`; final check 2), Invariants, R2, R56, R57, plan rules 2, 3 and 6; SPEC-0002 AC2 (`apply` and the `clippy.toml` of the core), AC56, AC57; SPEC-0003 AC16 (state part). Issue: new issue (D1), part of #48.
-  - Files: `crates/wayloop-core/src/state/{mod,model,apply,invariants}.rs`, `crates/wayloop-core/clippy.toml`, `crates/wayloop-core/src/lib.rs`, `docs/en/concepts/architecture.md` and its Italian edition.
-  - Tests first: `check_invariants` refuses each invariant broken by a hand-built state; `apply` of every kind of the slice on the initial state, and of every event with an unknown issue or an absent checkout, returns a state without panic; the module denies `clippy::wildcard_enum_match_arm`.
+  - Covers: SPEC-0002 section Machines and state (with `unassigned_provider_tokens` always present and 0 until AC83 is built, and `closed_pull_request`; final check 2; `heads` with repeated heads and the member `seen_checks` of `pull_request`, one rule applied by one function, final check 5), Invariants, R2, R56, R57, plan rules 2, 3 and 6; SPEC-0002 AC2 (`apply` and the `clippy.toml` of the core), AC56, AC57; SPEC-0003 AC16 (state part). Issue: new issue (D1), part of #48.
+  - Files: `crates/wayloop-core/src/state/{mod,model,apply,invariants}.rs`, `crates/wayloop-core/src/state/view.rs` (the projection of the state to `IssueView`, plan rule 10), `crates/wayloop-core/clippy.toml`, `crates/wayloop-core/src/lib.rs`, `docs/en/concepts/architecture.md` and its Italian edition.
+  - Tests first: `check_invariants` refuses each invariant broken by a hand-built state, and for the invariants of one issue reuses the named predicates of E2 (T16) on the projection, so that each invariant is written once; the projection of every state reached by `apply` is a model state of T15, with `heads` as a set beside the recorded head; the rule of the field `seen_checks` (final check 5) is one shared function of `apply`, called by every event that records a head (the rows I15, I21, I22, I26, I39, I41 and I43), never restated: `checks` kept in `seen_checks` under the head it replaces, then `checks` taken from the entry of the new head, removed from `seen_checks`, or empty when the head was never recorded, then the conclusions of `pending_checks` at that head applied over it as runs; `apply` appends a repeated head to `heads`; a force-push back restores the conclusions kept for the returning head; the growth is linear in the observed heads: `heads` gains one entry per recorded head and `seen_checks` holds at most one entry per distinct head; `apply` of every kind of the slice on the initial state, and of every event with an unknown issue or an absent checkout, returns a state without panic; the module denies `clippy::wildcard_enum_match_arm`.
   - Verification: TDD, property test.
-  - Depends on: T2b, T3.
+  - Depends on: T2b, T3, T16 (the explored table and its predicates).
   - Size: M. Maintainer (crates).
 
-## Step 5: decide from the transition table (#48, part 2)
+## Step 5: decide from the explored transition table (#48, part 3)
 
 T6 and T7 are split into five tasks, so that no task exceeds size M; each keeps its own issue
-under D1 (second counter-review S10). Before the pull request of each, `just mutants` meets the
-floor of D3 on `state/transitions.rs` and `state/guards.rs` (plan rule 8).
+under D1 (second counter-review S10). They build on the explored table of step 1a: they read the
+table of T14 and the views, selectors and guards of T15, and they do not change a row, a selector
+or a guard except to apply an amendment of the specification, after which the explorer of T16
+runs again in the same pull request. Each adds, for its rows, the conformance test of plan rule
+10 in `crates/wayloop-core/src/state/explore/conformance.rs`. Before the pull request of each,
+`just mutants` meets the floor of D3 on `state/transitions.rs` and `state/guards.rs` (plan rule
+8).
 
-- [ ] **T6a Build the transition table, its guards and selectors, and decide claims and step requests**
-  - Covers: SPEC-0002 R1, R3, R4, R6 (level 1 on `issue_state` only, B2), R18 to R20, R41, R43 (claim), R44, R52 to R55 (selectors without a code, B6), the function `genesis` (S2), rows I0 to I4 (I2 with the claim at `merge` refused by readiness, N3), section Names of a checkout (`feat` while the task has no `branch_type`, Q16 and B10; worktree from `project_name` of the first `policy_set` and the code `project_name_invalid`, Q21 and N4), section Revisions; the acceptance criteria of T6a in `plan.md`. Issue: new issue (D1), part of #48.
-  - Files: `crates/wayloop-core/src/state/{transitions,guards,selectors,decide}.rs`, `crates/wayloop-core/src/state/revision.rs`, `crates/wayloop-core/src/state/config.rs` (`genesis`: `ledger_created`, the first `limits_set` and `policy_set` of `wayloop init`), `crates/wayloop-core/tests/state_table.rs` (AC54), `docs/en/reference/errors.md` and its Italian edition, `changes/`.
-  - Tests first: one test per AC of T6a; AC54 reads the tables of `spec.md`; AC55 maps guards and codes, and selectors to no code; the cases of AC1 for the rows I0 to I4, with the exclusivity of their selectors.
-  - Verification: TDD, property test, contract test (AC54).
-  - Depends on: T4, T5; #267 (producer of branch names).
+- [ ] **T6a Decide claims and step requests from the explored table, and the genesis**
+  - Covers: SPEC-0002 R1, R3, R4, R6 (level 1 on `issue_state` only, B2), R18 to R20, R41, R43 (claim), R44, R52, R53, R54 and R55 (`decide` reads the table of T14 and the predicates of T15 through the projection of step 0 of the order inside `decide`), the function `genesis` (S2), rows I0 to I4 (I2 with the claim at `merge` refused by readiness, N3), section Names of a checkout (`feat` while the task has no `branch_type`, Q16 and B10; worktree from `project_name` of the first `policy_set` and the code `project_name_invalid`, Q21 and N4), section Revisions; the acceptance criteria of T6a in `plan.md`. Issue: new issue (D1), part of #48.
+  - Files: `crates/wayloop-core/src/state/decide.rs`, `crates/wayloop-core/src/state/view.rs` (the projection of an input to `InputView`), `crates/wayloop-core/src/state/revision.rs`, `crates/wayloop-core/src/state/config.rs` (`genesis`: `ledger_created`, the first `limits_set` and `policy_set` of `wayloop init`), `crates/wayloop-core/src/state/explore/conformance.rs`, `docs/en/reference/errors.md` and its Italian edition (the codes of the rules), `changes/`.
+  - Tests first: one test per AC of T6a; the cases of AC1 for the rows I0 to I4 on the state, with the exclusivity of their selectors; the conformance test for the rows I0 to I4 and the genesis.
+  - Verification: TDD, property test (conformance to the model).
+  - Depends on: T4, T5, T16; #267 (producer of branch names).
   - Size: M. Maintainer (crates).
 
 - [ ] **T6b Decide the steps, their results and their retries**
   - Covers: SPEC-0002 R9 to R11, R21, R23 to R29 (R29 with the `limits_set` of S8 given by a fixture), R49 (the answer to a zero-unit question is in T7b), rows I5 to I14, I27 to I29, I38, I46, I48 (late skip of `review`, Q17), I50 (changed paths, in parts), the code `result_schema` (B7); SPEC-0003 R17, R21, R45, R59 (oversized results and commands; parts of `branch_changes_observed`, Q15); the acceptance criteria of T6b in `plan.md`. Issue: closes #48 (the transition table and its guards).
-  - Files: `crates/wayloop-core/src/state/{transitions,guards,selectors,decide}.rs`, `crates/wayloop-core/src/state/results.rs`, `crates/wayloop-core/tests/state_table.rs`, `docs/en/reference/errors.md` and its Italian edition, `changes/`.
-  - Tests first: one test per AC of T6b; the cases of AC1 for its rows.
-  - Verification: TDD, property test.
+  - Files: `crates/wayloop-core/src/state/{decide,results}.rs`, `crates/wayloop-core/src/state/explore/conformance.rs`, `docs/en/reference/errors.md` and its Italian edition, `changes/`.
+  - Tests first: one test per AC of T6b; the cases of AC1 for its rows; the conformance test for its rows.
+  - Verification: TDD, property test (conformance to the model).
   - Depends on: T6a.
   - Size: M. Maintainer (crates).
 
 - [ ] **T7a Decide the pull request and its checks**
-  - Covers: SPEC-0002 R35, R37, R38, rows I15 to I17, I20 to I23, I39 to I44 (I44 with the reason `awaiting_checks`, Q15, and only at `verified_head` without `head_pending`, B5; I22 and I39 at `verified_head` only, Q19; I42 for any conclusion, without counts, B3), I47 (any non-terminal state, B4), I49 (Q20), I51 (B3), I16 and I17 only at `verified_head`, with I39 for a passing check run at another recorded head (final check) and at once when `pull_request` is reached or its dispatch closes at another recorded head (final check 2), written as one shared step of `apply` that applies only when the pull request moved after `verify` (final check 4), and `head_pending` cleared by I41 and I43 (final check 3); I15 at `merge` and I40 removing the hold `pull_request_closed` (final check 4), the fields `checks`, `pending_checks`, `pull_request_step_completed` (set by I44, N-S2) and `pull_request_pass_completed` (set by I44, cleared on entry to `pull_request` from `verify` or `review`); SPEC-0003 R9, R30; the acceptance criteria of T7a in `plan.md`. Issue: new issue (D1), part of #161.
-  - Files: `crates/wayloop-core/src/state/{transitions,guards,selectors,decide}.rs`, `crates/wayloop-core/src/state/pull_request.rs`, `crates/wayloop-core/tests/state_table.rs`, `changes/`.
-  - Tests first: one test per AC of T7a; the cases of AC1 for its rows; AC35 as a property test over decided sequences.
-  - Verification: TDD, property test.
+  - Covers: SPEC-0002 R35, R37, R38, rows I15 to I17, I20 to I23, I39 to I44 (I44 with the reason `awaiting_checks`, Q15, and only at `verified_head` without `head_pending`, B5; I22 and I39 at `verified_head` only, Q19; I42 for any conclusion, without counts, B3), I47 (any non-terminal state, B4), I49 (Q20), I51 (B3), I16 and I17 only at `verified_head`, with I39 for a passing check run at another recorded head (final check) and at once when `pull_request` is reached or its dispatch closes at another recorded head (final check 2), written as one shared step of `apply` that applies only when the pull request moved after `verify` (final check 4), and `head_pending` cleared by I41 and I43 (final check 3); I15 at `merge`, removing the hold `pull_request_closed` when it records a new pull request (final check 4); I40 as a row chained from I15, I22, I26 and I44 only, with no input that selects it directly (final check 5); the guards with the code `result_head_mismatch` of I44 (the head named by the result equals `verified_head` while `verified_head_unpublished` holds; the head is required by the schema of the result, T2b) and of I10 (`stale_head` does not hold for the verified head), both under R37 (final check 5): the row I10 is decided in T6b, but its negative case needs the `heads` of a pull request, which the rows of this task record; the selectors on `verified_head_unpublished` of I16, I20 (at `pull_request`), I39 and I51, so that while it holds a check run at the recorded head only updates `checks` (I51) (final check 5); `new_head` for I21, I22, I26, I39, I41 and I43, a head already in `heads` included when it is not the recorded head, and the code `head_unchanged` on the guards of I21, I22, I39, I41 and I43 for a `pull_request_synchronized` at the recorded head (one code, one meaning; `head_stale` stays for I23) (final check 5); I23 for a check result or a review at a head for which `stale_head` holds; every row that records a head calls the shared function of `seen_checks` of T5, and none restates it (final check 5); section Input classes: an observation that fails a guard of its row is recorded as `input_ignored` with the code of that guard, as `actor_not_authorised` (R14) and `head_unchanged` (R37) are (final check 5), built once in the step of the guards of `decide`, since T7a is the first task that decides observations with guards; the clause of R38 for that case: conclusions recorded, no attempt counted, no move until the `pull_request` step publishes `verified_head` (final check 5); the fields `checks`, `pending_checks`, `pull_request_step_completed` (set by I44, N-S2) and `pull_request_pass_completed` (set by I44, cleared on entry to `pull_request` from `verify` or `review`); SPEC-0003 R9, R30; the acceptance criteria of T7a in `plan.md`. Issue: new issue (D1), part of #161.
+  - Files: `crates/wayloop-core/src/state/{decide,pull_request}.rs`, `crates/wayloop-core/src/state/explore/conformance.rs`, `changes/`.
+  - Tests first: one test per AC of T7a; the cases of AC1 for its rows, with the negative cases of `result_head_mismatch` for I10 and I44, and `verified_head_unpublished` sending a passing and a failing check run to I51; a force-push back to an earlier head recorded as a new head, appended to `heads` again, with the conclusions of its checks restored from `seen_checks`; `head_unchanged` on each guard of I21, I22, I39, I41 and I43, for a `pull_request_synchronized` at the recorded head with a new `external_id`; an observation that fails a guard of its row recorded as `input_ignored` with the code of that guard and nothing else; AC35 as a property test over decided sequences; the conformance test for its rows, chained rows included (I40 reached only from I15, I22, I26 and I44).
+  - Verification: TDD, property test (conformance to the model).
   - Depends on: T6b.
   - Size: M. Maintainer (crates).
 
 - [ ] **T7b Decide the merge gate, the merge and the holds**
   - Covers: SPEC-0002 R13 to R17 (merge and question gates), R30 to R34, R36, R39, R42 (holds), R43 (`done`), rows I18, I19, I24 to I26, I32 to I37, I45, G1 to G7 for merge and question gates (with the gate issue of S6 in the column Recorded), tables Holds (the answer of S9, kept in `no_unit_acknowledged` until the last hold is removed, N-S2; the target of every removal computed from the state at that moment with no target stored, the reopen restoring `closed_pull_request` and chaining the row of its checks, and a move out of `review` withdrawing the question of I46 with `review_left`, final checks 1 and 2; a reopen at a moved head decided as a synchronisation, the hold removed by a new pull request, the unblock closing an open dispatch, `closed_pull_request` deleted with the holds, I18 only at the recorded head, final check 3; R34 with the head condition and the reopen recording only its own observation, final check 4) and Reconciliation codes; the acceptance criteria of T7b in `plan.md`. Issue: closes #161 (pull request events).
-  - Files: `crates/wayloop-core/src/state/{transitions,guards,selectors,decide,holds}.rs`, `crates/wayloop-core/tests/state_table.rs`, `docs/en/reference/errors.md` and its Italian edition, `changes/`.
-  - Tests first: one test per AC of T7b; the cases of AC1 for its rows; AC13 as a property test over decided sequences.
-  - Verification: TDD, property test.
+  - Files: `crates/wayloop-core/src/state/{decide,holds}.rs`, `crates/wayloop-core/src/state/explore/conformance.rs`, `docs/en/reference/errors.md` and its Italian edition, `changes/`.
+  - Tests first: one test per AC of T7b, AC84 with its six clauses added on 2026-11-28 (final check 5): the result of I44 naming another head or none rejected with `result_head_mismatch` until the hold `executor_failure`; a push rejected by the tracker reported as `executor_failure` and decided by I28 or I29, with no move to `verify`; a `verification_result` at an earlier head of `heads` rejected with `result_head_mismatch`; a check run, passing or failing, while `verified_head` is not in `heads`, updating `checks` only; and its two later clauses of the same day: a force-push back from H2 to H1 at `pull_request` gives `heads` H1, H2, H1, the issue at `verify` by I39 with no attempt counted, a check run at H2 ignored with `head_stale`, and, with every required check `success` at H1 earlier, `checks` restored from `seen_checks` so that I16 or I17 applies after `verify` and I44 with no new check run; a `pull_request_synchronized` at the recorded head with a new `external_id` recorded as `input_ignored` with `head_unchanged` and nothing else; the cases of AC1 for its rows; AC13 as a property test over decided sequences; the conformance test for its rows, chained rows included.
+  - Verification: TDD, property test (conformance to the model).
   - Depends on: T7a.
   - Size: M. Maintainer (crates).
 
 - [ ] **T7c Decide sessions, checkouts and leases**
   - Covers: SPEC-0002 R22 (the task condition of B1), rows I30, I31, S1 to S6 (the checkout as a guard, S4; the end of a session without a checkout, B12; renewals never retries, B8); SPEC-0003 R10, R12, R43, R46 to R48 (without the quarantine), R52 (the exception of `lease_renewal_requested`); the acceptance criteria of T7c in `plan.md`. Issue: new issue (D1), part of #162; #162 stays open for the resume pack and the publication of hand-overs.
-  - Files: `crates/wayloop-core/src/state/{transitions,guards,selectors,decide,sessions}.rs`, `crates/wayloop-core/tests/state_table.rs`, `docs/en/reference/errors.md` and its Italian edition, `changes/`.
-  - Tests first: one test per AC of T7c; the cases of AC1 for its rows.
-  - Verification: TDD.
+  - Files: `crates/wayloop-core/src/state/{decide,sessions}.rs`, `crates/wayloop-core/src/state/explore/conformance.rs`, `docs/en/reference/errors.md` and its Italian edition, `changes/`.
+  - Tests first: one test per AC of T7c; the cases of AC1 for its rows; the conformance test for its rows, with two sessions.
+  - Verification: TDD, property test (conformance to the model).
   - Depends on: T7b.
   - Size: S. Maintainer (crates).
 
@@ -190,6 +235,7 @@ floor of D3 on `state/transitions.rs` and `state/guards.rs` (plan rule 8).
 ## Verification
 
 - [ ] T12 Review by risk tier of every task with an agent other than the implementer; a separate
-  `simplifier` pass on T3 to T8, which touch the pure crates; the `contract-auditor` role on T1,
-  T2a and T2b; the mutation floor of D3 on T6a, T6b, T7a, T7b and T7c; every acceptance criterion of the slice ticked in
+  `simplifier` pass on T3 to T8 and T14 to T16, which touch the pure crates; the `contract-auditor`
+  role on T1, T2a and T2b; the mutation floor of D3 on T15, T6a, T6b, T7a, T7b and T7c; the full
+  search of T16 green in CI within its time budget after every task that changes a row; every acceptance criterion of the slice ticked in
   `spec.md` with the test that proves it.

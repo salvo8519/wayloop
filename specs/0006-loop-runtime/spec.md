@@ -49,3 +49,4 @@ Independent work should run in parallel to save time, without making the state n
 
 ## Open questions
 - [ ] Default concurrency limit: three, as in the current process, or derived from the budget?
+- [ ] Does the runtime realign the worktree of an issue with the recorded head of its pull request before it runs `verify`, and how (fetch and fast-forward only, or refuse to verify and report), when the pull request has moved to a head pushed outside the engine? SPEC-0002 already bounds the case: a `verification_result` that names a head the pull request had before its recorded head is rejected with `result_head_mismatch` (SPEC-0002 I10, R37), its retries are counted under `limits.executor_retries`, and the retries end in the hold `executor_failure` that a person sees (SPEC-0002 I28, I29). The question is whether the runtime avoids that hold by realigning first (raised by the maintainer on 2026-11-28, final check 5 of SPEC-0002; criterion: stability and maintainability).
