@@ -290,14 +290,15 @@ task applies them, and the review checks them.
       specification (`new_head`, `stale_head`, `at_verified_head`, `moved_after_verify`,
       `verified_head_unpublished`, `required_checks_green`, `required_check_failed`), each
       defined once and cited by the rows of its column Cited by, so that each condition is one
-      predicate in code. I40 is a chained row: no input selects it directly; I15, I22, I26
-      and I44 chain it (final check 5). P1 to P13 are outside the slice; the test names them as
+      predicate in code. A retired row keeps its number, never reused (section Issue transitions);
+      I16 and I17 cover a policy with no required check, and a row chained by I15, I22, I26 or I44 records its events
+      except its own observed event (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability). P1 to P13 are outside the slice; the test names them as
       absent until R45 to R48 are built.
     - **Model.** The model of one issue is its `IssueView` (state, checkout, dispatch, holds,
       gates, pull request, `heads`, `verified_head`, `head_pending`, `checks`, `pending_checks`,
       `closed_pull_request`, the flags of section Machines and state, and each counter as below
-      its limit or at it). `apply` appends every observed head to `heads`, a repeated head
-      included, and keeps the conclusions of the checks per head in `seen_checks` (final check
+      its limit or at it). `apply` appends every head that a row records to `heads`, a repeated head
+      included, and nothing for a sync at the recorded head (`head_unchanged`) (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability), and keeps the conclusions of the checks per head in `seen_checks` (final check
       5); the named conditions read only whether a head is in `heads` and which head is
       recorded, so the model holds `heads` as a set beside the recorded head, which keeps the
       model states finite, and the projection of T5 maps the list to that set. The model step
@@ -321,10 +322,17 @@ task applies them, and the review checks them.
       opened. The head named by a `verification_result` and by the `step_result` of
       `pull_request` is a free choice among the recorded head, an earlier head of `heads`, an
       unpublished head (committed, never pushed) and nothing pushed (last check of the critic,
-      item (a); AC86). The schema of the result of `pull_request` requires a head (T2b), so
-      "nothing pushed" is the head the step found already on the branch; a result without a head
-      is a `result_schema` rejection, explored as an input the schema refuses. A tracker may
-      also push back an earlier head, which `new_head` treats as new.
+      item (a); AC86). The schema of the result of `pull_request` requires a head (T2b): the head
+      of the branch of the issue on the tracker after the step, the head it pushed or the head
+      already there (I44). The model keeps that remote branch head apart from the recorded head:
+      a push sets the remote branch head, and only an observation of the tracker records a head,
+      so "nothing pushed" names the remote branch head, which is the recorded head or a head
+      pushed outside the engine and not yet observed (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability); a result without a head is a
+      `result_schema` rejection, explored as an input the schema refuses. A tracker may also
+      push back an earlier head, which `new_head` treats as new. The CI produces each required
+      check at most once per pushed head, so that E4 sees a head whose checks will not run again;
+      a run at a head for which `stale_head` holds is kept in `seen_checks` at that head (I23)
+      (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability).
     - **Search.** From the initial state of each configuration, the explorer applies every
       input of the alphabet to every model state reached, breadth first, to a depth of 40
       inputs, and expands each distinct model state once; the properties hold after each step,
@@ -335,7 +343,7 @@ task applies them, and the review checks them.
       - E1: exactly one row is selected for each pair of model state and input, or one refusal,
         or one recorded rejection of section Input classes (R6, R18, R32); two rows, or none for
         a pair the tables list, fail. This is the selector clause of AC1, on the model.
-      - E2: the invariants 1 to 4, 6, 7 and 9 of section Invariants, and the conditions that
+      - E2: the invariants 1 to 4, 6, 7, 9 and 10 of section Invariants (invariant 10 (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability)), and the conditions that
         the table of section Machines and state states for each field ("only while", "cleared
         when", "set by"), each a named predicate that cites its row; holds and fields are never
         stale. Invariant 5 needs two issues in one lane and invariant 8 the ledger: AC20 and
@@ -352,7 +360,9 @@ task applies them, and the review checks them.
         maintainability).
       - E5 (AC86): no unbounded loop. A cycle of the explored graph that passes through two issue states
         or more, or through a dispatch, and along which no counter grows (turns, attempts,
-        retries, new external heads), fails (item (c) of the critic). A cycle of observations
+        retries, new external heads), fails (item (c) of the critic). A new external head is a head
+        that a modelled actor outside the engine pushed and the tracker reported, never a head
+        named by a result (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability). A cycle of observations
         alone within one issue state is bounded by the tracker and is not reported. This definition
         of a cycle is confirmed by the maintainer on 2026-11-28 (criterion: stability and
         maintainability).
@@ -465,8 +475,8 @@ Acceptance criteria per task:
 | T5 | AC56, AC57, AC2 (`apply`) | AC16 (state part) |
 | T6a | AC1 (rows I0 to I4), AC18, AC22, AC31 (first half), AC40, AC44, AC45 (first two clauses), AC47 (causes), AC52, AC53, AC58, AC62, AC63, AC64 (except the clause of `branch_type` `fix`), AC79 | AC14 (revision rule) |
 | T6b | AC1 (rows I5 to I14, I27 to I29, I38, I46, I48, I50), AC5, AC6, AC7, AC23, AC25, AC26, AC27, AC28, AC29, AC31 (second half, by a fixture `limits_set`), AC32 (second half and the clause of S8, by a fixture `limits_set`), AC51, AC59, AC60, AC67, AC78 (except the clause of the answer), AC80 | AC9, AC16, AC43 (refusal), AC59, AC72 |
-| T7a | AC1 (rows I15 to I17, I20 to I23, I39 to I44, I47, I49, I51), AC35, AC38, AC65, AC66, AC68 (except its last clause), AC74, AC75 | AC27 |
-| T7b | AC1 (rows I18, I19, I24 to I26, I32 to I37, I45, G1 to G7 for merge and question gates), AC13, AC14, AC17, AC30, AC33, AC34, AC36, AC37, AC68 (last clause), AC69, AC70 (first and third parts), AC72, AC73, AC76, AC78 (clause of the answer, and the clause of `review_left`), AC84 (its clauses of I16 and I39, and its six clauses of 2026-11-28 on `result_head_mismatch`, the rejected push, the check run while `verified_head` is not in `heads`, the force-push back with `seen_checks`, and `head_stale` at the recorded head, rest on T5, T6b and T7a), AC85 | |
+| T7a | AC1 (rows I15 to I17, I20 to I23, I39, I41 to I44, I47, I49, I51), AC35, AC38, AC65, AC66, AC68 (except its last clause), AC74, AC75 | AC27 |
+| T7b | AC1 (rows I18, I19, I24 to I26, I32 to I37, I45, G1 to G7 for merge and question gates), AC13, AC14, AC17, AC30, AC33, AC34, AC36, AC37, AC68 (last clause), AC69, AC70 (first and third parts), AC72, AC73, AC76, AC78 (clause of the answer, and the clause of `review_left`), AC84 (its clauses of I16 and I39, and its six clauses of 2026-11-28 on `result_head_mismatch`, the rejected push, the check run while `verified_head` is not in `heads`, the force-push back with `seen_checks`, and `head_unchanged` at the recorded head, rest on T5, T6b and T7a; its clauses of final check 6 on a stale check run kept in `seen_checks` also rest on T7a) (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability), AC85 | |
 | T7c | AC1 (rows I30, I31, S1 to S6), AC71, AC81 | AC44, AC45, AC47 (without the quarantine) |
 | T8 | AC3, AC19, AC20, AC21, AC24, AC39, AC41, AC77, AC82 | AC5 (decision part), AC41 (due events part), AC70 |
 | T9 | AC61 (except its last clause) | AC13, AC14, AC15, AC22 (rewrite), AC24, AC48, AC63, AC64, AC65, AC68, AC71 |
