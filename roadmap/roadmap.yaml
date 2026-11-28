@@ -180,6 +180,7 @@ milestones:
           - { issue: 357, title: "Transition table of the slice as data", spec: "0002", status: open }
           - { issue: 358, title: "Guard predicates, selectors and the model of the state machine", spec: "0002", status: open }
           - { issue: 359, title: "Explorer of event sequences of the state machine", spec: "0002", status: open }
+          - { issue: 377, title: "Gate issue records a waiver", spec: "0001", status: open }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]

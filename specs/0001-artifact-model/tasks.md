@@ -213,6 +213,14 @@ Prerequisites outside this specification:
 - [ ] **T26 Fill the engine fields of a submitted hand-over**
   - Covers: R22; AC31 (second half). Issue: #274. Files: `crates/wayloop-core/src/artifacts/handover.rs`. Verification: TDD. Depends on: T9 and SPEC-0003 R12. Size: S. Maintainer (crates).
 
+- [ ] **T28 Record a waiver on a gate issue and the guarding gate of each person transition**
+  - Covers: the actor rule, third case, and the table of the gate kind that guards each person transition (section Statuses and transitions); section Gate issue, the member `waiver` (Q7); AC38 with its negative cases (#372, decided by the maintainer on 2026-11-29, review of #375, item 5). Issue: #377.
+  - Files: `crates/wayloop-schemas/src/artifact/` (the gate issue), `schemas/artifacts/gate/v2.json` and `schemas/artifacts/gate/index.json` (a new version: `approved_by` is no longer required when `waiver` is present, a breaking change under ADR 0030), `crates/wayloop-core/src/artifacts/transitions.rs` (a column with the gate kind of each person transition in `TRANSITIONS`), `crates/wayloop-core/src/artifacts/transitions/tests.rs`, `crates/wayloop-core/src/artifacts/tests.rs`, `changes/`.
+  - Tests first: AC38; a gate issue in `done` with `waiver` and no `approved_by` is valid, with both or neither it is refused with the reason `requires`; every person transition of `TRANSITIONS` names its gate kind, or none, as the table of SPEC-0001 says.
+  - Verification: TDD, contract test.
+  - Depends on: SPEC-0002 T2c (the hash of `gate_waived`); the approval of the amendment of ADR 0032 (#372).
+  - Size: S. Maintainer (crates, contract change).
+
 ## Verification
 
 - [ ] T27 Review by risk tier of every task with an agent other than the implementer; the

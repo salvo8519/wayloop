@@ -61,10 +61,12 @@ members of the contract that those rules read. Rollback (#370).
   of the issue forms, the required checks list, the labels table of the conventions page and
   the labels on the tracker, and refuse a derived file that differs from the registry.
 - **R7**: THE ENGINE SHALL record every evaluation on a pull request and every waiver used as
-  ledger events with rule, result, pull request, commit, author and reason, the author of a
-  waiver being the person who gave it (who applied the label, or the author of the commit of the
-  trailer); this record is a precondition of the widening of the enabled autonomy profiles
-  (SPEC-0002 R65, R66, Q34; #372, decided by the maintainer on 2026-11-28).
+  ledger events with rule, result, pull request, commit, author and reason; for a waiver given
+  by a label, `waiver_used` names as its giver the actor that the tracker event of the label
+  reports; a waiver given by a commit trailer names no giver, since the author of a commit is free
+  text that anyone can write, and never counts as given by a recorded approver (#372, decided by the maintainer on 2026-11-29,
+  review of #375, item 2); this record is a precondition of the widening of the enabled autonomy
+  profiles (SPEC-0002 R65, R66, Q34; #372, decided by the maintainer on 2026-11-28).
 - **R8**: WHEN a rule is waived more often than its threshold in a period, THE ENGINE SHALL
   produce a reconciliation proposal (SPEC-0007).
 - **R9**: THE ENGINE SHALL allow a rule to be disabled in the registry only with a recorded
@@ -89,10 +91,12 @@ members of the contract that those rules read. Rollback (#370).
   and renamed paths included, match a path of `security_sensitive_paths`, or that uses a waiver
   of a rule (R2) that no recorded approver gave, under every profile and every override
   (SPEC-0002 R66); the patterns follow the path patterns of this policy, prefixes in M1; the
-  list holds `wayloop.toml` in every revision, and `wayloop init` writes `.github/` and
-  `wayloop.toml` when none is given (SPEC-0002 R52, R53); the record of a waiver of R7 names as
-  its author the person who gave it, the one that SPEC-0002 R66 compares with the recorded
-  approvers (#372, ADR 0032 D3, decided by the maintainer on 2026-11-28; B2 and B3, decided by the maintainer on 2026-11-28).
+  list holds `wayloop.toml` in every revision, and `wayloop init` writes the default paths of
+  SPEC-0002 section Autonomy profiles when none is given (SPEC-0002 R52, R53); a waiver counts as
+  given by a recorded approver only when it is a label whose application the tracker reports
+  with a recorded approver as actor (R7); a waiver by a commit trailer never does (#372, ADR 0032
+  D3, decided by the maintainer on 2026-11-28; B2 and B3, decided by the maintainer on
+  2026-11-28; the trailer and the default paths, #372, decided by the maintainer on 2026-11-29).
 
 ## Acceptance criteria
 - **AC1**: Given a change to engine sources without a fragment and without the waiver, when
@@ -112,10 +116,13 @@ with `policy_waiver_not_allowed` (SPEC-0002 AC52).
 - **AC6** (R11): Given a policy with `autonomy_profile` `critical`, `kept_gates` holding
   `{kind: question, categories: [decision]}` and `security_sensitive_paths` holding
   `.github/workflows/` and `wayloop.toml`, when it is validated, then it passes and its
-  canonical form keeps each member at the root, the lists sorted; given an entry `{kind: merge}` without `tiers`, or
-  `{kind: question, tiers: [small]}`, then it is refused with the reason `requires` or
-  `unknown_field` at the entry; given the profile `autonomous`, then it is refused with the
-  reason `enum` and the three profiles in `expected`. Verification: TDD.
+  canonical form keeps each member at the root, the lists sorted; given `kept_gates` holding
+  `{kind: merge}` without `tiers`, then it is refused with the reason `requires` at
+  `/kept_gates/0`; given `kept_gates` holding `{kind: question, categories: [decision], tiers:
+  [small]}`, then it is refused with the reason `conflict` at `/kept_gates/0`, since `tiers` is
+  given only for `merge`; given the profile `autonomous`, then it is refused with the reason
+  `enum` at `/autonomy_profile` and the three profiles in `expected` (one reason and one pointer
+  per case, #372, decided by the maintainer on 2026-11-29, review of #375, item 10). Verification: TDD.
 - **AC7** (R12): Given a recorded policy with the profile `critical` and the paths
   `.github/workflows/` and `wayloop.toml` marked, when `wayloop.toml` names the profile
   `supervised` and adds the path `deny.toml`, then both changes are recorded at once; when it names `delegated` or removes
@@ -125,7 +132,7 @@ with `policy_waiver_not_allowed` (SPEC-0002 AC52).
   `.github/workflows/` and `wayloop.toml`, when a pull request of tier `small` changes, deletes or renames
   `.github/workflows/ci.yml`, then the merge gate is opened; given a change of `docs/index.md`
   only, then the merge is waived; given the same change with a waiver of a rule given by an
-  agent account, then the merge gate is opened. Verification: TDD.
+  agent account, or by a commit trailer, then the merge gate is opened. Verification: TDD.
 
 ## Interfaces
 - `wayloop check [--online] [--pr <n>]`; `wayloop policy generate`; schema of `[policy]`;

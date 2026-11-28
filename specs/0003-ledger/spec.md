@@ -355,7 +355,7 @@ only with it.
 | `coverage_verdict` | One vote on one unit, with its evidence (R14, R15) | SPEC-0003 | SPEC-0002 R9, R49; coverage of R14 |
 | `coverage_stale` | A covered unit with a cited file that a merge changed (R16) | SPEC-0003 | SPEC-0002 R50; SPEC-0009 R11 |
 | `policy_evaluated` | Evaluation of the policy on a pull request | SPEC-0021 R7 | SPEC-0021 R8 |
-| `waiver_used` | Waiver of a policy rule | SPEC-0021 R7 | SPEC-0021 R8 |
+| `waiver_used` | Waiver of a policy rule | SPEC-0021 R7 | SPEC-0021 R8; SPEC-0002 R66 and the withdrawal of a merge waiver (section Gates and approval states; #372, decided by the maintainer on 2026-11-29) |
 
 The catalogue holds 58 kinds; `subject_resumed` was added on 2026-11-25 (counter-review item
 23). A stopped ledger is not an event: a broken chain cannot be
