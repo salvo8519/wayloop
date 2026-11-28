@@ -8,6 +8,7 @@
 
 use serde_json::{Map, Value};
 pub(super) use wayloop_schemas::contract::rules::{ID, STATUS, SUPERSEDED_BY};
+use wayloop_schemas::validate::Status;
 
 // Members of artifacts.
 pub(super) const ACCEPTANCE_CRITERIA: &str = "acceptance_criteria";
@@ -70,6 +71,13 @@ pub(super) const VERIFICATION: &str = "verification";
 /// The text at `key` of `document`.
 pub(super) fn text<'d>(document: &'d Map<String, Value>, key: &str) -> Option<&'d str> {
     document.get(key)?.as_str()
+}
+
+/// The status of `document`, the text at `status` when it is a status of the artifact model
+/// (SPEC-0001 R5); `None` otherwise. The one reader of a status, for the documents of the set
+/// and for those of the default branch.
+pub(super) fn status(document: &Map<String, Value>) -> Option<Status> {
+    Status::from_id(text(document, STATUS)?)
 }
 
 /// The elements of the list at `key` of `document`, each with its index.

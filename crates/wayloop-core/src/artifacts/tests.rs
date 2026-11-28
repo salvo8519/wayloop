@@ -266,9 +266,9 @@ fn the_kinds_and_their_checks_are_snake_case_and_unique() {
         .map(|k| k.id().to_owned())
         .chain(InputKind::ALL.iter().map(|k| k.id().to_owned()))
         .collect();
-    ids.extend(checks::NOT_BUILT.iter().map(|c| c.id().to_owned()));
     ids.extend(
         [
+            checks::STATUSES,
             checks::DOCUMENT_KIND,
             checks::SCHEMA_VERSION,
             checks::IDENTIFIER_FORMAT,
@@ -1943,9 +1943,10 @@ fn the_folders_of_the_contract_are_those_of_the_locations() {
 }
 
 #[test]
-fn checks_not_built_are_listed_once_with_their_reason() {
+fn checks_whose_input_is_absent_are_listed_once_with_their_reason() {
     // Every type has its schema built: a missing one is a failure of the engine, never a check
-    // not built (decided by the maintainer on 2026-11-25).
+    // not built (decided by the maintainer on 2026-11-25). Every check of the set is built, so
+    // a check is not done only when its input is absent.
     let types = built();
     let input = read(linked(vec![
         json!({"format": "markdown", "text": super::markdown::tests::EXAMPLE,
@@ -1956,26 +1957,22 @@ fn checks_not_built_are_listed_once_with_their_reason() {
     assert_eq!(validation.errors, []);
     // The valid brief is read into its contract type (ADR 0030 G1), not left as a value.
     assert_eq!(validation.failures, []);
-    // Each check not done is listed once, in the order of its identifier.
-    let mut expected_not_done: Vec<String> = checks::NOT_BUILT
+    // Each check not done is listed once, in the order of its identifier: the locations were
+    // not given, since the documents were not discovered (AC37); nor were the ADRs of the
+    // project, nor the statuses of the default branch (#6).
+    let not_done: Vec<(&str, NotDoneReason)> = validation
+        .not_done
         .iter()
-        .chain([&checks::ARTIFACT_LOCATIONS, &checks::ADR_CITATIONS])
-        .map(|c| c.id().to_owned())
+        .map(|n| (n.check().id(), n.reason()))
         .collect();
-    expected_not_done.sort();
-    let not_done: Vec<&str> = validation.not_done.iter().map(|n| n.check().id()).collect();
-    assert_eq!(not_done, expected_not_done);
-    // The locations were not given: the documents were not discovered (AC37); nor were the
-    // ADRs of the project. Every other check is not built.
-    for not in &validation.not_done {
-        let given = [&checks::ARTIFACT_LOCATIONS, &checks::ADR_CITATIONS];
-        let expected = if given.contains(&not.check()) {
-            NotDoneReason::InputAbsent
-        } else {
-            NotDoneReason::NotBuilt
-        };
-        assert_eq!(not.reason(), expected, "{}", not.check().id());
-    }
+    assert_eq!(
+        not_done,
+        [
+            ("adr_citations", NotDoneReason::InputAbsent),
+            ("artifact_locations", NotDoneReason::InputAbsent),
+            ("statuses", NotDoneReason::InputAbsent),
+        ]
+    );
     // One check identifier per schema (S6): the schemas of the built types and inputs ran, in
     // their order.
     // The identifiers are spelt here as the reference page lists them, an oracle apart from the

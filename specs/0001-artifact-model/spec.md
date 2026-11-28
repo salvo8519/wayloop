@@ -248,10 +248,10 @@ warnings, not errors (R3).
 A transition is allowed only to the actor it names, person or engine, so that the engine never
 takes an approval and a person never bypasses the guard of an engine transition. The actor is
 who decides the change: a transition that the engine records on the approval or the rejection
-of a person (SPEC-0002 G2, G3, I34) has the actor person. A change by another actor, or to the
-status the artifact already has, is not listed and is refused under R13, with the targets that
-actor may reach from the current status in `expected`, none from a terminal status (#347,
-decided by the maintainer on 2026-11-28).
+of a person (SPEC-0002 G2, G3, I34) has the actor person. Where the actor is known, a change by
+another actor, or to the status the artifact already has, is not listed and is refused under
+R13, with the targets that actor may reach from the current status in `expected`, none from a
+terminal status (#347, decided by the maintainer on 2026-11-28).
 
 A third case completes the rule (#372, ADR 0032 D6, decided by the maintainer on 2026-11-28): a
 transition whose actor is a person may be taken by the engine when the recorded project policy
@@ -282,6 +282,17 @@ This table is derived by #372 from the transitions of this specification and the
 SPEC-0002, and confirmed with Q7 (decided by the maintainer on 2026-11-28). Where the class `specification` is waived, the
 transition of a living specification to `approved` is taken at the merge of the pull request that
 sets it to `Approved` (SPEC-0002, section Gates and approval states).
+
+`validate` checks the form of a change: it compares each artifact with its status on the default
+branch and sees a change of a document, not who made it, so it refuses a change that no actor
+may take, with the statuses any actor may reach in `expected`, and an unchanged status is no
+change. The actor is not checked by `validate`: the engine will compare each status change in
+the files it observes with the ledger and refuse one without a recorded approval or waiver, as
+planned in #376 (SPEC-0002, #376; #6, decided by the maintainer on 2026-11-28). The command line
+reads the default branch through git; when the root of the project is outside the work tree of a
+repository, or is ignored by git there, it gives no base, and a project newly added on a branch
+is compared with a default branch that holds none of its artifacts, so each is new (#6, decided
+by the orchestrator on 2026-11-28 by the maintainer's criterion).
 
 | Type | Initial statuses |
 | --- | --- |

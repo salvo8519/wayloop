@@ -1,9 +1,13 @@
 //! Temporary projects for tests: the runtime's own and those of the adapters, which enable the
 //! feature `test-support` as a development dependency. Not part of a release.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::project::without_local_git;
 
 /// The number of the next temporary project of this process. Tests run in parallel, and two of
 /// them may give the same name (a shared helper does): the number keeps their folders apart, so
@@ -45,6 +49,51 @@ impl TempProject {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.0
+    }
+
+    /// `program`, run in the root, with `GIT_CEILING_DIRECTORIES` set to the folder that holds
+    /// the root, so that git never finds a repository above the project, the temporary folder
+    /// of a machine inside a repository included, and without the variables of
+    /// `LOCAL_GIT_VARIABLES`, through `without_local_git`.
+    #[must_use]
+    pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
+        let mut command = Command::new(program);
+        without_local_git(&mut command).current_dir(&self.0);
+        if let Some(parent) = self.0.parent() {
+            command.env("GIT_CEILING_DIRECTORIES", parent);
+        }
+        command
+    }
+
+    /// Runs git with `args` in the root, as [`command`](Self::command) does, with an identity
+    /// and a default branch `main` of its own and no signing.
+    ///
+    /// # Panics
+    ///
+    /// When git fails: a test stops there.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a helper of tests stops at the line that failed"
+    )]
+    pub fn git(&self, args: &[&str]) {
+        let output = self
+            .command("git")
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
     }
 }
 

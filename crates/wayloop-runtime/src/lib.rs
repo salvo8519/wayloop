@@ -15,7 +15,8 @@
 //!
 //! Its first component is [`project`]: it reads the stored artifacts of a project, at the
 //! locations the core names, into the canonical input of `validate` (SPEC-0001, plan D1),
-//! parsing YAML with the rules of the plan.
+//! parsing YAML with the rules of the plan, and the statuses of the same artifacts on the
+//! default branch through git.
 
 #![allow(
     clippy::disallowed_methods,

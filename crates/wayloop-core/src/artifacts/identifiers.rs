@@ -33,7 +33,7 @@ use super::codes;
 use super::duplicates::{self, shared_in};
 use super::input::{Body, Entry, Place};
 use super::locations::named_identifier;
-use super::members::{self, ID, ISSUE, STATUS, SUPERSEDED_BY};
+use super::members::{self, ID, ISSUE, SUPERSEDED_BY};
 use crate::naming::pull_request::Known;
 use crate::{Error, Pointer, Reason, Related, Source};
 
@@ -145,8 +145,7 @@ impl Indexed<'_> {
 
     /// The status of the artifact; `None` when it gives none that any type allows.
     pub(super) fn status(&self) -> Option<Status> {
-        let status = self.document()?.get(STATUS)?.as_str()?;
-        Status::from_id(status)
+        members::status(self.document()?)
     }
 
     /// At most three distinct identifiers of the `superseded_by` of the artifact, other than its

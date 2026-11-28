@@ -35,8 +35,8 @@ pub const MARKDOWN: Check = Check::new("markdown");
 // `document_kind`, `schema_version`, `schema_<kind>` of each built type, `identifier_format`,
 // `identifier_duplicate`, `identifier_location`, `links`, `parts`, `title_format`,
 // `title_duplicate`, `areas`, `branch_name`, `commit_header` and `pull_request_link`, in the
-// order of the stages of the plan, then `adr_citations` when `adrs` is given and
-// `artifact_locations` when `locations` is given.
+// order of the stages of the plan, with `statuses` after `parts` when `base` is given; then
+// `adr_citations` when `adrs` is given and `artifact_locations` when `locations` is given.
 /// Links between artifacts and the hierarchy of plan items (R3, R4, R9, R15).
 pub const LINKS: Check = Check::new("links");
 /// The citations `ADR <NNNN>` in `related` of a living specification against `adrs` (Q5 of
@@ -44,7 +44,8 @@ pub const LINKS: Check = Check::new("links");
 pub const ADR_CITATIONS: Check = Check::new("adr_citations");
 /// Parts of artifacts and operations of change deltas (R18, R20).
 pub const PARTS: Check = Check::new("parts");
-/// Transitions and initial statuses against the default branch (R13, R19).
+/// Transitions and initial statuses against the default branch, given in `base` (R13, R19);
+/// run when `base` is given, `input_absent` otherwise.
 pub const STATUSES: Check = Check::new("statuses");
 /// The `branch` of each pull request follows the grammar of branches, with a type of the policy
 /// (R11).
@@ -59,6 +60,3 @@ pub const PULL_REQUEST_LINK: Check = Check::new("pull_request_link");
 /// The `area` of each epic and task is an area of the project policy, or of the default
 /// policy when none is given (R21).
 pub const AREAS: Check = Check::new("areas");
-
-/// The checks of the whole set that this version of the engine does not run.
-pub const NOT_BUILT: [Check; 1] = [STATUSES];

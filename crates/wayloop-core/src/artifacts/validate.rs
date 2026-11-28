@@ -31,7 +31,7 @@ use super::input::{self, Body, Entry, Input, Place};
 use super::kinds::{self, Checked, Kind, Loaded};
 use super::naming::{self, Named, Pointers};
 use super::titles::{self, Titled};
-use super::{areas, links, parts};
+use super::{areas, links, parts, statuses};
 use super::{checks, codes, markdown};
 use crate::command::COMMAND_INPUT;
 use crate::{Check, Error, Pointer, Reason};
@@ -85,6 +85,12 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         checks::IDENTIFIER_LOCATION,
         checks::LINKS,
         checks::PARTS,
+    ]);
+    // The statuses run only against a base (R13, R19), in the order of the stages of the plan.
+    if input.base.is_some() {
+        run.push(checks::STATUSES);
+    }
+    run.extend([
         checks::TITLE_FORMAT,
         checks::TITLE_DUPLICATE,
         checks::AREAS,
@@ -96,10 +102,8 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         checks: run,
         ..Validation::default()
     };
-    let mut not_done: BTreeSet<NotDone> = checks::NOT_BUILT
-        .iter()
-        .map(|c| NotDone::new(c.clone(), NotDoneReason::NotBuilt))
-        .collect();
+    // Every check of SPEC-0001 is built; a check is not done only when its input is absent.
+    let mut not_done: BTreeSet<NotDone> = BTreeSet::new();
     // Stage 1: each living specification sent as Markdown is normalised into its document
     // model, so that every later stage, the identifiers included, reads it with its lines.
     let (entries, normalisations): (Vec<Cow<'_, Entry>>, Vec<markdown::Normalised>) =
@@ -183,7 +187,8 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
 
 /// The stages across the set, on the artifacts of `index`, the titles of `titled` and the
 /// inputs of `named`, whose members are at `pointers`: the identifiers (stage 3), the links
-/// (stage 4), the parts (stage 5), the titles (stage 7), the areas, the names of pull requests
+/// (stage 4), the parts (stage 5), the statuses when `base` is given (stage 6), the titles
+/// (stage 7), the areas, the names of pull requests
 /// and commits with the links of pull requests, the citations of ADRs when `adrs` is given,
 /// then the locations when `locations` is given; a check whose input is absent is added to
 /// `not_done`.
@@ -205,6 +210,12 @@ fn across(
     validation.errors.extend(duplicates);
     validation.errors.extend(linked.errors);
     validation.errors.extend(parted);
+    match &input.base {
+        Some(base) => validation.errors.extend(statuses::errors(index, base)),
+        None => {
+            not_done.insert(NotDone::new(checks::STATUSES, NotDoneReason::InputAbsent));
+        }
+    }
     let policy = policy(input, validation);
     validation
         .errors

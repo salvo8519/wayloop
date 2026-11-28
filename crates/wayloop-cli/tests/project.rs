@@ -43,10 +43,24 @@ impl Project {
 
     /// `wayloop validate` with `args`, run in the folder `below` of the project.
     fn validate_in(&self, below: &str, args: &[&str]) -> (String, Value, String, i32) {
-        let output = Process::new(env!("CARGO_BIN_EXE_wayloop"))
+        self.run(below, args, &[])
+    }
+
+    /// `wayloop validate` with `args`, run in the folder `below` of the project with the
+    /// variables `env` set.
+    fn run(
+        &self,
+        below: &str,
+        args: &[&str],
+        env: &[(&str, &Path)],
+    ) -> (String, Value, String, i32) {
+        let output = self
+            .0
+            .command(env!("CARGO_BIN_EXE_wayloop"))
             .arg("validate")
             .args(args)
             .current_dir(self.0.root().join(below))
+            .envs(env.iter().copied())
             .output()
             .unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
@@ -304,4 +318,127 @@ fn a_project_of_more_than_max_files_is_a_usage_error() {
     let message = value["error"]["message"].as_str().unwrap();
     assert!(message.contains(&MAX_FILES.to_string()), "{message}");
     assert!(stderr.contains(&MAX_FILES.to_string()), "{stderr}");
+}
+
+/// Makes `project` a repository whose default branch, `origin/HEAD`, holds its files.
+fn published(project: &TempProject) {
+    project.git(&["init", "--quiet"]);
+    project.git(&["add", "--all"]);
+    project.git(&["commit", "--quiet", "-m", "base"]);
+    project.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    project.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+}
+
+#[test]
+fn validate_checks_the_statuses_against_the_default_branch_end_to_end() {
+    // SPEC-0001 T15 (R13, R19): the approved brief is on the default branch, `origin/HEAD`.
+    let brief = example("brief.valid.yaml");
+    let project = Project::new(
+        "statuses",
+        &[("plan/briefs/BRIEF-0001.yaml", brief.clone())],
+    );
+    let root = project.0.root();
+    published(&project.0);
+    // Unchanged: the check runs and passes.
+    let (_, envelope, _, code) = project.validate(&[]);
+    assert_eq!(code, 0, "{envelope}");
+    assert!(ran(&envelope, "statuses"), "{envelope}");
+    // Moved back to `draft`, and a new brief created `approved`.
+    fs::write(
+        root.join("plan/briefs/BRIEF-0001.yaml"),
+        brief.replace("status: approved", "status: draft"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("plan/briefs/BRIEF-0002.yaml"),
+        brief.replace("BRIEF-0001", "BRIEF-0002"),
+    )
+    .unwrap();
+    let (_, envelope, _, code) = project.validate(&[]);
+    assert_eq!(code, 1, "{envelope}");
+    let errors = &envelope["error"]["errors"];
+    assert_eq!(errors.as_array().unwrap().len(), 2, "{envelope}");
+    assert_eq!(errors[0]["code"], "transition_refused");
+    assert_eq!(errors[0]["pointer"], "/status");
+    assert_eq!(errors[0]["reason"], "state");
+    assert_eq!(errors[0]["expected"], json!(["superseded"]));
+    assert_eq!(errors[0]["source"]["file"], "plan/briefs/BRIEF-0001.yaml");
+    assert_eq!(errors[1]["code"], "initial_status");
+    assert_eq!(errors[1]["expected"], json!(["draft"]));
+    // The same with a named reference and a named file.
+    let (_, envelope, _, code) =
+        project.validate(&["--base", "main", "plan/briefs/BRIEF-0002.yaml"]);
+    assert_eq!(code, 1, "{envelope}");
+    assert_eq!(envelope["error"]["code"], "initial_status");
+    // A reference that names no commit cannot be read; the envelope holds no reference.
+    let (text, envelope, stderr, code) = project.validate(&["--base", "no-such-branch"]);
+    assert_eq!(code, 3, "{envelope}");
+    assert_eq!(envelope["error"]["code"], "input_unreadable");
+    assert_eq!(envelope["error"]["reason"], "missing");
+    assert!(!text.contains("no-such-branch"), "{text}");
+    assert!(stderr.contains("no-such-branch"), "{stderr}");
+    // `--base` belongs to the project, not to an input sent with `--input`; given twice, it is
+    // not understood either.
+    for args in [
+        &["--input", "-", "--base", "main"][..],
+        &["--base", "main", "--base", "main"][..],
+        &["--base"][..],
+    ] {
+        let (_, envelope, _, code) = project.validate(args);
+        assert_eq!(code, 2, "{args:?} {envelope}");
+    }
+}
+
+#[test]
+fn without_a_default_branch_the_statuses_are_not_done() {
+    let project = briefs("no-default-branch");
+    project.0.git(&["init", "--quiet"]);
+    let (_, envelope, _, _) = project.validate(&[]);
+    let not_done = envelope["diagnostics"]["not_done"].as_array().unwrap();
+    let absent = json!({"check": "statuses", "reason": "input_absent"});
+    assert!(not_done.contains(&absent), "{not_done:?}");
+}
+
+#[test]
+fn the_git_variables_of_a_caller_never_choose_the_repository() {
+    // A git hook sets `GIT_DIR`; the base is still read from the repository of the project.
+    let brief = example("brief.valid.yaml");
+    let project = Project::new("git-dir", &[("plan/briefs/BRIEF-0001.yaml", brief.clone())]);
+    published(&project.0);
+    fs::write(
+        project.0.root().join("plan/briefs/BRIEF-0001.yaml"),
+        brief.replace("status: approved", "status: draft"),
+    )
+    .unwrap();
+    // Another repository, whose default branch holds no artifact.
+    let other = Project::new("git-dir-other", &[("README.md", "other\n".to_owned())]);
+    published(&other.0);
+    let other_git = other.0.root().join(".git");
+    let (_, envelope, _, code) = project.run("", &[], &[("GIT_DIR", &other_git)]);
+    assert_eq!(code, 1, "{envelope}");
+    assert_eq!(envelope["error"]["code"], "transition_refused");
+    // A project in a folder of its repository, run from that folder with the `GIT_DIR` of the
+    // repository, as a hook would: the base is read at the paths of the folder.
+    let outer = Project::new(
+        "git-dir-folder",
+        &[("tools/plan/briefs/BRIEF-0001.yaml", brief.clone())],
+    );
+    published(&outer.0);
+    fs::write(
+        outer.0.root().join("tools/plan/briefs/BRIEF-0001.yaml"),
+        brief.replace("status: approved", "status: draft"),
+    )
+    .unwrap();
+    let outer_git = outer.0.root().join(".git");
+    let (_, envelope, _, code) = outer.run("tools", &[], &[("GIT_DIR", &outer_git)]);
+    assert_eq!(code, 1, "{envelope}");
+    assert_eq!(envelope["error"]["code"], "transition_refused");
+    assert_eq!(
+        envelope["error"]["source"]["file"],
+        "plan/briefs/BRIEF-0001.yaml"
+    );
 }
