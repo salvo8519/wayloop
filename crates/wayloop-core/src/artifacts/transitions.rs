@@ -17,10 +17,12 @@
 //! [`check`] for a person.
 //!
 //! `validate` sees a change of a document against the default branch, not who made it, so
-//! [`change`] checks it against the rows of every actor: a change that no row of the type
-//! holds is refused, with the statuses any actor may reach in `expected`; who may take it is
-//! checked where the actor is known, by [`check`] (#6, decided by the orchestrator on
-//! 2026-11-28 by the maintainer's criterion). An unchanged status is no change.
+//! [`change`] checks its form against the rows of every actor: a change that no row of the
+//! type holds is refused, with the statuses any actor may reach in `expected`. That a person
+//! transition was taken by a person, or under a recorded waiver, is checked by the engine where
+//! the actor is known: [`check`] for the actor of a change it records, and the comparison of
+//! each status change it observes in the files with the ledger (SPEC-0002, #376; #6, decided by
+//! the maintainer on 2026-11-28). An unchanged status is no change.
 //!
 //! The initial statuses of each type are data too, in [`INITIAL`] (R19): an artifact created
 //! in another status is refused by [`created`] with the code `initial_status`.
@@ -57,16 +59,25 @@ const ENGINE: &[ActorKind] = &[ActorKind::Engine];
 /// whose subject is superseded (SPEC-0002 G5).
 const PERSON_OR_ENGINE: &[ActorKind] = &[ActorKind::Person, ActorKind::Engine];
 
+/// The status `$name` of the enum `$enum` of a kind, held as the [`Status`] of the same name:
+/// a status the enum does not have does not compile. The one pattern of [`transitions!`] and
+/// [`initial!`].
+macro_rules! status {
+    ($enum:ident :: $name:ident) => {{
+        let _ = $enum::$name;
+        Status::$name
+    }};
+}
+
 /// The rows of the table, one per transition: for each kind, its status enum and each
-/// `<from> => <to> by <actors>;`. Each status is named in the enum of the kind, so that a
-/// status of another type does not compile, and held as the [`Status`] of the same name.
+/// `<from> => <to> by <actors>;`, each status checked by [`status!`].
 macro_rules! transitions {
     ($($kind:ident: $status:ident { $($from:ident => $to:ident by $by:ident;)+ })+) => {
         &[$($(
             Transition {
                 kind: ArtifactKind::$kind,
-                from: { let _ = $status::$from; Status::$from },
-                to: { let _ = $status::$to; Status::$to },
+                from: status!($status::$from),
+                to: status!($status::$to),
                 by: $by,
             },
         )+)+]
@@ -179,19 +190,7 @@ pub fn check(
     to: Status,
     by: ActorKind,
 ) -> Result<(), Box<Error>> {
-    let allowed: Vec<Status> = targets(kind, from, by).collect();
-    if allowed.contains(&to) {
-        return Ok(());
-    }
-    let message = if allowed.is_empty() {
-        format!("The actor {by} cannot move the {kind} from `{from}` to any status.")
-    } else {
-        format!(
-            "The actor {by} cannot move the {kind} from `{from}` to `{to}`; the targets it may \
-             reach are listed."
-        )
-    };
-    Err(refused(codes::TRANSITION_REFUSED, message, allowed))
+    decide(kind, from, to, targets(kind, from, by).collect(), Some(by))
 }
 
 /// Whether a document may change the status of an artifact of `kind` from `from`, its status
@@ -207,17 +206,31 @@ pub fn change(kind: ArtifactKind, from: Status, to: Status) -> Result<(), Box<Er
     if from == to {
         return Ok(());
     }
-    let allowed: Vec<Status> = reachable(kind, from).collect();
+    decide(kind, from, to, reachable(kind, from).collect(), None)
+}
+
+/// `Ok` when `allowed`, the statuses an artifact of `kind` may reach from `from`, by the actor
+/// `by` or by any actor when it is `None`, holds `to`; otherwise the refusal
+/// `transition_refused` with `allowed` in `expected`. The one decision of [`check`] and
+/// [`change`].
+fn decide(
+    kind: ArtifactKind,
+    from: Status,
+    to: Status,
+    allowed: Vec<Status>,
+    by: Option<ActorKind>,
+) -> Result<(), Box<Error>> {
     if allowed.contains(&to) {
         return Ok(());
     }
+    let subject = match by {
+        Some(actor) => format!("The actor {actor} cannot move the {kind}"),
+        None => format!("The {kind} cannot move"),
+    };
     let message = if allowed.is_empty() {
-        format!("The {kind} cannot move from `{from}` to any status.")
+        format!("{subject} from `{from}` to any status.")
     } else {
-        format!(
-            "The {kind} cannot move from `{from}` to `{to}`; the statuses it may reach are \
-             listed."
-        )
+        format!("{subject} from `{from}` to `{to}`; the statuses it may reach are listed.")
     };
     Err(refused(codes::TRANSITION_REFUSED, message, allowed))
 }
@@ -232,13 +245,13 @@ pub struct Initial {
 }
 
 /// The rows of the initial statuses, one per kind: its status enum and its statuses, each
-/// named in the enum of the kind, as in [`TRANSITIONS`].
+/// checked by [`status!`].
 macro_rules! initial {
     ($($kind:ident: $status:ident [$($s:ident),+];)+) => {
         &[$(
             Initial {
                 kind: ArtifactKind::$kind,
-                statuses: &[$({ let _ = $status::$s; Status::$s }),+],
+                statuses: &[$(status!($status::$s)),+],
             },
         )+]
     };

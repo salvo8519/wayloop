@@ -43,10 +43,24 @@ impl Project {
 
     /// `wayloop validate` with `args`, run in the folder `below` of the project.
     fn validate_in(&self, below: &str, args: &[&str]) -> (String, Value, String, i32) {
-        let output = Process::new(env!("CARGO_BIN_EXE_wayloop"))
+        self.run(below, args, &[])
+    }
+
+    /// `wayloop validate` with `args`, run in the folder `below` of the project with the
+    /// variables `env` set.
+    fn run(
+        &self,
+        below: &str,
+        args: &[&str],
+        env: &[(&str, &Path)],
+    ) -> (String, Value, String, i32) {
+        let output = self
+            .0
+            .command(env!("CARGO_BIN_EXE_wayloop"))
             .arg("validate")
             .args(args)
             .current_dir(self.0.root().join(below))
+            .envs(env.iter().copied())
             .output()
             .unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
@@ -306,28 +320,17 @@ fn a_project_of_more_than_max_files_is_a_usage_error() {
     assert!(stderr.contains(&MAX_FILES.to_string()), "{stderr}");
 }
 
-/// Runs git with `args` in `root`, with an identity of its own, and stops the test when it
-/// fails.
-fn git(root: &Path, args: &[&str]) {
-    let output = Process::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-        ])
-        .args([
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "init.defaultBranch=main",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
+/// Makes `project` a repository whose default branch, `origin/HEAD`, holds its files.
+fn published(project: &TempProject) {
+    project.git(&["init", "--quiet"]);
+    project.git(&["add", "--all"]);
+    project.git(&["commit", "--quiet", "-m", "base"]);
+    project.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    project.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
 }
 
 #[test]
@@ -339,18 +342,7 @@ fn validate_checks_the_statuses_against_the_default_branch_end_to_end() {
         &[("plan/briefs/BRIEF-0001.yaml", brief.clone())],
     );
     let root = project.0.root();
-    git(root, &["init", "--quiet"]);
-    git(root, &["add", "--all"]);
-    git(root, &["commit", "--quiet", "-m", "base"]);
-    git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    git(
-        root,
-        &[
-            "symbolic-ref",
-            "refs/remotes/origin/HEAD",
-            "refs/remotes/origin/main",
-        ],
-    );
+    published(&project.0);
     // Unchanged: the check runs and passes.
     let (_, envelope, _, code) = project.validate(&[]);
     assert_eq!(code, 0, "{envelope}");
@@ -404,9 +396,49 @@ fn validate_checks_the_statuses_against_the_default_branch_end_to_end() {
 #[test]
 fn without_a_default_branch_the_statuses_are_not_done() {
     let project = briefs("no-default-branch");
-    git(project.0.root(), &["init", "--quiet"]);
+    project.0.git(&["init", "--quiet"]);
     let (_, envelope, _, _) = project.validate(&[]);
     let not_done = envelope["diagnostics"]["not_done"].as_array().unwrap();
     let absent = json!({"check": "statuses", "reason": "input_absent"});
     assert!(not_done.contains(&absent), "{not_done:?}");
+}
+
+#[test]
+fn the_git_variables_of_a_caller_never_choose_the_repository() {
+    // A git hook sets `GIT_DIR`; the base is still read from the repository of the project.
+    let brief = example("brief.valid.yaml");
+    let project = Project::new("git-dir", &[("plan/briefs/BRIEF-0001.yaml", brief.clone())]);
+    published(&project.0);
+    fs::write(
+        project.0.root().join("plan/briefs/BRIEF-0001.yaml"),
+        brief.replace("status: approved", "status: draft"),
+    )
+    .unwrap();
+    // Another repository, whose default branch holds no artifact.
+    let other = Project::new("git-dir-other", &[("README.md", "other\n".to_owned())]);
+    published(&other.0);
+    let other_git = other.0.root().join(".git");
+    let (_, envelope, _, code) = project.run("", &[], &[("GIT_DIR", &other_git)]);
+    assert_eq!(code, 1, "{envelope}");
+    assert_eq!(envelope["error"]["code"], "transition_refused");
+    // A project in a folder of its repository, run from that folder with the `GIT_DIR` of the
+    // repository, as a hook would: the base is read at the paths of the folder.
+    let outer = Project::new(
+        "git-dir-folder",
+        &[("tools/plan/briefs/BRIEF-0001.yaml", brief.clone())],
+    );
+    published(&outer.0);
+    fs::write(
+        outer.0.root().join("tools/plan/briefs/BRIEF-0001.yaml"),
+        brief.replace("status: approved", "status: draft"),
+    )
+    .unwrap();
+    let outer_git = outer.0.root().join(".git");
+    let (_, envelope, _, code) = outer.run("tools", &[], &[("GIT_DIR", &outer_git)]);
+    assert_eq!(code, 1, "{envelope}");
+    assert_eq!(envelope["error"]["code"], "transition_refused");
+    assert_eq!(
+        envelope["error"]["source"]["file"],
+        "plan/briefs/BRIEF-0001.yaml"
+    );
 }

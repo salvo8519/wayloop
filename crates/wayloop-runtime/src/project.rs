@@ -57,7 +57,7 @@ use crate::refusal::fault;
 use crate::yaml;
 
 mod base;
-pub use base::{BaseError, base};
+pub use base::{BaseError, LOCAL_GIT_VARIABLES, base, without_local_git};
 
 /// A file or a folder of the project that the environment did not let the runtime read, with
 /// the error of the platform: an error of the environment (exit code 3).
@@ -321,7 +321,7 @@ pub(crate) fn load_within(
     budget: usize,
 ) -> Result<ValidateInput, LoadError> {
     let real_root = fs::canonicalize(root).map_err(|e| ReadError::new(root, e))?;
-    let mut used: usize = 0;
+    let mut budget = Budget::new(budget);
     let mut documents = Vec::with_capacity(files.len());
     for file in files {
         let path = root.join(file.path.as_str());
@@ -339,12 +339,8 @@ pub(crate) fn load_within(
                 refused,
             });
         }
-        let content = read(&resolved, budget.saturating_sub(used), budget)
-            .map_err(|e| ReadError::new(&path, e))?;
-        used = used.saturating_add(content.bytes());
-        let (entry, built) = entry(file, content, budget.saturating_sub(used));
-        used = used.saturating_add(built);
-        documents.push(entry);
+        let content = read(&resolved, &budget).map_err(|e| ReadError::new(&path, e))?;
+        documents.push(budget.entry(file, content));
     }
     Ok(ValidateInput {
         documents,
@@ -369,7 +365,7 @@ pub(crate) enum Content {
 
 impl Content {
     /// The bytes kept.
-    pub(crate) fn bytes(&self) -> usize {
+    fn bytes(&self) -> usize {
         match self {
             Content::Bytes(bytes) => bytes.len(),
             Content::TooLarge | Content::BeyondTheSet(_) => 0,
@@ -377,17 +373,58 @@ impl Content {
     }
 }
 
+/// The counted bytes of one set, read from the working tree or from git: the bytes kept of each
+/// file and of each document built, within a total (see [`locations::VALUE_COST_BYTES`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Budget {
+    total: usize,
+    used: usize,
+}
+
+impl Budget {
+    /// A budget of `total` counted bytes, none used.
+    pub(crate) const fn new(total: usize) -> Self {
+        Self { total, used: 0 }
+    }
+
+    /// The counted bytes left.
+    pub(crate) const fn room(&self) -> usize {
+        self.total.saturating_sub(self.used)
+    }
+
+    /// The content that a file of `size` bytes is refused as, before it is read: larger than
+    /// [`MAX_FILE_BYTES`], or than the bytes left; `None` when it may be kept.
+    pub(crate) const fn refusal(&self, size: usize) -> Option<Content> {
+        if size > MAX_FILE_BYTES {
+            Some(Content::TooLarge)
+        } else if size > self.room() {
+            Some(Content::BeyondTheSet(self.total))
+        } else {
+            None
+        }
+    }
+
+    /// The entry of `file` with its `content`, whose document may take the bytes left (and at
+    /// most [`MAX_DOCUMENT_BYTES`]); the bytes kept and the bytes of the document are counted.
+    pub(crate) fn entry(&mut self, file: StoredFile, content: Content) -> DocumentEntry {
+        self.used = self.used.saturating_add(content.bytes());
+        let (entry, built) = entry(file, content, self.room());
+        self.used = self.used.saturating_add(built);
+        entry
+    }
+}
+
 /// The content of the regular file at `path`, reading at most one byte beyond the smaller of
-/// [`MAX_FILE_BYTES`] and `room`, the bytes left of a set of `budget`; a path that is not a
-/// regular file is refused before it is opened.
-fn read(path: &Path, room: usize, budget: usize) -> io::Result<Content> {
+/// [`MAX_FILE_BYTES`] and the bytes left of `budget`; a path that is not a regular file is
+/// refused before it is opened.
+fn read(path: &Path, budget: &Budget) -> io::Result<Content> {
     if !fs::metadata(path)?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "not a regular file",
         ));
     }
-    let limit = MAX_FILE_BYTES.min(room);
+    let limit = MAX_FILE_BYTES.min(budget.room());
     let mut file = fs::File::open(path)?;
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 8192];
@@ -398,13 +435,7 @@ fn read(path: &Path, room: usize, budget: usize) -> io::Result<Content> {
         }
         bytes.extend_from_slice(chunk.get(..n).unwrap_or_default());
     }
-    Ok(if bytes.len() > MAX_FILE_BYTES {
-        Content::TooLarge
-    } else if bytes.len() > room {
-        Content::BeyondTheSet(budget)
-    } else {
-        Content::Bytes(bytes)
-    })
+    Ok(budget.refusal(bytes.len()).unwrap_or(Content::Bytes(bytes)))
 }
 
 /// The entry of `file` with its `content`, whose document may take `room` counted bytes (and

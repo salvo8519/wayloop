@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: e2c746086540
+source_hash: 41216dfbad9e
 ---
 # wayloop validate
 
@@ -89,19 +89,27 @@ Trovati o indicati, il comando dà anche in `base` gli stati degli artefatti sal
 predefinito, letti attraverso git: gli artefatti salvati del commit che `--base` indica, un
 branch, un tag o un commit, oppure, senza, di `origin/HEAD`, il branch predefinito del remoto
 `origin`. Sono elencati nelle stesse posizioni e letti con gli stessi limiti dei file del
-progetto, e l'identificativo e lo stato di ognuno sono letti come li legge `validate`; un file
-del commit che supera il suo limite, non si analizza o non dà un identificativo o uno stato del
-modello degli artefatti non dà nessuno stato. Quando più file del commit danno lo stesso
-identificativo, si tiene il primo nell'ordine per byte dei loro percorsi. Senza `--base`, quando
-mancano git, il repository o `origin/HEAD`, `base` non è dato e il controllo `statuses` non è
-eseguito. Un riferimento che non indica alcun commit è un input che non può essere letto (codice
-di uscita 3); il riferimento è nominato solo sullo standard error.
+progetto; un file la cui dimensione, come git la elenca, supera il suo limite o i byte rimasti
+dell'insieme non viene letto. L'identificativo e lo stato di ognuno sono letti come li legge
+`validate`; un file non letto, che non si analizza o che non dà un identificativo o uno stato
+del modello degli artefatti non dà nessuno stato. Quando più file del commit danno lo stesso
+identificativo, lo si tiene solo se danno tutti lo stesso stato, altrimenti resta fuori da
+`base`. Git viene eseguito nella radice del progetto senza le variabili che lo indirizzano a un
+altro repository o a un'altra cartella, come `GIT_DIR` e `GIT_WORK_TREE` impostate da un hook di
+git, quindi il repository letto è sempre quello che contiene il progetto. `base` non è dato, e
+il controllo `statuses` non è eseguito, quando la radice del progetto è fuori dal work tree di
+un repository o vi è ignorata da git, e, senza `--base`, quando mancano git o `origin/HEAD`. Un
+progetto appena aggiunto su un branch è confrontato con un branch predefinito che non contiene
+nessuno dei suoi artefatti, quindi ognuno è nuovo. Un riferimento che non indica alcun commit è
+un input che non può essere letto, con il motivo `missing`; ogni altro errore di git, e un
+commit che contiene più di 10.000 artefatti salvati, con il motivo `state` (codice di uscita 3).
+Il riferimento è nominato solo sullo standard error.
 
 `--input` indica un file che contiene l'input canonico in JSON, oppure `-` per lo standard
-input; non accetta percorsi né `--base`. `--command-version` richiede una versione del comando; senza, viene
-eseguita la versione corrente, e `meta.defaults_applied` lo dice. Il comando stampa un envelope
-su una riga dello standard output, esattamente come il motore l'ha scritto, ed esce con il
-codice di uscita dell'envelope. Stampa un envelope anche quando la riga di comando non è
+input; non accetta percorsi né `--base`. `--command-version` richiede una versione del comando;
+senza, viene eseguita la versione corrente, e `meta.defaults_applied` lo dice. Il comando stampa
+un envelope su una riga dello standard output, esattamente come il motore l'ha scritto, ed esce
+con il codice di uscita dell'envelope. Stampa un envelope anche quando la riga di comando non è
 compresa, compreso un percorso fuori dal progetto, e quando l'input o un file non può essere
 letto; il messaggio per una persona, con il percorso, va sullo standard error.
 
@@ -433,14 +441,17 @@ controllato.
 Le transizioni sono quelle del modello degli artefatti (SPEC-0001, Statuses and transitions): un
 task spostato da `draft` a `done` è rifiutato, con `approved` e `superseded` in `expected`; un
 task spostato da `approved` a `implementing` passa. `done` e `superseded` sono terminali: un
-artefatto in uno dei due non cambia più. Uno stato invariato non è un cambiamento e passa. Il
-comando vede un cambiamento di un documento, non chi l'ha fatto, quindi accetta un cambiamento
-che un qualunque attore può fare, una persona o il motore; chi può fare ogni transizione è
-controllato quando il motore la registra. Ogni tipo di artefatto inizia in `draft`, e una
-specifica viva anche in `surveyed`, scritta dal rilievo di un progetto esistente: un task nuovo
-in `implementing` è rifiutato con `draft` in `expected`, e una specifica nuova in `surveyed`
-passa. Questi errori non hanno `fix`: lo stato da scrivere dipende dal lavoro, non dal
-documento. Uno stato che il tipo non ha è un errore del solo schema, con il motivo `enum`.
+artefatto in uno dei due non cambia più. Uno stato invariato non è un cambiamento e passa.
+`validate` controlla la forma di un cambiamento, non il suo attore: vede un cambiamento di un
+documento, non chi l'ha fatto, quindi accetta un cambiamento che un qualunque attore può fare,
+una persona o il motore. Se una transizione che spetta a una persona è stata fatta da una
+persona, o con una deroga registrata, non è un controllo di questo comando: spetta al motore,
+che confronta i cambiamenti di stato nei file con il suo ledger. Ogni tipo di artefatto inizia
+in `draft`, e una specifica viva anche in `surveyed`, scritta dal rilievo di un progetto
+esistente: un task nuovo in `implementing` è rifiutato con `draft` in `expected`, e una
+specifica nuova in `surveyed` passa. Questi errori non hanno `fix`: lo stato da scrivere dipende
+dal lavoro, non dal documento. Uno stato che il tipo non ha è un errore del solo schema, con il
+motivo `enum`.
 
 ### Titoli di epic e task
 
@@ -751,7 +762,7 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | L'`header` di un commit o il `title` di una pull request viola la grammatica delle intestazioni: la sua forma o il suo oggetto (`syntax`), nessuno scope (`missing`), un tipo o uno scope fuori dalla policy (`enum`), più di 72 caratteri (`length`); o un commit segnala una modifica incompatibile senza il suo paragrafo o footer (`requires` in `/body`); un'intestazione scritta da git è esente; vedi Branch e intestazioni dei commit |
 | `pull_request_link` | `missing`, `conflict`, `enum` | 1 | Il `body` di una pull request non collega nessuna issue (`missing`), ne collega più di una (`conflict` in `/body`), o collega una issue che l'insieme dà come epic o story (`enum` in `/body`, senza `expected`), oppure il suo `branch` nomina un'altra issue (`conflict` in `/branch`); l'etichetta `no-issue` deroga alla regola; vedi Collegamenti alle issue delle pull request |
 | `usage` | `syntax` | 2 | La riga di comando non è compresa; `command` è il comando indicato, vuoto quando nessuno |
-| `input_unreadable` | `missing`, `state` | 3 | Il file di input, un file indicato o una cartella del progetto non esiste (`missing`) o non può essere letto (`state`), oppure il riferimento di `--base` non indica alcun commit (`missing`) o git non può leggerlo (`state`); l'envelope non contiene percorsi né riferimenti |
+| `input_unreadable` | `missing`, `state` | 3 | Il file di input, un file indicato o una cartella del progetto non esiste (`missing`) o non può essere letto (`state`), oppure il riferimento di `--base` non indica alcun commit (`missing`), oppure git non può leggerlo o il suo commit contiene più di 10.000 artefatti salvati (`state`); l'envelope non contiene percorsi né riferimenti |
 | `internal_error` | `internal` | 5 | Il motore non ha potuto calcolare il risultato; l'input può essere valido |
 
 Gli avvisi sono elencati in `diagnostics.warnings`, nella forma di un errore; il risultato non

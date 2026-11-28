@@ -60,7 +60,3 @@ pub const PULL_REQUEST_LINK: Check = Check::new("pull_request_link");
 /// The `area` of each epic and task is an area of the project policy, or of the default
 /// policy when none is given (R21).
 pub const AREAS: Check = Check::new("areas");
-
-/// The checks of the whole set that this version of the engine does not run: none, since the
-/// statuses were built (#6). A check of a later slice is listed here until it is built.
-pub const NOT_BUILT: [Check; 0] = [];

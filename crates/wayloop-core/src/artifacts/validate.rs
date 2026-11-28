@@ -102,10 +102,8 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         checks: run,
         ..Validation::default()
     };
-    let mut not_done: BTreeSet<NotDone> = checks::NOT_BUILT
-        .iter()
-        .map(|c| NotDone::new(c.clone(), NotDoneReason::NotBuilt))
-        .collect();
+    // Every check of SPEC-0001 is built; a check is not done only when its input is absent.
+    let mut not_done: BTreeSet<NotDone> = BTreeSet::new();
     // Stage 1: each living specification sent as Markdown is normalised into its document
     // model, so that every later stage, the identifiers included, reads it with its lines.
     let (entries, normalisations): (Vec<Cow<'_, Entry>>, Vec<markdown::Normalised>) =

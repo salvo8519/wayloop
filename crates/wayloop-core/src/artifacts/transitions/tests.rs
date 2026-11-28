@@ -79,7 +79,7 @@ fn a_change_outside_the_table_is_refused_with_the_allowed_targets() {
     );
     assert_eq!(
         error.message(),
-        "The actor person cannot move the task from `draft` to `done`; the targets it may \
+        "The actor person cannot move the task from `draft` to `done`; the statuses it may \
          reach are listed."
     );
 }

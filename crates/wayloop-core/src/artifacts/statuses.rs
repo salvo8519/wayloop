@@ -7,9 +7,10 @@
 //! passed its schema, as the parts and areas stages do, so its status is one of its type.
 //!
 //! - An artifact whose identifier the base gives changed its status by a change of a document:
-//!   the change is checked against the rows of every actor ([`transitions::change`]), since
-//!   `validate` sees the change, not who made it (#6, decided by the orchestrator on
-//!   2026-11-28 by the maintainer's criterion). An unchanged status passes.
+//!   the form of the change is checked against the rows of every actor
+//!   ([`transitions::change`]), since `validate` sees the change, not who made it; the engine
+//!   checks the actor (SPEC-0002, #376; #6, decided by the maintainer on 2026-11-28). An
+//!   unchanged status passes.
 //! - An artifact the base does not give is new: its status is one of the initial statuses of
 //!   its type ([`transitions::created`]).
 //!
@@ -21,14 +22,14 @@
 //! not grow with the documents, and no error copies a list that grows with the input: the
 //! statuses in `expected` are those of one type.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use wayloop_schemas::contract::rules::{ID, STATUS};
+use wayloop_schemas::contract::rules::ID;
 use wayloop_schemas::validate::{BaseStatus, DocumentEntry, EntryFormat, Status};
 
 use super::identifiers::Indexed;
-use super::{markdown, transitions};
+use super::{markdown, members, transitions};
 use crate::Error;
 
 /// Every error of the statuses of the artifacts of `index` against `base`, in the order of the
@@ -51,26 +52,38 @@ pub(super) fn errors(index: &[Indexed<'_>], base: &[BaseStatus]) -> Vec<Error> {
 
 /// The statuses of the stored artifacts of the default branch, `entries`, read as `validate`
 /// reads a document: a YAML document as given, a living specification in Markdown after its
-/// normalisation (R12). An entry is kept when it gives an identifier, a string of at least one
-/// character, and a status of the artifact model; an unreadable entry, and one without them,
-/// gives none. When several give one identifier, the first in the order of `entries` is kept,
-/// so the base holds one status per artifact, as the input of `validate` requires.
+/// normalisation (R12). An entry gives a status when it gives an identifier, a string of at
+/// least one character, and a status of the artifact model; an unreadable entry, and one
+/// without them, gives none. An identifier is kept, at its first entry, only when every entry
+/// that gives it gives the same status; when two disagree, it is dropped, since the default
+/// branch then says nothing certain of it, so the base holds at most one status per artifact,
+/// as the input of `validate` requires. The map of the identifiers is built once.
 ///
 /// The status is read as written, without the migration of its schema: a status is a value of
 /// the one enum of SPEC-0001 R5 in every version.
 #[must_use]
 pub fn base_statuses(entries: Vec<DocumentEntry>) -> Vec<BaseStatus> {
-    let mut kept: BTreeSet<String> = BTreeSet::new();
-    let mut statuses = Vec::new();
-    for entry in entries {
-        let Some((id, status)) = identified(entry) else {
-            continue;
-        };
-        if kept.insert(id.clone()) {
-            statuses.push(BaseStatus { id, status });
+    // Each identifier with its status, or `None` once two entries disagree, in the order of
+    // its first entry.
+    let mut order: Vec<String> = Vec::new();
+    let mut agreed: BTreeMap<String, Option<Status>> = BTreeMap::new();
+    for (id, status) in entries.into_iter().filter_map(identified) {
+        if let Some(kept) = agreed.get_mut(&id) {
+            if *kept != Some(status) {
+                *kept = None;
+            }
+        } else {
+            order.push(id.clone());
+            agreed.insert(id, Some(status));
         }
     }
-    statuses
+    order
+        .into_iter()
+        .filter_map(|id| {
+            let status = agreed.get(&id).copied().flatten()?;
+            Some(BaseStatus { id, status })
+        })
+        .collect()
 }
 
 /// The identifier and the status of `entry`, when it gives both.
@@ -83,8 +96,8 @@ fn identified(entry: DocumentEntry) -> Option<(String, Status)> {
         }
         EntryFormat::Unreadable => return None,
     };
-    let id = document.get(ID)?.as_str().filter(|id| !id.is_empty())?;
-    let status = Status::from_id(document.get(STATUS)?.as_str()?)?;
+    let id = members::text(&document, ID).filter(|id| !id.is_empty())?;
+    let status = members::status(&document)?;
     Some((id.to_owned(), status))
 }
 

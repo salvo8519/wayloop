@@ -156,7 +156,7 @@ fn a_document_refused_by_its_schema_and_a_hand_over_record_are_not_read() {
 }
 
 #[test]
-fn the_statuses_of_the_base_are_read_from_documents_and_markdown_the_first_of_an_id_kept() {
+fn the_statuses_of_the_base_are_read_from_documents_and_markdown_and_kept_only_when_agreed() {
     let document = |value: Value| -> DocumentEntry {
         serde_json::from_value(json!({"format": "document", "document": value})).unwrap()
     };
@@ -175,8 +175,10 @@ fn the_statuses_of_the_base_are_read_from_documents_and_markdown_the_first_of_an
         document(task_in("approved")),
         unreadable,
         markdown,
-        // A second carrier of one identifier, a status outside the enum, no identifier.
+        // A second carrier of TASK-0001 that disagrees, a second carrier of TASK-0002 that
+        // agrees, a status outside the enum, no identifier.
         document(task_in("done")),
+        document(with(task(), "id", json!("TASK-0002"))),
         document(with(task(), "id", json!("TASK-0002"))),
         document(with(
             with(task(), "id", json!("TASK-0003")),
@@ -189,7 +191,7 @@ fn the_statuses_of_the_base_are_read_from_documents_and_markdown_the_first_of_an
     assert_eq!(
         read,
         [
-            ("TASK-0001", Status::Approved),
+            // TASK-0001 is dropped: its carriers disagree, so the base says nothing of it.
             // `| Status | Implementing |` of the Markdown example.
             ("SPEC-0001", Status::Implementing),
             ("TASK-0002", Status::Implementing),

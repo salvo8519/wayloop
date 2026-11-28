@@ -84,21 +84,28 @@ Discovered or named, the command also gives in `base` the statuses of the stored
 the default branch, read through git: the stored artifacts of the commit that `--base` names,
 a branch, a tag or a commit, or, without it, of `origin/HEAD`, the default branch of the remote
 `origin`. They are listed at the same locations and read with the same bounds as the files of
-the project, and the identifier and the status of each are read as `validate` reads them; a
-file of the commit that is beyond its bound, does not parse or gives no identifier or no
-status of the artifact model gives no status. When several files of the commit give one
-identifier, the first in the byte order of their paths is kept. Without `--base`, when git,
-the repository or `origin/HEAD` is missing, `base` is not given and the check `statuses` is not
-done. A reference that names no commit is an input that cannot be read (exit code 3); the
-reference is named on standard error only.
+the project; a file whose size, as git lists it, is beyond its bound or beyond the bytes left
+of the set is not read. The identifier and the status of each are read as `validate` reads
+them; a file that is not read, does not parse or gives no identifier or no status of the
+artifact model gives no status. When several files of the commit give one identifier, it is
+kept only when they all give the same status, and otherwise left out of `base`. Git runs in the
+root of the project without the variables that point it at another repository or folder, such
+as `GIT_DIR` and `GIT_WORK_TREE` set by a git hook, so the repository read is always the one
+that holds the project. `base` is not given, and the check `statuses` is not done, when the
+root of the project is outside the work tree of a repository or is ignored by git there, and,
+without `--base`, when git or `origin/HEAD` is missing. A project newly added on a branch is
+compared with a default branch that holds none of its artifacts, so each is new. A reference
+that names no commit is an input that cannot be read, with the reason `missing`; any other
+failure of git, and a commit that holds more than 10,000 stored artifacts, with the reason
+`state` (exit code 3). The reference is named on standard error only.
 
 `--input` names a file holding the canonical input as JSON, or `-` for standard input; it takes
-no path and no `--base`. `--command-version` requests a version of the command; without it the current version
-runs, and `meta.defaults_applied` says so. The command prints one envelope on one line of
-standard output, exactly as the engine wrote it, and exits with the exit code of the envelope.
-It prints an envelope also when the command line is not understood, a path outside the project
-included, and when the input or a file cannot be read; the message for a person, with the
-path, goes to standard error.
+no path and no `--base`. `--command-version` requests a version of the command; without it the
+current version runs, and `meta.defaults_applied` says so. The command prints one envelope on
+one line of standard output, exactly as the engine wrote it, and exits with the exit code of
+the envelope. It prints an envelope also when the command line is not understood, a path
+outside the project included, and when the input or a file cannot be read; the message for a
+person, with the path, goes to standard error.
 
 ## What is checked
 
@@ -415,14 +422,16 @@ read. A hand-over record has no status and is not checked.
 The transitions are those of the artifact model (SPEC-0001, Statuses and transitions): a task
 moved from `draft` to `done` is refused, with `approved` and `superseded` in `expected`; a task
 moved from `approved` to `implementing` passes. `done` and `superseded` are terminal: an
-artifact in either is not changed again. An unchanged status is no change and passes. The
-command sees a change of a document, not who made it, so it accepts a change that any actor
-may take, a person or the engine; who may take each transition is checked when the engine
-records it. Every artifact type starts in `draft`, and a living specification also in
-`surveyed`, written by the survey of an existing project: a new task in `implementing` is
-refused with `draft` in `expected`, and a new specification in `surveyed` passes. These errors
-carry no `fix`: the status to write depends on the work, not on the document. A status the
-type does not have is an error of the schema alone, with the reason `enum`.
+artifact in either is not changed again. An unchanged status is no change and passes. `validate`
+checks the form of a change, not its actor: it sees a change of a document, not who made it, so
+it accepts a change that any actor may take, a person or the engine. Whether a person's
+transition was taken by a person, or under a recorded waiver, is not a check of this command: it
+belongs to the engine, which compares the status changes in the files with its ledger. Every
+artifact type starts in `draft`, and a living specification also in `surveyed`, written by the
+survey of an existing project: a new task in `implementing` is refused with `draft` in
+`expected`, and a new specification in `surveyed` passes. These errors carry no `fix`: the
+status to write depends on the work, not on the document. A status the type does not have is an
+error of the schema alone, with the reason `enum`.
 
 ### Titles of epics and tasks
 
@@ -718,7 +727,7 @@ of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carr
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | The `header` of a commit or the `title` of a pull request breaks the grammar of headers: its form or its subject (`syntax`), no scope (`missing`), a type or a scope outside the policy (`enum`), more than 72 characters (`length`); or a commit marks a breaking change without its paragraph or footer (`requires` at `/body`); a header that git writes is exempt; see Branches and commit headers |
 | `pull_request_link` | `missing`, `conflict`, `enum` | 1 | The `body` of a pull request links no issue (`missing`), more than one (`conflict` at `/body`), or an issue the set gives as an epic or a story (`enum` at `/body`, without `expected`), or its `branch` names another issue (`conflict` at `/branch`); the label `no-issue` waives the rule; see Issue links of pull requests |
 | `usage` | `syntax` | 2 | The command line is not understood; `command` is the command named, empty when none |
-| `input_unreadable` | `missing`, `state` | 3 | The input file, a file named or a folder of the project does not exist (`missing`) or cannot be read (`state`), or the reference of `--base` names no commit (`missing`) or git cannot read it (`state`); the envelope holds no path and no reference |
+| `input_unreadable` | `missing`, `state` | 3 | The input file, a file named or a folder of the project does not exist (`missing`) or cannot be read (`state`), or the reference of `--base` names no commit (`missing`), or git cannot read it or its commit holds more than 10,000 stored artifacts (`state`); the envelope holds no path and no reference |
 | `internal_error` | `internal` | 5 | The engine could not compute the result; the input may be valid |
 
 Warnings are listed in `diagnostics.warnings`, in the shape of an error; the result is not
