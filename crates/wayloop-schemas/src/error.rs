@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::Format;
 use crate::contract::rules;
+use crate::hash::CommitSha;
 use crate::value::{CommonDirPath, IssueNumber, Line, MilestoneNumber, ProjectPath};
 
 crate::contract_enum! {
@@ -413,21 +414,16 @@ pub struct Error {
     pointers: Option<Vec<Pointer>>,
     /// Why the input was refused (ADR 0009 C3).
     reason: Reason,
-    /// The values accepted at `pointer`, never a pattern; `[]` when no value is accepted;
-    /// absent when not given.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(description = EXPECTED)]
     expected: Option<Vec<Value>>,
     /// The closest member for a misspelt key, or a corrected value; for a warning whose stored
     /// place is misnamed, the identifier the place should be named after; absent when none can
     /// be derived.
     #[serde(skip_serializing_if = "Option::is_none")]
     fix: Option<Value>,
-    /// The values that the refused condition found, in the input or in the state, such as the
-    /// holder of a checkout or the measured size of a document. Its shape is fixed per code and
-    /// given in the row of that code in the Errors section of the specification that defines
-    /// it; a code whose row gives no shape never carries it. Absent when not given, never
-    /// `null` (ADR 0009 C3, as amended on 2026-11-25).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(description = FOUND)]
     found: Option<Value>,
     /// Where the faulty value is stored; absent for a document sent directly.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -447,6 +443,18 @@ pub struct Error {
     #[schemars(length(min = 1))]
     related: Option<Vec<Related>>,
 }
+
+/// The meaning of the member `expected` of an error, one text for every type that carries it
+/// (the error report, and the errors of a rejected result recorded in the ledger).
+pub(crate) const EXPECTED: &str = "The values accepted at `pointer`, never a pattern; `[]` when no \
+     value is accepted; absent when not given.";
+
+/// The meaning of the member `found` of an error, one text for every type that carries it.
+pub(crate) const FOUND: &str = "The values that the refused condition found, in the input or in \
+     the state, such as the holder of a checkout or the measured size of a document. Its shape \
+     is fixed per code and given in the row of that code in the Errors section of the \
+     specification that defines it; a code whose row gives no shape never carries it. Absent \
+     when not given, never `null` (ADR 0009 C3, as amended on 2026-11-25).";
 
 /// The meaning of a member `document` that indexes the input array `documents`, followed by
 /// `$which`, the words that say which document it is: one text for every such member (SPEC-0004
@@ -698,6 +706,25 @@ impl<F: Found> FoundCode<F> {
         error
     }
 }
+
+/// The code of a result that names a head other than the one its step must check or produce
+/// (SPEC-0002 R37, I10, I44, Errors): `verify` names a head for which `stale_head` holds, or the
+/// recorded head while `head_pending` is true; `pull_request` names a head that is not
+/// `verified_head` while `moved_after_verify` does not hold. Recorded by `result_rejected` with
+/// the reason `state`; `found` is the head the result named, the full name of a commit, and no
+/// other shape (decided by the maintainer on 2026-11-28, final check 5):
+///
+/// ```compile_fail,E0308
+/// use wayloop_schemas::{Pointer, RESULT_HEAD_MISMATCH, Reason};
+/// use wayloop_schemas::hash::Sha256;
+/// RESULT_HEAD_MISMATCH.error("Head.", Pointer::root(), Reason::State, &Sha256::from_digest(&[0; 32]));
+/// ```
+pub const RESULT_HEAD_MISMATCH: FoundCode<CommitSha> = FoundCode::new("result_head_mismatch");
+
+/// The code of a `pull_request_synchronized` that names the recorded head, for which `new_head`
+/// does not hold: nothing changes, and the observation is recorded by `input_ignored` with the
+/// reason `state` (SPEC-0002 R37, I21, I22, I39, I41, I43, Errors). It carries no `found`.
+pub const HEAD_UNCHANGED: Code = Code::new("head_unchanged");
 
 impl<F> fmt::Debug for FoundCode<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

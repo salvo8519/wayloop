@@ -1,0 +1,352 @@
+{
+  "$defs": {
+    "Actor": {
+      "additionalProperties": false,
+      "description": "Who caused an event: its kind and its identifier (SPEC-0003, Common fields).",
+      "properties": {
+        "id": {
+          "description": "The identifier of the actor, as its kind spells it: the holder of an agent session, the name of the engine or of the tracker, or, for a person, the tracker handle, `@` and the user name in lower case, the one spelling of a person (#356, decided by the maintainer on 2026-11-28); an actor of kind `person` with another spelling is refused.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ActorKind",
+          "description": "What kind of actor caused the event."
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ActorKind": {
+      "description": "What kind of actor caused an event (SPEC-0003, Common fields).\n\n- `engine`: The engine, for its own decisions.\n- `agent`: The agent that holds the session, for its validated input.\n- `person`: A person, by the tracker handle that acted.\n- `tracker`: The tracker, for an observation.",
+      "enum": [
+        "engine",
+        "agent",
+        "person",
+        "tracker"
+      ],
+      "type": "string"
+    },
+    "GateKind": {
+      "description": "The kind of a gate, a pending decision of a person, `gate_kind` (SPEC-0002, Gates and approval states). It serialises as its identifier.\n\n- `brief`: A submitted brief awaits approval (P1).\n- `council_report`: A council report awaits approval (P4).\n- `roadmap`: A plan proposal awaits approval (P6).\n- `roadmap_change`: A reconciliation proposal awaits approval (P12).\n- `specification`: A specification awaits approval, by the merge that sets it to `Approved`.\n- `merge`: An issue at `merge` awaits the approval of its merge (I16).\n- `configuration`: A run started with a wider configuration (R45).\n- `question`: A question awaits its answer.",
+      "enum": [
+        "brief",
+        "council_report",
+        "roadmap",
+        "roadmap_change",
+        "specification",
+        "merge",
+        "configuration",
+        "question"
+      ],
+      "type": "string"
+    },
+    "IssueStep": {
+      "description": "Step of the issue cycle, in order. The identifier of a step is its spelling in the contract: in the ledger, in hand-overs and in the JSON output of every channel, a `snake_case` value as every enum value of the contract (ADR 0009 C4, SPEC-0001), with one spelling everywhere. Other spellings, such as the kebab-case labels of a tracker, are produced by the adapters from it; the core never spells them.\n\n- `claim`: First checkout in progress: branch and worktree being prepared.\n- `reanalysis`: The issue, story, specification and code are read again.\n- `counter_review`: A second agent looks for gaps; every objection ends in a ruling or a question.\n- `checklist`: The checklist is generated from the specification and published.\n- `build`: Tests where they pay, then the code.\n- `verify`: Deterministic checks decide.\n- `review`: Verifiers by risk tier, one dispatch per lens, none of them the implementer or the counter-reviewer (R8, R11, R49).\n- `pull_request`: The pull request is opened or updated, then its required checks run.\n- `merge`: Approval state: the merge gate is pending, approved or waived; the merge is awaited.",
+      "enum": [
+        "claim",
+        "reanalysis",
+        "counter_review",
+        "checklist",
+        "build",
+        "verify",
+        "review",
+        "pull_request",
+        "merge"
+      ],
+      "type": "string"
+    },
+    "PathTier": {
+      "additionalProperties": false,
+      "description": "The tier of the paths that match a pattern (SPEC-0002, Risk tier).",
+      "properties": {
+        "pattern": {
+          "description": "The pattern of the paths.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/RiskTier",
+          "description": "The risk tier of those paths."
+        }
+      },
+      "required": [
+        "pattern",
+        "tier"
+      ],
+      "type": "object"
+    },
+    "PolicyArea": {
+      "additionalProperties": false,
+      "description": "An area of the policy, with its paths and its tier (SPEC-0021).",
+      "properties": {
+        "name": {
+          "description": "The name of the area, without the `area:` prefix.",
+          "format": "policy-name",
+          "maxLength": 32,
+          "type": "string"
+        },
+        "paths": {
+          "description": "The patterns of the paths of the area.",
+          "items": {
+            "description": "A pattern of paths of the project, as the policy writes it (SPEC-0021), for example `crates/wayloop-core/**`; of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tier": {
+          "$ref": "#/$defs/RiskTier",
+          "description": "The risk tier of the area."
+        }
+      },
+      "required": [
+        "name",
+        "paths",
+        "tier"
+      ],
+      "type": "object"
+    },
+    "PolicySet": {
+      "additionalProperties": false,
+      "description": "`policy_set`: the policy in force and its revision (SPEC-0002 R7, R17, R25).",
+      "properties": {
+        "approved_by": {
+          "description": "The tracker handle of the approver who set it.",
+          "format": "tracker-handle",
+          "type": "string"
+        },
+        "areas": {
+          "description": "The areas of the project, with their paths and tiers, sorted by name in code point order, each name once.",
+          "items": {
+            "$ref": "#/$defs/PolicyArea"
+          },
+          "type": "array"
+        },
+        "gate": {
+          "description": "The configuration gate whose approval set it; absent when `wayloop init` or a tightening set it.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
+        "path_tiers": {
+          "description": "The tiers of the paths that match each pattern.",
+          "items": {
+            "$ref": "#/$defs/PathTier"
+          },
+          "type": "array"
+        },
+        "policy_revision": {
+          "description": "SHA-256 of the canonical JSON of the policy, 64 lower-case hexadecimal digits.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
+        "project_name": {
+          "description": "The name of the project, which names its worktrees (SPEC-0002, Names of a checkout).",
+          "format": "project-name",
+          "type": "string"
+        },
+        "required_checks": {
+          "description": "The names of the required checks, sorted by code point, each once.",
+          "items": {
+            "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skips": {
+          "description": "The steps skipped for each tier, sorted by tier in code point order, each tier once.",
+          "items": {
+            "$ref": "#/$defs/TierSkip"
+          },
+          "type": "array"
+        },
+        "waived_gates": {
+          "description": "The gates the policy waives, by kind, sorted by kind in code point order, each kind once; `[]` waives none (R17, R52).",
+          "items": {
+            "$ref": "#/$defs/WaivedGate"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "policy_revision",
+        "project_name",
+        "areas",
+        "path_tiers",
+        "skips",
+        "waived_gates",
+        "required_checks",
+        "approved_by"
+      ],
+      "type": "object"
+    },
+    "RiskTier": {
+      "description": "The risk tier of a change, `risk_tier` (SPEC-0002, Risk tier), in rising order of risk; computed by the engine at every decision that uses it, never reported by an agent. It serialises as its identifier.\n\n- `small`: The lowest risk.\n- `substantial`: A risk above `small`.\n- `contract`: The highest risk: a change of a contract.",
+      "enum": [
+        "small",
+        "substantial",
+        "contract"
+      ],
+      "type": "string"
+    },
+    "TierSkip": {
+      "additionalProperties": false,
+      "description": "The steps that the policy skips for a tier (SPEC-0002 R25).",
+      "properties": {
+        "steps": {
+          "description": "The steps skipped for it; the only step a policy may skip is `counter_review` (R52).",
+          "items": {
+            "$ref": "#/$defs/IssueStep"
+          },
+          "type": "array"
+        },
+        "tier": {
+          "$ref": "#/$defs/RiskTier",
+          "description": "The risk tier."
+        }
+      },
+      "required": [
+        "tier",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "WaivedGate": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "merge"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "tiers"
+            ]
+          }
+        }
+      ],
+      "description": "The gates of one kind that the policy waives (SPEC-0002 R17, R52; ADR 0032): a gate class is a kind of gate, refined by tier for `merge`. The policy is flat, so that the profile of ADR 0032 and its overrides can sit at its root within the four levels of objects of ADR 0009 C4 (#356, decided by the maintainer on 2026-11-28).",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/GateKind",
+          "description": "The kind of the gates waived; in this version only `merge` is accepted, any other kind is refused with `policy_waiver_not_allowed` (R52)."
+        },
+        "tiers": {
+          "description": "The risk tiers whose gates of `kind` are waived, sorted by code point, each once; required when `kind` is `merge`, absent otherwise. In this version only `small` is accepted (R52).",
+          "items": {
+            "$ref": "#/$defs/RiskTier"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://salvo8519.github.io/wayloop/schemas/events/policy_set/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An event of the ledger: the common fields of every kind and the fields of its kind in `payload` (SPEC-0003, Common fields). At most one of `input_hash`, `dispatch` and `external_id` is given: `input_hash` for an event caused by a command, `dispatch` for one caused by a result, `external_id` for one caused by an observation.",
+  "properties": {
+    "actor": {
+      "$ref": "#/$defs/Actor",
+      "description": "Who caused the event."
+    },
+    "dispatch": {
+      "description": "The hash of the `step_started` event that the result which caused the event answers, 64 lower-case hexadecimal digits (SPEC-0002 R21). At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "external_id": {
+      "description": "The identity of the observed fact that caused the event, used to ignore duplicates (SPEC-0003 R30). At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+    },
+    "hash": {
+      "description": "Hash of this event, 64 lower-case hexadecimal digits (SPEC-0003 R58).",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "input_hash": {
+      "description": "`meta.input_hash` of the command that caused the event, 64 lower-case hexadecimal digits; the idempotency key of SPEC-0003 R52. At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "issue": {
+      "description": "Tracker number of the issue concerned, from 1; absent for an event of no issue.",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "kind": {
+      "const": "policy_set",
+      "description": "Kind of the event, a `snake_case` identifier of the event catalogue of SPEC-0003; selects the payload schema."
+    },
+    "payload": {
+      "$ref": "#/$defs/PolicySet",
+      "description": "Fields of the kind; `{}` for a kind without fields."
+    },
+    "prev_hash": {
+      "description": "Hash of the previous event, 64 lower-case hexadecimal digits; 64 zeros for the genesis event (SPEC-0003 R2).",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "recorded_at": {
+      "description": "When the writer recorded the event: a time in UTC in whole seconds, `YYYY-MM-DDTHH:MM:SSZ` (SPEC-0003 R27).",
+      "format": "timestamp",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "Version of the schema of this kind, from 1 (SPEC-0003 R8, R22).",
+      "type": "integer"
+    },
+    "seq": {
+      "description": "Position in the ledger, from 0 (SPEC-0003 R60).",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "session": {
+      "description": "Session in which the event occurred; absent for an event of no session.",
+      "format": "session-id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "seq",
+    "kind",
+    "schema_version",
+    "recorded_at",
+    "actor",
+    "payload",
+    "prev_hash",
+    "hash"
+  ],
+  "title": "Event_PolicySet",
+  "type": "object"
+}

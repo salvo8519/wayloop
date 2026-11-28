@@ -4,9 +4,10 @@
 //! Every check works on ASCII and reads the text once; no regular expression is involved. A
 //! fix is offered only when it is a value the format accepts and differs from the text.
 
-use wayloop_schemas::hash::{Sha256, is_lower_hex};
+use wayloop_schemas::hash::{CommitSha, Sha256, is_lower_hex};
 use wayloop_schemas::time::{Fraction, Timestamp, is_date, is_utc_date_time};
-use wayloop_schemas::{Format, Pointer};
+use wayloop_schemas::value::{CONFIGURATION_SUBJECT, TrackerHandle};
+use wayloop_schemas::{CURRENCY_CHARS, Format, Pointer, UUID_CHARS};
 
 /// How a named format is checked. The match in [`shape`] is exhaustive over [`Format`], the
 /// one list of named formats shared with the generator of `wayloop-schemas` (ADR 0030 G2): a
@@ -25,7 +26,7 @@ enum Shape {
     SessionId,
     /// BCP 47 language tag: language, script, region and variants.
     LanguageTag,
-    /// Tracker handle, `@` and a user name.
+    /// Tracker handle, as [`TrackerHandle::accepts`] reads it.
     TrackerHandle,
     /// A path relative to a root, in one spelling: the root of the project, or the git common
     /// directory.
@@ -46,6 +47,19 @@ enum Shape {
     Part(&'static str),
     /// An RFC 6901 JSON pointer, as [`Pointer::parse`] reads it.
     JsonPointer,
+    /// The full name of a git commit, as [`CommitSha::accepts`] reads it.
+    CommitSha,
+    /// `<spec>/R<k>/AC<k>`, a coverage unit.
+    CoverageUnit,
+    /// Three upper-case ASCII letters.
+    Currency,
+    /// A UUID in lower-case hexadecimal digits, `8-4-4-4-12`.
+    Uuid,
+    /// A version of Semantic Versioning 2.0.0.
+    SemanticVersion,
+    /// A value of one of the formats, or the word when one is given: a composed format of
+    /// [`Format::alternatives`].
+    OneOf(&'static [Format], Option<&'static str>),
 }
 
 /// The shape that checks `format`.
@@ -59,7 +73,7 @@ const fn shape(format: Format) -> Shape {
         Format::LanguageTag => Shape::LanguageTag,
         Format::TrackerHandle => Shape::TrackerHandle,
         Format::ProjectPath | Format::CommonDirPath => Shape::RelativePath,
-        Format::Capability => Shape::HyphenatedWords,
+        Format::Capability | Format::ProjectName => Shape::HyphenatedWords,
         Format::PolicyName => Shape::PolicyName,
         Format::BriefId => Shape::Sequence(&["BRIEF"]),
         Format::CouncilId => Shape::Sequence(&["COUNCIL"]),
@@ -77,6 +91,16 @@ const fn shape(format: Format) -> Shape {
         Format::DecisionId => Shape::Part("D"),
         Format::QuestionId => Shape::Part("Q"),
         Format::JsonPointer => Shape::JsonPointer,
+        Format::CommitSha => Shape::CommitSha,
+        Format::CoverageUnit => Shape::CoverageUnit,
+        Format::Currency => Shape::Currency,
+        Format::Uuid => Shape::Uuid,
+        Format::SemanticVersion => Shape::SemanticVersion,
+        Format::ArtifactId => Shape::OneOf(Format::ArtifactId.alternatives(), None),
+        Format::SubjectId => Shape::OneOf(
+            Format::SubjectId.alternatives(),
+            Some(CONFIGURATION_SUBJECT),
+        ),
     }
 }
 
@@ -115,7 +139,7 @@ impl Shape {
             Shape::Sha256 => Sha256::accepts(text),
             Shape::SessionId => is_session_id(text),
             Shape::LanguageTag => is_language_tag(text),
-            Shape::TrackerHandle => is_tracker_handle(text),
+            Shape::TrackerHandle => TrackerHandle::accepts(text),
             Shape::RelativePath => is_project_path(text),
             Shape::HyphenatedWords => is_hyphenated_words(text),
             Shape::PolicyName => is_policy_name(text),
@@ -133,6 +157,16 @@ impl Shape {
                 .is_some_and(|(issue, k)| is_counter(issue) && is_counter(k)),
             Shape::Part(prefix) => text.strip_prefix(prefix).is_some_and(is_counter),
             Shape::JsonPointer => Pointer::parse(text).is_some(),
+            Shape::CommitSha => CommitSha::accepts(text),
+            Shape::CoverageUnit => is_coverage_unit(text),
+            Shape::Currency => {
+                text.len() == CURRENCY_CHARS && text.bytes().all(|b| b.is_ascii_uppercase())
+            }
+            Shape::Uuid => is_uuid(text),
+            Shape::SemanticVersion => is_semantic_version(text),
+            Shape::OneOf(formats, word) => {
+                word == Some(text) || formats.iter().any(|format| accepts(*format, text))
+            }
         }
     }
 
@@ -144,9 +178,18 @@ impl Shape {
             | Shape::Timestamp
             | Shape::Sha256
             | Shape::SessionId
-            | Shape::JsonPointer => None,
+            | Shape::JsonPointer
+            | Shape::CommitSha
+            | Shape::CoverageUnit
+            | Shape::Currency
+            | Shape::Uuid
+            | Shape::SemanticVersion => None,
             Shape::LanguageTag => Some(text.replace('_', "-")),
-            Shape::TrackerHandle => (!text.starts_with('@')).then(|| format!("@{text}")),
+            // One spelling of a person: `@` and the user name in lower case.
+            Shape::TrackerHandle => Some(format!(
+                "@{}",
+                text.strip_prefix('@').unwrap_or(text).to_ascii_lowercase()
+            )),
             Shape::RelativePath => project_path_fix(text),
             Shape::HyphenatedWords => hyphenated_words_fix(text),
             Shape::PolicyName => Some(text.to_ascii_lowercase()),
@@ -165,6 +208,7 @@ impl Shape {
             Shape::Part(prefix) => after_prefix(text, &[prefix])
                 .and_then(number)
                 .map(|n| format!("{prefix}{n}")),
+            Shape::OneOf(formats, _) => formats.iter().find_map(|format| fix(*format, text)),
         }?;
         (candidate != text && self.accepts(&candidate)).then_some(candidate)
     }
@@ -290,6 +334,61 @@ fn is_session_id(text: &str) -> bool {
     ledger.into_iter().all(is_lower_hex) && is_date(date) && number_ok
 }
 
+/// Whether `text` is a coverage unit, `<spec>/R<k>/AC<k>`: the sequence of a specification,
+/// `R` and a number from 1, then `AC` and a number from 1 (SPEC-0003, Coverage and
+/// verification).
+fn is_coverage_unit(text: &str) -> bool {
+    let mut parts = text.split('/');
+    parts.next().is_some_and(is_sequence)
+        && parts
+            .next()
+            .is_some_and(|r| r.strip_prefix('R').is_some_and(is_counter))
+        && parts
+            .next()
+            .is_some_and(|ac| ac.strip_prefix("AC").is_some_and(is_counter))
+        && parts.next().is_none()
+}
+
+/// Whether `text` is a UUID in its canonical text: [`UUID_CHARS`] characters, lower-case
+/// hexadecimal digits in groups of 8, 4, 4, 4 and 12 joined by hyphens.
+fn is_uuid(text: &str) -> bool {
+    const HYPHENS: [usize; 4] = [8, 13, 18, 23];
+    text.len() == UUID_CHARS
+        && text.bytes().enumerate().all(|(i, b)| {
+            if HYPHENS.contains(&i) {
+                b == b'-'
+            } else {
+                is_lower_hex(b)
+            }
+        })
+}
+
+/// Whether `text` is a version of Semantic Versioning 2.0.0: three numbers joined by `.`,
+/// each `0` or without a leading zero; then optionally `-` and the pre-release, identifiers of
+/// ASCII letters, digits and hyphens joined by `.`, a numeric one without a leading zero; then
+/// optionally `+` and the build metadata, identifiers of the same characters joined by `.`.
+fn is_semantic_version(text: &str) -> bool {
+    let (rest, build) = match text.split_once('+') {
+        Some((rest, build)) => (rest, Some(build)),
+        None => (text, None),
+    };
+    let (core, pre_release) = match rest.split_once('-') {
+        Some((core, pre_release)) => (core, Some(pre_release)),
+        None => (rest, None),
+    };
+    let identifier =
+        |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let number = |n: &str| n == "0" || is_counter(n);
+    let mut numbers = core.split('.');
+    let core_ok = (0..3).all(|_| numbers.next().is_some_and(number)) && numbers.next().is_none();
+    let pre_release_ok = pre_release.is_none_or(|pre| {
+        pre.split('.')
+            .all(|id| identifier(id) && (!all_digits(id) || number(id)))
+    });
+    let build_ok = build.is_none_or(|build| build.split('.').all(identifier));
+    core_ok && pre_release_ok && build_ok
+}
+
 /// A BCP 47 tag limited to language, script, region and variants. Each subtag has one kind by
 /// its shape, so reading them in order is enough: 2 or 3 letters (language, first only),
 /// 4 letters (script, right after the language), 2 letters or 3 digits (region, after the
@@ -321,18 +420,6 @@ fn is_language_tag(text: &str) -> bool {
         };
     }
     true
-}
-
-/// `@` then 1 to 39 letters, digits or single hyphens, not at either end.
-fn is_tracker_handle(text: &str) -> bool {
-    let Some(name) = text.strip_prefix('@') else {
-        return false;
-    };
-    (1..=39).contains(&name.len())
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-        && !name.contains("--")
 }
 
 #[cfg(test)]

@@ -170,7 +170,7 @@ names its item. R62 and R63 and AC63 to AC72 are new.
 - **AC43** (R45): Given an executor call record without `cost_source`, when it is submitted, then it is refused with the reason `missing`; given the fixture ledger, when `wayloop cost` runs, then the totals per currency equal the sum of the records and the call without a cost is counted apart. Verification: TDD.
 - **AC44** (R10, R46): Given issue 12 checked out by `agent-lane-1`, when `agent-lane-2` checks it out, then it is refused with the code `checkout_held`, the reason `conflict`, and the holder and the end of the lease in `found`; when `agent-lane-1` renews the lease, then the lease is extended and no second checkout is recorded; when the result of its `pull_request` step closes the dispatch, then `checkout_released` with the reason `awaiting_checks` is recorded. Verification: TDD.
 - **AC45** (R12, R48): Given a hand-over of 1,300 size tokens with a budget of 1,200 size tokens, when it is submitted, then it is refused with the code `handover_budget`, the reason `length`, 1,300 in `found`; given a hand-over from a session that does not hold the checkout, then it is refused with the code `checkout_not_held` and the reason `state`; given a session end from the holder of a session that holds no checkout, then it is accepted. Verification: TDD.
-- **AC46** (R9): Given each pull request event of `examples/ledger.valid.jsonl`, when validated against its payload schema, then it passes; given a checks event whose `checks` are not sorted by name, then it is refused with the reason `syntax`. Verification: contract test.
+- **AC46** (R9): Given each pull request event of `examples/ledger.valid.jsonl`, when validated against its payload schema, then it passes; given a checks event whose `checks` are not sorted by name, then it is refused with the reason `syntax`; given a checks event whose name repeats, then it is refused with the reason `duplicate`. Verification: contract test.
 - **AC47** (R47): Given the ledger `5b0c7a1e-...`, two sessions started on 2027-01-15 and one on 2027-01-16, when they are recorded, then their identifiers are `session-5b0c7a1e-2027-01-15-01`, `session-5b0c7a1e-2027-01-15-02` and `session-5b0c7a1e-2027-01-16-01`; given a quarantine that holds `session-5b0c7a1e-2027-01-16-02`, then the next session of that date is `-03`. Verification: TDD.
 - **AC48** (R1, R18, R52, R62): Given a storage of R62 that interrupts an append at every byte offset of its line, and after the line feed before the flush, when the ledger is loaded and the command is retried with the same input in the same session, then every acknowledged event is present once; a partial line is quarantined by the writer and the retry appends the event once; a complete line is kept and the retry appends nothing and returns its result. Verification: property test, with the storage interface of R62.
 - **AC49** (R59, R29, R56): Given `examples/canonicalization.vectors.json`, when each input is canonicalised and hashed, then the output and the hash equal the expected ones, and each invalid input is refused with its expected reason: `type` for `1.5`, `range` for 2^53, `syntax` for a lone surrogate and for invalid UTF-8; `1.0` and `1e3` have the canonical forms `1` and `1000`. Verification: contract test.
@@ -386,7 +386,7 @@ Payloads owned by this specification, version 1. Payloads are objects at most fo
 | `pull_request_closed` | `number`, `branch`, `head_sha`, `closed_at` (tracker time, UTC), `occurrence` |
 | `pull_request_reopened` | `number`, `branch`, `head_sha`, `reopened_at` (tracker time, UTC), `occurrence` |
 | `executor_call_recorded` | `role`, `executor`, `model`, `effort`, `step`, `phase`, `model_turns` (turns of the model inside the call, a count; renamed from `turns` on 2026-11-25, counter-review item 56), `tokens_in`, `tokens_out` (provider tokens), `duration_ms`, `cost_source` (`provider_reported`, `price_table` or `none`), `cost` (`{cost_micros, currency}`, absent when `cost_source` is `none`) |
-| `result_rejected` | `step`, `errors` (at most 20 objects `{code, pointer, reason}`), `errors_omitted` (count of further errors), `output` (`{file, sha256}`, absent when the output failed the secret check), `output_withheld` (the code of SPEC-0020, when it failed) |
+| `result_rejected` | `step`, `errors` (at most 20 objects `{code, pointer, reason, expected, found}`, `expected` and `found` optional, each built from an error of the error report with the meaning it has there (#356, decided by the maintainer on 2026-11-28)), `errors_omitted` (count of further errors, above 0 only when `errors` lists 20), `output` (`{file, sha256}`, absent when the output failed the secret check), `output_withheld` (the code of SPEC-0020, when it failed; absent when `output` is given) |
 | `summary_recorded` | `level`, the subject field of the level (`session`, `issue` or `milestone`), `file`, `sha256`, `tokens` (size tokens), `budget` (size tokens), `summary_schema_version` |
 | `summary_published` | `level` (`session`, `issue`, `milestone` or `handover`), the subject field (`handover` for a hand-over), `sha256`, `target` (`issue_comment`), `issue` (the issue that holds the comment), `comment` (tracker identifier) |
 | `publication_imported` | `level`, the subject field, `sha256`, `issue`, `comment`, `author`, `revision` (the revision the publication cites), `file` (where the document was written) |
@@ -424,7 +424,12 @@ their meaning; no JSON schema is written by hand.
   negation), so the type refuses an event that carries two (#355, decided by the maintainer on
   2026-11-28). The loader reports that refusal as `event_schema` with the reason `conflict`, never
   as `internal`: the rule belongs to the contract even
-  though the subset cannot express it (ADR 0030 G1, as amended on 2026-11-28).
+  though the subset cannot express it (ADR 0030 G1, as amended on 2026-11-28). Every other rule of
+  a payload that the subset cannot express, a member given only under a condition or a relation
+  between two values, is refused the same way, by one mechanism: the trait `Rules` of the payload,
+  which reading an event calls, reported as `event_schema` with the reason `conflict` (#356, decided by the maintainer on 2026-11-28).
+  The identifier of an actor of kind `person` is a tracker handle, and the type refuses another
+  spelling with the reason `syntax` (#356, decided by the maintainer on 2026-11-28).
 - Registry `contract::CONTRACTS` (ADR 0030 G5): every kind of the catalogue is a contract of the
   area `events` named after its kind, `schemas/events/<kind>/v<N>.json`; the summary and the
   snapshot are the contracts `ledger/summary` and `ledger/snapshot`. `events` and `ledger` are
@@ -459,13 +464,40 @@ their meaning; no JSON schema is written by hand.
   and `GateRef` too; its schema also states `minLength` and `maxLength` 64, so that a client that
   ignores named formats still checks the length: #355, decided by the maintainer on 2026-11-28),
   `session-id` (R47; its number is written with two digits, `01` to `99`, and from 100 without a
-  leading zero, so a leading zero beyond two digits is refused: #355, decided by the orchestrator
-  on 2026-11-28 by the maintainer's criterion) and `common-dir-path` (a path relative to the git common
+  leading zero, so a leading zero beyond two digits is refused: #355, decided by the maintainer
+  on 2026-11-28) and `common-dir-path` (a path relative to the git common
   directory, in the spelling of `project-path`); the checks of `timestamp` and `sha256` are
   functions of `wayloop-schemas` that the format checker of the core calls, and a `Timestamp` or
   a SHA-256 type also checks its form when it is read (#355, decided by the maintainer on
   2026-11-28).
 - Absent, not null (ADR 0009 C2): an optional member is left out, a list is `[]`.
+- Forms of the payloads (#356, decided by the maintainer on 2026-11-28): a head, a merge commit and the commit of a verdict are
+  `CommitSha`, the full name of a git commit, 40 or 64 lower-case hexadecimal digits (a
+  repository of the SHA-256 object format), in the named format `commit-sha`, read with its form
+  checked as `Sha256` is, since heads are compared as text; it is the shape of `found` of
+  `result_head_mismatch` (SPEC-0002). The other named formats of the payloads are
+  `coverage-unit` (`<spec>/R<k>/AC<k>`), `currency` (ISO 4217), `uuid` (the `ledger_id`,
+  lower-case), `semantic-version` (the versions of the engine), `project-name` (the slug of the
+  project), `artifact-id` (the identifier of an artifact in the form of its type, one of the
+  identifier formats of SPEC-0001) and `subject-id` (an `artifact-id` or `configuration`). Every
+  handle of a person (`approvers`, `approved_by`, `by`, `reviewer`, `merged_by`,
+  `policy_approved_by`, and `actor.id` of an actor of kind `person`) is a `TrackerHandle`, `@`
+  and the user name in lower case, the one spelling of a person; the format `tracker-handle`
+  refuses upper case, and the fixtures of `examples/` write every handle so, regenerated by
+  `scripts/ledger_examples.py` with a hashing independent of the crates (#356, decided by the maintainer on 2026-11-28). A list
+  said to be sorted is also without duplicates, by its key (the name of a check), and is one
+  type that refuses on read a list in order whose key repeats with the reason `duplicate` and any
+  other list out of order with the reason `syntax` (AC46; #356, decided by the maintainer on 2026-11-28). A `step` of a payload is a step
+  of the issue cycle or a project step (`council`, `plan`, `reconcile`), one enum built from the
+  two. `late` of `handover_recorded` is only ever `true`. In `executor_call_recorded`, `cost` is
+  required when `cost_source` is `provider_reported` or `price_table`, and refused beside
+  `none`. A `result_rejected` without `output` requires `output_withheld`, which is refused
+  beside `output`. Counts carry their unit in
+  their type (attempts, turns, retries, minutes, milliseconds, micro-units, bytes, errors).
+- The result of the step `pull_request` (SPEC-0002 I44) is the contract `results/pull_request`
+  of a new area `results`, the results of steps that the runtime hands to the engine, named
+  after their step: `{schema_version, number, head_sha}`, the head required. It is not in the
+  area `inputs`, whose contracts are the input kinds of `wayloop validate` (#356, decided by the maintainer on 2026-11-28).
 - Refusals and warnings are the `ErrorReport` and `Error` of `wayloop-schemas`, with codes as
   constants of `Code` and reasons from `Reason` (section Errors). `Error` gains an optional
   member `found`, absent when not given, with one meaning: the values that the refused condition
@@ -926,7 +958,7 @@ not ready (SPEC-0002 R19).
 
 | Requirement | Code | Reasons | Severity |
 | --- | --- | --- | --- |
-| R1, R5, R9, R29, R45, R56 | `event_schema` | `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `syntax`, `requires` | refusal |
+| R1, R5, R9, R29, R45, R56 | `event_schema` | `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `syntax`, `requires`, `conflict`, `duplicate` (`conflict` for a rule of a payload that the type refuses, `duplicate` for a sorted list whose key repeats (#356, decided by the maintainer on 2026-11-28)) | refusal |
 | R2, R4 | `ledger_chain_broken` | `conflict` | refusal |
 | R57 | `ledger_genesis` | `missing`, `conflict` | refusal |
 | R58 | `ledger_hash_mismatch` | `conflict` | refusal |
@@ -987,7 +1019,8 @@ The ledger fixtures were written before the amendments of 2026-11-25 and contrad
 (second counter-review B11): in `ledger.valid.jsonl`, line 2 carries `budgets.intake`, which is
 removed, and lacks the `policy_set` with `project_name` that `wayloop init` records (SPEC-0002
 `genesis`); line 3 carries the external identifier `plan:<sha>:1` without
-`previous_plan_sha256`, where the form is now `plan:<previous>:<sha>:<part>`; lines 6, 9 and 20
+`previous_plan_sha256`, where the form is now `plan:<previous>:<sha>:<part>`, and carries
+`specifications` and `requirements`, now `specification` (#356); lines 6, 9 and 20
 carry `turns`, now `model_turns`; line 23 carries the reason `awaiting_merge`, which is removed,
 and a release caused by `check_suite:5002`, where SPEC-0002 I44 now releases the checkout at the
 result of the `pull_request` step; and the file holds `ruling_recorded`, `summary_recorded` and

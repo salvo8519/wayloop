@@ -1,0 +1,129 @@
+{
+  "$defs": {
+    "Actor": {
+      "additionalProperties": false,
+      "description": "Who caused an event: its kind and its identifier (SPEC-0003, Common fields).",
+      "properties": {
+        "id": {
+          "description": "The identifier of the actor, as its kind spells it: the holder of an agent session, the name of the engine or of the tracker, or, for a person, the tracker handle, `@` and the user name in lower case, the one spelling of a person (#356, decided by the maintainer on 2026-11-28); an actor of kind `person` with another spelling is refused.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ActorKind",
+          "description": "What kind of actor caused the event."
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ActorKind": {
+      "description": "What kind of actor caused an event (SPEC-0003, Common fields).\n\n- `engine`: The engine, for its own decisions.\n- `agent`: The agent that holds the session, for its validated input.\n- `person`: A person, by the tracker handle that acted.\n- `tracker`: The tracker, for an observation.",
+      "enum": [
+        "engine",
+        "agent",
+        "person",
+        "tracker"
+      ],
+      "type": "string"
+    },
+    "LeaseRenewed": {
+      "additionalProperties": false,
+      "description": "`lease_renewed`: the heartbeat of the holding session; no member (SPEC-0003 R46).",
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "$id": "https://salvo8519.github.io/wayloop/schemas/events/lease_renewed/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An event of the ledger: the common fields of every kind and the fields of its kind in `payload` (SPEC-0003, Common fields). At most one of `input_hash`, `dispatch` and `external_id` is given: `input_hash` for an event caused by a command, `dispatch` for one caused by a result, `external_id` for one caused by an observation.",
+  "properties": {
+    "actor": {
+      "$ref": "#/$defs/Actor",
+      "description": "Who caused the event."
+    },
+    "dispatch": {
+      "description": "The hash of the `step_started` event that the result which caused the event answers, 64 lower-case hexadecimal digits (SPEC-0002 R21). At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "external_id": {
+      "description": "The identity of the observed fact that caused the event, used to ignore duplicates (SPEC-0003 R30). At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+    },
+    "hash": {
+      "description": "Hash of this event, 64 lower-case hexadecimal digits (SPEC-0003 R58).",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "input_hash": {
+      "description": "`meta.input_hash` of the command that caused the event, 64 lower-case hexadecimal digits; the idempotency key of SPEC-0003 R52. At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "issue": {
+      "description": "Tracker number of the issue concerned, from 1; absent for an event of no issue.",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "kind": {
+      "const": "lease_renewed",
+      "description": "Kind of the event, a `snake_case` identifier of the event catalogue of SPEC-0003; selects the payload schema."
+    },
+    "payload": {
+      "$ref": "#/$defs/LeaseRenewed",
+      "description": "Fields of the kind; `{}` for a kind without fields."
+    },
+    "prev_hash": {
+      "description": "Hash of the previous event, 64 lower-case hexadecimal digits; 64 zeros for the genesis event (SPEC-0003 R2).",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "recorded_at": {
+      "description": "When the writer recorded the event: a time in UTC in whole seconds, `YYYY-MM-DDTHH:MM:SSZ` (SPEC-0003 R27).",
+      "format": "timestamp",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "Version of the schema of this kind, from 1 (SPEC-0003 R8, R22).",
+      "type": "integer"
+    },
+    "seq": {
+      "description": "Position in the ledger, from 0 (SPEC-0003 R60).",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "session": {
+      "description": "Session in which the event occurred; absent for an event of no session.",
+      "format": "session-id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "seq",
+    "kind",
+    "schema_version",
+    "recorded_at",
+    "actor",
+    "payload",
+    "prev_hash",
+    "hash"
+  ],
+  "title": "Event_LeaseRenewed",
+  "type": "object"
+}

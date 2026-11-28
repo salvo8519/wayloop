@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 8e386d97a559
+source_hash: 8ec31fa17d68
 ---
 # Riferimento
 
@@ -73,6 +73,25 @@ nella cartella di ciascun contratto.
 | Input commit ([wayloop validate](validate.md#input-pull-request-e-commit)) | `schemas/inputs/commit/index.json` |
 | Input e risultato di `wayloop validate` ([wayloop validate](validate.md)) | `schemas/commands/validate/index.json` |
 | Envelope del risultato di ogni comando ([ADR 0009](https://salvo8519.github.io/wayloop/project/adr/0009-contract-guidelines/), C1) | `schemas/envelope/result/index.json` |
+| Evento del ledger, un contratto per tipo ([Ledger](../concepts/ledger.md)) | `schemas/events/<kind>/index.json` |
+| Risultato del passo `pull_request`: la pull request e la head del suo branch dopo il passo, obbligatoria | `schemas/results/pull_request/index.json` |
+
+Lo schema di un evento è la sua intestazione, comune a ogni tipo, con il payload del suo tipo e
+le costanti `kind` e `schema_version` del suo contratto. I tipi registrati sono
+`approval_recorded`, `artifact_status_changed`, `attempt_failed`, `branch_changes_observed`,
+`budget_exhausted`, `budget_restored`, `checkout_acquired`, `checkout_released`,
+`coverage_planned`, `coverage_verdict`, `executor_call_recorded`, `gate_bypassed`,
+`gate_opened`, `gate_resolved`, `gate_waived`, `gate_withdrawn`, `handover_recorded`,
+`input_ignored`, `issue_blocked`, `issue_done`, `issue_unblocked`, `lease_renewed`,
+`ledger_created`, `limits_set`, `min_engine_version_raised`, `plan_observed`, `policy_set`,
+`pull_request_checks_completed`, `pull_request_closed`, `pull_request_merged`,
+`pull_request_opened`, `pull_request_reopened`, `pull_request_review_submitted`,
+`pull_request_synchronized`, `question_answered`, `reconciliation_required`, `result_rejected`,
+`session_ended`, `session_started`, `step_completed`, `step_failed`, `step_retried`,
+`step_started` e `torn_tail_discarded`. Un tipo non registrato non viene letto. Ogni modifica di
+una versione rilasciata di un contratto di evento è una nuova versione, anche quando è additiva,
+perché un motore precedente rifiuta un membro che non conosce. I codici di errore portati dagli
+eventi sono in [Codici di errore degli eventi del ledger](errors.md).
 
 Una versione, una volta rilasciata, cambia solo in modo additivo: un nuovo membro facoltativo
 di input, un nuovo membro di output, un nuovo valore di `enum`. Ogni altra modifica è una nuova

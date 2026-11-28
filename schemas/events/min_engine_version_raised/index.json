@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/min_engine_version_raised/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "8af2bbfc76b7cc2ce1581a17969b9111c87dfdc69925e28b48b14cec9a272e00"
+    }
+  }
+}

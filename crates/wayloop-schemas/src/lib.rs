@@ -48,6 +48,7 @@ pub mod hash;
 pub mod ident;
 pub mod input;
 pub mod number;
+pub mod result;
 pub mod state;
 pub mod time;
 pub mod tokens;
@@ -59,5 +60,8 @@ pub use envelope::{
     Check, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, Envelope, ExitCode,
     INPUT_UNREADABLE, INTERNAL_ERROR, Meta, NotDone, NotDoneReason, Outcome, USAGE,
 };
-pub use error::{Code, Error, ErrorReport, Found, FoundCode, Pointer, Reason, Related, Source};
-pub use format::{Format, POLICY_NAME_MAX_CHARS};
+pub use error::{
+    Code, Error, ErrorReport, Found, FoundCode, HEAD_UNCHANGED, Pointer, RESULT_HEAD_MISMATCH,
+    Reason, Related, Source,
+};
+pub use format::{ARTIFACT_ID_FORMATS, CURRENCY_CHARS, Format, POLICY_NAME_MAX_CHARS, UUID_CHARS};

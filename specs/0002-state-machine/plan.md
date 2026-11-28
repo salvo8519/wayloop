@@ -434,7 +434,9 @@ All new or additive; no released contract changes. Every task that adds a snapsh
   of `Code`; listed in the reference page of errors. `result_head_mismatch` (final check 5) is
   added by T2b with its `found` shape, a SHA, from the start: a contract change, of contracts
   that no release holds.
-- The result of the step `pull_request` requires its head (SPEC-0002 I44, final check 5), in T2b.
+- The result of the step `pull_request` requires its head (SPEC-0002 I44, final check 5), in T2b:
+  the contract `results/pull_request` of a new area `results` (#356, decided by the maintainer
+  on 2026-11-28; SPEC-0003, Contracts of the ledger).
 - No command contract is added: `wayloop next`, `status` and `history` belong to SPEC-0004
   (#57). The slice drives the core through the runtime in tests. The clauses of SPEC-0002 AC45
   and AC61 that need the input schema of a command at the entry point are therefore out of the

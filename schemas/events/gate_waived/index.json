@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/gate_waived/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "b34d08d1a38aa89bb1b895022166b09af0f696d503c496fc5c94d56dff798436"
+    }
+  }
+}

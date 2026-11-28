@@ -4,7 +4,10 @@
 //! [`Envelope<D>`](crate::Envelope) holds the data of a command: the header is defined once,
 //! whatever specification owns the payload. Each kind of the catalogue is a contract of the area
 //! `events`, `schemas/events/<kind>/v<N>.json`, whose schema is the header with the payload of
-//! that kind; the payloads and their contracts come with the kinds the engine builds.
+//! that kind and the constants `kind` and `schema_version` of its contract ([`Payload`]). The
+//! payloads of the kinds the engine builds are in [`kinds`] (owned by SPEC-0003) and
+//! [`machine`] (owned by SPEC-0002), with the value forms only they use in [`values`]; their
+//! contracts are listed once, in `contract::EVENTS`.
 //!
 //! The engine reads back every event it wrote, so the contracts of the events are inputs: every
 //! object is closed. An optional member is left out, never written `null` (ADR 0009 C2).
@@ -14,9 +17,76 @@ use std::borrow::Cow;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::Reason;
+use crate::contract::{Contract, rules};
 use crate::hash::{DispatchRef, Sha256};
 use crate::time::Timestamp;
-use crate::value::{ActorId, ExternalId, IssueNumber, SchemaVersion, SessionId};
+use crate::value::{ActorId, ExternalId, IssueNumber, SchemaVersion, SessionId, TrackerHandle};
+
+pub mod kinds;
+pub mod machine;
+pub mod values;
+
+/// The payload of a kind of event: the contract of the kind, whose name is the kind and whose
+/// current version is the `schema_version` of a current event of the kind. The registry of the
+/// contracts (`contract::EVENTS`) implements it for every payload, once per kind.
+pub trait Payload {
+    /// The contract of the kind, `events/<kind>`.
+    const CONTRACT: Contract;
+    /// The kind, the name of its contract.
+    const KIND: EventKind = EventKind::new(Self::CONTRACT.name);
+}
+
+/// The rules of a payload that its schema cannot state, because the subset of the interpreter has
+/// no negation and no comparison of two values: a member that is given only under a condition,
+/// or a value that must stand in a relation to another (ADR 0030 G1, as amended on 2026-11-28).
+/// Reading an [`Event<P>`] calls [`Rules::check`] after its members are read, and a payload
+/// that breaks a rule is refused with the reason `conflict`, which the loader of the ledger
+/// reports with the code `event_schema` (SPEC-0003, Contracts of the ledger). Each rule is also
+/// written in the description of its member, so that a client reads it. A payload without such
+/// a rule keeps the default, which accepts it.
+pub trait Rules {
+    /// Whether the payload keeps its rules; `issue` is the issue of the header of its event,
+    /// which a payload names by leaving its subject out.
+    ///
+    /// # Errors
+    ///
+    /// The rule the payload breaks, in words, when it breaks one.
+    fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
+        let _ = issue;
+        Ok(())
+    }
+}
+
+/// `Ok` when `holds`, the rule `why` broken otherwise: the one form of a rule of [`Rules`].
+pub(crate) const fn rule(holds: bool, why: &'static str) -> Result<(), &'static str> {
+    if holds { Ok(()) } else { Err(why) }
+}
+
+/// The reasons with which a contract type refuses a document that its schema accepts: a value
+/// out of its form (`syntax`), a list with a repeated key (`duplicate`), and a rule of
+/// [`Rules`] or of the cause (`conflict`).
+pub const RULE_REASONS: [Reason; 3] = [Reason::Syntax, Reason::Duplicate, Reason::Conflict];
+
+/// The words that start the message of every refusal of [`refuse`], before the reason.
+const REFUSED: &str = "refused with the reason ";
+
+/// The error that refuses a document breaking a rule its schema cannot state, with `reason`, one
+/// of [`RULE_REASONS`], and `why`: the one form of such an error, which [`refusal_reason`]
+/// reads back.
+pub(crate) fn refuse<E: serde::de::Error>(reason: Reason, why: &str) -> E {
+    E::custom(format_args!("{REFUSED}{}: {why}", reason.id()))
+}
+
+/// The reason of a refusal written by `refuse` of this module, read from the message of the
+/// error of reading a document into its type; `None` for any other failure, which is internal
+/// when the schema accepted the document (ADR 0030 G1). The loader of the ledger reports the
+/// reason with the code `event_schema`.
+#[must_use]
+pub fn refusal_reason(message: &str) -> Option<Reason> {
+    let (reason, _) = message.strip_prefix(REFUSED)?.split_once(':')?;
+    Reason::from_id(reason).filter(|reason| RULE_REASONS.contains(reason))
+}
 
 crate::static_id! {
     /// The kind of an event, a `snake_case` identifier of the event catalogue of SPEC-0003; it
@@ -47,13 +117,36 @@ crate::contract_enum! {
 }
 
 /// Who caused an event: its kind and its identifier (SPEC-0003, Common fields).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Actor {
     /// What kind of actor caused the event.
     pub kind: ActorKind,
     /// The identifier of the actor, as its kind spells it: the holder of an agent session, the
-    /// tracker handle of a person, or the name of the engine or of the tracker.
+    /// name of the engine or of the tracker, or, for a person, the tracker handle, `@` and the
+    /// user name in lower case, the one spelling of a person (#356, decided by the maintainer on
+    /// 2026-11-28); an actor of kind `person` with another spelling is refused.
     pub id: ActorId,
+}
+
+/// The members of an [`Actor`], read before the form of the identifier of a person is checked.
+#[derive(Deserialize)]
+struct ActorForm {
+    kind: ActorKind,
+    id: ActorId,
+}
+
+/// Why an actor of kind `person` is refused: its identifier is not a tracker handle.
+const NOT_A_HANDLE: &str =
+    "the identifier of a person is a tracker handle, @ and the user name in lower case";
+
+impl<'de> Deserialize<'de> for Actor {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let ActorForm { kind, id } = ActorForm::deserialize(deserializer)?;
+        if kind == ActorKind::Person && !TrackerHandle::accepts(id.as_str()) {
+            return Err(refuse(Reason::Syntax, NOT_A_HANDLE));
+        }
+        Ok(Self { kind, id })
+    }
 }
 
 /// What caused an event, by the class of its input (SPEC-0003, Common fields; SPEC-0002 R3):
@@ -115,7 +208,7 @@ impl CauseForm {
             (Some(input_hash), None, None) => Ok(Some(Cause::Command { input_hash })),
             (None, Some(dispatch), None) => Ok(Some(Cause::Result { dispatch })),
             (None, None, Some(external_id)) => Ok(Some(Cause::Observation { external_id })),
-            _ => Err(E::custom(NOT_ONE_CAUSE)),
+            _ => Err(refuse(Reason::Conflict, NOT_ONE_CAUSE)),
         }
     }
 }
@@ -193,9 +286,12 @@ struct EventForm<P> {
     hash: Sha256,
 }
 
-impl<'de, P: Deserialize<'de>> Deserialize<'de> for Event<P> {
+impl<'de, P: Deserialize<'de> + Rules> Deserialize<'de> for Event<P> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let form = EventForm::<P>::deserialize(deserializer)?;
+        form.payload
+            .check(form.issue)
+            .map_err(|why| refuse(Reason::Conflict, why))?;
         Ok(Self {
             seq: form.seq,
             kind: form.kind,
@@ -212,7 +308,7 @@ impl<'de, P: Deserialize<'de>> Deserialize<'de> for Event<P> {
     }
 }
 
-impl<P: JsonSchema> JsonSchema for Event<P> {
+impl<P: JsonSchema + Payload> JsonSchema for Event<P> {
     fn schema_name() -> Cow<'static, str> {
         EventForm::<P>::schema_name()
     }
@@ -222,8 +318,12 @@ impl<P: JsonSchema> JsonSchema for Event<P> {
         EventForm::<P>::schema_id()
     }
 
+    /// The header with the payload `P`, and the constants of the contract of its kind: `kind`
+    /// is its name and `schema_version` its current version (ADR 0030 G5).
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        EventForm::<P>::json_schema(generator)
+        let mut schema = EventForm::<P>::json_schema(generator);
+        rules::constants(&mut schema, &P::CONTRACT);
+        schema
     }
 }
 

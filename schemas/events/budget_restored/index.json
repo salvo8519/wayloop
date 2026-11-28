@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/budget_restored/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "772a4a92f46f522f95fcfd79935ab112c19fd57eb67b65c1b2f4a26aa32e4543"
+    }
+  }
+}

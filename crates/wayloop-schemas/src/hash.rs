@@ -37,6 +37,11 @@
 //! Each is written as its 64 lower-case hexadecimal digits, in the named format `sha256`.
 //! Reading checks the form: a digest is compared as text, byte for byte, so a value in another
 //! case would never match the event it names.
+//!
+//! [`CommitSha`] is the full name of a git commit, a digest of git rather than of the contracts:
+//! 40 lower-case hexadecimal digits, or 64 in a repository whose objects are named by SHA-256,
+//! in the named format `commit-sha`. Reading checks its form too, since heads are compared as
+//! text (SPEC-0002, Named conditions).
 
 use serde_json::Value;
 
@@ -148,6 +153,42 @@ macro_rules! named_sha256 {
     };
 }
 
+/// The doc comment of [`CommitSha`], the description of its schema.
+macro_rules! commit_sha_doc {
+    () => {
+        "The full name of a git commit: 40 lower-case hexadecimal digits, or 64 in a repository \
+         whose objects are named by SHA-256."
+    };
+}
+
+#[doc = commit_sha_doc!()]
+///
+/// Never abbreviated: two heads are the same commit when their texts are equal.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CommitSha(String);
+
+impl CommitSha {
+    /// Length of the name of a commit in a repository of the SHA-1 object format.
+    pub const SHA1_LEN: usize = 40;
+    /// Length of the name of a commit in a repository of the SHA-256 object format.
+    pub const SHA256_LEN: usize = Sha256::TEXT_LEN;
+
+    /// Whether `text` is the full name of a commit: [`SHA1_LEN`](Self::SHA1_LEN) or
+    /// [`SHA256_LEN`](Self::SHA256_LEN) lower-case hexadecimal digits; the check of the format
+    /// `commit-sha`.
+    #[must_use]
+    pub fn accepts(text: &str) -> bool {
+        matches!(text.len(), Self::SHA1_LEN | Self::SHA256_LEN) && text.bytes().all(is_lower_hex)
+    }
+}
+
+crate::__checked_text!(
+    CommitSha,
+    "expected the full name of a git commit, 40 or 64 lower-case hexadecimal digits"
+);
+
+crate::__inline_schema!(CommitSha, formatted(Format::CommitSha, commit_sha_doc!()));
+
 named_sha256! {
     /// A revision: the hash of the last event a sender read, 64 lower-case hexadecimal digits
     /// (SPEC-0002, Revisions).
@@ -168,7 +209,7 @@ named_sha256! {
 
 #[cfg(test)]
 mod tests {
-    use super::{DispatchRef, GateRef, Revision, Sha256, is_lower_hex};
+    use super::{CommitSha, DispatchRef, GateRef, Revision, Sha256, is_lower_hex};
     use schemars::JsonSchema;
     use serde_json::json;
 
@@ -268,5 +309,42 @@ mod tests {
             let description = schema["description"].as_str().unwrap();
             assert!(description.contains(meaning), "{description}");
         }
+    }
+
+    #[test]
+    fn a_commit_is_named_by_40_or_64_lower_case_digits() {
+        let sha1 = "3f1c2a9b7d4e5f60718293a4b5c6d7e8f9012345";
+        for accepted in [sha1, DIGITS] {
+            let read: CommitSha = serde_json::from_value(json!(accepted)).unwrap();
+            assert_eq!(read.as_str(), accepted);
+            assert_eq!(serde_json::to_value(&read).unwrap(), json!(accepted));
+            assert_eq!(CommitSha::parse(accepted), Some(read));
+        }
+        let upper = sha1.to_uppercase();
+        let short = "3f1c2a9";
+        let between = format!("{sha1}0");
+        for refused in [
+            upper.as_str(),
+            short,
+            between.as_str(),
+            "",
+            "g".repeat(40).as_str(),
+        ] {
+            assert!(
+                serde_json::from_value::<CommitSha>(json!(refused)).is_err(),
+                "{refused}"
+            );
+        }
+        let mut generator = schemars::SchemaGenerator::default();
+        let schema = CommitSha::json_schema(&mut generator).to_value();
+        assert_eq!(
+            (
+                schema["format"].clone(),
+                schema["minLength"].clone(),
+                schema["maxLength"].clone()
+            ),
+            (json!("commit-sha"), json!(40), json!(64))
+        );
+        assert!(CommitSha::inline_schema());
     }
 }

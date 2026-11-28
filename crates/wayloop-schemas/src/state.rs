@@ -214,6 +214,26 @@ crate::contract_enum! {
     }
 }
 
+impl GateKind {
+    /// Whether a gate of the kind always names its subject in the member `subject` of its
+    /// events: an artifact, or the configuration. A `merge` gate never does, its subject being
+    /// the issue of the header; a `question` names an artifact when it asks about one, and is
+    /// otherwise about the issue of the header (SPEC-0002, Events; #356, decided by the
+    /// maintainer on 2026-11-28).
+    #[must_use]
+    pub const fn names_subject(self) -> bool {
+        match self {
+            Self::Brief
+            | Self::CouncilReport
+            | Self::Roadmap
+            | Self::RoadmapChange
+            | Self::Specification
+            | Self::Configuration => true,
+            Self::Merge | Self::Question => false,
+        }
+    }
+}
+
 crate::contract_enum! {
     /// The state of a gate, `gate_state` (SPEC-0002, Gates and approval states). It serialises
     /// as its identifier.
@@ -466,12 +486,92 @@ impl StopReason {
 
 composed_enum!(StopReason, STOP_REASON_COUNT, stop_reason_doc!());
 
+crate::contract_enum! {
+    /// A step of the project, outside the cycle of an issue, `project_step` (SPEC-0002, input
+    /// `project_step_requested`): it runs on a brief, a council report or a reconciliation. It
+    /// serialises as its identifier.
+    pub enum ProjectStep {
+        /// The council runs on an approved brief (P3).
+        Council = "council",
+        /// The plan is generated from an approved council report (P3).
+        Plan = "plan",
+        /// The plan is reconciled with the tracker (P12).
+        Reconcile = "reconcile",
+    }
+}
+
+/// The number of values of [`Step`].
+const STEP_COUNT: usize = IssueStep::ALL.len() + ProjectStep::ALL.len();
+
+/// The doc comment of [`Step`], the description of its schema.
+macro_rules! step_doc {
+    () => {
+        "A step that an executor runs, `step`: a step of the issue cycle, from `claim` to \
+         `merge`, or a step of the project, `council`, `plan` or `reconcile` (SPEC-0002, Issue \
+         cycle and Inputs)."
+    };
+}
+
+#[doc = step_doc!()]
+///
+/// Ordered as its sources: the steps of [`IssueStep`] in their order, then those of
+/// [`ProjectStep`]. It serialises as the identifier of its step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Step {
+    /// A step of the cycle of an issue.
+    Issue(IssueStep),
+    /// A step of the project.
+    Project(ProjectStep),
+}
+
+impl Step {
+    /// Every value, in the order of the type.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "evaluated when compiled: an index out of bounds does not compile"
+    )]
+    pub const ALL: [Self; STEP_COUNT] = {
+        let mut all = [Self::Issue(IssueStep::Claim); STEP_COUNT];
+        let mut i = 0;
+        while i < IssueStep::ALL.len() {
+            all[i] = Self::Issue(IssueStep::ALL[i]);
+            i += 1;
+        }
+        let mut j = 0;
+        while j < ProjectStep::ALL.len() {
+            all[i + j] = Self::Project(ProjectStep::ALL[j]);
+            j += 1;
+        }
+        all
+    };
+
+    /// The spelling of the value, that of its step.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Issue(step) => step.id(),
+            Self::Project(step) => step.id(),
+        }
+    }
+
+    /// The meaning of the value, that of its step.
+    #[must_use]
+    pub const fn meaning(self) -> &'static str {
+        match self {
+            Self::Issue(step) => step.meaning(),
+            Self::Project(step) => step.meaning(),
+        }
+    }
+}
+
+composed_enum!(Step, STEP_COUNT, step_doc!());
+
 #[cfg(test)]
 mod tests {
     use super::{
         ActionKind, GateKind, GateState, HeldStop, HoldReason, Integrity, IssueState,
-        OwnStopReason, Phase, QuestionCategory, ReconciliationCode, Resolution, RiskTier,
-        StopReason,
+        OwnStopReason, Phase, ProjectStep, QuestionCategory, ReconciliationCode, Resolution,
+        RiskTier, Step, StopReason,
     };
     use crate::IssueStep;
     use schemars::JsonSchema;
@@ -723,5 +823,32 @@ mod tests {
             .collect();
         let expected: Vec<&str> = StopReason::ALL.iter().map(|s| s.id()).collect();
         assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn a_step_is_a_step_of_the_cycle_or_of_the_project_from_one_source() {
+        let expected: Vec<Step> = IssueStep::ALL
+            .into_iter()
+            .map(Step::Issue)
+            .chain(ProjectStep::ALL.into_iter().map(Step::Project))
+            .collect();
+        assert_eq!(Step::ALL.to_vec(), expected);
+        for step in Step::ALL {
+            let written = serde_json::to_value(step).unwrap();
+            assert_eq!(written, json!(step.id()));
+            assert_eq!(serde_json::from_value::<Step>(written).unwrap(), step);
+        }
+        assert_eq!(
+            Step::from_id("pull_request"),
+            Some(Step::Issue(IssueStep::PullRequest))
+        );
+        assert_eq!(
+            Step::from_id("council"),
+            Some(Step::Project(ProjectStep::Council))
+        );
+        assert_eq!(Step::from_id("open"), None);
+        let mut generator = schemars::SchemaGenerator::default();
+        let schema = Step::json_schema(&mut generator).to_value();
+        assert_eq!(schema["oneOf"].as_array().unwrap().len(), Step::ALL.len());
     }
 }

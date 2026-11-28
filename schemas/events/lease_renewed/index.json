@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/lease_renewed/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "620515b681afdf77f5b8b20237928e0a117417f54fd46a611d472101aa9e8885"
+    }
+  }
+}

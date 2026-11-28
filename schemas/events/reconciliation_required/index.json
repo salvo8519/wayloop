@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/reconciliation_required/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "4392374b4b6b1bb79c8f11f683b6ef5ddf92d6b6626d74c190cf1579d894862a"
+    }
+  }
+}

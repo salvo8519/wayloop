@@ -1,0 +1,279 @@
+{
+  "$defs": {
+    "Actor": {
+      "additionalProperties": false,
+      "description": "Who caused an event: its kind and its identifier (SPEC-0003, Common fields).",
+      "properties": {
+        "id": {
+          "description": "The identifier of the actor, as its kind spells it: the holder of an agent session, the name of the engine or of the tracker, or, for a person, the tracker handle, `@` and the user name in lower case, the one spelling of a person (#356, decided by the maintainer on 2026-11-28); an actor of kind `person` with another spelling is refused.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ActorKind",
+          "description": "What kind of actor caused the event."
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ActorKind": {
+      "description": "What kind of actor caused an event (SPEC-0003, Common fields).\n\n- `engine`: The engine, for its own decisions.\n- `agent`: The agent that holds the session, for its validated input.\n- `person`: A person, by the tracker handle that acted.\n- `tracker`: The tracker, for an observation.",
+      "enum": [
+        "engine",
+        "agent",
+        "person",
+        "tracker"
+      ],
+      "type": "string"
+    },
+    "Code": {
+      "description": "A stable error code, a `snake_case` identifier. Codes are never renamed or reused (ADR 0009 C8); every code of the engine is a constant of this type, so that one place lists them all. It serialises as its identifier.",
+      "type": "string"
+    },
+    "Pointer": {
+      "description": "An RFC 6901 JSON pointer; its root is stated where it is used. Empty for the whole value, or a sequence of `/`-prefixed reference tokens in which `~` is written `~0` and `/` is written `~1`. It serialises as its string.",
+      "format": "json-pointer",
+      "type": "string"
+    },
+    "Reason": {
+      "description": "Why the engine refused an input, or `internal` when it failed to compute the result: the documented enum of ADR 0009 C3 and its amendment of 2026-11-20. It serialises as its identifier; clients accept values they do not know (C5).\n\n- `syntax`: The input is not well-formed.\n- `missing`: A required field, or a file or folder of the project, is absent.\n- `unknown_field`: A field is not part of the schema.\n- `duplicate`: A value that must be unique appears more than once.\n- `type`: A value has the wrong type.\n- `enum`: A value is not one of the accepted values.\n- `conflict`: Two values contradict each other.\n- `requires`: A field is given without another field it requires.\n- `range`: A number is outside its accepted range.\n- `length`: A string or a list is too short or too long.\n- `state`: The current state or the environment does not allow the command, for example an input that cannot be read.\n- `stale`: The expected revision is older than the state (ADR 0009 C6).\n- `internal`: The engine could not compute the result: the input may be valid (ADR 0009 C3, amended on 2026-11-20). The command exits with code 5, not 1 (C7).",
+      "enum": [
+        "syntax",
+        "missing",
+        "unknown_field",
+        "duplicate",
+        "type",
+        "enum",
+        "conflict",
+        "requires",
+        "range",
+        "length",
+        "state",
+        "stale",
+        "internal"
+      ],
+      "type": "string"
+    },
+    "RejectedError": {
+      "additionalProperties": false,
+      "description": "One error of a rejected result: the code, the pointer into the output, the reason, and the accepted and found values of the [`Error`] it is built from, the only way to build one, so that each member keeps the meaning it has in the error report (ADR 0009 C3; #356, decided by the maintainer on 2026-11-28).",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/Code",
+          "description": "The code of the error, for example `result_schema`."
+        },
+        "expected": {
+          "description": "The values accepted at `pointer`, never a pattern; `[]` when no value is accepted; absent when not given.",
+          "items": {
+            "description": "Any JSON value."
+          },
+          "type": "array"
+        },
+        "found": {
+          "description": "The values that the refused condition found, in the input or in the state, such as the holder of a checkout or the measured size of a document. Its shape is fixed per code and given in the row of that code in the Errors section of the specification that defines it; a code whose row gives no shape never carries it. Absent when not given, never `null` (ADR 0009 C3, as amended on 2026-11-25)."
+        },
+        "pointer": {
+          "$ref": "#/$defs/Pointer",
+          "description": "RFC 6901 pointer into the output of the executor."
+        },
+        "reason": {
+          "$ref": "#/$defs/Reason",
+          "description": "Why the output was refused there."
+        }
+      },
+      "required": [
+        "code",
+        "pointer",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "ResultRejected": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "output": {
+                "const": null
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "output_withheld"
+            ]
+          }
+        }
+      ],
+      "description": "`result_rejected`: an output of a model was refused (SPEC-0003 R21; SPEC-0002 R23).",
+      "properties": {
+        "errors": {
+          "description": "The first errors of the result, at most 20, in the order of the checks.",
+          "items": {
+            "$ref": "#/$defs/RejectedError"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "errors_omitted": {
+          "description": "The number of further errors, not listed; above 0 only when `errors` lists 20.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "$ref": "#/$defs/StoredFile",
+          "description": "The output as stored; absent when it failed the secret check of SPEC-0020."
+        },
+        "output_withheld": {
+          "$ref": "#/$defs/Code",
+          "description": "The code of SPEC-0020 by which the output was withheld; required when `output` is absent, absent when it is given."
+        },
+        "step": {
+          "$ref": "#/$defs/Step",
+          "description": "The step of the dispatch the result answered."
+        }
+      },
+      "required": [
+        "step",
+        "errors",
+        "errors_omitted"
+      ],
+      "type": "object"
+    },
+    "Step": {
+      "description": "A step that an executor runs, `step`: a step of the issue cycle, from `claim` to `merge`, or a step of the project, `council`, `plan` or `reconcile` (SPEC-0002, Issue cycle and Inputs).\n\n- `claim`: First checkout in progress: branch and worktree being prepared.\n- `reanalysis`: The issue, story, specification and code are read again.\n- `counter_review`: A second agent looks for gaps; every objection ends in a ruling or a question.\n- `checklist`: The checklist is generated from the specification and published.\n- `build`: Tests where they pay, then the code.\n- `verify`: Deterministic checks decide.\n- `review`: Verifiers by risk tier, one dispatch per lens, none of them the implementer or the counter-reviewer (R8, R11, R49).\n- `pull_request`: The pull request is opened or updated, then its required checks run.\n- `merge`: Approval state: the merge gate is pending, approved or waived; the merge is awaited.\n- `council`: The council runs on an approved brief (P3).\n- `plan`: The plan is generated from an approved council report (P3).\n- `reconcile`: The plan is reconciled with the tracker (P12).",
+      "enum": [
+        "claim",
+        "reanalysis",
+        "counter_review",
+        "checklist",
+        "build",
+        "verify",
+        "review",
+        "pull_request",
+        "merge",
+        "council",
+        "plan",
+        "reconcile"
+      ],
+      "type": "string"
+    },
+    "StoredFile": {
+      "additionalProperties": false,
+      "description": "A file stored once under the git common directory and named by its content (SPEC-0003, Common fields): content larger than an event is never inlined.",
+      "properties": {
+        "file": {
+          "description": "Path of the file relative to the git common directory, for example `wayloop/blobs/<sha256>`.",
+          "format": "common-dir-path",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the bytes of the file, 64 lower-case hexadecimal digits.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "sha256"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://salvo8519.github.io/wayloop/schemas/events/result_rejected/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An event of the ledger: the common fields of every kind and the fields of its kind in `payload` (SPEC-0003, Common fields). At most one of `input_hash`, `dispatch` and `external_id` is given: `input_hash` for an event caused by a command, `dispatch` for one caused by a result, `external_id` for one caused by an observation.",
+  "properties": {
+    "actor": {
+      "$ref": "#/$defs/Actor",
+      "description": "Who caused the event."
+    },
+    "dispatch": {
+      "description": "The hash of the `step_started` event that the result which caused the event answers, 64 lower-case hexadecimal digits (SPEC-0002 R21). At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "external_id": {
+      "description": "The identity of the observed fact that caused the event, used to ignore duplicates (SPEC-0003 R30). At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+    },
+    "hash": {
+      "description": "Hash of this event, 64 lower-case hexadecimal digits (SPEC-0003 R58).",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "input_hash": {
+      "description": "`meta.input_hash` of the command that caused the event, 64 lower-case hexadecimal digits; the idempotency key of SPEC-0003 R52. At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "issue": {
+      "description": "Tracker number of the issue concerned, from 1; absent for an event of no issue.",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "kind": {
+      "const": "result_rejected",
+      "description": "Kind of the event, a `snake_case` identifier of the event catalogue of SPEC-0003; selects the payload schema."
+    },
+    "payload": {
+      "$ref": "#/$defs/ResultRejected",
+      "description": "Fields of the kind; `{}` for a kind without fields."
+    },
+    "prev_hash": {
+      "description": "Hash of the previous event, 64 lower-case hexadecimal digits; 64 zeros for the genesis event (SPEC-0003 R2).",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "recorded_at": {
+      "description": "When the writer recorded the event: a time in UTC in whole seconds, `YYYY-MM-DDTHH:MM:SSZ` (SPEC-0003 R27).",
+      "format": "timestamp",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "Version of the schema of this kind, from 1 (SPEC-0003 R8, R22).",
+      "type": "integer"
+    },
+    "seq": {
+      "description": "Position in the ledger, from 0 (SPEC-0003 R60).",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "session": {
+      "description": "Session in which the event occurred; absent for an event of no session.",
+      "format": "session-id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "seq",
+    "kind",
+    "schema_version",
+    "recorded_at",
+    "actor",
+    "payload",
+    "prev_hash",
+    "hash"
+  ],
+  "title": "Event_ResultRejected",
+  "type": "object"
+}

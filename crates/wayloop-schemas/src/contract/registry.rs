@@ -6,13 +6,15 @@
 
 use core::num::NonZeroU32;
 
-use super::{Direction, ENVELOPE, Registered, VALIDATE_OUTPUT, reread, schema_for};
+use super::events::{EVENT_COUNT, EVENTS};
+use super::{Direction, ENVELOPE, Registered, VALIDATE_OUTPUT, joined, reread, schema_for};
 use crate::ENVELOPE_VERSION;
 use crate::artifact::{
     ArtifactKind, Brief, Change, CouncilReport, Epic, Gate, Handover, HandoverInput, Milestone,
     Specification, Story, Task,
 };
 use crate::input::{Commit, PullRequest};
+use crate::result::PullRequestResult;
 use crate::validate::{InputKind, ValidateInput};
 
 crate::closed_enum! {
@@ -32,6 +34,9 @@ crate::closed_enum! {
         /// A file of the ledger other than an event: the summary and the snapshot (SPEC-0003,
         /// Contracts of the ledger).
         Ledger = "ledger",
+        /// The result of a step that the runtime hands to the engine, named after its step
+        /// (SPEC-0002, Inputs, `step_result`).
+        Results = "results",
     }
 }
 
@@ -45,7 +50,9 @@ impl Area {
     pub const fn every_change_is_a_version(self) -> bool {
         match self {
             Area::Events | Area::Ledger => true,
-            Area::Artifacts | Area::Inputs | Area::Commands | Area::Envelope => false,
+            Area::Artifacts | Area::Inputs | Area::Commands | Area::Envelope | Area::Results => {
+                false
+            }
         }
     }
 }
@@ -191,6 +198,22 @@ pub const COMMIT: Contract = document!(Inputs, InputKind::Commit, NonZeroU32::MI
 pub const HANDOVER: Contract =
     document!(Artifacts, ArtifactKind::Handover, NonZeroU32::MIN, Input => HandoverInput);
 
+/// The result of the step `pull_request` (SPEC-0002, Inputs, `step_result`; I44): the pull
+/// request and the head of the branch of the issue on the tracker after the step, the head
+/// required (decided by the maintainer on 2026-11-28, final check 5). A document the runtime
+/// hands to the engine, so an input, in the area `results` under the name of its step (#356,
+/// decided by the maintainer on 2026-11-28).
+pub const PULL_REQUEST_RESULT: Contract = Contract {
+    area: Area::Results,
+    name: "pull_request",
+    version: NonZeroU32::MIN,
+    files: &[ContractFile {
+        part: Part::Schema,
+        direction: Direction::Input,
+        registered: registered!(PullRequestResult),
+    }],
+};
+
 /// The command `validate` (SPEC-0001): its canonical input and its envelope with its data.
 pub const VALIDATE: Contract = Contract {
     area: Area::Commands,
@@ -224,9 +247,13 @@ const RESULT: Contract = Contract {
     }],
 };
 
-/// Every contract, in the byte order of their folders. A contract is never removed and its
-/// version never goes back (ADR 0030 G5).
-pub const CONTRACTS: &[Contract] = &[
+/// Every contract, in the byte order of their folders: the contracts below, with the kinds of
+/// event of [`EVENTS`] after `envelope/result`. A contract is never removed and its version
+/// never goes back (ADR 0030 G5).
+pub const CONTRACTS: &[Contract] = &ALL;
+
+/// The contracts of [`CONTRACTS`] whose folders sort before `events/`.
+const BEFORE_EVENTS: [Contract; 12] = [
     BRIEF,
     CHANGE,
     COUNCIL_REPORT,
@@ -239,9 +266,14 @@ pub const CONTRACTS: &[Contract] = &[
     TASK,
     VALIDATE,
     RESULT,
-    COMMIT,
-    PULL_REQUEST,
 ];
+
+/// The contracts of [`CONTRACTS`] whose folders sort after `events/`.
+const AFTER_EVENTS: [Contract; 3] = [COMMIT, PULL_REQUEST, PULL_REQUEST_RESULT];
+
+/// Every contract, as an array.
+const ALL: [Contract; BEFORE_EVENTS.len() + EVENT_COUNT + AFTER_EVENTS.len()] =
+    joined(&[&BEFORE_EVENTS, &EVENTS, &AFTER_EVENTS], RESULT);
 
 /// A snapshot embedded in this crate: its path under `schemas/` and its text, byte for byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,7 +349,8 @@ mod tests {
                 "commands",
                 "envelope",
                 "events",
-                "ledger"
+                "ledger",
+                "results"
             ]
         );
     }

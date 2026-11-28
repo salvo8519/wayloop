@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/input_ignored/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "6ecfbdc0a63238717ff25c01dd2abda87283fdd71f5e110fe3deea545462f29a"
+    }
+  }
+}

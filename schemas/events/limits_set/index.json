@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/limits_set/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "d9c9755c9f2ea758dddfe84124680c0f6dfdeae38eed8d10cc594faaee3f9a66"
+    }
+  }
+}

@@ -4,7 +4,7 @@
 # input carries the time `at` as recorded_at. A trace, not an event fixture.
 scenario: issue_cycle_release_and_stale
 configuration:
-  approvers: [maintainer]
+  approvers: ["@maintainer"]
   limits: {turns_per_issue: 20, attempts: 3, same_failure: 2, executor_retries: 2, lease_minutes: 120}
 initial:
   revision: rev-10

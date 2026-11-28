@@ -8,7 +8,7 @@ write the state by hand. The rule is recorded in
 
 | Component | Path | What it does today |
 | --- | --- | --- |
-| Schemas | `crates/wayloop-schemas` | Rust library with no I/O, home of the contract types that mirror the JSON schemas: the error report ([below](#errors-are-values)), the envelope with its exit codes ([below](#the-envelope)), the brief and the input and data of `validate`, with one type per value form (identifiers, project paths, language tags, numbers from 1). Each derives its JSON Schema inside the subset of the core ([below](#schemas-derived-from-the-contract-types)). |
+| Schemas | `crates/wayloop-schemas` | Rust library with no I/O, home of the contract types that mirror the JSON schemas: the error report ([below](#errors-are-values)), the envelope with its exit codes ([below](#the-envelope)), the brief and the input and data of `validate`, the header of the ledger events with the payload of each kind the engine registers, and the result of the step `pull_request`, with one type per value form (identifiers, project paths, language tags, numbers from 1, commits). Each derives its JSON Schema inside the subset of the core ([below](#schemas-derived-from-the-contract-types)). |
 | Core | `crates/wayloop-core` | Rust library with no I/O. It fixes the vocabulary of the issue cycle: the nine steps in order, their stable identifiers, and which step is an approval state. It re-exports the error of every refusal and the envelope, and computes the hash of an input from its canonical JSON ([below](#the-envelope)). It reads the JSON schemas of the contracts with its own interpreter ([below](#the-schema-interpreter)). Its entry point runs the command `validate`, which checks briefs against their schema ([reference](../reference/validate.md)). |
 | Runtime | `crates/wayloop-runtime` | Rust library that runs the work the core decides ([below](#synchronous-core-asynchronous-runtime)). Today it reads the stored artifacts of a project into the canonical input of `validate` ([below](#reading-stored-artifacts)). |
 | Command line | `crates/wayloop-cli` | The `wayloop` binary, an adapter only: it parses arguments, calls the core and prints JSON. Commands: `version` and `steps` ([reference](../reference/index.md)), and `validate`, which reads the artifacts of the project with the runtime, or a canonical input as JSON, and prints the envelope of the entry point ([reference](../reference/validate.md)). |
@@ -308,7 +308,8 @@ The condition of an `if` uses `type`, `properties`, `required`, `enum`, `const` 
 `fix`. The named formats are `date`, `utc-date-time` (with the suffix `Z`), `timestamp` (a
 `utc-date-time` in whole seconds, without a fraction: the time of the ledger), `sha256` (64
 lower-case hexadecimal digits), `session-id` (`session-<ledger>-<YYYY-MM-DD>-<NN>`),
-`language-tag` (language, script, region and variants of BCP 47), `tracker-handle`,
+`language-tag` (language, script, region and variants of BCP 47), `tracker-handle` (`@` and
+the user name in lower case, the one spelling of a person),
 `project-path` (a path relative to the root of the project in one spelling: segments joined by
 `/`, none empty, `.` or `..`; no `\` and no drive letter), `common-dir-path` (a path relative to
 the git common directory, in the same spelling), `capability` (lower-case words of letters and digits
@@ -319,8 +320,13 @@ each artifact type (`brief-id`, `council-id`, `gate-id`, `epic-id`, `story-id`, 
 `change-id`, `task-id`, `milestone-id`, `handover-id`), `brief-or-council-id` (either of the
 first two, the subject of a gate issue), the identifiers of parts
 (`requirement-id`, `criterion-id`, `decision-id`, `question-id`), with the canonical forms of
-SPEC-0001, and `json-pointer` (an RFC 6901 pointer, the form of every `pointer` of the
-contracts). The documentation of the module lists each form and each fix. The list of named
+SPEC-0001, `json-pointer` (an RFC 6901 pointer, the form of every `pointer` of the
+contracts), and the forms of the ledger events: `commit-sha` (the full name of a git commit, 40
+or 64 lower-case hexadecimal digits), `coverage-unit` (`<spec>/R<k>/AC<k>`), `currency`
+(an ISO 4217 code), `uuid` (in lower-case hexadecimal digits), `semantic-version` (Semantic
+Versioning 2.0.0), `project-name` (the slug of the project, in the form of `capability`),
+`artifact-id` (the identifier of any artifact type, one of the identifier formats above) and
+`subject-id` (an `artifact-id` or `configuration`). The documentation of the module lists each form and each fix. The list of named
 formats is one enum, `wayloop_schemas::Format`, and the format checker of the core matches on
 it exhaustively: a format added to the enum does not compile until the core checks it.
 
