@@ -164,6 +164,8 @@ milestones:
           - { issue: 233, title: "Merge waived by policy for small changes and staleness scoped to the issue", status: done }
           - { issue: 238, title: "Linters enforce code quality and error handling in Rust and Python", status: done }
           - { issue: 309, title: "Requirement coverage, review panel by risk tier and verification reserve in the specifications", status: done }
+          - { issue: 369, title: "Configurable autonomy profiles of the loop", status: done }
+          - { issue: 370, title: "Rollback of the work of an agent", status: open }
       - title: "State machine"
         issue: 21
         labels: ["area:core"]

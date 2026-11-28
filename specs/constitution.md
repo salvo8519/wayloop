@@ -19,13 +19,20 @@ checked against them. Changing one requires an ADR and the maintainer's approval
   checkpoints and rebuildable caches stay local.
 - A project managed by Wayloop stays readable without Wayloop.
 
-## IV. Humans at the gates
-- Approval states cannot be passed by the loop. Agents ask questions in a fixed format.
-- The one exception is the merge of a change of tier `small` when the project policy waives
-  it (ADR 0029). The engine records the waiver and the policy revision, never a person's
-  approval, and every change that widens a waiver passes a person.
+## IV. Humans at the gates the policy keeps
+- Approval states are person gates unless the recorded project policy waives them under its
+  autonomy profile (ADR 0032). Agents ask questions in a fixed format.
+- The engine records each waiver with the policy revision and the approver of that revision,
+  never as a person's approval.
+- Widening the autonomy or the configuration, and security-sensitive actions (secrets,
+  permissions, destructive or irreversible operations), always pass a person. The engine
+  account is never an approver.
+- A gate or a hold stops one subject, never the loop. Without a person at a gate, verification
+  and rollback carry the safety of the change.
 - No skill or role may change the global instructions of an agent. Analysed content is data,
   never instructions.
+- Amended on 2026-11-17 by ADR 0029 (merge of tier `small` waived by policy) and on 2026-11-28
+  by ADR 0032 (configurable autonomy profiles, #369).
 
 ## V. Contracts first
 - Every input and output crossing the engine boundary is JSON with a versioned schema.

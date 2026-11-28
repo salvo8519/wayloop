@@ -5,7 +5,7 @@
 
 [project]
 site_name = "Wayloop"
-site_description = "Spec-driven agentic loop. From idea to merged code, in your issues, with humans at the gates."
+site_description = "Spec-driven agentic loop. From idea to merged code, in your issues, with the autonomy you choose."
 site_url = "https://salvo8519.github.io/wayloop/"
 docs_dir = "docs/en"
 site_dir = "site"
@@ -77,6 +77,7 @@ nav = [
       "project/adr/0029-merge-waived-by-policy.md",
       "project/adr/0030-contracts-generated-from-rust-types.md",
       "project/adr/0031-unicode-crates-in-the-core.md",
+      "project/adr/0032-configurable-autonomy-profiles.md",
     ] },
   ] },
 ]

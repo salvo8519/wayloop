@@ -12,11 +12,11 @@ hide:
 
 <p class="wl-tagline">Spec-driven agentic loop.</p>
 
-<p class="wl-promise">From idea to merged code, in your issues, with humans at the gates.</p>
+<p class="wl-promise">From idea to merged code, in your issues, with the autonomy you choose.</p>
 
 Wayloop runs a software project with coding agents, from the first idea to the merged pull
 request. Specifications capture intent, a deterministic loop moves the work forward, the plan
-lives in your issue tracker, and people decide at the gates.
+lives in your issue tracker, and people decide at the gates the project keeps.
 
 [How the loop works](concepts/the-loop.md){ .md-button .md-button--primary }
 [Architecture](concepts/architecture.md){ .md-button }
@@ -48,12 +48,13 @@ lives in your issue tracker, and people decide at the gates.
 
     [State in the tracker](concepts/state-in-the-tracker.md)
 
--   __Humans at the gates__
+-   __Configurable autonomy__
 
     ---
 
-    The loop runs unattended between approval states and stops at them, with a question in a
-    fixed format on the issue.
+    The loop runs on its own where the autonomy profile of the project allows, verified by
+    checks and independent reviews, and stops at the gates the profile keeps, with a question
+    in a fixed format on the issue.
 
     [Gates](concepts/gates.md)
 
