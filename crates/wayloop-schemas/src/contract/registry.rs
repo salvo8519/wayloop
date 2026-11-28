@@ -26,6 +26,27 @@ crate::closed_enum! {
         Commands = "commands",
         /// The envelope of every command, with data of any shape (ADR 0009 C1).
         Envelope = "envelope",
+        /// A kind of ledger event: the header with the payload of the kind (SPEC-0003,
+        /// Contracts of the ledger).
+        Events = "events",
+        /// A file of the ledger other than an event: the summary and the snapshot (SPEC-0003,
+        /// Contracts of the ledger).
+        Ledger = "ledger",
+    }
+}
+
+impl Area {
+    /// Whether every change of a released version of a contract of this area, additive or
+    /// not, is a new version: true for the events and the files of the ledger, whose older
+    /// engines would refuse an added member of a known version instead of stopping on a version
+    /// they do not know (SPEC-0003 R61; ADR 0030, amendment of 2026-11-22). The other areas
+    /// follow rule (B): the current version may change additively.
+    #[must_use]
+    pub const fn every_change_is_a_version(self) -> bool {
+        match self {
+            Area::Events | Area::Ledger => true,
+            Area::Artifacts | Area::Inputs | Area::Commands | Area::Envelope => false,
+        }
     }
 }
 
@@ -288,7 +309,27 @@ mod tests {
         );
         assert_eq!(Part::Input.file_name(version(1)), "v1.input.json");
         let areas: Vec<&str> = Area::ALL.iter().map(|a| a.id()).collect();
-        assert_eq!(areas, ["artifacts", "inputs", "commands", "envelope"]);
+        assert_eq!(
+            areas,
+            [
+                "artifacts",
+                "inputs",
+                "commands",
+                "envelope",
+                "events",
+                "ledger"
+            ]
+        );
+    }
+
+    #[test]
+    fn only_the_events_and_the_ledger_make_every_change_a_version() {
+        // SPEC-0003 R61: stricter than rule (B) of ADR 0030 for these two areas only.
+        let strict: Vec<Area> = Area::ALL
+            .into_iter()
+            .filter(|a| a.every_change_is_a_version())
+            .collect();
+        assert_eq!(strict, [Area::Events, Area::Ledger]);
     }
 
     #[test]

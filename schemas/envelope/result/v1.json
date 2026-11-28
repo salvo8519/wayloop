@@ -76,7 +76,7 @@
       "type": "object"
     },
     "Error": {
-      "description": "A refusal of the engine, with the fields of ADR 0009 C3, its `source`, `document`, the index of the document of the input it belongs to, and `related`, the other documents involved (SPEC-0004 R2).\n\n`pointers`, `expected`, `fix`, `source`, `document` and `related` are optional and left out of the serialised form when not given; a list given empty is written `[]` (C2), except `related`, which is never empty.",
+      "description": "A refusal of the engine, with the fields of ADR 0009 C3, its `source`, `document`, the index of the document of the input it belongs to, and `related`, the other documents involved (SPEC-0004 R2).\n\n`pointers`, `expected`, `fix`, `found`, `source`, `document` and `related` are optional and left out of the serialised form when not given, never written `null`; a list given empty is written `[]` (C2), except `related`, which is never empty.",
       "properties": {
         "code": {
           "$ref": "#/$defs/Code",
@@ -96,6 +96,9 @@
         },
         "fix": {
           "description": "The closest member for a misspelt key, or a corrected value; for a warning whose stored place is misnamed, the identifier the place should be named after; absent when none can be derived."
+        },
+        "found": {
+          "description": "The values that the refused condition found, in the input or in the state, such as the holder of a checkout or the measured size of a document. Its shape is fixed per code and given in the row of that code in the Errors section of the specification that defines it; a code whose row gives no shape never carries it. Absent when not given, never `null` (ADR 0009 C3, as amended on 2026-11-25)."
         },
         "message": {
           "description": "What went wrong, for a person; its wording is not part of the contract.",
@@ -167,6 +170,9 @@
         "fix": {
           "description": "The closest member for a misspelt key, or a corrected value; for a warning whose stored place is misnamed, the identifier the place should be named after; absent when none can be derived."
         },
+        "found": {
+          "description": "The values that the refused condition found, in the input or in the state, such as the holder of a checkout or the measured size of a document. Its shape is fixed per code and given in the row of that code in the Errors section of the specification that defines it; a code whose row gives no shape never carries it. Absent when not given, never `null` (ADR 0009 C3, as amended on 2026-11-25)."
+        },
         "message": {
           "description": "What went wrong, for a person; its wording is not part of the contract.",
           "type": "string"
@@ -208,12 +214,6 @@
       ],
       "type": "object"
     },
-    "InputHash": {
-      "description": "The SHA-256 of the canonical JSON (RFC 8785) of the input, in lower-case hexadecimal: `meta.input_hash` (ADR 0009 C1). It serialises as its string.",
-      "maxLength": 64,
-      "minLength": 64,
-      "type": "string"
-    },
     "Meta": {
       "description": "The field `meta`: how the result was produced; nothing in it depends on the machine or the moment.",
       "properties": {
@@ -243,8 +243,11 @@
           "type": "integer"
         },
         "input_hash": {
-          "$ref": "#/$defs/InputHash",
-          "description": "SHA-256, in lower-case hexadecimal, of the canonical JSON (RFC 8785) of the input."
+          "description": "SHA-256, in lower-case hexadecimal, of the canonical JSON (RFC 8785) of the input.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
         }
       },
       "required": [
@@ -311,6 +314,11 @@
       "allOf": [
         {
           "if": {
+            "properties": {
+              "ledger": {
+                "const": null
+              }
+            },
             "required": [
               "line"
             ]
@@ -320,9 +328,21 @@
               "file"
             ]
           }
+        },
+        {
+          "if": {
+            "required": [
+              "ledger"
+            ]
+          },
+          "then": {
+            "required": [
+              "line"
+            ]
+          }
         }
       ],
-      "description": "Another place of the condition of an error, in another document of the input: its index in `documents`, the pointer of the value relative to that document, and where the value is stored with the members of `source` (`file`, with `line` when known; `issue`; `milestone`), none of them when the document was sent directly. At most one form is given; the schema checks only that `line` comes with `file`.",
+      "description": "Another place of the condition of an error, in another document of the input: its index in `documents`, the pointer of the value relative to that document, and where the value is stored with the members of `source` (`file`, with `line` when known; `issue`; `milestone`; `ledger` with `line`), none of them when the document was sent directly. At most one form is given; the schema checks only that `line` comes with `file` or `ledger`, and `ledger` with `line`.",
       "properties": {
         "document": {
           "description": "Index, from 0, in the input array `documents` of the document that holds the other place.",
@@ -339,8 +359,13 @@
           "minimum": 1,
           "type": "integer"
         },
+        "ledger": {
+          "description": "Path of the segment of the ledger relative to the git common directory, always with `line`; not a path of the project (SPEC-0003, Contracts of the ledger).",
+          "format": "common-dir-path",
+          "type": "string"
+        },
         "line": {
-          "description": "Line of the value in `file`, counted from 1; absent when it is not known, never guessed.",
+          "description": "Line of the value in `file` or in `ledger`, counted from 1; beside `file`, absent when it is not known, never guessed; beside `ledger`, always given.",
           "minimum": 1,
           "type": "integer"
         },
@@ -364,6 +389,11 @@
       "allOf": [
         {
           "if": {
+            "properties": {
+              "ledger": {
+                "const": null
+              }
+            },
             "required": [
               "line"
             ]
@@ -373,9 +403,21 @@
               "file"
             ]
           }
+        },
+        {
+          "if": {
+            "required": [
+              "ledger"
+            ]
+          },
+          "then": {
+            "required": [
+              "line"
+            ]
+          }
         }
       ],
-      "description": "Where the faulty value is stored: `file`, with `line` when the line is known, for a repository file; `issue` for a tracker issue; `milestone` for a tracker milestone. Absent for a document sent directly. Exactly one form is given, never an empty object; the schema checks only that `line` comes with `file`.",
+      "description": "Where the faulty value is stored: `file`, with `line` when the line is known, for a repository file; `issue` for a tracker issue; `milestone` for a tracker milestone; `ledger` with `line` for a line of a segment of the ledger. Absent for a document sent directly. Exactly one form is given, never an empty object; the schema checks only that `line` comes with `file` or `ledger`, and `ledger` with `line`.",
       "properties": {
         "file": {
           "description": "Path of the file relative to the root of the project.",
@@ -387,8 +429,13 @@
           "minimum": 1,
           "type": "integer"
         },
+        "ledger": {
+          "description": "Path of the segment of the ledger relative to the git common directory, always with `line`; not a path of the project (SPEC-0003, Contracts of the ledger).",
+          "format": "common-dir-path",
+          "type": "string"
+        },
         "line": {
-          "description": "Line of the value in `file`, counted from 1; absent when it is not known, never guessed.",
+          "description": "Line of the value in `file` or in `ledger`, counted from 1; beside `file`, absent when it is not known, never guessed; beside `ledger`, always given.",
           "minimum": 1,
           "type": "integer"
         },

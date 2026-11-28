@@ -270,7 +270,11 @@ def title_problems(data: dict[str, Any]) -> list[str]:
 
 
 def check(pr_body_file: Path | None) -> int:
-    body = pr_body_file.read_text(encoding="utf-8") if pr_body_file else None
+    try:
+        body = pr_body_file.read_text(encoding="utf-8") if pr_body_file else None
+    except OSError as error:
+        print(f"Cannot read the pull request body from the file {pr_body_file}: {error}")
+        return 1
     problems = problems_of(load(), body)
     if problems:
         print("Roadmap problems:\n  " + "\n  ".join(problems))
@@ -686,7 +690,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check")
-    c.add_argument("--pr-body", type=Path)
+    c.add_argument(
+        "--pr-body", type=Path, metavar="FILE", help="file that holds the pull request body"
+    )
     sub.add_parser("render")
     sub.add_parser("links", help="titles, milestones, labels, parents and dependencies on GitHub")
     sub.add_parser("page")

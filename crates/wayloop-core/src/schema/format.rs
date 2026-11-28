@@ -4,6 +4,8 @@
 //! Every check works on ASCII and reads the text once; no regular expression is involved. A
 //! fix is offered only when it is a value the format accepts and differs from the text.
 
+use wayloop_schemas::hash::{Sha256, is_lower_hex};
+use wayloop_schemas::time::{Fraction, Timestamp, is_date, is_utc_date_time};
 use wayloop_schemas::{Format, Pointer};
 
 /// How a named format is checked. The match in [`shape`] is exhaustive over [`Format`], the
@@ -15,12 +17,19 @@ enum Shape {
     Date,
     /// RFC 3339 date-time in UTC, written with `Z`.
     UtcDateTime,
+    /// RFC 3339 date-time in UTC in whole seconds, as [`Timestamp::accepts`] reads it.
+    Timestamp,
+    /// A SHA-256 digest, as [`Sha256::accepts`] reads it.
+    Sha256,
+    /// `session-<8 hex>-<date>-<NN>`.
+    SessionId,
     /// BCP 47 language tag: language, script, region and variants.
     LanguageTag,
     /// Tracker handle, `@` and a user name.
     TrackerHandle,
-    /// A path relative to the root of the project, in one spelling.
-    ProjectPath,
+    /// A path relative to a root, in one spelling: the root of the project, or the git common
+    /// directory.
+    RelativePath,
     /// Lower-case words of ASCII letters and digits joined by single hyphens.
     HyphenatedWords,
     /// A name of the policy: a lower-case ASCII letter, then lower-case ASCII letters, digits and
@@ -44,9 +53,12 @@ const fn shape(format: Format) -> Shape {
     match format {
         Format::Date => Shape::Date,
         Format::UtcDateTime => Shape::UtcDateTime,
+        Format::Timestamp => Shape::Timestamp,
+        Format::Sha256 => Shape::Sha256,
+        Format::SessionId => Shape::SessionId,
         Format::LanguageTag => Shape::LanguageTag,
         Format::TrackerHandle => Shape::TrackerHandle,
-        Format::ProjectPath => Shape::ProjectPath,
+        Format::ProjectPath | Format::CommonDirPath => Shape::RelativePath,
         Format::Capability => Shape::HyphenatedWords,
         Format::PolicyName => Shape::PolicyName,
         Format::BriefId => Shape::Sequence(&["BRIEF"]),
@@ -98,10 +110,13 @@ impl Shape {
     fn accepts(self, text: &str) -> bool {
         match self {
             Shape::Date => is_date(text.as_bytes()),
-            Shape::UtcDateTime => is_utc_date_time(text.as_bytes()),
+            Shape::UtcDateTime => is_utc_date_time(text.as_bytes(), Fraction::Allowed),
+            Shape::Timestamp => Timestamp::accepts(text),
+            Shape::Sha256 => Sha256::accepts(text),
+            Shape::SessionId => is_session_id(text),
             Shape::LanguageTag => is_language_tag(text),
             Shape::TrackerHandle => is_tracker_handle(text),
-            Shape::ProjectPath => is_project_path(text),
+            Shape::RelativePath => is_project_path(text),
             Shape::HyphenatedWords => is_hyphenated_words(text),
             Shape::PolicyName => is_policy_name(text),
             Shape::Sequence(prefixes) => prefixes.iter().any(|prefix| {
@@ -124,10 +139,15 @@ impl Shape {
     /// A corrected value for `text`, when one can be derived and the shape accepts it.
     fn fix(self, text: &str) -> Option<String> {
         let candidate = match self {
-            Shape::Date | Shape::UtcDateTime | Shape::JsonPointer => None,
+            Shape::Date
+            | Shape::UtcDateTime
+            | Shape::Timestamp
+            | Shape::Sha256
+            | Shape::SessionId
+            | Shape::JsonPointer => None,
             Shape::LanguageTag => Some(text.replace('_', "-")),
             Shape::TrackerHandle => (!text.starts_with('@')).then(|| format!("@{text}")),
-            Shape::ProjectPath => project_path_fix(text),
+            Shape::RelativePath => project_path_fix(text),
             Shape::HyphenatedWords => hyphenated_words_fix(text),
             Shape::PolicyName => Some(text.to_ascii_lowercase()),
             Shape::Sequence(prefixes) => prefixes.iter().find_map(|prefix| {
@@ -244,64 +264,30 @@ pub(crate) fn is_sequence(text: &str) -> bool {
     all_digits(text) && text.len() >= 4 && (text.len() == 4 || !text.starts_with('0'))
 }
 
-/// The value of the ASCII digits of `bytes`; `None` when one is not a digit or the value
-/// does not fit.
-fn digits(bytes: &[u8]) -> Option<u32> {
-    bytes.iter().try_fold(0_u32, |value, &b| {
-        if b.is_ascii_digit() {
-            value.checked_mul(10)?.checked_add(u32::from(b - b'0'))
-        } else {
-            None
-        }
-    })
-}
-
-/// `YYYY-MM-DD`, a day of the Gregorian calendar.
-fn is_date(bytes: &[u8]) -> bool {
-    let [y0, y1, y2, y3, b'-', m0, m1, b'-', d0, d1] = bytes else {
+/// Whether `text` is the identifier of a session, `session-<ledger>-<YYYY-MM-DD>-<NN>`
+/// (SPEC-0003 R47): eight lower-case hexadecimal digits of the ledger, a day of the calendar,
+/// and a number from 1 written with at least two digits, `01` to `99`, then without a leading
+/// zero.
+fn is_session_id(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("session-") else {
         return false;
     };
-    let (Some(year), Some(month), Some(day)) = (
-        digits(&[*y0, *y1, *y2, *y3]),
-        digits(&[*m0, *m1]),
-        digits(&[*d0, *d1]),
-    ) else {
+    let bytes = rest.as_bytes();
+    let [l0, l1, l2, l3, l4, l5, l6, l7, b'-', rest @ ..] = bytes else {
         return false;
     };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let last = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    (1..=last).contains(&day)
-}
-
-/// `YYYY-MM-DDThh:mm:ss(.f{1,9})?Z`.
-fn is_utc_date_time(bytes: &[u8]) -> bool {
-    let Some((date, rest)) = bytes.split_at_checked(10) else {
+    let ledger = [*l0, *l1, *l2, *l3, *l4, *l5, *l6, *l7];
+    let Some((date, number)) = rest.split_at_checked(10) else {
         return false;
     };
-    let [b'T', h0, h1, b':', n0, n1, b':', s0, s1, tail @ ..] = rest else {
+    let Some(number) = number.strip_prefix(b"-") else {
         return false;
     };
-    let (Some(hour), Some(minute), Some(second)) = (
-        digits(&[*h0, *h1]),
-        digits(&[*n0, *n1]),
-        digits(&[*s0, *s1]),
-    ) else {
-        return false;
-    };
-    let fraction_ok = match tail {
-        [b'Z'] => true,
-        [b'.', fraction @ .., b'Z'] => {
-            (1..=9).contains(&fraction.len()) && fraction.iter().all(u8::is_ascii_digit)
-        }
-        _ => false,
-    };
-    is_date(date) && hour < 24 && minute < 60 && second < 60 && fraction_ok
+    let number_ok = number.len() >= 2
+        && number.iter().all(u8::is_ascii_digit)
+        && number.iter().any(|b| *b != b'0')
+        && (number.len() == 2 || number.first() != Some(&b'0'));
+    ledger.into_iter().all(is_lower_hex) && is_date(date) && number_ok
 }
 
 /// A BCP 47 tag limited to language, script, region and variants. Each subtag has one kind by

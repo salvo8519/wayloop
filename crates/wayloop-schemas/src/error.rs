@@ -3,13 +3,16 @@
 //! The types are contract types: they live in this crate and `wayloop-core` re-exports them,
 //! so that the engine is reached at `wayloop_core::Error`. An [`Error`] carries as data every
 //! field of a refusal that an agent acts on (`code`, `message`, `pointer`, `pointers`,
-//! `reason`, `expected`, `fix`) and `source`, where the faulty value is stored (SPEC-0001
-//! Errors, R12). An [`ErrorReport`] lists every error found in one pass in `errors`, the first
-//! one repeated at the top level. An optional field that is not given is left out of the
-//! serialised form, and an empty list is written `[]`: absent means not given, `[]` means none
-//! (C2). The codes themselves are constants of the core (C8).
+//! `reason`, `expected`, `fix`, `found`) and `source`, where the faulty value is stored
+//! (SPEC-0001 Errors, R12). `found` holds the values that the refused condition found, in a
+//! shape fixed per code: only a [`FoundCode`] sets it, with the type of its shape. An
+//! [`ErrorReport`] lists every error found in one pass in `errors`, the first one repeated at the
+//! top level. An optional field that is not given is left out of the serialised form, and an
+//! empty list is written `[]`: absent means not given, `[]` means none (C2). The codes themselves
+//! are constants of the core (C8).
 
 use core::fmt;
+use core::marker::PhantomData;
 use std::borrow::{Borrow, Cow};
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -19,7 +22,7 @@ use serde_json::Value;
 
 use crate::Format;
 use crate::contract::rules;
-use crate::value::{IssueNumber, Line, MilestoneNumber, ProjectPath};
+use crate::value::{CommonDirPath, IssueNumber, Line, MilestoneNumber, ProjectPath};
 
 crate::contract_enum! {
     /// Why the engine refused an input, or `internal` when it failed to compute the result: the
@@ -166,9 +169,10 @@ impl fmt::Display for Pointer {
 /// exactly one form is refused: an untagged enum would accept an object with the members of
 /// two forms as the first that matches. Other members are ignored, as in every output (C5).
 ///
-/// Its schema is one object whose members are each optional, with `line` only beside `file`:
-/// the subset of the core has no `oneOf` (ADR 0030 G2), so the schema cannot require exactly
-/// one form; the type refuses an object that is not exactly one.
+/// Its schema is one object whose members are each optional, with `line` only beside `file` or
+/// `ledger`: the subset of the core has no `oneOf` (ADR 0030 G2), so the schema cannot require
+/// exactly one form; the type refuses an object that is not exactly one (ADR 0030 G1, as
+/// amended on 2026-11-28).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum Source {
@@ -192,22 +196,36 @@ pub enum Source {
         /// Number of the milestone.
         milestone: MilestoneNumber,
     },
+    /// A line of a segment of the ledger (SPEC-0003, Contracts of the ledger): the path of the
+    /// segment relative to the git common directory, and its line.
+    Ledger {
+        /// Path of the segment relative to the git common directory.
+        ledger: CommonDirPath,
+        /// Line of the event in the segment, counted from 1.
+        line: Line,
+    },
 }
 
 /// Where the faulty value is stored: `file`, with `line` when the line is known, for a
-/// repository file; `issue` for a tracker issue; `milestone` for a tracker milestone. Absent for
-/// a document sent directly. Exactly one form is given, never an empty object; the schema
-/// checks only that `line` comes with `file`.
+/// repository file; `issue` for a tracker issue; `milestone` for a tracker milestone; `ledger`
+/// with `line` for a line of a segment of the ledger. Absent for a document sent directly.
+/// Exactly one form is given, never an empty object; the schema checks only that `line` comes
+/// with `file` or `ledger`, and `ledger` with `line`.
 // The schema of `Source` and the form it is read from: the subset of the core has no `oneOf`,
-// so the forms are one object whose members are each optional, with `line` only beside `file`.
+// so the forms are one object whose members are each optional, with `line` only beside `file`
+// or `ledger`.
 #[derive(Deserialize, JsonSchema)]
-#[schemars(rename = "Source", transform = line_with_file)]
+#[schemars(rename = "Source", transform = line_with_its_place)]
 struct SourceForm {
     /// Path of the file relative to the root of the project.
     #[serde(skip_serializing_if = "Option::is_none")]
     file: Option<ProjectPath>,
-    /// Line of the value in `file`, counted from 1; absent when it is not known, never
-    /// guessed.
+    /// Path of the segment of the ledger relative to the git common directory, always with
+    /// `line`; not a path of the project (SPEC-0003, Contracts of the ledger).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ledger: Option<CommonDirPath>,
+    /// Line of the value in `file` or in `ledger`, counted from 1; beside `file`, absent when
+    /// it is not known, never guessed; beside `ledger`, always given.
     #[serde(skip_serializing_if = "Option::is_none")]
     line: Option<Line>,
     /// Number of the tracker issue, from 1.
@@ -218,24 +236,34 @@ struct SourceForm {
     milestone: Option<MilestoneNumber>,
 }
 
-/// `line` is given only with `file`.
-fn line_with_file(schema: &mut Schema) {
-    rules::require_if_present(schema, "line", &["file"]);
+/// `line` is given only with `file` or `ledger`, and `ledger` only with `line`.
+fn line_with_its_place(schema: &mut Schema) {
+    rules::require_if_present_without(schema, "line", "ledger", &["file"]);
+    rules::require_if_present(schema, "ledger", &["line"]);
 }
 
 /// Why the members of a source are not one form.
 const NOT_ONE_SOURCE: &str =
-    "a source is exactly one of {file, line}, {file}, {issue} and {milestone}";
+    "a source is exactly one of {file, line}, {file}, {issue}, {milestone} and {ledger, line}";
 
 impl SourceForm {
     /// The source these members give, `None` when they give none; an error when they are not
     /// exactly one form. The one reading of the forms, for `source` and for `related`.
     fn read<E: serde::de::Error>(self) -> Result<Option<Source>, E> {
-        match (self.file, self.line, self.issue, self.milestone) {
-            (None, None, None, None) => Ok(None),
-            (Some(file), line, None, None) => Ok(Some(Source::File { file, line })),
-            (None, None, Some(issue), None) => Ok(Some(Source::Issue { issue })),
-            (None, None, None, Some(milestone)) => Ok(Some(Source::Milestone { milestone })),
+        match (
+            self.file,
+            self.ledger,
+            self.line,
+            self.issue,
+            self.milestone,
+        ) {
+            (None, None, None, None, None) => Ok(None),
+            (Some(file), None, line, None, None) => Ok(Some(Source::File { file, line })),
+            (None, Some(ledger), Some(line), None, None) => {
+                Ok(Some(Source::Ledger { ledger, line }))
+            }
+            (None, None, None, Some(issue), None) => Ok(Some(Source::Issue { issue })),
+            (None, None, None, None, Some(milestone)) => Ok(Some(Source::Milestone { milestone })),
             _ => Err(E::custom(NOT_ONE_SOURCE)),
         }
     }
@@ -268,7 +296,8 @@ impl JsonSchema for Source {
 /// an entry of `related` in the list `errors` of a report is already the fourth level of
 /// objects of the envelope, the most ADR 0009 C4 allows. They follow the rules of `source`:
 /// at most one form is given, none when the other document was sent directly, and the schema
-/// checks only that `line` comes with `file`; the type refuses members of two forms.
+/// checks only that `line` comes with `file` or `ledger`, and `ledger` with `line`; the type
+/// refuses members of two forms.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Related {
     /// The other document: see [`RELATED_DOCUMENT`].
@@ -282,9 +311,10 @@ pub struct Related {
 
 /// Another place of the condition of an error, in another document of the input: its index
 /// in `documents`, the pointer of the value relative to that document, and where the value is
-/// stored with the members of `source` (`file`, with `line` when known; `issue`; `milestone`),
-/// none of them when the document was sent directly. At most one form is given; the schema
-/// checks only that `line` comes with `file`.
+/// stored with the members of `source` (`file`, with `line` when known; `issue`; `milestone`;
+/// `ledger` with `line`), none of them when the document was sent directly. At most one form is
+/// given; the schema checks only that `line` comes with `file` or `ledger`, and `ledger` with
+/// `line`.
 // The schema of `Related` and the form it is read from: the members of a source in the entry,
 // with the rule of `Source`, which the flattened `SourceForm` brings (ADR 0009 C4: no fifth
 // level of objects).
@@ -362,9 +392,9 @@ fn non_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Vec<Re
 /// index of the document of the input it belongs to, and `related`, the other documents
 /// involved (SPEC-0004 R2).
 ///
-/// `pointers`, `expected`, `fix`, `source`, `document` and `related` are optional and left out
-/// of the serialised form when not given; a list given empty is written `[]` (C2), except
-/// `related`, which is never empty.
+/// `pointers`, `expected`, `fix`, `found`, `source`, `document` and `related` are optional and
+/// left out of the serialised form when not given, never written `null`; a list given empty is
+/// written `[]` (C2), except `related`, which is never empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Error {
     /// Stable `snake_case` code of the error; codes are never renamed or reused (ADR 0009 C8).
@@ -392,6 +422,13 @@ pub struct Error {
     /// be derived.
     #[serde(skip_serializing_if = "Option::is_none")]
     fix: Option<Value>,
+    /// The values that the refused condition found, in the input or in the state, such as the
+    /// holder of a checkout or the measured size of a document. Its shape is fixed per code and
+    /// given in the row of that code in the Errors section of the specification that defines
+    /// it; a code whose row gives no shape never carries it. Absent when not given, never
+    /// `null` (ADR 0009 C3, as amended on 2026-11-25).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    found: Option<Value>,
     /// Where the faulty value is stored; absent for a document sent directly.
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<Source>,
@@ -448,6 +485,7 @@ impl Error {
             reason,
             expected: None,
             fix: None,
+            found: None,
             source: None,
             document: None,
             related: None,
@@ -574,11 +612,96 @@ impl Error {
         self.fix.as_ref()
     }
 
+    /// The values the refused condition found, in the shape of its code; `None` when not given.
+    #[must_use]
+    pub const fn found(&self) -> Option<&Value> {
+        self.found.as_ref()
+    }
+
     /// Where the faulty value is stored, serialised as `source`; absent for a document sent
     /// directly. Named apart from [`std::error::Error::source`], which is the cause of an error.
     #[must_use]
     pub const fn location(&self) -> Option<&Source> {
         self.source.as_ref()
+    }
+}
+
+/// A value that can be the member `found` of an error: the shape of the code of a
+/// [`FoundCode`]. Every value form of [`value`](crate::value), [`hash`](crate::hash),
+/// [`tokens`](crate::tokens) and [`Timestamp`](crate::time::Timestamp) implements it, writing
+/// itself as it serialises; a shape of several members implements it with an object of those
+/// members.
+pub trait Found {
+    /// The value, as the member `found` writes it; never `null`, which means not given (ADR 0009
+    /// C2): [`FoundCode::error`] asserts it in a debug build and leaves it out in a release
+    /// build.
+    fn found(&self) -> Value;
+}
+
+/// The value given for a limit, which may lie below its minimum or be negative (SPEC-0002
+/// R53, `limit_range`).
+impl Found for i64 {
+    fn found(&self) -> Value {
+        (*self).into()
+    }
+}
+
+/// A stable error code whose errors carry `found` in the shape `F`, the one its row gives in
+/// the Errors section of its specification (ADR 0009 C3, as amended on 2026-11-25). Only a
+/// value of this type sets `found`, so a code without a shape never carries it, and a code
+/// with one cannot carry another:
+///
+/// ```compile_fail,E0308
+/// use wayloop_schemas::{FoundCode, Pointer, Reason};
+/// use wayloop_schemas::value::IssueNumber;
+/// const LANE_BUSY: FoundCode<IssueNumber> = FoundCode::new("lane_busy");
+/// LANE_BUSY.error("Lane busy.", Pointer::root(), Reason::Conflict, &5_i64);
+/// ```
+pub struct FoundCode<F> {
+    code: Code,
+    shape: PhantomData<fn(&F)>,
+}
+
+impl<F: Found> FoundCode<F> {
+    /// The code `id`, whose `found` has the shape `F`.
+    #[must_use]
+    pub const fn new(id: &'static str) -> Self {
+        Self {
+            code: Code::new(id),
+            shape: PhantomData,
+        }
+    }
+
+    /// The code, as every error of it carries it.
+    #[must_use]
+    pub const fn code(&self) -> &Code {
+        &self.code
+    }
+
+    /// An error of this code with `found`, the values its condition found, in the shape of the
+    /// code; the other members as [`Error::new`] takes them.
+    #[must_use]
+    pub fn error(
+        &self,
+        message: impl Into<String>,
+        pointer: Pointer,
+        reason: Reason,
+        found: &F,
+    ) -> Error {
+        let mut error = Error::new(self.code.clone(), message, pointer, reason);
+        let found = found.found();
+        // Null means not given (ADR 0009 C2): a shape never writes it (the contract of
+        // `Found::found`), so a shape that did is a defect of the engine, found in a debug build.
+        debug_assert!(!found.is_null(), "a shape of `found` wrote null");
+        // In a release build the defect cannot reach the contract: null is left out.
+        error.found = Some(found).filter(|found| !found.is_null());
+        error
+    }
+}
+
+impl<F> fmt::Debug for FoundCode<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("FoundCode").field(&self.code).finish()
     }
 }
 
@@ -719,9 +842,11 @@ impl std::error::Error for ErrorReport {}
 
 #[cfg(test)]
 mod tests {
-    use super::{Code, Error, ErrorReport, Pointer, Reason, Related, Source};
+    use super::{Code, Error, ErrorReport, Found, FoundCode, Pointer, Reason, Related, Source};
     use crate::fixtures::{INVALID_INPUT, at, number, unknown_then_missing};
-    use crate::value::{IssueNumber, Line, MilestoneNumber, ProjectPath};
+    use crate::hash::{DispatchRef, Sha256};
+    use crate::tokens::SizeTokens;
+    use crate::value::{CommonDirPath, IssueNumber, Line, MilestoneNumber, ProjectPath};
     use serde_json::json;
 
     const STALE_REVISION: Code = Code::new("stale_revision");
@@ -1092,6 +1217,133 @@ mod tests {
             assert_eq!(error.location(), Some(&source));
             assert_eq!(serde_json::to_value(&error).unwrap()["source"], expected);
         }
+    }
+
+    // Codes with a shape of `found`, as their rows in SPEC-0002 and SPEC-0003 give it; the
+    // constants of the engine are declared with the code that refuses, these are test copies.
+    const LANE_BUSY: FoundCode<IssueNumber> = FoundCode::new("lane_busy");
+    const DISPATCH_OPEN: FoundCode<DispatchRef> = FoundCode::new("dispatch_open");
+    const HANDOVER_BUDGET: FoundCode<SizeTokens> = FoundCode::new("handover_budget");
+    const LIMIT_RANGE: FoundCode<i64> = FoundCode::new("limit_range");
+
+    #[test]
+    fn found_is_left_out_when_absent_and_never_null() {
+        let error = Error::new(INVALID_INPUT, "No title.", at("/title"), Reason::Missing);
+        assert_eq!(error.found(), None);
+        let written = serde_json::to_value(&error).unwrap();
+        assert!(written.get("found").is_none(), "{written}");
+        // A `found` read as null is not given (ADR 0009 C2): read as absent, written as absent.
+        let mut null = written;
+        null["found"] = json!(null);
+        let read = serde_json::from_value::<Error>(null).unwrap();
+        assert_eq!(read.found(), None);
+        assert!(serde_json::to_value(&read).unwrap().get("found").is_none());
+    }
+
+    #[test]
+    fn found_is_set_by_its_code_in_the_shape_of_the_code() {
+        // SPEC-0002 R19: `lane_busy` carries the issue that occupies the lane.
+        let busy = LANE_BUSY.error(
+            "Issue 7 occupies the lane.",
+            at("/issue"),
+            Reason::Conflict,
+            &IssueNumber::new(number(7)),
+        );
+        assert_eq!(busy.code(), LANE_BUSY.code());
+        assert_eq!(busy.code().id(), "lane_busy");
+        assert_eq!(busy.found(), Some(&json!(7)));
+        let written = serde_json::to_value(&busy).unwrap();
+        assert_eq!(written["found"], json!(7));
+        assert_eq!(serde_json::from_value::<Error>(written).unwrap(), busy);
+        // SPEC-0002 I3: `dispatch_open` carries the open dispatch, a digest.
+        let hash = Sha256::from_digest(&[3; 32]);
+        let open = DISPATCH_OPEN.error(
+            "A dispatch is open.",
+            at("/issue"),
+            Reason::State,
+            &DispatchRef::new(hash.clone()),
+        );
+        assert_eq!(open.found(), Some(&json!(hash.as_str())));
+        // SPEC-0003 R12: `handover_budget` carries the measured size, in size tokens.
+        let budget = HANDOVER_BUDGET.error(
+            "Too large.",
+            Pointer::root(),
+            Reason::Length,
+            &SizeTokens::new(1_300),
+        );
+        assert_eq!(budget.found(), Some(&json!(1_300)));
+        // SPEC-0002 R53: `limit_range` carries the value given, which may be negative.
+        let limit = LIMIT_RANGE.error("Too small.", at("/limits/attempts"), Reason::Range, &-1);
+        assert_eq!(limit.found(), Some(&json!(-1)));
+        assert_eq!((-1_i64).found(), json!(-1));
+        assert_eq!(format!("{LANE_BUSY:?}"), r#"FoundCode(Code("lane_busy"))"#);
+    }
+
+    /// A shape that breaks the contract of [`Found`]: it writes null.
+    struct NullShape;
+
+    impl Found for NullShape {
+        fn found(&self) -> serde_json::Value {
+            serde_json::Value::Null
+        }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "a shape of `found` wrote null")]
+    fn a_shape_that_writes_null_is_a_defect() {
+        const NULL_SHAPED: FoundCode<NullShape> = FoundCode::new("null_shaped");
+        let _ = NULL_SHAPED.error("Null.", Pointer::root(), Reason::State, &NullShape);
+    }
+
+    #[test]
+    #[cfg(not(debug_assertions))]
+    fn a_shape_that_writes_null_leaves_found_out_in_a_release_build() {
+        const NULL_SHAPED: FoundCode<NullShape> = FoundCode::new("null_shaped");
+        let error = NULL_SHAPED.error("Null.", Pointer::root(), Reason::State, &NullShape);
+        assert_eq!(error.found(), None);
+    }
+
+    #[test]
+    fn a_line_of_the_ledger_is_a_source_of_its_own() {
+        // SPEC-0003, Contracts of the ledger (Q10): `{ledger, line}`, the segment relative to
+        // the git common directory and its line from 1.
+        let ledger = Source::Ledger {
+            ledger: CommonDirPath::new("wayloop/ledger.jsonl"),
+            line: Line::new(number(12)),
+        };
+        let error = Error::new(INVALID_INPUT, "Broken.", at("/hash"), Reason::Conflict)
+            .with_location(ledger.clone());
+        let written = serde_json::to_value(&error).unwrap();
+        assert_eq!(
+            written["source"],
+            json!({"ledger": "wayloop/ledger.jsonl", "line": 12})
+        );
+        assert_eq!(
+            serde_json::from_value::<Source>(written["source"].clone()).unwrap(),
+            ledger
+        );
+        for wrong in [
+            json!({"ledger": "wayloop/ledger.jsonl"}),
+            json!({"ledger": "wayloop/ledger.jsonl", "line": 2, "file": "a.md"}),
+            json!({"ledger": "wayloop/ledger.jsonl", "line": 2, "issue": 1}),
+        ] {
+            assert!(
+                serde_json::from_value::<Source>(wrong.clone()).is_err(),
+                "{wrong}"
+            );
+        }
+        let related = serde_json::from_value::<Related>(
+            json!({"document": 0, "pointer": "", "ledger": "wayloop/ledger.jsonl", "line": 3}),
+        )
+        .unwrap();
+        assert_eq!(
+            related.location(),
+            Some(&Source::Ledger {
+                ledger: CommonDirPath::new("wayloop/ledger.jsonl"),
+                line: Line::new(number(3)),
+            })
+        );
     }
 
     #[test]

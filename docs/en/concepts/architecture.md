@@ -190,9 +190,10 @@ field of a refusal that an agent acts on (ADR 0009, C3), and where the faulty va
 | `reason` | One value of the documented enum: `syntax`, `missing`, `unknown_field`, `duplicate`, `type`, `enum`, `conflict`, `requires`, `range`, `length`, `state`, `stale`, and `internal` for a failure of the engine itself, which is not a refusal of the input |
 | `expected` | The values accepted at `pointer`, never a pattern; optional, and `[]` when no value is accepted |
 | `fix` | The closest field for a misspelt key, or a corrected value; for a warning whose stored place is misnamed, the identifier the place should be named after; optional |
-| `source` | Where the value is stored: `{file, line}` for a repository file, with `line` only when it is known, `{issue}` for a tracker issue, `{milestone}` for a tracker milestone, with lines and numbers from 1; absent for a document sent directly |
+| `found` | The values that the refused condition found, in the input or in the state, such as the holder of a checkout or the measured size of a document. Its shape is fixed per code and given in the row of that code in the Errors section of the specification that defines it; a code whose row gives no shape never carries it. Only a code declared with its shape (`FoundCode`) sets it. Optional, never `null` |
+| `source` | Where the value is stored: `{file, line}` for a repository file, with `line` only when it is known, `{issue}` for a tracker issue, `{milestone}` for a tracker milestone, `{ledger, line}` for a line of a segment of the ledger, with `ledger` relative to the git common directory, with lines and numbers from 1; absent for a document sent directly |
 | `document` | Index, from 0, of the document of the input the error belongs to, whose `pointer` is then relative to that document; absent for an error of the input itself |
-| `related` | The other places of the same condition, each in another document of the input: `{document, pointer}`, with the members of its `source` (`file` and `line`, `issue` or `milestone`) in the entry itself when that document was stored, so that the envelope keeps at most four levels of objects (C4); optional, and never `[]` |
+| `related` | The other places of the same condition, each in another document of the input: `{document, pointer}`, with the members of its `source` (`file` and `line`, `issue`, `milestone`, or `ledger` and `line`) in the entry itself when that document was stored, so that the envelope keeps at most four levels of objects (C4); optional, and never `[]` |
 
 An optional field that is not given is left out of the JSON form; a list given empty is
 written `[]`, because absent means not given and `[]` means none (ADR 0009, C2); `related` is
@@ -299,10 +300,13 @@ The condition of an `if` uses `type`, `properties`, `required`, `enum`, `const` 
 `contains` holds for a value that is not an array, so a condition on a list states
 `type: array`: a member of the wrong type then gives its error of `type` only. There is no
 `pattern`: the core holds no regular expression engine, and a named format gives a precise
-`fix`. The named formats are `date`, `utc-date-time` (with the suffix `Z`), `language-tag`
-(language, script, region and variants of BCP 47), `tracker-handle`, `project-path` (a path
-relative to the root of the project in one spelling: segments joined by `/`, none empty, `.`
-or `..`; no `\` and no drive letter), `capability` (lower-case words of letters and digits
+`fix`. The named formats are `date`, `utc-date-time` (with the suffix `Z`), `timestamp` (a
+`utc-date-time` in whole seconds, without a fraction: the time of the ledger), `sha256` (64
+lower-case hexadecimal digits), `session-id` (`session-<ledger>-<YYYY-MM-DD>-<NN>`),
+`language-tag` (language, script, region and variants of BCP 47), `tracker-handle`,
+`project-path` (a path relative to the root of the project in one spelling: segments joined by
+`/`, none empty, `.` or `..`; no `\` and no drive letter), `common-dir-path` (a path relative to
+the git common directory, in the same spelling), `capability` (lower-case words of letters and digits
 joined by single hyphens, the slug of the folder of a living specification), `policy-name` (one
 lower-case word of letters, digits and hyphens that starts with a letter: a type, a scope or an
 area of the project policy), the identifiers of

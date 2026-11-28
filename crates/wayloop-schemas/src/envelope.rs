@@ -11,11 +11,12 @@
 //! [`ErrorReport`], and no `data` (SPEC-0004 R18). A failure is told apart from a refusal by the
 //! reason `internal` of its errors (C3, amended on 2026-11-20) and by its exit code: 5 for a
 //! failure, 1 for a refusal; a usage error and an unreadable input by their codes, [`USAGE`] and
-//! [`INPUT_UNREADABLE`], and their exit codes 2 and 3 (SPEC-0004, Errors). Lists are always written, `[]` when empty (C2). Every identifier is
-//! a stable `snake_case` value, and clients accept values they do not know (C5). Nothing in the
-//! envelope depends on the machine or the moment: it has no field for a clock time, a host name
-//! or an absolute path (SPEC-0004 R15), and the values the engine writes in it come from the
-//! input, the command and the engine version only.
+//! [`INPUT_UNREADABLE`], and their exit codes 2 and 3 (SPEC-0004, Errors). Lists are always
+//! written, `[]` when empty (C2). Every identifier is a stable `snake_case` value, and clients
+//! accept values they do not know (C5). Nothing in the envelope depends on the machine or the
+//! moment: it has no field for a clock time, a host name or an absolute path (SPEC-0004 R15), and
+//! the values the engine writes in it come from the input, the command and the engine version
+//! only.
 
 use core::num::NonZeroU32;
 use std::borrow::Cow;
@@ -28,6 +29,7 @@ use serde_json::Value;
 
 use crate::contract::rules;
 use crate::error::DOCUMENT_INDEX;
+use crate::hash::Sha256;
 use crate::{Code, Error, ErrorReport, Pointer, Reason};
 
 /// The channel was not used as documented, for example a command line its adapter does not
@@ -89,59 +91,6 @@ impl ExitCode {
             ExitCode::StoppedAtGate => 4,
             ExitCode::InternalError => 5,
         }
-    }
-}
-
-/// The SHA-256 of the canonical JSON (RFC 8785) of the input, in lower-case hexadecimal:
-/// `meta.input_hash` (ADR 0009 C1). It serialises as its string.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, JsonSchema)]
-#[serde(transparent)]
-pub struct InputHash(
-    #[schemars(length(min = InputHash::TEXT_LEN, max = InputHash::TEXT_LEN))] String,
-);
-
-/// Reads the text of a hash and refuses one that is not two lower-case hexadecimal digits for
-/// each of the [`InputHash::DIGEST_LEN`] bytes of a digest.
-impl<'de> Deserialize<'de> for InputHash {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        let hexadecimal = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
-        if text.len() == Self::TEXT_LEN && text.bytes().all(hexadecimal) {
-            Ok(Self(text))
-        } else {
-            Err(D::Error::custom(format_args!(
-                "an input hash is {} lower-case hexadecimal digits",
-                Self::TEXT_LEN
-            )))
-        }
-    }
-}
-
-impl InputHash {
-    /// Length of the SHA-256 digest a hash is written from, in bytes. The SHA-256 of the core
-    /// returns a digest of this length.
-    pub const DIGEST_LEN: usize = 32;
-
-    /// Length of the text of a hash: two hexadecimal digits for each byte of the digest.
-    const TEXT_LEN: usize = 2 * Self::DIGEST_LEN;
-
-    /// The hash written from the bytes of its digest.
-    #[must_use]
-    pub fn from_digest(digest: &[u8; Self::DIGEST_LEN]) -> Self {
-        let mut text = String::with_capacity(Self::TEXT_LEN);
-        for byte in digest {
-            for nibble in [byte >> 4, byte & 0x0f] {
-                // A nibble is below 16, so it always has a digit, in lower case.
-                text.extend(char::from_digit(u32::from(nibble), 16));
-            }
-        }
-        Self(text)
-    }
-
-    /// The lower-case hexadecimal digits, two for each byte of the digest.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
     }
 }
 
@@ -500,7 +449,7 @@ pub struct Meta {
     /// Version of the input and output schemas of the command, from 1.
     command_version: NonZeroU32,
     /// SHA-256, in lower-case hexadecimal, of the canonical JSON (RFC 8785) of the input.
-    input_hash: InputHash,
+    input_hash: Sha256,
     /// Whether the command only reported the changes it would make.
     dry_run: bool,
     /// Every default the engine applied, in order (ADR 0009 C2); `[]` when none.
@@ -515,7 +464,7 @@ impl Meta {
     pub fn new(
         engine_version: impl Into<String>,
         command_version: NonZeroU32,
-        input_hash: InputHash,
+        input_hash: Sha256,
         dry_run: bool,
         defaults_applied: Vec<DefaultApplied>,
     ) -> Self {
@@ -549,7 +498,7 @@ impl Meta {
 
     /// Hash of the canonical input.
     #[must_use]
-    pub const fn input_hash(&self) -> &InputHash {
+    pub const fn input_hash(&self) -> &Sha256 {
         &self.input_hash
     }
 
@@ -730,9 +679,10 @@ impl<'de, D: Deserialize<'de> + Serialize> Deserialize<'de> for Envelope<D> {
 mod tests {
     use super::{
         Check, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, Envelope,
-        EnvelopeForm, ExitCode, INTERNAL_ERROR, InputHash, Meta, NotDone, NotDoneReason, Outcome,
+        EnvelopeForm, ExitCode, INTERNAL_ERROR, Meta, NotDone, NotDoneReason, Outcome,
     };
     use crate::fixtures::{Counted, INVALID_INPUT, at, unknown_then_missing};
+    use crate::hash::Sha256;
     use crate::{Code, Error, ErrorReport, Pointer, Reason};
     use core::num::NonZeroU32;
     use schemars::JsonSchema;
@@ -743,8 +693,8 @@ mod tests {
     const LINKS: Check = Check::new("links");
     const PROJECT_LANGUAGE: DefaultReason = DefaultReason::new("project_language");
 
-    fn hash() -> InputHash {
-        InputHash::from_digest(&[0xab; 32])
+    fn hash() -> Sha256 {
+        Sha256::from_digest(&[0xab; 32])
     }
 
     fn meta() -> Meta {
@@ -870,7 +820,7 @@ mod tests {
         for (i, byte) in digest.iter_mut().enumerate() {
             *byte = u8::try_from(i * 8).unwrap();
         }
-        let hash = InputHash::from_digest(&digest);
+        let hash = Sha256::from_digest(&digest);
         assert_eq!(
             hash.as_str(),
             "0008101820283038404850586068707880889098a0a8b0b8c0c8d0d8e0e8f0f8"
@@ -1040,26 +990,6 @@ mod tests {
             json!({"pointer": "/a", "value": null, "reason": "project_language"}),
         );
         assert!(read.unwrap_err().to_string().contains("null"));
-    }
-
-    #[test]
-    fn an_input_hash_is_read_only_in_its_form() {
-        let hash = hash();
-        let read: InputHash = serde_json::from_value(json!(hash.as_str())).unwrap();
-        assert_eq!(read, hash);
-        for wrong in [
-            "ab".to_owned(),
-            hash.as_str().to_uppercase(),
-            format!("{}0", hash.as_str()),
-            "g".repeat(64),
-        ] {
-            let refused = serde_json::from_value::<InputHash>(json!(wrong)).unwrap_err();
-            assert_eq!(
-                refused.to_string(),
-                "an input hash is 64 lower-case hexadecimal digits",
-                "{wrong}"
-            );
-        }
     }
 
     #[test]

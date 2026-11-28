@@ -24,6 +24,7 @@ def contract(
     area: str = "envelope",
     name: str = "result",
     parts: tuple[tuple[str, str], ...] = (("schema", "output"),),
+    every_change_is_a_version: bool = False,
 ) -> Contract:
     """A contract of the registry as wayloop-schemagen prints it."""
     files = tuple(
@@ -35,7 +36,13 @@ def contract(
         )
         for part, direction in parts
     )
-    return Contract(area=area, name=name, version=version, files=files)
+    return Contract(
+        area=area,
+        name=name,
+        version=version,
+        files=files,
+        every_change_is_a_version=every_change_is_a_version,
+    )
 
 
 def schema(**members: dict[str, Any]) -> str:
@@ -648,6 +655,124 @@ def test_a_base_that_is_not_a_commit_is_refused(repo: Path, base: str) -> None:
     assert not (repo / "written-by-git").exists()
 
 
+# ---- the stricter rule of the events and the ledger (SPEC-0003 R61, AC61)
+
+
+def with_optional_b() -> str:
+    """The schema of `schema(a=...)` with a member `b` added, optional: additive in both
+    directions."""
+    return json.dumps(
+        {
+            "type": "object",
+            "properties": {"a": {"type": "string"}, "b": {"type": "string"}},
+            "required": ["a"],
+        },
+        indent=2,
+    )
+
+
+def ledger_contract(area: str, name: str, text: str, strict: bool = True) -> Contract:
+    """A contract of an area whose every change is a version, as the generator prints it."""
+    return contract(
+        text=text,
+        area=area,
+        name=name,
+        parts=(("schema", "input"),),
+        every_change_is_a_version=strict,
+    )
+
+
+def released_base(root: Path, *contracts: Contract, release: str | None = "0.1.0") -> Path:
+    """`main` holds `contracts`, released as `release` when given; the work is on a branch."""
+    (root / "README.md").write_text("x\n")
+    write(root, *contracts)
+    if release is not None:
+        for c in contracts:
+            path = root / snapshots.SCHEMAS / c.folder / snapshots.MANIFEST
+            history = json.loads(path.read_text(encoding="utf-8"))
+            history["versions"]["1"]["introduced_in"] = release
+            path.write_text(snapshots.manifest_text(history), encoding="utf-8")
+    git(root, "add", ".")
+    git(root, "commit", "-q", "-m", "base")
+    git(root, "checkout", "-q", "-b", "feat/1-x")
+    return root
+
+
+@pytest.mark.parametrize(
+    ("area", "name"),
+    [("events", "ledger_created"), ("ledger", "summary")],
+    ids=["events", "ledger"],
+)
+def test_ac61_an_added_member_of_a_released_event_or_ledger_contract_fails(
+    git_repo: Path, area: str, name: str
+) -> None:
+    root = released_base(git_repo, ledger_contract(area, name, schema(a={"type": "string"})))
+    current = ledger_contract(area, name, with_optional_b())
+    write(root, current)
+    rewritten, found, unreleased, additive = diff(root, current)
+    assert (rewritten, unreleased, additive) == ([], [], [])
+    assert len(found) == 1
+    assert found[0].startswith(f"schemas/{area}/{name}/v1.json: changed, additively")
+    assert "SPEC-0003 R61" in found[0]
+    # A breaking change is refused too, named by its place.
+    broken = ledger_contract(area, name, schema(a={"type": "integer"}))
+    write(root, broken)
+    assert diff(root, broken)[1] == [f"schemas/{area}/{name}/v1.json#/properties/a: `type` changed"]
+
+
+def test_ac61_an_optional_member_added_to_a_released_command_is_additive(git_repo: Path) -> None:
+    base = schema(a={"type": "string"})
+    root = released_base(git_repo, ledger_contract("commands", "status", base, strict=False))
+    current = ledger_contract("commands", "status", with_optional_b(), strict=False)
+    write(root, current)
+    assert diff(root, current) == (
+        [],
+        [],
+        [],
+        ["schemas/commands/status/v1.json: changed, additively"],
+    )
+
+
+def test_an_event_contract_no_release_holds_may_still_change(git_repo: Path) -> None:
+    # Before the first release that holds it, the amendment of 2026-11-20 applies.
+    first = ledger_contract("events", "ledger_created", schema(a={"type": "string"}))
+    root = released_base(git_repo, first, release=None)
+    added = ledger_contract("events", "ledger_created", with_optional_b())
+    write(root, added)
+    assert diff(root, added) == (
+        [],
+        [],
+        [],
+        ["schemas/events/ledger_created/v1.json: changed, additively"],
+    )
+    broken = ledger_contract("events", "ledger_created", schema(a={"type": "integer"}))
+    write(root, broken)
+    assert diff(root, broken)[2] == [
+        "schemas/events/ledger_created/v1.json#/properties/a: `type` changed"
+    ]
+
+
+def test_a_new_version_of_a_released_event_contract_passes(git_repo: Path) -> None:
+    root = released_base(
+        git_repo, ledger_contract("events", "ledger_created", schema(a={"type": "string"}))
+    )
+    following = contract(
+        version=2,
+        text=schema(a={"type": "string"}, b={"type": "string"}),
+        area="events",
+        name="ledger_created",
+        parts=(("schema", "input"),),
+        every_change_is_a_version=True,
+    )
+    write(root, following)
+    assert diff(root, following) == (
+        [],
+        [],
+        [],
+        ["schemas/events/ledger_created/v2.json: added"],
+    )
+
+
 # ---- the command
 
 
@@ -661,6 +786,7 @@ def test_generated_reads_the_document_of_the_generator(
                 "area": "envelope",
                 "name": "result",
                 "version": 1,
+                "every_change_is_a_version": False,
                 "files": [
                     {
                         "part": "schema",
@@ -681,7 +807,11 @@ def test_generated_reads_the_document_of_the_generator(
     monkeypatch.setattr(subprocess, "run", run)
     assert snapshots.generated(tmp_path) == [
         Contract(
-            "envelope", "result", 1, (File("schema", "output", "envelope/result/v1.json", "{}\n"),)
+            "envelope",
+            "result",
+            1,
+            (File("schema", "output", "envelope/result/v1.json", "{}\n"),),
+            every_change_is_a_version=False,
         )
     ]
     assert calls == [(snapshots.GENERATOR, tmp_path)]
@@ -692,6 +822,21 @@ def test_generated_reads_the_document_of_the_generator(
     monkeypatch.setattr(subprocess, "run", failed)
     with pytest.raises(SystemExit, match="a refused schema"):
         snapshots.generated(tmp_path)
+
+
+@pytest.mark.parametrize("flag", [None, "false", 0, 1, "yes"])
+def test_parse_refuses_a_strict_flag_that_is_not_a_boolean(flag: Any) -> None:
+    contract: dict[str, Any] = {
+        "area": "events",
+        "name": "ledger_created",
+        "version": 1,
+        "files": [],
+    }
+    if flag is not None:
+        contract["every_change_is_a_version"] = flag
+    document = {"parts": [], "contracts": [contract]}
+    with pytest.raises(SystemExit, match="events/ledger_created: every_change_is_a_version is"):
+        snapshots.parse(document)
 
 
 def test_main_writes_checks_and_diffs(

@@ -62,12 +62,32 @@ fn oracle_format(name: &str, text: &str) -> bool {
             re.captures(text)
                 .is_some_and(|c| oracle_date().is_valid(&json!(&c[1])))
         }
+        "timestamp" => {
+            static TIMESTAMP: OnceLock<Regex> = OnceLock::new();
+            let re = TIMESTAMP.get_or_init(|| {
+                full("([0-9]{4}-[0-9]{2}-[0-9]{2})T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z")
+            });
+            re.captures(text)
+                .is_some_and(|c| oracle_date().is_valid(&json!(&c[1])))
+        }
+        "sha256" => {
+            static SHA256: OnceLock<Regex> = OnceLock::new();
+            SHA256.get_or_init(|| full("[0-9a-f]{64}")).is_match(text)
+        }
+        "session-id" => {
+            static SESSION: OnceLock<Regex> = OnceLock::new();
+            let re = SESSION.get_or_init(|| {
+                full("session-[0-9a-f]{8}-([0-9]{4}-[0-9]{2}-[0-9]{2})-(0[1-9]|[1-9][0-9]+)")
+            });
+            re.captures(text)
+                .is_some_and(|c| oracle_date().is_valid(&json!(&c[1])))
+        }
         "language-tag" => LANGUAGE
             .get_or_init(|| {
                 full("(?i)[a-z]{2,3}(-[a-z]{4})?(-([a-z]{2}|[0-9]{3}))?(-([a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*")
             })
             .is_match(text),
-        "project-path" => {
+        "project-path" | "common-dir-path" => {
             // Independent of the core: a regular expression per segment, written from the
             // conventions of the contract (one spelling per path).
             static SEGMENT: OnceLock<Regex> = OnceLock::new();
@@ -100,12 +120,16 @@ fn oracle_format(name: &str, text: &str) -> bool {
     }
 }
 
-const FORMATS: [&str; 23] = [
+const FORMATS: [&str; 27] = [
     "date",
     "utc-date-time",
+    "timestamp",
+    "sha256",
+    "session-id",
     "language-tag",
     "tracker-handle",
     "project-path",
+    "common-dir-path",
     "capability",
     "policy-name",
     "brief-id",
@@ -817,7 +841,71 @@ fn every_named_format_is_known_to_the_interpreter_and_to_the_oracle() {
 }
 
 /// Accepted and refused examples of each named format.
-const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 23] = [
+const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 27] = [
+    (
+        "timestamp",
+        &[
+            "2026-11-20T08:30:00Z",
+            "2024-02-29T23:59:59Z",
+            "2027-01-15T00:00:00Z",
+        ],
+        &[
+            "2026-11-20T08:30:00.5Z",
+            "2026-11-20T08:30:00.000Z",
+            "2026-11-20T08:30:00",
+            "2026-11-20T08:30:00+00:00",
+            "2026-11-20t08:30:00z",
+            "2026-11-20T24:00:00Z",
+            "2025-02-29T08:30:00Z",
+            "2026-11-20",
+        ],
+    ),
+    (
+        "sha256",
+        &[
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "0008101820283038404850586068707880889098a0a8b0b8c0c8d0d8e0e8f0f8",
+        ],
+        &[
+            "0008101820283038404850586068707880889098A0A8B0B8C0C8D0D8E0E8F0F8",
+            "0008101820283038404850586068707880889098a0a8b0b8c0c8d0d8e0e8f0f",
+            "0008101820283038404850586068707880889098a0a8b0b8c0c8d0d8e0e8f0f80",
+            "g008101820283038404850586068707880889098a0a8b0b8c0c8d0d8e0e8f0f8",
+            "",
+        ],
+    ),
+    (
+        "session-id",
+        &[
+            "session-5b0c7a1e-2027-01-15-01",
+            "session-5b0c7a1e-2027-01-16-02",
+            "session-00000000-2024-02-29-99",
+            "session-5b0c7a1e-2027-01-15-100",
+        ],
+        &[
+            "session-5b0c7a1e-2027-01-15-1",
+            "session-5b0c7a1e-2027-01-15-00",
+            "session-5b0c7a1e-2027-01-15-000",
+            "session-5b0c7a1e-2027-01-15-0100",
+            "session-5B0C7A1E-2027-01-15-01",
+            "session-5b0c7a1-2027-01-15-01",
+            "session-5b0c7a1e-2027-02-30-01",
+            "session-5b0c7a1e-2027-01-15",
+            "SESSION-5b0c7a1e-2027-01-15-01",
+            "5b0c7a1e-2027-01-15-01",
+        ],
+    ),
+    (
+        "common-dir-path",
+        &["wayloop/ledger.jsonl", "wayloop/quarantine/ledger.1.jsonl"],
+        &[
+            "",
+            "/wayloop/ledger.jsonl",
+            "../ledger.jsonl",
+            "wayloop\\ledger.jsonl",
+            "a//b",
+        ],
+    ),
     (
         "project-path",
         &[

@@ -128,7 +128,7 @@ recommendation of the specification, and Q21 with its option (a) (decided by the
   type `InputHash` of `wayloop-schemas` becomes the general SHA-256 type, and `Revision`,
   `DispatchRef` and `GateRef` wrap it.
 - `IssueStep` of `wayloop-schemas` (#228) is the source of the steps; `issue_state` is built from
-  `IssueStep::ALL` by one helper of `contract` (counter-review item 66).
+  `IssueStep::ALL` by one helper in `state.rs` of `wayloop-schemas` (counter-review item 66).
 - The error report, `Code`, `Reason` and `Source` of `wayloop-schemas` carry every refusal; the
   member `found` is added once (counter-review item 65).
 - The schema interpreter of the core validates every input and every event read back, so that
@@ -148,7 +148,7 @@ crates/wayloop-schemas/src/
   tokens.rs               ProviderTokens, SizeTokens
   event/mod.rs            Event<P>, Actor, the cause of R3
   event/kinds.rs          one payload type per kind of the slice
-  state.rs                contract enums: issue_state, hold_reason, stop_reason, reconciliation_code, ...
+  state.rs                contract enums: issue_state, hold_reason, stop_reason, reconciliation_code, phase, ...
   error.rs                Error gains `found`; Source gains {ledger, line}
 crates/wayloop-core/src/
   ledger/encode.rs        canonical line, hash, finishing of events (R1 of SPEC-0002, R58)
@@ -428,7 +428,7 @@ All new or additive; no released contract changes. Every task that adds a snapsh
   version rules of ADR 0030.
 - Contract enums `issue_state`, `hold_reason`, `stop_reason`, `reconciliation_code`,
   `gate_kind`, `gate_state`, `resolution`, `question_category`, `action_kind`, `risk_tier`,
-  `integrity`: new, inside the event contracts and, later, the outputs of `wayloop next` and
+  `integrity`, `phase`: new, inside the event contracts and, later, the outputs of `wayloop next` and
   `wayloop status` (SPEC-0004).
 - Error codes: the codes of SPEC-0002 Errors and SPEC-0003 Errors used by the slice, as constants
   of `Code`; listed in the reference page of errors. `result_head_mismatch` (final check 5) is

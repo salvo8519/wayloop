@@ -41,7 +41,24 @@ pub fn require_if_present(schema: &mut Schema, when: &str, then: &[&str]) {
 /// exactly these two cases, in the core and in draft 2020-12: a member that is absent leaves
 /// `properties` nothing to check, and no other value equals null. The subset has no `not`.
 pub fn require_if_absent(schema: &mut Schema, when: &str, then: &[&str]) {
-    push(schema, json!({"properties": {when: {"const": null}}}), then);
+    push(schema, Value::Object(absent(when)), then);
+}
+
+/// The condition that the member `member` is absent or null, the one form of that test in the
+/// subset, which has no `not` (see [`require_if_absent`]).
+fn absent(member: &str) -> Map<String, Value> {
+    let mut condition = Map::new();
+    condition.insert("properties".to_owned(), json!({member: {"const": null}}));
+    condition
+}
+
+/// Requires the members `then` whenever the member `when` is present and the member `without`
+/// is absent, for example `file` beside a `line` that comes without `ledger`. Absent is tested
+/// as in [`require_if_absent`]: a member set to null is absent (ADR 0009 C2).
+pub fn require_if_present_without(schema: &mut Schema, when: &str, without: &str, then: &[&str]) {
+    let mut condition = absent(without);
+    condition.insert("required".to_owned(), json!([when]));
+    push(schema, Value::Object(condition), then);
 }
 
 /// Requires the members `then` whenever the member `when` equals `value`, for example
@@ -139,6 +156,9 @@ fn constant(schema: &mut Schema, member: &str, value: Value, kind: Option<&str>)
 pub fn formatted(format: Format, description: &str) -> Schema {
     let mut schema = string_schema(description);
     schema.insert("format".to_owned(), format.id().into());
+    if let Some(min) = format.min_chars() {
+        schema.insert("minLength".to_owned(), min.into());
+    }
     if let Some(max) = format.max_chars() {
         schema.insert("maxLength".to_owned(), max.into());
     }

@@ -19,12 +19,17 @@ use serde_json::{Value, json};
 use wayloop_core::schema::{ContractFault, LoadError, Schema, contract_schema};
 use wayloop_core::{
     Check, Code, DefaultApplied, DefaultReason, Diagnostics, Envelope, Error, ErrorReport,
-    InputHash, Meta, NotDone, NotDoneReason, Outcome, Pointer, Reason, Source,
+    FoundCode, Meta, NotDone, NotDoneReason, Outcome, Pointer, Reason, Source,
 };
 use wayloop_schemas::contract::{
     ContractError, Direction, EMBEDDED, PUBLISHED_AT, Registered, TYPES, reread, schema_for,
 };
-use wayloop_schemas::value::{IssueNumber, Line, MilestoneNumber, ProjectPath};
+use wayloop_schemas::event::{Actor, ActorKind, EventKind};
+use wayloop_schemas::hash::Sha256;
+use wayloop_schemas::state::IssueState;
+use wayloop_schemas::value::{
+    ActorId, CommonDirPath, IssueNumber, Line, MilestoneNumber, ProjectPath,
+};
 
 const DIRECTIONS: [Direction; 2] = [Direction::Input, Direction::Output];
 
@@ -135,7 +140,6 @@ fn every_serialised_value_is_accepted_and_reads_back_into_its_type() {
     accept!("Check", Check::new("schema"));
     accept!("DefaultReason", DefaultReason::new("project_language"));
     accept!("Pointer", at("/a~1b/0"));
-    accept!("InputHash", InputHash::from_digest(&[0xab; 32]));
     for source in [
         Source::File {
             file: ProjectPath::new("plan/items/TASK-0001.yaml"),
@@ -147,9 +151,37 @@ fn every_serialised_value_is_accepted_and_reads_back_into_its_type() {
         Source::Milestone {
             milestone: MilestoneNumber::new(number(3)),
         },
+        Source::Ledger {
+            ledger: CommonDirPath::new("wayloop/ledger.jsonl"),
+            line: Line::new(number(12)),
+        },
     ] {
         accept!("Source", source);
     }
+    for kind in ActorKind::ALL {
+        accept!("ActorKind", kind);
+    }
+    for state in IssueState::ALL {
+        accept!("IssueState", state);
+    }
+    accept!("EventKind", EventKind::new("ledger_created"));
+    accept!(
+        "Actor",
+        Actor {
+            kind: ActorKind::Person,
+            id: ActorId::new("@example-owner"),
+        }
+    );
+    // `found` in the shape of its code (ADR 0009 C3, as amended on 2026-11-25).
+    accept!(
+        "Error",
+        FoundCode::<IssueNumber>::new("lane_busy").error(
+            "Issue 7 occupies the lane.",
+            at("/issue"),
+            Reason::Conflict,
+            &IssueNumber::new(number(7)),
+        )
+    );
     accept!("Error", minimal_error());
     accept!("Error", full_error());
     accept!("Error", minimal_error().with_expected(Vec::<Value>::new()));
@@ -185,7 +217,7 @@ fn every_serialised_value_is_accepted_and_reads_back_into_its_type() {
         Meta::new(
             "0.0.0",
             NonZeroU32::MIN,
-            InputHash::from_digest(&[0; 32]),
+            Sha256::from_digest(&[0; 32]),
             true,
             vec![applied],
         )
@@ -207,7 +239,7 @@ fn every_outcome_of_the_envelope_is_accepted_and_reads_back() {
     let meta = Meta::new(
         "0.0.0",
         NonZeroU32::MIN,
-        InputHash::from_digest(&[7; 32]),
+        Sha256::from_digest(&[7; 32]),
         false,
         vec![applied],
     );
@@ -253,7 +285,7 @@ fn empty_success() -> Value {
         Meta::new(
             "0.0.0",
             NonZeroU32::MIN,
-            InputHash::from_digest(&[0; 32]),
+            Sha256::from_digest(&[0; 32]),
             false,
             vec![],
         ),
@@ -340,6 +372,46 @@ fn the_envelope_schema_requires_the_error_when_the_data_is_absent() {
 }
 
 #[test]
+fn the_meta_schema_refuses_an_input_hash_that_is_not_a_digest() {
+    // SPEC-0003, Contracts of the ledger: `meta.input_hash` is in the format `sha256`, which the
+    // interpreter checks with the reason `syntax`, beside its length of 64 characters. The oracle
+    // knows no named format, so the interpreter alone is asked.
+    let mut meta = serde_json::to_value(Meta::new(
+        "0.0.0",
+        NonZeroU32::MIN,
+        Sha256::from_digest(&[0; 32]),
+        false,
+        vec![],
+    ))
+    .unwrap();
+    let schema = contract_schema(named("Meta"), Direction::Output).unwrap();
+    let schema = Schema::load(&schema).unwrap();
+    assert_eq!(schema.validate(&meta, Code::new("contract")), []);
+    let errors = |meta: &Value| -> Vec<(String, Reason)> {
+        schema
+            .validate(meta, Code::new("contract"))
+            .iter()
+            .map(|e| (e.pointer().to_string(), e.reason()))
+            .collect()
+    };
+    // 64 characters, not all lower-case hexadecimal digits: the format alone refuses it.
+    meta["input_hash"] = json!("AB".repeat(32));
+    assert_eq!(errors(&meta), [("/input_hash".to_owned(), Reason::Syntax)]);
+    assert!((named("Meta").reread)(&meta).is_err());
+    // Too short: the length, which a client that ignores named formats also checks (#355,
+    // decided by the maintainer on 2026-11-28), and the format.
+    meta["input_hash"] = json!("ab");
+    assert_eq!(
+        errors(&meta),
+        [
+            ("/input_hash".to_owned(), Reason::Length),
+            ("/input_hash".to_owned(), Reason::Syntax)
+        ]
+    );
+    assert!((named("Meta").reread)(&meta).is_err());
+}
+
+#[test]
 fn the_schemas_refuse_what_the_types_never_write() {
     let check =
         |name: &str, direction: Direction, document: Value| errors_of(name, direction, &document);
@@ -354,13 +426,22 @@ fn the_schemas_refuse_what_the_types_never_write() {
         check("Source", output, json!({"issue": 0})),
         [("/issue".to_owned(), Reason::Range)]
     );
+    // A line of the ledger comes with its segment, and a segment with its line (SPEC-0003,
+    // Contracts of the ledger).
+    let ledger = json!({"ledger": "wayloop/ledger.jsonl", "line": 3});
+    assert_eq!(check("Source", output, ledger), []);
+    assert_eq!(
+        check("Source", output, json!({"ledger": "wayloop/ledger.jsonl"})),
+        [("/line".to_owned(), Reason::Requires)]
+    );
+    // Two forms at once: the subset has no negation, so only the type refuses it (ADR 0030 G1,
+    // as amended on 2026-11-28).
+    let two = json!({"ledger": "wayloop/ledger.jsonl", "line": 3, "file": "a.md"});
+    assert_eq!(check("Source", output, two.clone()), []);
+    assert!((named("Source").reread)(&two).is_err());
     assert_eq!(
         check("Reason", output, json!("other")),
         [(String::new(), Reason::Enum)]
-    );
-    assert_eq!(
-        check("InputHash", output, json!("ab")),
-        [(String::new(), Reason::Length)]
     );
     let mut report = serde_json::to_value(ErrorReport::from_errors([minimal_error()])).unwrap();
     report["errors"] = json!([]);

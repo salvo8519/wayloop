@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 3e6918ef779d
+source_hash: d26a1665d774
 ---
 # Architettura
 
@@ -204,9 +204,10 @@ valore errato:
 | `reason` | Un valore dell'enum documentato: `syntax`, `missing`, `unknown_field`, `duplicate`, `type`, `enum`, `conflict`, `requires`, `range`, `length`, `state`, `stale`, e `internal` per un guasto del motore stesso, che non è un rifiuto dell'input |
 | `expected` | I valori accettati in `pointer`, mai un pattern; facoltativo, e `[]` quando nessun valore è accettato |
 | `fix` | Il campo più vicino a una chiave scritta male, o un valore corretto; per un avviso il cui luogo di memorizzazione ha un nome sbagliato, l'identificativo da cui il luogo dovrebbe prendere il nome; facoltativo |
-| `source` | Dove è salvato il valore: `{file, line}` per un file del repository, con `line` solo quando è nota, `{issue}` per una issue del tracker, `{milestone}` per una milestone del tracker, con righe e numeri a partire da 1; assente per un documento inviato direttamente |
+| `found` | I valori che la condizione rifiutata ha trovato, nell'input o nello stato, come il titolare di un checkout o la dimensione misurata di un documento. La sua forma è fissata per codice e data nella riga di quel codice nella sezione Errors della specifica che lo definisce; un codice la cui riga non dà alcuna forma non lo porta mai. Lo imposta solo un codice dichiarato con la sua forma (`FoundCode`). Facoltativo, mai `null` |
+| `source` | Dove è salvato il valore: `{file, line}` per un file del repository, con `line` solo quando è nota, `{issue}` per una issue del tracker, `{milestone}` per una milestone del tracker, `{ledger, line}` per una riga di un segmento del ledger, con `ledger` relativo alla directory comune di git, con righe e numeri a partire da 1; assente per un documento inviato direttamente |
 | `document` | Indice, da 0, del documento dell'input a cui l'errore appartiene, il cui `pointer` è allora relativo a quel documento; assente per un errore dell'input stesso |
-| `related` | Gli altri luoghi della stessa condizione, ciascuno in un altro documento dell'input: `{document, pointer}`, con i membri della sua `source` (`file` e `line`, `issue` o `milestone`) nella voce stessa quando quel documento è stato memorizzato, così l'envelope resta entro quattro livelli di oggetti (C4); facoltativo, e mai `[]` |
+| `related` | Gli altri luoghi della stessa condizione, ciascuno in un altro documento dell'input: `{document, pointer}`, con i membri della sua `source` (`file` e `line`, `issue`, `milestone`, oppure `ledger` e `line`) nella voce stessa quando quel documento è stato memorizzato, così l'envelope resta entro quattro livelli di oggetti (C4); facoltativo, e mai `[]` |
 
 Un campo facoltativo non fornito è omesso dalla forma JSON; una lista fornita vuota è scritta
 `[]`, perché assente significa non fornito e `[]` significa nessuno (ADR 0009, C2); `related` è
@@ -319,9 +320,12 @@ La condizione di un `if` usa `type`, `properties`, `required`, `enum`, `const` e
 `type: array`: un membro del tipo sbagliato dà allora solo il suo errore di `type`. Non c'è
 `pattern`: il core non contiene un motore di espressioni regolari, e un formato con nome dà un
 `fix` preciso. I formati con nome sono `date`, `utc-date-time` (con il suffisso `Z`),
+`timestamp` (un `utc-date-time` in secondi interi, senza frazione: il tempo del ledger), `sha256`
+(64 cifre esadecimali minuscole), `session-id` (`session-<ledger>-<YYYY-MM-DD>-<NN>`),
 `language-tag` (lingua, scrittura, regione e varianti di BCP 47), `tracker-handle`,
 `project-path` (un percorso relativo alla radice del progetto in una sola grafia: segmenti uniti
-da `/`, nessuno vuoto, `.` o `..`; nessun `\` e nessuna lettera di unità), `capability` (parole
+da `/`, nessuno vuoto, `.` o `..`; nessun `\` e nessuna lettera di unità), `common-dir-path` (un
+percorso relativo alla directory comune di git, nella stessa grafia), `capability` (parole
 minuscole di lettere e cifre unite da un solo trattino, lo slug della cartella di una specifica
 viva), `policy-name` (una parola minuscola di lettere, cifre e trattini che inizia con una
 lettera: un tipo, uno scope o un'area della policy del progetto), gli identificativi di ogni

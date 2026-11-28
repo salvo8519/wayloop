@@ -175,8 +175,8 @@ fn a_flattened_struct_merges_its_members_into_one_object() {
     assert_eq!(
         members,
         [
-            "code", "document", "errors", "expected", "fix", "message", "pointer", "pointers",
-            "reason", "related", "source"
+            "code", "document", "errors", "expected", "fix", "found", "message", "pointer",
+            "pointers", "reason", "related", "source"
         ]
     );
     assert_eq!(
@@ -194,7 +194,15 @@ fn an_entry_of_related_holds_the_members_of_a_source_with_its_rule() {
     let members: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
     assert_eq!(
         members,
-        ["document", "file", "issue", "line", "milestone", "pointer"]
+        [
+            "document",
+            "file",
+            "issue",
+            "ledger",
+            "line",
+            "milestone",
+            "pointer"
+        ]
     );
     assert_eq!(schema["required"], json!(["document", "pointer"]));
     let source = schema_for::<crate::Source>(Direction::Output).unwrap();
@@ -204,12 +212,19 @@ fn an_entry_of_related_holds_the_members_of_a_source_with_its_rule() {
 }
 
 #[test]
-fn the_line_of_a_source_comes_only_with_its_file() {
-    // The line is written only when it is known, never guessed (SPEC-0004 R2).
+fn the_line_of_a_source_comes_only_with_its_file_or_its_ledger() {
+    // The line of a file is written only when it is known, never guessed (SPEC-0004 R2); the
+    // line of a segment of the ledger always (SPEC-0003, Contracts of the ledger).
     let schema = schema_for::<crate::Source>(Direction::Output).unwrap();
     assert_eq!(
         schema["allOf"],
-        json!([{"if": {"required": ["line"]}, "then": {"required": ["file"]}}])
+        json!([
+            {
+                "if": {"properties": {"ledger": {"const": null}}, "required": ["line"]},
+                "then": {"required": ["file"]},
+            },
+            {"if": {"required": ["ledger"]}, "then": {"required": ["line"]}},
+        ])
     );
     assert!(schema.get("required").is_none());
 }

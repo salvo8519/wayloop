@@ -13,10 +13,16 @@
 //!
 //! ```json
 //! {"parts": [{"part": "schema", "first_file": "v1.json"}, ...],
-//!  "contracts": [{"area": "envelope", "name": "result", "version": 1, "files": [
+//!  "contracts": [{"area": "envelope", "name": "result", "version": 1,
+//!   "every_change_is_a_version": false, "files": [
 //!   {"part": "schema", "direction": "output", "path": "envelope/result/v1.json", "text": "..."}
 //! ]}]}
 //! ```
+//!
+//! `every_change_is_a_version` is the rule of the area of the contract
+//! (`Area::every_change_is_a_version`): true for the areas `events` and `ledger`, whose released
+//! versions never change, additively or not (SPEC-0003 R61). The script reads it from here, so
+//! that the list of those areas has one source.
 
 use core::fmt;
 use core::num::NonZeroU32;
@@ -83,6 +89,7 @@ pub fn contract(contract: &Contract) -> Result<Value, Fault> {
         "area": contract.area.id(),
         "name": contract.name,
         "version": contract.version.get(),
+        "every_change_is_a_version": contract.area.every_change_is_a_version(),
         "files": files,
     }))
 }
@@ -149,6 +156,7 @@ mod tests {
         let at = |folder: &str| &contracts[folders.iter().position(|f| f == folder).unwrap()];
         let envelope = at("envelope/result");
         assert_eq!(envelope["version"], 1);
+        assert_eq!(envelope["every_change_is_a_version"], false);
         let [file] = envelope["files"].as_array().unwrap().as_slice() else {
             panic!("one file")
         };
@@ -236,6 +244,16 @@ mod tests {
         );
         assert_eq!(files[0]["direction"], "input");
         assert_eq!(files[1]["part"], "output");
+        assert_eq!(generated["every_change_is_a_version"], false);
+        let event = Contract {
+            area: Area::Events,
+            ..validate
+        };
+        assert_eq!(
+            contract(&event).unwrap()["every_change_is_a_version"],
+            true,
+            "the rule of its area (SPEC-0003 R61)"
+        );
         let input: Value = serde_json::from_str(files[0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(
             input["additionalProperties"], false,
