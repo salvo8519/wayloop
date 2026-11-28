@@ -31,8 +31,9 @@ One issue of tier `substantial`:
 - pull request, checks, merge gate, approval, merge, `done`.
 
 It also covers a lease expiry and a resumed claim; a stale dispatch, a stale revision and a
-duplicate observation; the tier `small` merged under the policy waiver; and the replay of the
-produced ledger to a byte-identical state. That covers the four scenarios of
+duplicate observation; the tier `small` merged under the policy waiver, written as the profile
+`supervised` with one override (ADR 0032); and the replay of the produced ledger to a
+byte-identical state. That covers the four scenarios of
 `specs/0002-state-machine/examples/`, rewritten to the trace format of SPEC-0002 R58.
 
 ## Scope of the slice
@@ -54,6 +55,7 @@ produced ledger to a byte-identical state. That covers the four scenarios of
 | R54 to R59 | The patterns of section Plan rules |
 | Sessions S1 to S6 | Checkout, lease and hand-over of #162 |
 | The baseline `plan_observed` | Readiness, lanes and `coverage_planned`; later plan observations (items 16 to 19) are out |
+| R60 to R66 (ADR 0032, #372) | Built with profiles from the start (ADR 0032, What follows): the effective set of R60, the floor of R61, the waived resolutions of R62 for the questions of the slice, the mark of R63, R64 in `next_steps`, the refusals of R52, the constant of R65 listing only `supervised`, R66 for the merge gate with the default paths of `genesis`. The tables and the explorer cover every effective set the model reaches; the engine of the slice accepts only `supervised`, with or without the waiver of `merge` of the tier `small`, until the pull request of rollback (#370) widens the constant (R65). The notification of R63 is an adapter (SPEC-0007 R10), outside the slice. R67 (brief and roadmap change) is outside the slice with the project gates |
 
 Out of the slice, built later in M1 or M2: R8 (panel of tier `contract`); R12, and R13 to R16 for
 gates other than merge and question; R40 (superseded task); R45 to R48 (configuration gate,
@@ -101,7 +103,10 @@ of the catalogue raises the minimum engine version when it is first written (SPE
 The maintainer answered on 2026-11-25 every question that blocked the slice: SPEC-0002 Q14,
 Q15, Q16, Q17, Q19 and Q20, SPEC-0003 Q15 and Q16, and D1 to D3 below, each with the
 recommendation of the specification, and Q21 with its option (a) (decided by the maintainer on
-2026-11-25). SPEC-0002 Q18 stays open, outside the slice. No question blocks the slice:
+2026-11-25). SPEC-0002 Q18 stays open, outside the slice. The amendment of ADR 0032 (#372)
+opened SPEC-0002 Q24 to Q33, all answered by the maintainer on 2026-11-28 with the findings of
+its counter-review. SPEC-0002 Q34 (the rule waivers before SPEC-0021) was answered the same day: SPEC-0021 R7 is a
+precondition of the widening of the constant of R65, outside the slice.
 
 | Question | Blocks |
 | --- | --- |
@@ -308,8 +313,16 @@ task applies them, and the review checks them.
       tests keep that copy equal to the one function of `apply` (T5). On the state, the growth
       is linear in the observed heads: one entry of `heads` per recorded head, at most one entry
       of `seen_checks` per distinct head. The model has two sessions, so that S1 to
-      S6 and invariant 6 are explored, and covers the configurations of the slice: tier `small` or `substantial`, merge waiver for `small` or
-      none, policy with two required checks or none, task with or without coverage units. Heads
+      S6 and invariant 6 are explored, and covers the configurations of the slice: tier `small` or `substantial`, the effective set
+      of person gates projected on the classes the model reaches (`merge` of the tiers `small`
+      and `substantial`, the questions `repeated_failure` and `needs_validation` of I38; the
+      question of I46 is in the floor), each distinct projection once, computed by the function
+      of R60 from every profile and override that R52 accepts, about 7 sets, the number measured
+      by T16 against the time budget (#372 point 12, decided by the maintainer on 2026-11-28), a changed path that is
+      security-sensitive or none, policy with two required checks or none, task with or without
+      coverage units. R60 itself is tested apart (AC87). Limit: the model has no issue of tier
+      `contract`, so a defect specific to the waiver of its merge is not explored; AC17 and AC90
+      test it on the state. Heads
       are abstract values `H1` to `H3`; the conclusion of each required check is `success`,
       `failure`, `timed_out` or `cancelled`. The model step interprets the row of the table:
       selectors, guards in the order of R6, then `to` and `records` with their chained rows
@@ -366,6 +379,18 @@ task applies them, and the review checks them.
         alone within one issue state is bounded by the tracker and is not reported. This definition
         of a cycle is confirmed by the maintainer on 2026-11-28 (criterion: stability and
         maintainability).
+      - E3 to E5 hold under each configuration above (AC86, #372); E3 concerns `gate_waived` of
+        kind `merge` only (#372 B8, decided by the maintainer on 2026-11-28).
+      - E6 (AC92): no `gate_waived` of a gate class of the floor (SPEC-0002 R61), and no
+        `approval_recorded`, `question_answered` or `gate_resolved` without a modelled recorded
+        approver as actor, under every configuration.
+      - E7 of ADR 0032 (a hold on one issue never stops a ready issue of another lane) is not a
+        property of this explorer, which keeps one issue: AC91 checks it on the real code with a
+        property test and a structural test of readiness (SPEC-0002 Q31, decided by the maintainer on 2026-11-28).
+      - E8 (AC92): the cycle of merge, roadmap change proposal and change applied under a waiver
+        ends without a person, bounded by `limits.waived_roadmap_changes` (SPEC-0002 R67; #372 M3,
+        decided by the maintainer on 2026-11-28). It needs a model of P12 and P13, outside the slice with the project gates, and is
+        built with them.
     - **Counterexamples.** Each one becomes a regression test in `state/explore/regressions.rs`,
       with the sequence the explorer printed. Where it shows a defect of a rule, the task stops
       and the specification is amended at the row, with its date and origin, before any later
@@ -437,6 +462,21 @@ All new or additive; no released contract changes. Every task that adds a snapsh
 - The result of the step `pull_request` requires its head (SPEC-0002 I44, final check 5), in T2b:
   the contract `results/pull_request` of a new area `results` (#356, decided by the maintainer
   on 2026-11-28; SPEC-0003, Contracts of the ledger).
+- ADR 0032 (#372), in T2c, since T2b is done and its snapshots are on `main`: the payload of
+  `policy_set` (and the policy that a configuration gate proposes) gains `autonomy_profile`,
+  `kept_gates`, `security_sensitive_paths` and the member `categories` of the entries of
+  `waived_gates`; the payload of `gate_waived` gains `profile`, `critical`, `question`,
+  `resolution` and `proposal`; `limits_set` (and the limits that a configuration gate proposes)
+  gains `limits.waived_roadmap_changes`; `artifact_status_changed` gains `waiver`; the doc of
+  the `paths` of `branch_changes_observed` states the deleted and renamed paths; the enums
+  `autonomy_profile` and `waived_resolution`, and the values `stopped_by_policy` and
+  `awaiting_valid_block` of `hold_reason`, are new; the codes `policy_floor_not_waivable`,
+  `policy_override_conflict` and `policy_merge_gates_unordered` are new (Q24, B4), written with
+  the other codes of R52 by T6a. The constant `ENABLED_AUTONOMY_PROFILES` of `wayloop-core`
+  (R65) is not a contract. The member `waiver` of the gate issue is an artifact change of
+  SPEC-0001 (Q7), in SPEC-0001 T28 under #377. No release holds these contracts: each change follows the
+  version rules of ADR 0030 against the snapshots of `main`, and needs the maintainer's
+  approval as a contract change.
 - No command contract is added: `wayloop next`, `status` and `history` belong to SPEC-0004
   (#57). The slice drives the core through the runtime in tests. The clauses of SPEC-0002 AC45
   and AC61 that need the input schema of a command at the entry point are therefore out of the
@@ -469,18 +509,19 @@ Acceptance criteria per task:
 | T1 | (descriptions of `IssueStep`) | |
 | T2a | (value types, header, `found` and `Source`) | AC61 |
 | T2b | (payloads of the 44 kinds; the head required in the result of `pull_request`; `result_head_mismatch` with its `found` shape) | AC46 |
+| T2c | (the contract members of ADR 0032: `policy_set`, `limits_set`, `gate_waived`, `artifact_status_changed`, the hold reasons and the enums of section Autonomy profiles; #372) | |
 | T3 | AC58 (finishing part) | AC2, AC10, AC11, AC12 (genesis and format), AC17, AC26, AC49, AC50, AC56, AC57, AC58, AC65 (malformed line), each on the regenerated fixtures (B11) |
 | T4 | (dependency of P10, P11, I34, R43) | |
 | T14 | AC54, AC55 | |
 | T15 | AC1 (selector clause, and a positive and a negative case of each guard, for every row of the slice, on the model) | |
-| T16 | AC86 (E3 to E5, with items (a) and (b) of its environment), and E1, E2 of plan rule 10 | |
+| T16 | AC86 (E3 to E5, with items (a) and (b) of its environment, under every configuration of plan rule 10), AC92 (E6), and E1, E2 of plan rule 10 | |
 | T5 | AC56, AC57, AC2 (`apply`) | AC16 (state part) |
-| T6a | AC1 (rows I0 to I4), AC18, AC22, AC31 (first half), AC40, AC44, AC45 (first two clauses), AC47 (causes), AC52, AC53, AC58, AC62, AC63, AC64 (except the clause of `branch_type` `fix`), AC79 | AC14 (revision rule) |
+| T6a | AC1 (rows I0 to I4), AC18, AC22, AC31 (first half), AC40, AC44, AC45 (first two clauses), AC47 (causes), AC52, AC53, AC58, AC62, AC63, AC64 (except the clause of `branch_type` `fix`), AC79, AC87, AC93 | AC14 (revision rule) |
 | T6b | AC1 (rows I5 to I14, I27 to I29, I38, I46, I48, I50), AC5, AC6, AC7, AC23, AC25, AC26, AC27, AC28, AC29, AC31 (second half, by a fixture `limits_set`), AC32 (second half and the clause of S8, by a fixture `limits_set`), AC51, AC59, AC60, AC67, AC78 (except the clause of the answer), AC80 | AC9, AC16, AC43 (refusal), AC59, AC72 |
 | T7a | AC1 (rows I15 to I17, I20 to I23, I39, I41 to I44, I47, I49, I51), AC35, AC38, AC65, AC66, AC68 (except its last clause), AC74, AC75 | AC27 |
-| T7b | AC1 (rows I18, I19, I24 to I26, I32 to I37, I45, G1 to G7 for merge and question gates), AC13, AC14, AC17, AC30, AC33, AC34, AC36, AC37, AC68 (last clause), AC69, AC70 (first and third parts), AC72, AC73, AC76, AC78 (clause of the answer, and the clause of `review_left`), AC84 (its clauses of I16 and I39, and its six clauses of 2026-11-28 on `result_head_mismatch`, the rejected push, the check run while `verified_head` is not in `heads`, the force-push back with `seen_checks`, and `head_unchanged` at the recorded head, rest on T5, T6b and T7a; its clauses of final check 6 on a stale check run kept in `seen_checks` also rest on T7a) (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability), AC85 | |
+| T7b | AC1 (rows I18, I19, I24 to I26, I32 to I37, I45, G1 to G7 for merge and question gates), AC13, AC14, AC17, AC88 (its merge and question clauses, without its rule-waiver clauses), AC89, AC90 (its merge and question clauses), AC97 (its review clause), AC30, AC33, AC34, AC36, AC37, AC68 (last clause), AC69, AC70 (first and third parts), AC72, AC73, AC76, AC78 (clause of the answer, and the clause of `review_left`), AC84 (its clauses of I16 and I39, and its six clauses of 2026-11-28 on `result_head_mismatch`, the rejected push, the check run while `verified_head` is not in `heads`, the force-push back with `seen_checks`, and `head_unchanged` at the recorded head, rest on T5, T6b and T7a; its clauses of final check 6 on a stale check run kept in `seen_checks` also rest on T7a) (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability), AC85 | |
 | T7c | AC1 (rows I30, I31, S1 to S6), AC71, AC81 | AC44, AC45, AC47 (without the quarantine) |
-| T8 | AC3, AC19, AC20, AC21, AC24, AC39, AC41, AC77, AC82 | AC5 (decision part), AC41 (due events part), AC70 |
+| T8 | AC3, AC19, AC20, AC21, AC24, AC39, AC41, AC77, AC82, AC91 (its issue clauses, its property test and its structural test of readiness; the project gates are outside the slice) | AC5 (decision part), AC41 (due events part), AC70 |
 | T9 | AC61 (except its last clause) | AC13, AC14, AC15, AC22 (rewrite), AC24, AC48, AC63, AC64, AC65, AC68, AC71 |
 | T10 | AC46, AC47 (replay) | AC1, AC21, AC22 (mismatch), AC67, AC69 |
 | T11 | AC43 | |
@@ -491,7 +532,7 @@ merge and question gates, is in exactly one AC1 list of T6a to T7c above (second
 S11); T15 checks the selector clause of AC1 for all of them on the model first, and each task of
 `decide` checks it again on the state.
 
-Out of the slice, with their requirements: SPEC-0002 AC4, AC8 to AC12, AC83 (Q18 and Q22, with the increment of `unassigned_provider_tokens`; the member itself, always present with 0, is in the slice through T5, final check 2), AC15, AC16, AC42, AC45
+Out of the slice, with their requirements: SPEC-0002 AC4, AC8 to AC12, AC88 and AC90 (their clauses of project and configuration gates), AC88 (its rule-waiver clauses, which rest on SPEC-0021 R7, Q34; #372, decided by the maintainer on 2026-11-29, review of #375, item 4), AC91 (its project gates), AC92 (E8), AC94 to AC96, AC97 (its clause of `waiver_used`), AC83 (Q18 and Q22, with the increment of `unassigned_provider_tokens`; the member itself, always present with 0, is in the slice through T5, final check 2), AC15, AC16, AC42, AC45
 (last clause: the input schema of a command at the entry point, SPEC-0004), AC48, AC49, AC50,
 AC61 (last clause: an input time with a fraction refused by the schema of its command), AC70
 (superseded part); SPEC-0003 AC3, AC4, AC6 to AC8, AC18 to AC20, AC23, AC25,
@@ -539,7 +580,12 @@ part), AC51 to AC55, AC60, AC62, AC66.
   events against `lock_timeout_seconds` (10 seconds) and reports it in its pull request;
   SPEC-0003 Q16 decides the content.
 - **Approval first.** Every task can start once the maintainer approves the amended
-  specifications; no question of the slice is open.
+  specifications; no question of the amendment of ADR 0032 blocks a task of the slice.
+- **Safety moves from person gates to verification and rollback (ADR 0032).** A gap in the
+  explorer or in the checks is merged without a person under a wide profile. Mitigation: the
+  explorer runs every property under every effective set the model reaches (AC86, AC92), the
+  floor is a property of its own (E6), and the engine of the slice refuses every profile but
+  `supervised` until the pull request of rollback widens the constant of R65.
 - **Scenarios written before the amendments.** The files of `examples/` are not normative until
   T11 rewrites them; T6a to T7c test the rows with their own cases. The ledger fixtures of
   SPEC-0003 are not normative until T3 regenerates them (SPEC-0003 section Examples, second

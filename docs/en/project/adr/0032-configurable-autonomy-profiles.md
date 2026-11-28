@@ -113,6 +113,14 @@ confirmed by the maintainer on the same day.
 - `delegated` lets the engine proceed: every gate outside the floor is waived.
 - A rejection is always a person's act, because a waived gate is never rejected. Once a person
   has rejected, the stop of R12 waits for a person in every profile.
+- Amended on 2026-11-28 (#372, decided by the maintainer on 2026-11-28): the policy holds the
+  autonomy flat, as members at its root: `autonomy_profile`, and the overrides in two sorted
+  lists, `waived_gates` (which remove a gate class) and `kept_gates` (which add one), in place of
+  one member `autonomy` with an ordered list `overrides`. A gate class named in both lists is
+  refused, not resolved by the order written. Reason: a nested `autonomy` puts an override at a
+  fifth level of objects in the `gate_opened` of a configuration gate, beyond ADR 0009 C4, and
+  an ordered list breaks the sorted lists of the flat policy of #356. The effective set is the
+  profile, then the two lists, then the floor (SPEC-0002 R60).
 
 ### D2. Default profile
 
@@ -252,13 +260,14 @@ requires):
   recorded without a person), AC17 and AC52. A new explorer property: no gate of the floor is
   waived in any reachable state, and D5 holds (a hold on one issue never stops a ready issue of
   another lane).
-- **SPEC-0021.** The policy contract gains `autonomy` (`profile`, `overrides`) and the
-  security-sensitive paths; `merge_waived_tiers` is replaced, with its migration to `supervised`
-  plus an override.
+- **SPEC-0021.** The policy contract gains the autonomy, in the flat shape of the amendment of
+  D1 (`autonomy_profile`, `waived_gates`, `kept_gates`), and the security-sensitive paths
+  (SPEC-0021 R11 to R13). No migration is needed: `merge_waived_tiers` was never released, and
+  the flat policy of #356 is extended in place (#372, decided by the maintainer on 2026-11-28).
 - **SPEC-0001.** The actor rule gains the waived case of D6; the transitions held as data by #347
   carry the gate that guards each person transition.
-- **Events.** The payload of `policy_set` carries `autonomy` and the security-sensitive paths in
-  place of `merge_waived_tiers`; `gate_waived` carries any waivable gate class, the profile, the
+- **Events.** The payload of `policy_set` carries the autonomy in the flat shape of the
+  amendment of D1 and the security-sensitive paths; `gate_waived` carries any waivable gate class, the profile, the
   critical mark and, for a question, the resolution taken. Where these contracts are already
   released, the change is a new version (ADR 0030).
 - **SPEC-0007.** The notification of critical waivers on the tracker.

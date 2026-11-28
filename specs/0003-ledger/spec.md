@@ -332,7 +332,7 @@ only with it.
 | `gate_opened` | Approval state or question (kind `question`) | SPEC-0002 | SPEC-0002 gates; SPEC-0007 |
 | `gate_resolved` | Gate resolved, including an approved plan change | SPEC-0002 | SPEC-0002 gates; SPEC-0007 R4 |
 | `gate_withdrawn` | Gate withdrawn | SPEC-0002 | SPEC-0002 gates |
-| `gate_waived` | Merge gate waived by the policy (ADR 0029) | SPEC-0002 | SPEC-0002 R17, R39; audit |
+| `gate_waived` | A gate waived under the autonomy profile of the policy (ADR 0032, which supersedes ADR 0029; #372) | SPEC-0002 | SPEC-0002 R17, R39, R60 to R63; audit |
 | `gate_bypassed` | Merge without approval | SPEC-0002 | Reconciliation |
 | `approval_recorded` | Approval or rejection by a person (SPEC-0001 R17) | SPEC-0002 | SPEC-0002 gates |
 | `question_answered` | Answer by a person | SPEC-0002 | SPEC-0002 gates and holds; roll-up |
@@ -355,7 +355,7 @@ only with it.
 | `coverage_verdict` | One vote on one unit, with its evidence (R14, R15) | SPEC-0003 | SPEC-0002 R9, R49; coverage of R14 |
 | `coverage_stale` | A covered unit with a cited file that a merge changed (R16) | SPEC-0003 | SPEC-0002 R50; SPEC-0009 R11 |
 | `policy_evaluated` | Evaluation of the policy on a pull request | SPEC-0021 R7 | SPEC-0021 R8 |
-| `waiver_used` | Waiver of a policy rule | SPEC-0021 R7 | SPEC-0021 R8 |
+| `waiver_used` | Waiver of a policy rule | SPEC-0021 R7 | SPEC-0021 R8; SPEC-0002 R66 and the withdrawal of a merge waiver (section Gates and approval states; #372, decided by the maintainer on 2026-11-29) |
 
 The catalogue holds 58 kinds; `subject_resumed` was added on 2026-11-25 (counter-review item
 23). A stopped ledger is not an event: a broken chain cannot be

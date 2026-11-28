@@ -5,7 +5,7 @@
 | Status | Approved |
 | Milestone | M0 · Foundations |
 | Owner | @salvo8519 |
-| Related | #3, #4, #5, #6, #95, #160; ADR 0002, 0003, 0007, 0008, 0009, 0012, 0014, 0016, 0017; SPEC-0002, SPEC-0003, SPEC-0004, SPEC-0005, SPEC-0007, SPEC-0009, SPEC-0011, SPEC-0012, SPEC-0013, SPEC-0021 |
+| Related | #3, #4, #5, #6, #95, #160, #347, #372; ADR 0002, 0003, 0007, 0008, 0009, 0012, 0014, 0016, 0017, 0032; SPEC-0002, SPEC-0003, SPEC-0004, SPEC-0005, SPEC-0007, SPEC-0009, SPEC-0011, SPEC-0012, SPEC-0013, SPEC-0021 |
 | Commit scope | schemas |
 
 ## Problem
@@ -86,6 +86,7 @@ Every level of the loop must have a validated structure so that the engine can c
 - **AC35** (R1): Given an acceptance criterion with the verification `judge` and no `rubric`, when validated, then it is refused with the reason `requires`. Verification: TDD.
 - **AC36** (R6, R12): Given a living specification in Markdown with the extra section `## Notes`, the verification text `property test for production, TDD for validation`, and the heading `## Requisiti` instead of `## Requirements (EARS)`, when normalised, then `## Notes` and `## Requisiti` are kept as prose, `verification` is `[property, tdd]`, and `/requirements` is reported with the reason `missing`. Verification: TDD.
 - **AC37** (R26): Given a discovery that found no folder of a location (`locations: []`), when validated, then the result succeeds with the warning `artifact_location_missing`, reason `missing`, at `/locations`, and the check `artifact_locations` is listed as run; given documents named or sent directly, without `locations`, then the check is listed as not done with the reason `input_absent`. Verification: TDD.
+- **AC38** (R13): Given a brief in `draft` and the transition to `approved` asked by the engine with no waiver, when it is checked against the transitions held as data, then it is refused with `transition_refused`, the reason `state` and no target in `expected`; given the same transition asked by the engine with the reference of a `gate_waived` of kind `brief`, then it is allowed and recorded with the engine as actor and that reference; given the move of the brief to `superseded` asked by the engine with a reference of a `gate_waived`, then it is refused, since no gate guards it; given the transition of the brief to `approved` asked by the engine with the reference of a `gate_waived` of kind `council_report`, or of kind `brief` whose subject is another brief, then it is refused with `transition_refused` and the reason `state`; given the gate issue of a waived brief moved to `done` with `waiver` and no `approved_by`, then it is valid, and given it with both, or with neither, then it is refused with the reason `requires` (#372, ADR 0032 D6, decided by the maintainer on 2026-11-28; the negative cases, #372 point 8, and the member `waiver`, Q7, decided by the maintainer on 2026-11-28). Verification: TDD.
 
 ## Artifact model
 
@@ -239,7 +240,8 @@ two writable copies of one item would drift. `wayloop init` creates the folders 
 
 The tables list the transitions the model allows (R13) and the initial statuses (R19).
 Triggers and guards are specified in SPEC-0002; a transition marked "person" is an approval
-state that the loop cannot pass (constitution IV). `done` and `superseded` are terminal for
+state, which the loop cannot pass unless the recorded project policy waives the gate that guards
+it (constitution IV as amended by ADR 0032; the third case of the actor rule below). `done` and `superseded` are terminal for
 every type: an artifact in a terminal status is not changed again, and its broken links are
 warnings, not errors (R3).
 
@@ -250,6 +252,36 @@ of a person (SPEC-0002 G2, G3, I34) has the actor person. A change by another ac
 status the artifact already has, is not listed and is refused under R13, with the targets that
 actor may reach from the current status in `expected`, none from a terminal status (#347,
 decided by the maintainer on 2026-11-28).
+
+A third case completes the rule (#372, ADR 0032 D6, decided by the maintainer on 2026-11-28): a
+transition whose actor is a person may be taken by the engine when the recorded project policy
+waives the gate that guards it (SPEC-0002 R17, row G7). The transition is recorded with the
+engine as actor, no person in `by`, and the reference of the `gate_waived` event that allows it
+(member `waiver` of `artifact_status_changed`, SPEC-0002 section Events); it is never recorded as
+the act of a person. A transition guarded by a gate of the floor of SPEC-0002 R61 never has this
+case (today no artifact transition is guarded by one), and a transition that no gate guards, such as a move to `superseded` asked by a person, is
+not a waived transition and keeps the actor person. The transitions held as data by #347 carry,
+for each person transition, the gate kind that guards it, so that the core decides the third
+case from the data (#372, ADR 0032 "What follows"). Which gate guards each person transition is
+listed in the table below (#372, Q7, decided by the maintainer on 2026-11-28). The engine takes a waived transition only with the
+reference of a `gate_waived` whose kind guards that transition and whose subject is the artifact,
+or the subject of the gate issue; any other reference is refused under R13 (#372 point 8,
+decided by the maintainer on 2026-11-28).
+
+| Type | Person transition | Gate kind that guards it (SPEC-0002) |
+| --- | --- | --- |
+| Brief | `draft` to `approved` | `brief` |
+| Council report | `draft` to `approved` | `council_report` |
+| Gate issue | `draft` to `done` | The gate of its subject, `brief` or `council_report` (Q7) |
+| Milestone, epic, user story, task | `draft` to `approved` | `roadmap` or `roadmap_change` |
+| Living specification | `draft` or `surveyed` to `approved` | `specification` |
+| Change delta | Its person transitions | Owned by SPEC-0009, outside this table until that specification names their gate |
+| Every type | A move to `superseded`; a milestone or a living specification to `done` | None: always the act of a person |
+
+This table is derived by #372 from the transitions of this specification and the rows of
+SPEC-0002, and confirmed with Q7 (decided by the maintainer on 2026-11-28). Where the class `specification` is waived, the
+transition of a living specification to `approved` is taken at the merge of the pull request that
+sets it to `Approved` (SPEC-0002, section Gates and approval states).
 
 | Type | Initial statuses |
 | --- | --- |
@@ -312,7 +344,8 @@ issue to close (R10).
 | --- | --- | --- | --- |
 | `subject` | `BRIEF` or `COUNCIL` identifier | yes | The brief or council report submitted for approval |
 | `issue` | integer | when `status` is `done`; optional in `draft` and `superseded` (decided by the maintainer on 2026-11-23) | Tracker number |
-| `approved_by` | string, tracker handle | when `status` is `done` | Person who approved, as recorded in the ledger (R17) |
+| `approved_by` | string, tracker handle | when `status` is `done` and the gate was approved by a person; absent when `waiver` is present | Person who approved, as recorded in the ledger (R17) |
+| `waiver` | string, SHA-256 of the `gate_waived` event | when `status` is `done` and the gate was waived under the autonomy profile of the policy (SPEC-0002 R17); absent when `approved_by` is present | The waiver that let the engine move the gate issue to `done`; it names no person, since no person approved (#372, Q7, decided by the maintainer on 2026-11-28) |
 
 - Identifier: `GATE-<seq>`.
 - Statuses: `draft`, `done`, `superseded`.
@@ -923,3 +956,4 @@ expected pointer and reason.
 - [x] **Q4. How is a collision of identifiers resolved?** Decided by the maintainer on 2026-11-17: (a), the branch that is not yet merged takes a new identifier before it merges.
 - [x] **Q5. Are ADRs a checked kind?** Decided by the maintainer on 2026-11-17: (b), no new kind; a citation `ADR <NNNN>` with no ADR of that number gives a warning.
 - [x] **Q6. How are `tokens` counted?** Decided by the maintainer on 2026-11-17: (b), the deterministic estimate computed by the engine.
+- [x] **Q7. Which gate guards each person transition, and what does a gate issue record when its gate is waived?** (#372; ADR 0032 D6.) Decided by the maintainer on 2026-11-28 (#372, with SPEC-0002 Q32): (a), with the member named `waiver` as in `artifact_status_changed`: the gate issue moves to `done` with the engine as actor and the reference of the `gate_waived`, and `waiver` takes the place of `approved_by`, exactly one of the two being present; the status in the file of a brief or a council report approved under a waiver is written through a pull request, as after an approval (R17). The rows of the table of section Statuses and transitions are confirmed.
