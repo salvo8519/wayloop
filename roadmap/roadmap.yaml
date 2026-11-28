@@ -128,6 +128,7 @@ milestones:
           - { issue: 307, title: "The map of lines is typed in the contract of validate", status: done }
           - { issue: 320, title: "Validate reports a project without any artifact location", status: done }
           - { issue: 344, title: "Read the ADR list of the project for wayloop validate", spec: "0001", status: done }
+          - { issue: 364, title: "One error per value when a string fails its length and its format", spec: "0001", status: open }
       - title: "Agent process"
         issue: 19
         labels: ["area:agents"]
@@ -172,7 +173,7 @@ milestones:
           - { issue: 49, title: "Next step and ready work", spec: "0002", status: open }
           - { issue: 58, title: "Dry run of the issue cycle on local fixtures", spec: "0002", status: open }
           - { issue: 347, title: "Allowed status transitions of artifacts as data in the core", spec: "0001", status: open }
-          - { issue: 354, title: "Align the IssueStep descriptions with the issue states", spec: "0002", status: open }
+          - { issue: 354, title: "Align the IssueStep descriptions with the issue states", spec: "0002", status: done }
           - { issue: 357, title: "Transition table of the slice as data", spec: "0002", status: open }
           - { issue: 358, title: "Guard predicates, selectors and the model of the state machine", spec: "0002", status: open }
           - { issue: 359, title: "Explorer of event sequences of the state machine", spec: "0002", status: open }

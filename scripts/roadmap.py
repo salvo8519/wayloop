@@ -269,12 +269,22 @@ def title_problems(data: dict[str, Any]) -> list[str]:
     return problems
 
 
-def check(pr_body_file: Path | None) -> int:
+def body_text(path: Path | None, what: str) -> str | None:
+    """The text of the body file `path`, None without one; `what` names it in the refusal.
+
+    Every body option names a file: a body given as text is a missing file, refused with its
+    name before anything is created or sent, never a trace (2026-11-28, #364).
+    """
+    if path is None:
+        return None
     try:
-        body = pr_body_file.read_text(encoding="utf-8") if pr_body_file else None
+        return path.read_text(encoding="utf-8")
     except OSError as error:
-        print(f"Cannot read the pull request body from the file {pr_body_file}: {error}")
-        return 1
+        sys.exit(f"Cannot read the {what} from the file {path}: {error}")
+
+
+def check(pr_body_file: Path | None) -> int:
+    body = body_text(pr_body_file, "pull request body")
     problems = problems_of(load(), body)
     if problems:
         print("Roadmap problems:\n  " + "\n  ".join(problems))
@@ -596,13 +606,12 @@ def new_issue(args: argparse.Namespace) -> int:
             "--spec takes the four-digit number of a specification, for example 0001, "
             f"not '{args.spec}'"
         )
+    text = body_text(args.body, "issue body") or ""
     labels = [x for x in (args.labels or "").split(",") if x]
     numbers = github_milestones()
     if milestone["title"] not in numbers:
         sys.exit(f"milestone '{milestone['title']}' does not exist on GitHub")
-    body = with_parent(
-        args.body.read_text(encoding="utf-8") if args.body else "", epic.get("issue")
-    )
+    body = with_parent(text, epic.get("issue"))
     created = _github.api(
         f"repos/{REPO}/issues",
         method="POST",
@@ -655,6 +664,7 @@ def edit_issue(
     """
     if title is None and body_file is None:
         sys.exit("nothing to change: give --title, --body or both")
+    new_text = body_text(body_file, "issue body")
     data = load()
     found = planned_item(data, number)
     if found is None:
@@ -671,7 +681,7 @@ def edit_issue(
     path = f"repos/{REPO}/issues/{number}"
     current = api(path) or {}
     old_body = current.get("body") or ""
-    new = with_parent(body_file.read_text(encoding="utf-8") if body_file else old_body, epic)
+    new = with_parent(old_body if new_text is None else new_text, epic)
     payload: dict[str, Any] = {}
     if item["title"] != current.get("title"):
         payload["title"] = item["title"]
@@ -708,7 +718,7 @@ def main() -> None:
     n.add_argument("--title", required=True)
     n.add_argument("--labels")
     n.add_argument("--spec")
-    n.add_argument("--body", type=Path)
+    n.add_argument("--body", type=Path, metavar="FILE", help="file that holds the issue body")
     ed = sub.add_parser("edit", help="change the title or body of a planned issue")
     ed.add_argument("issue", type=int)
     ed.add_argument("--title")
