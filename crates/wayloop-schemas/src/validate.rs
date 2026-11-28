@@ -116,6 +116,18 @@ crate::contract_enum! {
     }
 }
 
+impl Status {
+    /// The terminal statuses of every type: an artifact in one is not changed again (SPEC-0001,
+    /// Statuses and transitions).
+    pub const TERMINAL: [Status; 2] = [Status::Done, Status::Superseded];
+
+    /// Whether the status is terminal, one of [`Status::TERMINAL`].
+    #[must_use]
+    pub fn is_terminal(self) -> bool {
+        Self::TERMINAL.contains(&self)
+    }
+}
+
 /// Where a document was read: exactly one of `file`, `issue`, `milestone`, which the core
 /// checks. The member present tells the form, with no tag, as for `source` of an error: a choice
 /// without a kind, against the letter of ADR 0009 C4, so that the input and the error report

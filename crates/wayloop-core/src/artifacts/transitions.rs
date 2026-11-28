@@ -4,14 +4,15 @@
 //! The table is the lines "Transitions:" of SPEC-0001, one row per kind, source and target;
 //! `tests/process/test_artifact_transitions.py` keeps it equal to them, since the crate embeds
 //! no file outside its folder. The spellings of the kinds and statuses are those of the
-//! contract enums of `wayloop-schemas`, and the actors those of [`ActorKind`].
+//! contract enums of `wayloop-schemas`: each row is checked, when compiled, against the status
+//! enum of its type and held as a [`Status`]; the actors are those of [`ActorKind`].
 //!
 //! A transition is allowed only to the actor its row names. The actor is who decides the
-//! change: a person transition recorded by the engine on the approval of a person (SPEC-0002
-//! G2) is taken with the actor `person` (SPEC-0001, Statuses and transitions; #347). A change
-//! outside the table is refused with `transition_refused`, the reason `state` at `/status` and
-//! the targets that actor may reach from the source status in `expected` (R13), which is empty
-//! from a terminal status. The engine takes its own transitions only on the triggers of
+//! change: a transition that the engine records on the approval or the rejection of a person
+//! (SPEC-0002 G2, G3, I34) is taken with the actor `person` (SPEC-0001, Statuses and
+//! transitions; #347). A change outside the table is refused with `transition_refused`, the
+//! reason `state` at `/status` and the targets that actor may reach from the source status in
+//! `expected` (R13), which is empty from a terminal status. The engine takes its own transitions only on the triggers of
 //! SPEC-0002 (R43); the guards of P10, P11 and I34 call [`check`] for a person.
 
 use wayloop_schemas::artifact::{
@@ -20,6 +21,7 @@ use wayloop_schemas::artifact::{
 };
 use wayloop_schemas::contract::rules::STATUS;
 use wayloop_schemas::event::ActorKind;
+use wayloop_schemas::validate::Status;
 
 use super::codes;
 use crate::{Error, Pointer, Reason};
@@ -30,9 +32,9 @@ pub struct Transition {
     /// The artifact type.
     pub kind: ArtifactKind,
     /// The status the artifact leaves.
-    pub from: &'static str,
+    pub from: Status,
     /// The status the artifact enters.
-    pub to: &'static str,
+    pub to: Status,
     /// Who may take it: a person, the engine, or either.
     pub by: &'static [ActorKind],
 }
@@ -41,19 +43,20 @@ pub struct Transition {
 const PERSON: &[ActorKind] = &[ActorKind::Person];
 /// Taken by the engine, on a trigger of SPEC-0002 (R43).
 const ENGINE: &[ActorKind] = &[ActorKind::Engine];
-/// Taken by a person, or by the engine on the trigger that SPEC-0001 names.
+/// Taken by a person, or by the engine on the trigger that SPEC-0001 names: the gate issue
+/// whose subject is superseded (SPEC-0002 G5).
 const PERSON_OR_ENGINE: &[ActorKind] = &[ActorKind::Person, ActorKind::Engine];
 
 /// The rows of the table, one per transition: for each kind, its status enum and each
-/// `<from> => <to> by <actors>;`, spelt by the enum, so that a status of another type does not
-/// compile.
+/// `<from> => <to> by <actors>;`. Each status is named in the enum of the kind, so that a
+/// status of another type does not compile, and held as the [`Status`] of the same name.
 macro_rules! transitions {
     ($($kind:ident: $status:ident { $($from:ident => $to:ident by $by:ident;)+ })+) => {
         &[$($(
             Transition {
                 kind: ArtifactKind::$kind,
-                from: $status::$from.id(),
-                to: $status::$to.id(),
+                from: { let _ = $status::$from; Status::$from },
+                to: { let _ = $status::$to; Status::$to },
                 by: $by,
             },
         )+)+]
@@ -125,19 +128,15 @@ pub const TRANSITIONS: &[Transition] = transitions! {
         Implementing => Approved by ENGINE;
         Implementing => Done by ENGINE;
         Approved => Done by ENGINE;
-        Draft => Superseded by PERSON_OR_ENGINE;
-        Approved => Superseded by PERSON_OR_ENGINE;
-        Implementing => Superseded by PERSON_OR_ENGINE;
+        Draft => Superseded by PERSON;
+        Approved => Superseded by PERSON;
+        Implementing => Superseded by PERSON;
     }
 };
 
 /// The statuses that `by` may move an artifact of `kind` to from the status `from`, in the
 /// order of the table; none from a terminal status or a status the type does not have.
-pub fn targets(
-    kind: ArtifactKind,
-    from: &str,
-    by: ActorKind,
-) -> impl Iterator<Item = &'static str> + '_ {
+pub fn targets(kind: ArtifactKind, from: Status, by: ActorKind) -> impl Iterator<Item = Status> {
     TRANSITIONS
         .iter()
         .filter(move |t| t.kind == kind && t.from == from && t.by.contains(&by))
@@ -152,15 +151,23 @@ pub fn targets(
 /// # Errors
 ///
 /// The refusal above, boxed.
-pub fn check(kind: ArtifactKind, from: &str, to: &str, by: ActorKind) -> Result<(), Box<Error>> {
-    let allowed: Vec<&str> = targets(kind, from, by).collect();
+pub fn check(
+    kind: ArtifactKind,
+    from: Status,
+    to: Status,
+    by: ActorKind,
+) -> Result<(), Box<Error>> {
+    let allowed: Vec<Status> = targets(kind, from, by).collect();
     if allowed.contains(&to) {
         return Ok(());
     }
     let message = if allowed.is_empty() {
-        format!("A {by} cannot move a {kind} from {from} to any status.")
+        format!("The actor {by} cannot move the {kind} from `{from}` to any status.")
     } else {
-        format!("A {by} cannot move a {kind} from {from} to {to}; the allowed targets are listed.")
+        format!(
+            "The actor {by} cannot move the {kind} from `{from}` to `{to}`; the targets it may \
+             reach are listed."
+        )
     };
     let error = Error::new(
         codes::TRANSITION_REFUSED,
@@ -168,7 +175,7 @@ pub fn check(kind: ArtifactKind, from: &str, to: &str, by: ActorKind) -> Result<
         Pointer::root().join(STATUS),
         Reason::State,
     )
-    .with_expected(allowed);
+    .with_expected(allowed.into_iter().map(Status::id));
     Err(Box::new(error))
 }
 

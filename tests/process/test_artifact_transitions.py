@@ -4,7 +4,8 @@ The lines "Transitions:" of every artifact type in `specs/0001-artifact-model/sp
 which status changes the type allows and who takes each one, a person or the engine. The core
 holds them as data in `crates/wayloop-core/src/artifacts/transitions.rs`. A crate embeds no
 file outside its folder, so the comparison runs here: both sides are read into one set of
-`(kind, from, to, actor)` and compared, each side read by its own reader.
+`(kind, from, to, actor)` and compared, each side read by its own reader. Each reader fails on
+text it cannot read instead of skipping it.
 """
 
 from __future__ import annotations
@@ -12,11 +13,13 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+import schema_snapshots as snapshots
 from conftest import ROOT
 
 SPEC = ROOT / "specs" / "0001-artifact-model" / "spec.md"
+STATE_MACHINE = ROOT / "specs" / "0002-state-machine" / "spec.md"
 TABLE = ROOT / "crates" / "wayloop-core" / "src" / "artifacts" / "transitions.rs"
-SNAPSHOTS = ROOT / "schemas" / "artifacts"
 
 # The headings of SPEC-0001 that describe an artifact type, with its `kind`.
 KINDS = {
@@ -42,6 +45,10 @@ EXCEPT = re.compile(
     r"as for the (?P<base>[a-z ]+), except `(?P<from>\w+)` to `(?P<to>\w+)`, "
     r"taken by the (?P<actor>person|engine)\b"
 )
+# A transition written in prose: what a reader must never leave unread.
+MOTIF = re.compile(r"`\w+` to `\w+`")
+ROW = re.compile(r"\s*(\w+) => (\w+) by (\w+);")
+OR_ACTOR = re.compile(r"\bor (?:person|engine)\b")
 
 
 def bracketed(text: str, start: int) -> tuple[str, int]:
@@ -54,15 +61,30 @@ def bracketed(text: str, start: int) -> tuple[str, int]:
             depth -= 1
             if depth == 0:
                 return text[start:index], index + 1
-    assert depth == 0, text[start - 1 :]
-    return "", len(text)
+    message = f"unclosed bracket: {text[start - 1 :]}"
+    raise AssertionError(message)
 
 
 def actors(note: str) -> set[str]:
-    """Who takes a transition: the actor the note starts with, and each `or <actor>` of it."""
-    first = note.split(maxsplit=1)[0].rstrip(",:")
+    """Who takes a transition: the actor the note starts with, and the actor of each clause
+    of the note that starts with `or <actor>`. An `or <actor>` anywhere else fails."""
+    clauses = [clause.strip() for clause in re.split(r"[;,:]", note)]
+    first = clauses[0]
     assert first in ACTORS, note
-    return {first} | set(re.findall(r"\bor (person|engine)\b", note))
+    found = {first}
+    leading = 0
+    for clause in clauses[1:]:
+        match = OR_ACTOR.match(clause)
+        if match is not None:
+            found.add(match.group(0).removeprefix("or "))
+            leading += 1
+    assert len(OR_ACTOR.findall(note)) == leading, f"an actor out of place: {note}"
+    return found
+
+
+def unread(rest: str) -> None:
+    """Fails when the text left after the transitions still names a transition."""
+    assert MOTIF.search(rest) is None, f"a transition left unread: {rest}"
 
 
 def transitions(text: str, statuses: list[str]) -> set[tuple[str, str, str]]:
@@ -86,12 +108,24 @@ def transitions(text: str, statuses: list[str]) -> set[tuple[str, str, str]]:
     assert rows, text
     rest = text[position:]
     assert rest in ("", ".") or rest.startswith(". "), rest
+    unread(rest)
     return rows
+
+
+def entries(lines: list[str]) -> list[str]:
+    """The lines of the specification, each indented continuation joined to its entry."""
+    joined: list[str] = []
+    for line in lines:
+        if joined and line[:1].isspace() and line.strip() and joined[-1].startswith("- "):
+            joined[-1] = f"{joined[-1]} {line.strip()}"
+        else:
+            joined.append(line)
+    return joined
 
 
 def specification() -> set[Row]:
     """The transitions of every artifact type of SPEC-0001, by `kind`."""
-    lines = SPEC.read_text(encoding="utf-8").splitlines()
+    lines = entries(SPEC.read_text(encoding="utf-8").splitlines())
     by_heading: dict[str, set[tuple[str, str, str]]] = {}
     heading = ""
     statuses: list[str] = []
@@ -108,6 +142,7 @@ def specification() -> set[Row]:
             if derived is None:
                 by_heading[heading] = transitions(text, statuses)
                 continue
+            unread(text[derived.end() :])
             base = by_heading[derived.group("base").capitalize()]
             pair = (derived.group("from"), derived.group("to"))
             assert any(row[:2] == pair for row in base), pair
@@ -123,6 +158,17 @@ def snake(name: str) -> str:
     return re.sub(r"(?<!^)([A-Z])", r"_\1", name).lower()
 
 
+def current_snapshot(kind: str) -> dict[str, object]:
+    """The current schema snapshot of the artifact type `kind`, named by its manifest."""
+    manifest = snapshots.read_manifest(ROOT, f"artifacts/{kind}")
+    assert manifest, kind
+    file = manifest["versions"][manifest["current"]]["file"]
+    snapshot: dict[str, object] = json.loads(
+        (ROOT / snapshots.SCHEMAS / file).read_text(encoding="utf-8")
+    )
+    return snapshot
+
+
 def core() -> set[Row]:
     """The rows of the table of the core, with the spellings of their enums."""
     text = TABLE.read_text(encoding="utf-8")
@@ -135,9 +181,15 @@ def core() -> set[Row]:
     rows: set[Row] = set()
     count = 0
     for kind, enum, block in re.findall(r"(\w+): (\w+) \{(.*?)\}", body.group(1), re.DOTALL):
-        snapshot = json.loads((SNAPSHOTS / snake(kind) / "v1.json").read_text(encoding="utf-8"))
-        known = snapshot["$defs"][enum]["enum"]
-        for source, target, by in re.findall(r"(\w+) => (\w+) by (\w+);", block):
+        defs = current_snapshot(snake(kind))["$defs"]
+        assert isinstance(defs, dict), kind
+        known = defs[enum]["enum"]
+        for line in block.splitlines():
+            if not line.strip():
+                continue
+            row = ROW.fullmatch(line)
+            assert row, f"a row of {kind} the reader cannot read: {line!r}"
+            source, target, by = row.groups()
             count += 1
             for status in (source, target):
                 assert snake(status) in known, (kind, status)
@@ -146,13 +198,6 @@ def core() -> set[Row]:
     return rows
 
 
-def test_the_table_of_the_core_is_the_transitions_of_the_specification() -> None:
-    spec, table = specification(), core()
-    assert sorted(spec - table) == [], "in SPEC-0001, not in the core"
-    assert sorted(table - spec) == [], "in the core, not in SPEC-0001"
-
-
-STATE_MACHINE = ROOT / "specs" / "0002-state-machine" / "spec.md"
 ENGINE_HEADER = "| Artifact | Transition | Trigger |"
 # The names of SPEC-0002 for the artifact types, with their `kind`.
 ENGINE_NAMES = {
@@ -164,6 +209,9 @@ ENGINE_NAMES = {
     "gate issue": "gate",
     "change delta": "change",
 }
+# Transitions that the engine records on the decision of a person: the actor is the person
+# (SPEC-0001, Statuses and transitions; #347, decided by the maintainer on 2026-11-28).
+RECORDED_FOR_A_PERSON = {("gate", "draft", "done")}
 
 
 def engine_transitions() -> set[tuple[str, str, str]]:
@@ -181,16 +229,28 @@ def engine_transitions() -> set[tuple[str, str, str]]:
     return rows
 
 
+def test_the_table_of_the_core_is_the_transitions_of_the_specification() -> None:
+    spec, table = specification(), core()
+    assert sorted(spec - table) == [], "in SPEC-0001, not in the core"
+    assert sorted(table - spec) == [], "in the core, not in SPEC-0001"
+
+
 def test_every_transition_the_engine_takes_is_a_row_of_the_engine() -> None:
     table = core()
     for kind, source, target in sorted(engine_transitions()):
-        if (kind, source, target) == ("gate", "draft", "done"):
-            # The engine records the approval of a person (G2): the actor is the person who
-            # decides (SPEC-0001, Statuses and transitions; #347).
+        if (kind, source, target) in RECORDED_FOR_A_PERSON:
             assert (kind, source, target, "person") in table
             assert (kind, source, target, "engine") not in table
             continue
         assert (kind, source, target, "engine") in table, (kind, source, target)
+
+
+def test_every_row_of_the_engine_has_a_trigger_in_the_state_machine() -> None:
+    # R43: the engine takes its transitions only on the triggers of SPEC-0002. No exception.
+    triggered = engine_transitions()
+    for kind, source, target, actor in sorted(core()):
+        if actor == "engine":
+            assert (kind, source, target) in triggered, (kind, source, target)
 
 
 def test_the_reader_of_the_specification_reads_the_amended_and_derived_lines() -> None:
@@ -198,6 +258,8 @@ def test_the_reader_of_the_specification_reads_the_amended_and_derived_lines() -
     # Amended on 2026-11-25: the task from `approved` to `done`, and the gate of a rejection.
     assert ("task", "approved", "done", "engine") in spec
     assert {("gate", "draft", "superseded", a) for a in ACTORS} <= spec
+    # The supersession of a task is the decision of a person, also on an expansion (#347).
+    assert ("task", "approved", "superseded", "engine") not in spec
     # The epic is as the milestone except who takes `implementing` to `done`.
     assert ("epic", "implementing", "done", "engine") in spec
     assert ("epic", "implementing", "done", "person") not in spec
@@ -205,3 +267,17 @@ def test_the_reader_of_the_specification_reads_the_amended_and_derived_lines() -
     # Any non-terminal status of a specification, `surveyed` included.
     assert ("specification", "surveyed", "superseded", "person") in spec
     assert not any(row[1] in TERMINAL for row in spec)
+
+
+def test_the_readers_fail_on_what_they_cannot_read() -> None:
+    with pytest.raises(AssertionError, match="left unread"):
+        transitions("`draft` to `approved` (person). Then `approved` to `done`.", ["draft"])
+    with pytest.raises(AssertionError, match="out of place"):
+        actors("person, then the engine or engine")
+    with pytest.raises(AssertionError, match="unclosed bracket"):
+        bracketed("(person", 1)
+    assert actors("person, or engine when the subject is superseded") == {"person", "engine"}
+    assert actors("person: approval on the issue, recorded by the engine") == {"person"}
+    assert ROW.fullmatch("        Approved=>Done by PERSON;") is None
+    joined = entries(["- Transitions: `a` to `b` (person);", "  `b` to `c` (engine).", ""])
+    assert joined[0] == "- Transitions: `a` to `b` (person); `b` to `c` (engine)."
