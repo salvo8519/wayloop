@@ -8,9 +8,10 @@
 //!
 //! - An artifact whose identifier the base gives changed its status by a change of a document:
 //!   the form of the change is checked against the rows of every actor
-//!   ([`transitions::change`]), since `validate` sees the change, not who made it; the engine
-//!   checks the actor (SPEC-0002, #376; #6, decided by the maintainer on 2026-11-28). An
-//!   unchanged status passes.
+//!   ([`transitions::change`]), since `validate` sees the change, not who made it; the actor
+//!   is not checked here, and the engine will check it against the ledger, as planned in #376
+//!   (SPEC-0002, #376; #6, decided by the maintainer on 2026-11-28). An unchanged status
+//!   passes.
 //! - An artifact the base does not give is new: its status is one of the initial statuses of
 //!   its type ([`transitions::created`]).
 //!

@@ -425,10 +425,9 @@ moved from `approved` to `implementing` passes. `done` and `superseded` are term
 artifact in either is not changed again. An unchanged status is no change and passes. `validate`
 checks the form of a change, not its actor: it sees a change of a document, not who made it, so
 it accepts a change that any actor may take, a person or the engine. Whether a person's
-transition was taken by a person, or under a recorded waiver, is not a check of this command: it
-belongs to the engine, which compares the status changes in the files with its ledger. Every
-artifact type starts in `draft`, and a living specification also in `surveyed`, written by the
-survey of an existing project: a new task in `implementing` is refused with `draft` in
+transition was taken by a person, or under a recorded waiver, is not checked by this command.
+Every artifact type starts in `draft`, and a living specification also in `surveyed`, written by
+the survey of an existing project: a new task in `implementing` is refused with `draft` in
 `expected`, and a new specification in `surveyed` passes. These errors carry no `fix`: the
 status to write depends on the work, not on the document. A status the type does not have is an
 error of the schema alone, with the reason `enum`.

@@ -54,7 +54,7 @@ impl TempProject {
     /// `program`, run in the root, with `GIT_CEILING_DIRECTORIES` set to the folder that holds
     /// the root, so that git never finds a repository above the project, the temporary folder
     /// of a machine inside a repository included, and without the variables of
-    /// [`LOCAL_GIT_VARIABLES`](crate::project::LOCAL_GIT_VARIABLES).
+    /// `LOCAL_GIT_VARIABLES`, through `without_local_git`.
     #[must_use]
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut command = Command::new(program);

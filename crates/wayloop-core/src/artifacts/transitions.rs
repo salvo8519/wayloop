@@ -18,11 +18,10 @@
 //!
 //! `validate` sees a change of a document against the default branch, not who made it, so
 //! [`change`] checks its form against the rows of every actor: a change that no row of the
-//! type holds is refused, with the statuses any actor may reach in `expected`. That a person
-//! transition was taken by a person, or under a recorded waiver, is checked by the engine where
-//! the actor is known: [`check`] for the actor of a change it records, and the comparison of
-//! each status change it observes in the files with the ledger (SPEC-0002, #376; #6, decided by
-//! the maintainer on 2026-11-28). An unchanged status is no change.
+//! type holds is refused, with the statuses any actor may reach in `expected`. Where the actor
+//! is known, [`check`] decides whether that actor may take the change; the comparison of the
+//! status changes in the files with the ledger is planned in #376 (SPEC-0002, #376; #6,
+//! decided by the maintainer on 2026-11-28). An unchanged status is no change.
 //!
 //! The initial statuses of each type are data too, in [`INITIAL`] (R19): an artifact created
 //! in another status is refused by [`created`] with the code `initial_status`.

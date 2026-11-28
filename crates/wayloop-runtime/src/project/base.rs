@@ -52,7 +52,7 @@ const DEFAULT_BRANCH: &str = "refs/remotes/origin/HEAD";
 /// its local variables (`git rev-parse --local-env-vars`). Git runs without them, so that the
 /// repository read is always the one that holds the root of the project; the tests run git
 /// without them too, through [`without_local_git`].
-pub const LOCAL_GIT_VARIABLES: [&str; 15] = [
+pub(crate) const LOCAL_GIT_VARIABLES: [&str; 15] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
@@ -71,7 +71,7 @@ pub const LOCAL_GIT_VARIABLES: [&str; 15] = [
 ];
 
 /// `command` without the variables of [`LOCAL_GIT_VARIABLES`].
-pub fn without_local_git(command: &mut Command) -> &mut Command {
+pub(crate) fn without_local_git(command: &mut Command) -> &mut Command {
     for variable in LOCAL_GIT_VARIABLES {
         command.env_remove(variable);
     }
@@ -134,7 +134,7 @@ impl std::error::Error for BaseError {}
 /// commit holds more than [`MAX_FILES`] stored artifacts.
 pub fn base(root: &Path, reference: Option<&str>) -> Result<Option<Vec<BaseStatus>>, LoadError> {
     let shown = reference.unwrap_or(DEFAULT_BRANCH);
-    if !versioned(root, reference)? {
+    if !versioned(root, shown, reference.is_some())? {
         return Ok(None);
     }
     let commit = match (reference, commit(root, shown)) {
@@ -149,16 +149,16 @@ pub fn base(root: &Path, reference: Option<&str>) -> Result<Option<Vec<BaseStatu
 }
 
 /// Whether the root is inside the work tree of a repository and not ignored there; `false`
-/// when git finds no repository, and when git cannot start and no `reference` was named.
-fn versioned(root: &Path, reference: Option<&str>) -> Result<bool, BaseError> {
-    let shown = reference.unwrap_or(DEFAULT_BRANCH);
+/// when git finds no repository, and when git cannot start and the reference `shown` was not
+/// `named` but is the default branch.
+fn versioned(root: &Path, shown: &str, named: bool) -> Result<bool, BaseError> {
     let inside = match git(root)
         .args(["rev-parse", "--is-inside-work-tree"])
         .stderr(Stdio::null())
         .output()
     {
         Ok(inside) => inside,
-        Err(_) if reference.is_none() => return Ok(false),
+        Err(_) if !named => return Ok(false),
         Err(error) => return Err(failed(shown, &error)),
     };
     if !inside.status.success() || inside.stdout.trim_ascii() != b"true" {

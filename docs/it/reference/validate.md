@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 41216dfbad9e
+source_hash: 7d974d185b64
 ---
 # wayloop validate
 
@@ -445,10 +445,9 @@ artefatto in uno dei due non cambia più. Uno stato invariato non è un cambiame
 `validate` controlla la forma di un cambiamento, non il suo attore: vede un cambiamento di un
 documento, non chi l'ha fatto, quindi accetta un cambiamento che un qualunque attore può fare,
 una persona o il motore. Se una transizione che spetta a una persona è stata fatta da una
-persona, o con una deroga registrata, non è un controllo di questo comando: spetta al motore,
-che confronta i cambiamenti di stato nei file con il suo ledger. Ogni tipo di artefatto inizia
-in `draft`, e una specifica viva anche in `surveyed`, scritta dal rilievo di un progetto
-esistente: un task nuovo in `implementing` è rifiutato con `draft` in `expected`, e una
+persona, o con una deroga registrata, non è un controllo di questo comando. Ogni tipo di
+artefatto inizia in `draft`, e una specifica viva anche in `surveyed`, scritta dal rilievo di un
+progetto esistente: un task nuovo in `implementing` è rifiutato con `draft` in `expected`, e una
 specifica nuova in `surveyed` passa. Questi errori non hanno `fix`: lo stato da scrivere dipende
 dal lavoro, non dal documento. Uno stato che il tipo non ha è un errore del solo schema, con il
 motivo `enum`.

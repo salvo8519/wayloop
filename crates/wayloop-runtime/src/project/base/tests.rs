@@ -6,7 +6,7 @@ use wayloop_core::artifacts::locations::{MAX_FILE_BYTES, Stored, StoredFile};
 use wayloop_schemas::validate::{EntryFormat, Status};
 use wayloop_schemas::value::ProjectPath;
 
-use super::{base, failed, file_of, named, read_all};
+use super::{LOCAL_GIT_VARIABLES, base, failed, file_of, named, read_all};
 use crate::project::LoadError;
 use crate::test_support::TempProject;
 
@@ -183,4 +183,24 @@ fn a_record_of_the_listing_is_a_file_only_when_it_is_a_regular_blob() {
     assert_eq!(file_of(record("120000", "blob", "9").as_bytes()), None);
     assert_eq!(file_of(record("160000", "commit", "-").as_bytes()), None);
     assert_eq!(file_of(b"100644 blob x 1\tplan/\xff.yaml"), None);
+}
+
+#[test]
+fn the_local_git_variables_include_every_variable_the_installed_git_lists() {
+    // `LOCAL_GIT_VARIABLES` is a deliberate copy of the list that git gives with
+    // `git rev-parse --local-env-vars`: a fixed list keeps the behaviour of the runtime the same
+    // under every version of git and costs no process at each start. This test keeps the copy
+    // equal to its source or wider, so a variable that a newer git adds fails here first.
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--local-env-vars"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let listed = String::from_utf8(output.stdout).unwrap();
+    let missing: Vec<&str> = listed
+        .lines()
+        .filter(|variable| !LOCAL_GIT_VARIABLES.contains(variable))
+        .collect();
+    assert_eq!(missing, Vec::<&str>::new());
+    assert_ne!(listed.lines().count(), 0, "{listed}");
 }

@@ -287,8 +287,8 @@ sets it to `Approved` (SPEC-0002, section Gates and approval states).
 branch and sees a change of a document, not who made it, so it refuses a change that no actor
 may take, with the statuses any actor may reach in `expected`, and an unchanged status is no
 change. The actor is not checked by `validate`: the engine will compare each status change in
-the files it observes with the ledger and refuse one without a recorded approval or waiver, a
-rule planned in SPEC-0002 (#376; #6, decided by the maintainer on 2026-11-28). The command line
+the files it observes with the ledger and refuse one without a recorded approval or waiver, as
+planned in #376 (SPEC-0002, #376; #6, decided by the maintainer on 2026-11-28). The command line
 reads the default branch through git; when the root of the project is outside the work tree of a
 repository, or is ignored by git there, it gives no base, and a project newly added on a branch
 is compared with a default branch that holds none of its artifacts, so each is new (#6, decided

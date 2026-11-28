@@ -57,7 +57,8 @@ use crate::refusal::fault;
 use crate::yaml;
 
 mod base;
-pub use base::{BaseError, LOCAL_GIT_VARIABLES, base, without_local_git};
+pub(crate) use base::without_local_git;
+pub use base::{BaseError, base};
 
 /// A file or a folder of the project that the environment did not let the runtime read, with
 /// the error of the platform: an error of the environment (exit code 3).
