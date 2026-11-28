@@ -2,12 +2,12 @@
 
 | | |
 | --- | --- |
-| Status | Draft |
+| Status | Approved |
 | Milestone | M1 · Engine core |
 | Owner | @salvo8519 |
 | Related | #11, #48, #49, #58, #161, #162, #228, #309, #347; ADR 0002, 0003, 0006, 0007, 0008, 0009, 0010, 0011, 0012, 0013, 0026, 0028, 0029, 0030; SPEC-0001, SPEC-0003, SPEC-0004, SPEC-0005, SPEC-0006, SPEC-0007, SPEC-0008, SPEC-0009, SPEC-0013, SPEC-0021 |
 | Commit scope | state |
-| History | Reopened on 2026-11-25 for the counter-review; approval pending |
+| History | Reopened on 2026-11-25 for the counter-review; approved by the maintainer on 2026-11-28 after six counter-review checks (#351), by the merge of this change (Q14) |
 
 ## Problem
 The engine decides every step of the loop. Without an explicit state machine the decision moves into prompts, where it cannot be tested, replayed or audited. Maintainers need the loop to stop exactly at the gates they own; agents need the engine to tell them the next allowed step; parallel workers need a single, deterministic answer to the question "what is ready".
