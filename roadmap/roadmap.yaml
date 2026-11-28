@@ -166,6 +166,7 @@ milestones:
           - { issue: 309, title: "Requirement coverage, review panel by risk tier and verification reserve in the specifications", status: done }
           - { issue: 369, title: "Configurable autonomy profiles of the loop", status: done }
           - { issue: 370, title: "Rollback of the work of an agent", status: open }
+          - { issue: 372, title: "Specifications follow the configurable autonomy profiles", spec: "0002", status: done }
       - title: "State machine"
         issue: 21
         labels: ["area:core"]

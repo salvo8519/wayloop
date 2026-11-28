@@ -332,7 +332,7 @@ only with it.
 | `gate_opened` | Approval state or question (kind `question`) | SPEC-0002 | SPEC-0002 gates; SPEC-0007 |
 | `gate_resolved` | Gate resolved, including an approved plan change | SPEC-0002 | SPEC-0002 gates; SPEC-0007 R4 |
 | `gate_withdrawn` | Gate withdrawn | SPEC-0002 | SPEC-0002 gates |
-| `gate_waived` | Merge gate waived by the policy (ADR 0029) | SPEC-0002 | SPEC-0002 R17, R39; audit |
+| `gate_waived` | A gate waived under the autonomy profile of the policy (ADR 0032, which supersedes ADR 0029; #372) | SPEC-0002 | SPEC-0002 R17, R39, R60 to R63; audit |
 | `gate_bypassed` | Merge without approval | SPEC-0002 | Reconciliation |
 | `approval_recorded` | Approval or rejection by a person (SPEC-0001 R17) | SPEC-0002 | SPEC-0002 gates |
 | `question_answered` | Answer by a person | SPEC-0002 | SPEC-0002 gates and holds; roll-up |

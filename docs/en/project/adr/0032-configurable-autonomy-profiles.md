@@ -113,6 +113,14 @@ confirmed by the maintainer on the same day.
 - `delegated` lets the engine proceed: every gate outside the floor is waived.
 - A rejection is always a person's act, because a waived gate is never rejected. Once a person
   has rejected, the stop of R12 waits for a person in every profile.
+- Amended on 2026-11-28 (#372, decided by the maintainer on 2026-11-28): the policy holds the
+  autonomy flat, as members at its root: `autonomy_profile`, and the overrides in two sorted
+  lists, `waived_gates` (which remove a gate class) and `kept_gates` (which add one), in place of
+  one member `autonomy` with an ordered list `overrides`. A gate class named in both lists is
+  refused, not resolved by the order written. Reason: a nested `autonomy` puts an override at a
+  fifth level of objects in the `gate_opened` of a configuration gate, beyond ADR 0009 C4, and
+  an ordered list breaks the sorted lists of the flat policy of #356. The effective set is the
+  profile, then the two lists, then the floor (SPEC-0002 R60).
 
 ### D2. Default profile
 
