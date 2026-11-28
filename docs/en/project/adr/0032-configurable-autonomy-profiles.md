@@ -100,7 +100,7 @@ confirmed by the maintainer on the same day.
 | `merge` of tier `small` | Person gate | Waived | Waived |
 | `merge` of tier `substantial` | Person gate | Waived | Waived |
 | `merge` of tier `contract` | Person gate | Person gate | Waived |
-| `question` of the categories `repeated_failure`, `needs_validation`, `decision`, `methodology_choice`, `broken_plan`, `outside_worktree`, `invalid_tracker_block`, `lane_overlap` | Person gate | Person gate | Waived, with the resolution of D4 |
+| `question` of the categories `repeated_failure`, `needs_validation`, `decision`, `methodology_choice`, `broken_plan`, `outside_worktree`, `invalid_tracker_block`, `lane_overlap`, `rollback_blocked` | Person gate | Person gate | Waived, with the resolution of D4 |
 | Stop `rejected_awaiting_input` after a rejection by a person (R12) | Person action | Person action | Person action |
 | Floor of D3 | Person gate | Person gate | Person gate |
 
@@ -128,6 +128,13 @@ confirmed by the maintainer on the same day.
 another. The default is listed in `meta.defaults_applied`, as every default of `genesis` is
 (SPEC-0002 R53). The person who runs `wayloop init` is the approver of that first revision.
 The default holds only with rollback in place: see D7.
+
+**Amendment of 2026-11-28 (#370, decided by the maintainer on 2026-11-28).** While the engine does
+not enable the profiles `critical` and `delegated` (D7), the default of `wayloop init` is
+`supervised` with the waiver of the merge of tier `small`, as SPEC-0002 R53 states. A project
+initialised with `supervised` never moves to `delegated` by itself: a new version of the engine
+never changes a recorded profile (SPEC-0002 R53), and a move to a wider profile passes the gate of
+kind `configuration` (D3).
 
 ### D3. The floor: what no profile or override waives
 
@@ -175,6 +182,7 @@ The default holds only with rollback in place: see D7.
     2026-11-29, #376, decided by the maintainer on 2026-11-29: a category of its own with fixed
     options `rebuild`, `proceed` and `wait`, so that `broken_plan` keeps its meaning above, a
     recommendation that reaches the next brief; SPEC-0002 R85).
+  - `rollback_blocked` (SPEC-0023): `stop`; the rollback stays held (amendment of D7).
 - A waived gate of a class that the profile `critical` keeps is a **critical waiver**. The engine
   marks it as such in `gate_waived`, and the adapters notify the approvers. A notification is
   information, never a stop.
@@ -200,14 +208,23 @@ allows it. A transition guarded by a gate of the floor never has this case.
   (SPEC-0002 R49); the hash-chained ledger (ADR 0003); and the explorer properties of SPEC-0002:
   no merge at an unverified head (E3), no stuck state (E4), no unbounded cycle (E5).
 - **Rollback is a required capability.** A person, and the engine on a deterministic trigger, must
-  be able to undo the work of an agent: revert a merge through a new change of the loop, and
-  restore the status of an artifact through a compensating event. The ledger is never rewritten;
-  a rollback is appended. A rollback narrows the state and needs no gate. It is not specified
-  today; its specification is planned in #370.
+  be able to undo the work of an agent. The ledger is never rewritten; a rollback is appended. The
+  decision of a rollback narrows the state and opens no gate. Version 1 of the rollback
+  specification (SPEC-0023) covers the merge of a pull request: it reverts the merge through a new
+  change of the loop. Restoring the status of an artifact through a compensating event belongs to
+  a later version of that specification.
 - **Profiles and rollback ship together.** The engine enables the profiles `critical` and
   `delegated`, and every waiver beyond the merge of tier `small` that ADR 0029 already allowed,
   only once rollback (#370) is delivered, in the same milestone. No project runs with waived
   gates without rollback (decided by the maintainer on 2026-11-28).
+- **Amendment of 2026-11-28 (#370, decided by the maintainer on 2026-11-28).** A configuration is
+  rolled back by correcting the project file and starting a run (SPEC-0002 R45), never by a
+  rollback. Until the later version covers artifact statuses and plan changes, designed on the
+  real case of stopping issues already started, the safety for statuses is `superseded` plus
+  `stop_requested`. "Rollback is delivered" means version 1 with its runtime and tracker parts
+  (SPEC-0023 R37); until then the constant `ENABLED_AUTONOMY_PROFILES` of SPEC-0002 R65 enables
+  only `supervised`, and the default of D2 is `supervised` (amendment of D2). The question
+  category `rollback_blocked` of SPEC-0023 is listed in the table of D1 and in D4.
 
 ### D8. Constitution principle IV is amended
 
@@ -246,10 +263,10 @@ record replaces. ADR 0029 is therefore `Superseded by ADR 0032` (decided by the 
 - Safety moves from human attention to verification and rollback. The quality of the checks, the
   independence of reviewers and the explorer properties carry more weight; a gap in them is now
   merged without a person seeing it, under `delegated`.
-- The default `delegated` means a new project merges contract changes without a person unless the
-  person narrows it. The floor and the notification of critical waivers mitigate this, and the
-  profiles are enabled only with rollback (D7), so the delivery of #370 is on the critical path
-  of the milestone that ships them.
+- Once the profiles are enabled, the default `delegated` means a new project merges contract
+  changes without a person unless the person narrows it. The floor and the notification of
+  critical waivers mitigate this, and the profiles are enabled only with rollback (D7), so the
+  delivery of #370 is on the critical path of the milestone that ships them.
 - The policy contract and the gate model grow: profiles, overrides, gate classes, security-sensitive
   paths and waived resolutions are new contract surface.
 
