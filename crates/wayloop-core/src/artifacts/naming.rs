@@ -23,7 +23,7 @@
 
 use serde_json::{Map, Value};
 use wayloop_schemas::contract::rules::TITLE;
-use wayloop_schemas::validate::{DocumentSummary, InputKind, Policy, Waiver};
+use wayloop_schemas::validate::{DocumentSummary, InputKind, Policy, Waiver, WaiverSource};
 use wayloop_schemas::value::ToolName;
 
 use super::checks;
@@ -179,7 +179,8 @@ pub(super) fn waivers(named: &[Named<'_>]) -> Vec<Waiver> {
         .map(|input| Waiver {
             document: input.document,
             check: checks::PULL_REQUEST_LINK,
-            label: ToolName::new(NO_ISSUE),
+            by: WaiverSource::Label,
+            name: ToolName::new(NO_ISSUE),
         })
         .collect()
 }

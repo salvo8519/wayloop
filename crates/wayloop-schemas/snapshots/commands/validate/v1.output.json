@@ -497,19 +497,23 @@
       "type": "object"
     },
     "Waiver": {
-      "description": "A check not run on one document because a label of the document waives it (SPEC-0021 R2), for the ledger writer, which records its use (SPEC-0021 R7; #160, decided by the maintainer on 2026-11-28).",
+      "description": "A check not run on one document because the document waives it (SPEC-0021 R2), for the ledger writer, which records its use (SPEC-0021 R7; #160, decided by the maintainer on 2026-11-28).",
       "properties": {
+        "by": {
+          "$ref": "#/$defs/WaiverSource",
+          "description": "Where the waiver comes from."
+        },
         "check": {
           "$ref": "#/$defs/Check",
           "description": "Identifier of the check waived, as listed in `diagnostics.checks`."
         },
         "document": {
-          "description": "Index, from 0, in the input array `documents` of the document whose label waives the check.",
+          "description": "Index, from 0, in the input array `documents` of the document on which the check is waived.",
           "minimum": 0,
           "type": "integer"
         },
-        "label": {
-          "description": "The label that waives the check, spelt as the tracker spells it.",
+        "name": {
+          "description": "Name of what waives the check: for `label`, the label, spelt as the tracker spells it.",
           "minLength": 1,
           "type": "string"
         }
@@ -517,9 +521,17 @@
       "required": [
         "document",
         "check",
-        "label"
+        "by",
+        "name"
       ],
       "type": "object"
+    },
+    "WaiverSource": {
+      "description": "Where the waiver of a check comes from (SPEC-0021 R2; ADR 0026). A later source, such as a commit trailer, is a new value, added without breaking a client (ADR 0009 C5).\n\n- `label`: A label of the pull request, named in `name`.",
+      "enum": [
+        "label"
+      ],
+      "type": "string"
     }
   },
   "$id": "https://salvo8519.github.io/wayloop/schemas/commands/validate/v1.output.json",

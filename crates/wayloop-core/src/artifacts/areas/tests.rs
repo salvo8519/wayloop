@@ -94,3 +94,31 @@ fn every_status_is_checked_and_a_document_refused_by_its_schema_is_not_read() {
         [(codes::ARTIFACT_SCHEMA, "/area".into(), Reason::Syntax)]
     );
 }
+
+#[test]
+fn only_the_schemas_of_epics_and_tasks_give_an_area() {
+    // The stage reads the `area` of every document that passed its schema: the schemas of the
+    // other kinds are closed and have no `area`, so a story that gives one is refused by its
+    // schema alone.
+    let artifacts = wayloop_schemas::contract::EMBEDDED
+        .iter()
+        .filter(|e| e.path.starts_with("artifacts/"));
+    let mut carrying = Vec::new();
+    for embedded in artifacts {
+        let schema: Value = serde_json::from_str(embedded.text).unwrap();
+        assert_eq!(schema["additionalProperties"], false, "{}", embedded.path);
+        if schema["properties"].get("area").is_some() {
+            carrying.push(embedded.path);
+        }
+    }
+    assert_eq!(
+        carrying,
+        ["artifacts/epic/v1.json", "artifacts/task/v1.json"]
+    );
+    let story = with(wayloop_schemas::examples::story(), "area", json!("kernel"));
+    let validation = with_areas(vec![entry(story)], &["core"]);
+    assert_eq!(
+        found(&validation.errors),
+        [(codes::ARTIFACT_SCHEMA, "/area".into(), Reason::UnknownField)]
+    );
+}

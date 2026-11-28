@@ -67,50 +67,39 @@ fn every_keyword_links_in_any_case_with_an_optional_colon() {
     }
 }
 
-#[test]
-fn a_number_without_its_keyword_or_its_blank_links_nothing() {
-    for body in [
-        "",
-        "See #12",
-        "#12",
-        "Closes#12",
-        "Closes:#12",
-        "prefixes #12",
-        "closes_ #12",
-        "Closes #12abc",
-        "Closes #12_",
-        "Closes #0",
-        "Closes #012",
-        "Closes #9007199254740992",
-        "Closes # 12",
-        "Closes\n#12",
-        "Closing #12",
-        "Referenced #12",
-    ] {
-        assert_eq!(linked(body), Linked::None, "{body}");
-    }
-    // The last issue number of the range links.
-    assert_eq!(
-        linked("Closes #9007199254740991."),
-        one(9_007_199_254_740_991)
-    );
-    // A character outside ASCII is not a character of a word.
-    assert_eq!(linked("éCloses #12é"), one(12));
-}
+/// The shared cases of the reading of links, read here and by `tests/process/test_conventions.py`
+/// through `scripts/conventions.py`, so that the engine and the script agree. The table lives in
+/// the folder of the crate, which `cargo package` packs, and is embedded at build time, so the
+/// test performs no I/O.
+const LINK_CASES: &str = include_str!("link_cases.json");
 
 #[test]
-fn one_issue_linked_twice_is_one_issue_and_two_are_two() {
-    assert_eq!(linked("Closes #12\nRefs #12\nfixes: #12"), one(12));
-    assert_eq!(
-        linked("Closes #12\nRefs #12\nResolves #13\nCloses #14"),
-        Linked::Several(issue(12), issue(13))
-    );
+fn each_shared_link_case_gives_the_issues_of_the_table() {
+    let cases: serde_json::Value = serde_json::from_str(LINK_CASES).unwrap();
+    let cases = cases["links"].as_array().unwrap();
+    assert!(cases.len() > 30, "{}", cases.len());
+    for case in cases {
+        let body = case["body"].as_str().unwrap();
+        let issues: Vec<IssueNumber> = case["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| issue(n.as_u64().unwrap()))
+            .collect();
+        let expected = match issues[..] {
+            [] => Linked::None,
+            [one] => Linked::One(one),
+            [one, other] => Linked::Several(one, other),
+            _ => panic!("at most two issues: {case}"),
+        };
+        assert_eq!(linked(body), expected, "{body:?}");
+    }
 }
 
 #[test]
 fn a_link_in_a_code_block_counts_as_anywhere_else() {
     // The conventions page and the script read the body as the tracker does, anywhere
-    // (#160, decided by the orchestrator on 2026-11-28 by the maintainer's criterion).
+    // (#160, decided by the maintainer on 2026-11-28).
     assert_eq!(linked("```\nCloses #12\n```\n"), one(12));
     assert_eq!(linked("`Refs #7`"), one(7));
 }
@@ -183,10 +172,12 @@ fn a_branch_that_names_no_issue_or_is_not_read_is_not_compared() {
 
 #[test]
 fn an_issue_the_set_gives_must_be_a_planned_task_or_a_gate_issue() {
+    // `enum`, not `conflict`: one reason, one condition (#160, decided by the maintainer on
+    // 2026-11-28); no `expected`, as `faults` checks.
     let epic = |_: IssueNumber| Known::Other("EPIC-0001");
     assert_eq!(
         faults("Closes #10", Some("feat/10-x"), epic),
-        [("/body".to_owned(), Reason::Conflict, vec![])]
+        [("/body".to_owned(), Reason::Enum, vec![])]
     );
     assert_eq!(
         faults("Closes #12", Some("feat/12-x"), |_| Known::Planned),

@@ -1,5 +1,5 @@
 {
-  "description": "Three pull requests after the valid set: one closes the gate issue 2 of the brief, one refers to the task of issue 12 from the branch feat/12-record-entry, and one links no issue with the label no-issue, which waives the rule. The set is accepted, and data.waivers lists that waiver alone.",
+  "description": "Three pull requests after the valid set: one closes the gate issue 2 of the brief, one refers to the task of issue 12 from the branch feat/12-record-entry, and one links no issue with the label no-issue, which waives the rule. The set is accepted, and data.waivers lists that waiver alone, by label and the name of the label. The waiver event of AC23 is recorded by the ledger writer (SPEC-0003 waiver_used), not checked here.",
   "covers": [
     "SPEC-0001 R10",
     "SPEC-0001 AC23"
@@ -362,7 +362,8 @@
       "/data/waivers/0": {
         "document": 10,
         "check": "pull_request_link",
-        "label": "no-issue"
+        "by": "label",
+        "name": "no-issue"
       }
     },
     "absent": [

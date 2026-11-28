@@ -9,7 +9,7 @@
 use serde_json::{Value, json};
 use wayloop_schemas::Source;
 use wayloop_schemas::examples::{commit, pull_request};
-use wayloop_schemas::validate::{InputKind, Waiver};
+use wayloop_schemas::validate::{InputKind, Waiver, WaiverSource};
 use wayloop_schemas::value::{IssueNumber, ToolName};
 
 use crate::artifacts::tests::{
@@ -437,7 +437,8 @@ fn ac23_the_label_no_issue_waives_the_rule() {
         [Waiver {
             document: u64::try_from(linked(Vec::new()).len()).unwrap(),
             check: checks::PULL_REQUEST_LINK,
-            label: ToolName::new("no-issue"),
+            by: WaiverSource::Label,
+            name: ToolName::new("no-issue"),
         }]
     );
 }
@@ -488,19 +489,59 @@ fn an_issue_of_the_set_that_is_not_a_task_or_a_gate_is_refused_and_an_unknown_on
         ));
         assert_eq!(
             found(&validation.errors),
-            [coded(codes::PULL_REQUEST_LINK, "/body", Reason::Conflict)],
+            [coded(codes::PULL_REQUEST_LINK, "/body", Reason::Enum)],
             "{issue}"
         );
+        assert_eq!(validation.errors[0].expected(), None, "{issue}");
     }
     passed_with(
         &after_the_examples(linking("Closes #99", "feat/99-x")),
         &["pull_request_link"],
     );
-    // A hand-over names the issue of its work, not one of its own: issue 12 stays a task.
-    passed_with(
-        &after_the_examples(linking("Closes #12", "feat/12-x")),
-        &["pull_request_link"],
+}
+
+#[test]
+fn a_task_of_an_issue_that_an_epic_carries_first_makes_it_a_task() {
+    // EPIC-0001 is issue 10 and comes first in the set; a task that carries issue 10 after it
+    // makes the issue one a pull request may link.
+    let task = with(
+        with(
+            with(wayloop_schemas::examples::task(), "id", json!("TASK-0002")),
+            "title",
+            json!("Second task"),
+        ),
+        "issue",
+        json!(10),
     );
+    let mut entries = linked(Vec::new());
+    let epic = entries
+        .iter()
+        .position(|e| e["document"]["id"] == "EPIC-0001")
+        .unwrap();
+    entries.push(crate::artifacts::tests::entry(task));
+    assert!(epic < entries.len() - 1);
+    entries.push(pull_request_entry(linking("Closes #10", "feat/10-x")));
+    passed_with(&validate(&read(entries)), &["pull_request_link"]);
+}
+
+#[test]
+fn a_hand_over_gives_its_issue_no_kind() {
+    // A hand-over names the issue of its work, not one of its own: an issue that only a
+    // hand-over carries is not in the set, so a pull request may link it.
+    let handover = wayloop_schemas::examples::handover();
+    assert_eq!(handover["kind"], "handover");
+    let mut entries: Vec<Value> = linked(Vec::new())
+        .into_iter()
+        .map(|e| {
+            if e["document"]["kind"] == "handover" {
+                crate::artifacts::tests::entry(with(e["document"].clone(), "issue", json!(77)))
+            } else {
+                e
+            }
+        })
+        .collect();
+    entries.push(pull_request_entry(linking("Closes #77", "feat/77-x")));
+    passed_with(&validate(&read(entries)), &["pull_request_link"]);
 }
 
 #[test]

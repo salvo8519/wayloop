@@ -410,11 +410,25 @@ pub struct Error {
     related: Option<Vec<Related>>,
 }
 
+/// The meaning of a member `document` that indexes the input array `documents`, followed by
+/// `$which`, the words that say which document it is: one text for every such member (SPEC-0004
+/// R2; ADR 0009, amended on 2026-11-20 and 2026-11-25).
+macro_rules! document_index {
+    ($which:literal) => {
+        concat!(
+            "Index, from 0, in the input array `documents` of the document ",
+            $which
+        )
+    };
+}
+pub(crate) use document_index;
+
 /// The meaning of the member `document` of an error and of an entry of `meta.defaults_applied`,
-/// one text for both (SPEC-0004 R2; ADR 0009, amended on 2026-11-20 and 2026-11-25).
-pub(crate) const DOCUMENT_INDEX: &str = "Index, from 0, in the input array `documents` of the \
-    document the error or default belongs to; its `pointer` is then relative to that document. \
-    Absent for an error or a default of the input itself (SPEC-0004 R2).";
+/// one text for both.
+pub(crate) const DOCUMENT_INDEX: &str = document_index!(
+    "the error or default belongs to; its `pointer` is then relative to that document. Absent \
+     for an error or a default of the input itself (SPEC-0004 R2)."
+);
 
 impl Error {
     /// A refusal with its stable `code` (never renamed or reused, ADR 0009 C8), a `message`

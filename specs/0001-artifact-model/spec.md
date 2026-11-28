@@ -635,7 +635,7 @@ The issue number of the branch equals the linked issue. The label `no-issue` is 
 this rule under SPEC-0021 R2, for trivial changes; its use is recorded (SPEC-0021 R7).
 
 The reading of a link is the one of `scripts/conventions.py` and the conventions page, so that
-the engine and the pull request workflow agree (#160, decided by the orchestrator on 2026-11-28 by the maintainer's criterion):
+the engine and the pull request workflow agree (#160, decided by the maintainer on 2026-11-28):
 
 - The keywords are `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`
   and `resolved`, which complete the issue, and `ref` and `refs`, which do not, without regard
@@ -656,17 +656,23 @@ the engine and the pull request workflow agree (#160, decided by the orchestrato
   branch, or one whose form gives no issue, is not compared, and a branch with another fault of
   its grammar still names its issue.
 - Errors, with the code `pull_request_link` and no `fix` nor `expected`: no issue, `missing` at
-  `/body`; two issues, or an issue the set gives only as an epic or a story, `conflict` at
-  `/body`; a branch that names another issue, `conflict` at `/branch` with `/branch` and `/body`
-  in `pointers`. A body refused by its schema is not read.
+  `/body`; two issues, `conflict` at `/body`; an issue the set gives only as an epic or a story,
+  `enum` at `/body`, one reason for each condition (#160, decided by the maintainer on
+  2026-11-28); a branch that names another issue, `conflict` at `/branch` with `/branch` and
+  `/body` in `pointers`. A body refused by its schema is not read. The error `enum` has no
+  `expected`: `expected` lists the values accepted at the pointer, and the accepted kinds, a
+  task or a gate issue, are not values of the body, while the accepted issue numbers are a list
+  that grows with the input; its message names the artifact that carries the issue.
 - The label `no-issue` waives the whole rule, whatever the body, in its exact spelling, as the
   script reads it.
 - A waiver is reported in the data of the result for the ledger writer, which records it
   (SPEC-0003): `data.waivers` of `validate`, a list always present, empty when none, of
-  `{document, check, label}`, the index of the document, the check waived
-  (`pull_request_link`) and the label, once per waived document, in the order of the
+  `{document, check, by, name}`, the index of the document, the check waived
+  (`pull_request_link`), where the waiver comes from, a documented enum whose only value today
+  is `label`, and the name of the label, once per waived document, in the order of the
   documents; not a member of the summary of a document and not a warning (#160, decided by the
-  maintainer on 2026-11-28). A refused set has no data, so it reports no waiver.
+  maintainer on 2026-11-28). ADR 0026 also foresees a commit trailer as a waiver, which will be
+  a new value of `by`, an additive change. A refused set has no data, so it reports no waiver.
 
 ## Naming grammar
 
@@ -838,7 +844,7 @@ C8).
 | Q5 | `adr_citation_missing` (warning) | `missing` |
 | R7 | `title_format` | `syntax` |
 | R8 | `title_duplicate` | `duplicate` |
-| R10 | `pull_request_link` | `missing`, `conflict` |
+| R10 | `pull_request_link` | `missing`, `conflict`, `enum` (an issue of an epic or a story, without `expected`; #160, decided by the maintainer on 2026-11-28) |
 | R11 | `branch_name` | `syntax`, `length`, `enum` |
 | R11 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` |
 | R13 | `transition_refused` | `state` |

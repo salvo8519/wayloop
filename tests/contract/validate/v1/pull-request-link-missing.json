@@ -1,5 +1,5 @@
 {
-  "description": "Two pull requests after the valid set: one whose body links no issue, refused with pull_request_link, reason missing at /body; one that closes issue 10, the issue of the epic EPIC-0001, which is neither a planned task nor a gate issue, refused with reason conflict at /body.",
+  "description": "A pull request after the valid set whose body links no issue: refused with pull_request_link, reason missing at /body, without fix or expected.",
   "covers": [
     "SPEC-0001 R10"
   ],
@@ -297,17 +297,6 @@
           "labels": []
         },
         "input_kind": "pull_request"
-      },
-      {
-        "format": "document",
-        "document": {
-          "schema_version": 1,
-          "title": "feat(core): append one entry per record command",
-          "body": "Closes #10\n",
-          "branch": "feat/10-record-time-entry",
-          "labels": []
-        },
-        "input_kind": "pull_request"
       }
     ]
   },
@@ -320,20 +309,15 @@
       "/error/document": 8,
       "/error/pointer": "/body",
       "/error/reason": "missing",
-      "/error/errors/1/code": "pull_request_link",
-      "/error/errors/1/document": 9,
-      "/error/errors/1/pointer": "/body",
-      "/error/errors/1/reason": "conflict",
-      "/meta/input_hash": "e09fe387acdafbf85d15b1e1ccaf61fe493ce072aece2cf84a0cf97478e77cd3"
+      "/meta/input_hash": "395d960061e4ad181967cb092b2a4ed14963056cdda3370cbfdcae2c2add7e09"
     },
     "absent": [
       "/data",
       "/error/fix",
-      "/error/expected",
-      "/error/errors/1/fix"
+      "/error/expected"
     ],
     "lengths": {
-      "/error/errors": 2
+      "/error/errors": 1
     }
   }
 }

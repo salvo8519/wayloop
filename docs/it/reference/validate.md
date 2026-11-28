@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: c0a59477c8c3
+source_hash: 4656cf838eb7
 ---
 # wayloop validate
 
@@ -516,13 +516,15 @@ issue:
 | `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, `resolved` | La pull request completa la issue |
 | `ref`, `refs` | La pull request lavora sulla issue senza completarla |
 
-Le parole chiave sono lette senza distinzione tra maiuscole e minuscole, in qualunque punto del
-corpo, blocchi di codice compresi, come le legge il tracker. Una parola chiave dopo una lettera
-ASCII, una cifra o un trattino basso fa parte di un'altra parola, quindi `prefixes #12` non
-collega nulla; un numero seguito da uno di essi non è un numero di issue, quindi `#12abc` non
-collega nulla. Il numero è scritto come in un branch, da 1, senza zero iniziale, al massimo
-9007199254740991; ogni altro numero non collega nulla. `Closes #12` e `Refs: #12` collegano la
-issue 12; `Closes#12`, `See #12` e `Closes #012` non collegano nulla.
+Le parole chiave sono lette senza distinzione tra maiuscole e minuscole ASCII, in qualunque punto
+del corpo, blocchi di codice compresi, come le legge il tracker. Una parola chiave dopo una
+lettera ASCII, una cifra o un trattino basso fa parte di un'altra parola, quindi `prefixes #12`
+non collega nulla; un numero seguito da uno di essi non è un numero di issue, quindi `#12abc` non
+collega nulla. Il numero è scritto come in un branch, da 1, senza zero iniziale, in cifre ASCII,
+al massimo 9007199254740991; ogni altro numero non collega nulla. Solo lettere e cifre ASCII
+sono lette così: la s lunga di `cloſes #12` non è una `s`, e le cifre arabo-indiche di
+`Closes #١٢` non sono cifre, quindi nessuno dei due collega una issue. `Closes #12` e `Refs: #12`
+collegano la issue 12; `Closes#12`, `See #12` e `Closes #012` non collegano nulla.
 
 Il controllo `pull_request_link` legge ogni pull request il cui `body` non ha dato errori,
 qualunque siano i suoi altri errori, e la rifiuta con il codice `pull_request_link`:
@@ -531,7 +533,7 @@ qualunque siano i suoi altri errori, e la rifiuta con il codice `pull_request_li
 | --- | --- | --- |
 | Il corpo collega una issue | `missing` | `/body` |
 | Il corpo collega una sola issue; la stessa issue collegata due volte è una | `conflict` | `/body` |
-| Quando un epic o una story dell'insieme porta la issue come sua `issue`, e nessun task o issue di gate la porta, la pull request non collega né un task né una issue di gate | `conflict` | `/body` |
+| Quando un epic o una story dell'insieme porta la issue come sua `issue`, e nessun task o issue di gate la porta, la pull request non collega né un task né una issue di gate | `enum` | `/body` |
 | Il branch, quando il suo `branch` non ha dato errori di schema e nomina una issue, nomina la issue che il corpo collega | `conflict` | `/branch`, con `/branch` e `/body` in `pointers` |
 
 Una issue che nessuna issue di gate, epic, story o task dell'insieme porta non è controllata
@@ -539,7 +541,9 @@ oltre: l'insieme non dice che cosa sia. Un passaggio di mano nomina la issue del
 una issue propria, quindi qui non è letto. Un branch esente, o un branch la cui forma non dà una
 issue, non è confrontato; un branch con un altro difetto della sua grammatica nomina comunque la
 sua issue. Questi errori non hanno `fix` né `expected`; il messaggio di due issue nomina le
-prime due, mai l'intera lista.
+prime due, mai l'intera lista. Nemmeno l'errore `enum` ha `expected`: i tipi accettati, un task
+o una issue di gate, non sono valori del corpo, e il suo messaggio nomina l'artefatto che porta
+la issue.
 
 L'etichetta `no-issue`, scritta così, deroga alla regola per una modifica banale senza issue: il
 corpo non è letto per un collegamento. Quando l'insieme è accettato, `data.waivers` riporta la
@@ -598,7 +602,7 @@ Quando l'insieme è accettato, `data` è:
 | Membro | Significato |
 | --- | --- |
 | `documents` | Un riepilogo per ogni voce dell'input, nel suo ordine: `kind`, `input_kind`, `id`, `status` (dopo la migrazione) e `origin`, ciascuno omesso quando il documento non lo dà come stringa |
-| `waivers` | Ogni controllo non eseguito su un documento perché un'etichetta del documento vi deroga, sempre presente, `[]` quando non ce n'è nessuno: `{document, check, label}`, l'indice del documento a partire da 0, il controllo, come elencato in `diagnostics.checks`, e l'etichetta. Oggi l'unico è `pull_request_link`, a cui deroga l'etichetta `no-issue` (vedi Collegamenti alle issue delle pull request), dato una volta per pull request, nell'ordine dei documenti. Un insieme rifiutato non ha `data`, quindi non riporta alcuna deroga |
+| `waivers` | Ogni controllo non eseguito su un documento perché il documento vi deroga, sempre presente, `[]` quando non ce n'è nessuno: `{document, check, by, name}`, l'indice del documento a partire da 0, il controllo, come elencato in `diagnostics.checks`, da dove viene la deroga, e il suo nome. `by` è un enum il cui unico valore è `label`, un'etichetta della pull request, il cui nome è `name`; un client accetta valori che non conosce (vedi più sotto). Oggi l'unico è `pull_request_link`, a cui deroga l'etichetta `no-issue` (vedi Collegamenti alle issue delle pull request), dato una volta per pull request, nell'ordine dei documenti. Un insieme rifiutato non ha `data`, quindi non riporta alcuna deroga |
 
 Lo schema di output è aperto (ADR 0009 C5, modificato il 2026-11-20): un client ignora i membri
 che non conosce e accetta i valori di enum che non conosce.
@@ -696,7 +700,7 @@ livelli di oggetti (ADR 0009 C4). `related` è assente quando non c'è un altro 
 | `title_duplicate` | `duplicate` | 1 | Due o più titoli di epic o task, in qualunque stato tranne `superseded`, sono uguali dopo la normalizzazione: ciascuno è rifiutato in `/title`, e nomina un altro in `related`, il primo il secondo, ogni successivo il primo |
 | `branch_name` | `syntax`, `length`, `enum` | 1 | Il `branch` di una pull request viola la grammatica dei branch: la sua forma o un numero di issue fuori dal suo intervallo (`syntax`), uno slug di più di cinque parole o un nome di più di 100 caratteri (`length`), o un tipo fuori dalla policy (`enum`, con i tipi in `expected`); vedi Branch e intestazioni dei commit |
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | L'`header` di un commit o il `title` di una pull request viola la grammatica delle intestazioni: la sua forma o il suo oggetto (`syntax`), nessuno scope (`missing`), un tipo o uno scope fuori dalla policy (`enum`), più di 72 caratteri (`length`); o un commit segnala una modifica incompatibile senza il suo paragrafo o footer (`requires` in `/body`); un'intestazione scritta da git è esente; vedi Branch e intestazioni dei commit |
-| `pull_request_link` | `missing`, `conflict` | 1 | Il `body` di una pull request non collega nessuna issue (`missing`), ne collega più di una, o una issue che l'insieme dà come epic o story (`conflict` in `/body`), oppure il suo `branch` nomina un'altra issue (`conflict` in `/branch`); l'etichetta `no-issue` deroga alla regola; vedi Collegamenti alle issue delle pull request |
+| `pull_request_link` | `missing`, `conflict`, `enum` | 1 | Il `body` di una pull request non collega nessuna issue (`missing`), ne collega più di una (`conflict` in `/body`), o collega una issue che l'insieme dà come epic o story (`enum` in `/body`, senza `expected`), oppure il suo `branch` nomina un'altra issue (`conflict` in `/branch`); l'etichetta `no-issue` deroga alla regola; vedi Collegamenti alle issue delle pull request |
 | `usage` | `syntax` | 2 | La riga di comando non è compresa; `command` è il comando indicato, vuoto quando nessuno |
 | `input_unreadable` | `missing`, `state` | 3 | Il file di input, un file indicato o una cartella del progetto non esiste (`missing`) o non può essere letto (`state`); l'envelope non contiene percorsi |
 | `internal_error` | `internal` | 5 | Il motore non ha potuto calcolare il risultato; l'input può essere valido |

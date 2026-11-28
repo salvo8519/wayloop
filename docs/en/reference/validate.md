@@ -493,12 +493,14 @@ colon, at least one space or tab, then `#` and the issue number:
 | `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, `resolved` | The pull request completes the issue |
 | `ref`, `refs` | The pull request works on the issue without completing it |
 
-The keywords are read without regard to case, anywhere in the body, code blocks included, as the
-tracker reads them. A keyword after an ASCII letter, digit or underscore is part of another
-word, so `prefixes #12` links nothing; a number followed by one of them is not an issue number,
-so `#12abc` links nothing. The number is written as in a branch, from 1, without a leading zero,
-at most 9007199254740991; any other number links nothing. `Closes #12` and `Refs: #12` link
-issue 12; `Closes#12`, `See #12` and `Closes #012` link nothing.
+The keywords are read without regard to ASCII case, anywhere in the body, code blocks included,
+as the tracker reads them. A keyword after an ASCII letter, digit or underscore is part of
+another word, so `prefixes #12` links nothing; a number followed by one of them is not an issue
+number, so `#12abc` links nothing. The number is written as in a branch, from 1, without a
+leading zero, in ASCII digits, at most 9007199254740991; any other number links nothing. Only
+ASCII letters and digits are read so: the long s of `cloſes #12` is not an `s`, and the
+Arabic-Indic digits of `Closes #١٢` are not digits, so neither links an issue. `Closes #12` and
+`Refs: #12` link issue 12; `Closes#12`, `See #12` and `Closes #012` link nothing.
 
 The check `pull_request_link` reads each pull request whose `body` raised no error, whatever its
 other errors, and refuses it with the code `pull_request_link`:
@@ -507,7 +509,7 @@ other errors, and refuses it with the code `pull_request_link`:
 | --- | --- | --- |
 | The body links an issue | `missing` | `/body` |
 | The body links one issue only; the same issue linked twice is one | `conflict` | `/body` |
-| When an epic or a story of the set carries the issue as its `issue`, and no task or gate issue does, the pull request links neither a task nor a gate issue | `conflict` | `/body` |
+| When an epic or a story of the set carries the issue as its `issue`, and no task or gate issue does, the pull request links neither a task nor a gate issue | `enum` | `/body` |
 | The branch, when its `branch` raised no error of the schema and names an issue, names the issue the body links | `conflict` | `/branch`, with `/branch` and `/body` in `pointers` |
 
 An issue that no gate issue, epic, story or task of the set carries is not checked further: the
@@ -515,6 +517,8 @@ set does not say what it is. A hand-over names the issue of its work, not an iss
 so it is not read here. An exempt branch, or a branch whose form gives no issue, is not
 compared; a branch with another fault of its grammar still names its issue. These errors carry
 no `fix` and no `expected`; the message of two issues names the first two, never the whole list.
+The error `enum` has no `expected` either: the accepted kinds, a task or a gate issue, are not
+values of the body, and its message names the artifact that carries the issue.
 
 The label `no-issue`, spelt so, waives the rule for a trivial change without an issue: the body
 is not read for a link. When the set is accepted, `data.waivers` reports the waiver, so that it
@@ -572,7 +576,7 @@ the set is accepted, `data` is:
 | Member | Meaning |
 | --- | --- |
 | `documents` | One summary per entry of the input, in its order: `kind`, `input_kind`, `id`, `status` (after migration) and `origin`, each left out when the document does not give it as a string |
-| `waivers` | Each check not run on a document because a label of the document waives it, always present, `[]` when none: `{document, check, label}`, the index of the document from 0, the check, as listed in `diagnostics.checks`, and the label. Today the only one is `pull_request_link`, waived by the label `no-issue` (see Issue links of pull requests), given once per pull request, in the order of the documents. A refused set has no `data`, so it reports no waiver |
+| `waivers` | Each check not run on a document because the document waives it, always present, `[]` when none: `{document, check, by, name}`, the index of the document from 0, the check, as listed in `diagnostics.checks`, where the waiver comes from, and its name. `by` is an enum whose only value is `label`, a label of the pull request, whose name is `name`; a client accepts values it does not know (see below). Today the only one is `pull_request_link`, waived by the label `no-issue` (see Issue links of pull requests), given once per pull request, in the order of the documents. A refused set has no `data`, so it reports no waiver |
 
 The output schema is open (ADR 0009 C5, amended on 2026-11-20): a client ignores members it
 does not know and accepts enum values it does not know.
@@ -666,7 +670,7 @@ absent when there is no other document, never `[]`.
 | `title_duplicate` | `duplicate` | 1 | Two epic or task titles or more, in any status except `superseded`, are equal after normalisation: each is refused at `/title`, and names one other in `related`, the first the second, each later one the first |
 | `branch_name` | `syntax`, `length`, `enum` | 1 | The `branch` of a pull request breaks the grammar of branches: its form or an issue number beyond its range (`syntax`), a slug of more than five words or a name of more than 100 characters (`length`), or a type outside the policy (`enum`, with the types in `expected`); see Branches and commit headers |
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | The `header` of a commit or the `title` of a pull request breaks the grammar of headers: its form or its subject (`syntax`), no scope (`missing`), a type or a scope outside the policy (`enum`), more than 72 characters (`length`); or a commit marks a breaking change without its paragraph or footer (`requires` at `/body`); a header that git writes is exempt; see Branches and commit headers |
-| `pull_request_link` | `missing`, `conflict` | 1 | The `body` of a pull request links no issue (`missing`), more than one, or an issue the set gives as an epic or a story (`conflict` at `/body`), or its `branch` names another issue (`conflict` at `/branch`); the label `no-issue` waives the rule; see Issue links of pull requests |
+| `pull_request_link` | `missing`, `conflict`, `enum` | 1 | The `body` of a pull request links no issue (`missing`), more than one (`conflict` at `/body`), or an issue the set gives as an epic or a story (`enum` at `/body`, without `expected`), or its `branch` names another issue (`conflict` at `/branch`); the label `no-issue` waives the rule; see Issue links of pull requests |
 | `usage` | `syntax` | 2 | The command line is not understood; `command` is the command named, empty when none |
 | `input_unreadable` | `missing`, `state` | 3 | The input file, a file named or a folder of the project does not exist (`missing`) or cannot be read (`state`); the envelope holds no path |
 | `internal_error` | `internal` | 5 | The engine could not compute the result; the input may be valid |

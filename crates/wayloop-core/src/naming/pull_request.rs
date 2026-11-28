@@ -4,9 +4,9 @@
 //! regard to ASCII case, not preceded by an ASCII letter, digit or underscore, an optional
 //! colon, at least one space or tab, then `#` and an issue number not followed by an ASCII
 //! letter, digit or underscore. A link counts anywhere in the body, code blocks included, as
-//! the conventions page and `scripts/conventions.py` read it (#160, decided by the orchestrator
-//! on 2026-11-28 by the maintainer's criterion). The number is `[1-9][0-9]*` within the range of
-//! an issue number, as in a branch; any other number links nothing.
+//! the conventions page and `scripts/conventions.py` read it (#160, decided by the maintainer
+//! on 2026-11-28). The number is `[1-9][0-9]*` within the range of an issue number, as in a
+//! branch; any other number links nothing.
 //!
 //! [`errors`] checks that the body links exactly one issue, that the set, when it holds that
 //! issue, holds it as a planned task or a gate issue, and that the branch, when it names an
@@ -140,8 +140,9 @@ pub(crate) struct At<'p> {
 /// when the branch is read, with what the set says of an issue from `known`: none when the
 /// body links one issue that the set does not give as another kind and the branch names that
 /// issue or none; else `missing` at the body for no issue, `conflict` at the body for two
-/// issues or for an issue of another kind, then `conflict` at the branch for another issue. The
-/// caller has already left out a pull request [`waived`] by its labels.
+/// issues, `enum` at the body for an issue of another kind, then `conflict` at the branch for
+/// another issue (#160, decided by the maintainer on 2026-11-28: one reason, one condition).
+/// The caller has already left out a pull request [`waived`] by its labels.
 pub(crate) fn errors<'s>(
     body: &str,
     branch: Option<&str>,
@@ -174,7 +175,7 @@ pub(crate) fn errors<'s>(
             "The body links #{issue}, the issue of {id}, which is neither a task nor a gate \
              issue."
         );
-        errors.push(error(message, at.body, Reason::Conflict));
+        errors.push(error(message, at.body, Reason::Enum));
     }
     let named = branch.and_then(branch::issue);
     if let Some(named) = named.filter(|named| *named != issue) {

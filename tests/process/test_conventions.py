@@ -250,20 +250,44 @@ def test_the_limits_and_the_generated_headers_of_the_core_are_those_of_the_conve
 
 def test_the_links_of_a_pull_request_in_the_core_are_those_of_the_script() -> None:
     # Deliberate copies (crates/wayloop-core/src/naming/pull_request.rs): the core embeds no
-    # script. The keywords of the core link as the script reads them, and no other word does.
+    # script. The keyword lists are equal, so the script links exactly the core's keywords and
+    # the core exactly the script's; each links as the script reads it, and no near word does.
     pull_request_rs = (NAMING / "pull_request.rs").read_text(encoding="utf-8")
     label = re.search(r'const NO_ISSUE: &str = "([^"]*)";', pull_request_rs)
     assert label and label.group(1) == NO_ISSUE
     closing = rust_list(pull_request_rs, "CLOSING")
     referring = rust_list(pull_request_rs, "REFERRING")
+    assert closing == conventions.CLOSING_KEYWORDS
+    assert referring == conventions.REFERRING_KEYWORDS
+    assert len(closing + referring) == len(set(closing + referring)) == 11
     for keyword in closing:
         assert conventions.closed_issues(f"{keyword} #7") == {7}, keyword
     for keyword in referring:
         assert conventions.closed_issues(f"{keyword} #7") == set(), keyword
         assert conventions.linked_issues(f"{keyword} #7") == {7}, keyword
-    near = [w + s for w in closing + referring for s in ("s", "d", "ing", "es", "ed")]
-    others = [w for w in near if w not in closing + referring]
-    assert all(conventions.linked_issues(f"{w} #7") == set() for w in others), others
+    keywords = closing + referring
+    near = {w + s for w in keywords for s in ("s", "d", "ing", "es", "ed")} | {
+        w[:i] + w[i + 1 :] for w in keywords for i in range(len(w))
+    }
+    others = sorted(near - set(keywords))
+    assert [w for w in others if conventions.linked_issues(f"{w} #7")] == []
+
+
+LINK_CASES: list[dict[str, Any]] = json.loads(
+    (NAMING / "pull_request" / "link_cases.json").read_text(encoding="utf-8")
+)["links"]
+
+
+@pytest.mark.parametrize("case", LINK_CASES, ids=lambda c: repr(c["body"])[:40])
+def test_each_shared_link_case_gives_the_issues_of_the_engine(case: dict[str, Any]) -> None:
+    # The same table is read by crates/wayloop-core/src/naming/pull_request/tests.rs, which
+    # keeps the first two distinct issues in the order of the body; the script gives a set.
+    issues = conventions.linked_issues(case["body"])
+    expected = case["issues"]
+    if len(expected) < 2:
+        assert issues == set(expected)
+    else:
+        assert set(expected) <= issues
 
 
 def test_the_white_space_of_the_script_is_that_of_rust() -> None:

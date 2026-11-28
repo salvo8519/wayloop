@@ -284,20 +284,41 @@ def sprint_of(branch: str) -> str | None:
 
 
 # GitHub closes an issue when a pull request body names it after one of these keywords, in any
-# case and anywhere in the body, with an optional colon after the keyword.
-CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+#(\d+)\b", re.IGNORECASE)
+# ASCII case and anywhere in the body, with an optional colon after the keyword. The reading is
+# the one of the engine (SPEC-0001 R10, crates/wayloop-core/src/naming/pull_request.rs): ASCII
+# only (re.ASCII: `\b`, case and digits read no table of Unicode), and the number is an issue
+# number, `[1-9][0-9]*` within its range. The tests of both read the cases of
+# crates/wayloop-core/src/naming/pull_request/link_cases.json.
+CLOSING_KEYWORDS = (
+    "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved",
+)  # fmt: skip
 # A link that does not close: `Refs #42`, or the `Refs: #42` trailer of a commit.
-REFS = re.compile(r"\brefs?:?[ \t]+#(\d+)\b", re.IGNORECASE)
+REFERRING_KEYWORDS = ("ref", "refs")
+
+
+def _link(keywords: Sequence[str]) -> re.Pattern[str]:
+    """A link after one of `keywords`: an optional colon, spaces or tabs, `#` and the number."""
+    words = "|".join(re.escape(k) for k in keywords)
+    return re.compile(rf"\b(?:{words}):?[ \t]+#([1-9][0-9]*)\b", re.IGNORECASE | re.ASCII)
+
+
+CLOSING = _link(CLOSING_KEYWORDS)
+REFS = _link(REFERRING_KEYWORDS)
+
+
+def _issues(pattern: re.Pattern[str], body: str) -> set[int]:
+    """The issue numbers that `pattern` links in `body`; a number beyond the range links none."""
+    return {int(n) for n in pattern.findall(body) if _is_issue(n)}
 
 
 def closed_issues(body: str) -> set[int]:
     """Issues that GitHub closes when a pull request with this body is merged."""
-    return {int(n) for n in CLOSING.findall(body)}
+    return _issues(CLOSING, body)
 
 
 def linked_issues(body: str) -> set[int]:
     """Issues that a body closes or refers to."""
-    return closed_issues(body) | {int(n) for n in REFS.findall(body)}
+    return closed_issues(body) | _issues(REFS, body)
 
 
 _HEADER_PROBLEMS = {

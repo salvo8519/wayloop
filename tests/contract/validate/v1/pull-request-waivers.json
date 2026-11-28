@@ -1,5 +1,5 @@
 {
-  "description": "Three pull requests and no artifact: the first and the third carry the label no-issue, the third twice, and link no issue; the second refers to issue 12, which the set does not hold. The set is accepted and data.waivers lists the check pull_request_link once for each labelled pull request, with its document and the label, in the order of the documents.",
+  "description": "Three pull requests and no artifact: the first and the third carry the label no-issue, the third twice, and link no issue; the second refers to issue 12, which the set does not hold. The set is accepted and data.waivers lists the check pull_request_link once for each labelled pull request, with its document, by label and the name of the label, in the order of the documents. The waiver event of AC23 is recorded by the ledger writer (SPEC-0003 waiver_used), not checked here.",
   "covers": [
     "SPEC-0001 R10",
     "SPEC-0001 AC23"
@@ -57,12 +57,14 @@
       "/data/waivers/0": {
         "document": 0,
         "check": "pull_request_link",
-        "label": "no-issue"
+        "by": "label",
+        "name": "no-issue"
       },
       "/data/waivers/1": {
         "document": 2,
         "check": "pull_request_link",
-        "label": "no-issue"
+        "by": "label",
+        "name": "no-issue"
       },
       "/meta/input_hash": "b71744ff90bdbfb529d0006526be22fcb7c747bf91d1ea0337174845e180a2d5"
     },
