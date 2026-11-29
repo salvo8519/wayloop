@@ -640,14 +640,17 @@ def new_issue(args: argparse.Namespace) -> int:
     return 0
 
 
-def planned_item(data: dict[str, Any], number: int) -> tuple[dict[str, Any], int | None] | None:
-    """The roadmap entry (epic or task) of issue `number` and the epic of a task, or None."""
-    for _m, e in epics(data):
+def planned_item(
+    data: dict[str, Any], number: int
+) -> tuple[dict[str, Any], int | None, str] | None:
+    """The roadmap entry (epic or task) of issue `number`, the epic of a task and the title of
+    its milestone, or None."""
+    for m, e in epics(data):
         if e.get("issue") == number:
-            return e, None
+            return e, None, m["title"]
         for t in e["tasks"]:
             if t.get("issue") == number:
-                return t, e.get("issue")
+                return t, e.get("issue"), m["title"]
     return None
 
 
@@ -659,11 +662,12 @@ def edit_issue(
 ) -> int:
     """Change the title or body of a planned issue on GitHub, and its title in the file.
 
-    The body of a task always starts with its parent line: kept, restored when the new body (or,
-    with `--title` alone, the current one) lacks it. Nothing is written when a rule would break.
+    Every run also brings the issue in line with the links that `links` checks: the body of a
+    task starts with its parent line, the issue is in the milestone of the plan and a task is a
+    sub-issue of its epic. With neither `--title` nor `--body`, only those links are repaired:
+    this is how an issue opened outside `new` (a report of the workflows adopted as a task, #387)
+    joins the plan. Nothing is written when a rule would break.
     """
-    if title is None and body_file is None:
-        sys.exit("nothing to change: give --title, --body or both")
     new_text = body_text(body_file, "issue body")
     data = load()
     found = planned_item(data, number)
@@ -672,7 +676,7 @@ def edit_issue(
             f"#{number} is not in the roadmap: only planned issues are edited here; plan it with "
             "the roadmap-update skill first"
         )
-    item, epic = found
+    item, epic, milestone = found
     if title is not None and title != item["title"]:
         item["title"] = title
         problems = [p for p in title_problems(data) if f"'{title}'" in p]
@@ -687,11 +691,30 @@ def edit_issue(
         payload["title"] = item["title"]
     if new != old_body:
         payload["body"] = new
+    if (current.get("milestone") or {}).get("title") != milestone:
+        numbers = {
+            m["title"]: m["number"]
+            for m in _github.pages(f"repos/{REPO}/milestones?state=all", fetch=api)
+        }
+        if milestone not in numbers:
+            sys.exit(f"milestone '{milestone}' does not exist on GitHub")
+        payload["milestone"] = numbers[milestone]
     if payload:
         api(path, method="PATCH", payload=payload)
+    linked: list[str] = []
+    if epic is not None:
+        subs = _github.pages(f"repos/{REPO}/issues/{epic}/sub_issues", fetch=api)
+        if number not in {s["number"] for s in subs}:
+            # `replace_parent`: a task moved from another epic leaves it in the same call.
+            api(
+                f"repos/{REPO}/issues/{epic}/sub_issues",
+                method="POST",
+                payload={"sub_issue_id": current["id"], "replace_parent": True},
+            )
+            linked = ["parent"]
     if ROADMAP.read_text(encoding="utf-8") != dump(data):
         render(data)
-    changed = ", ".join(sorted(payload)) or "nothing"
+    changed = ", ".join(sorted([*payload, *linked])) or "nothing"
     print(f"#{number}: {changed} changed on GitHub; the roadmap file agrees.")
     return 0
 
@@ -719,7 +742,10 @@ def main() -> None:
     n.add_argument("--labels")
     n.add_argument("--spec")
     n.add_argument("--body", type=Path, metavar="FILE", help="file that holds the issue body")
-    ed = sub.add_parser("edit", help="change the title or body of a planned issue")
+    ed = sub.add_parser(
+        "edit",
+        help="change the title or body of a planned issue; alone, repair its milestone and parent",
+    )
     ed.add_argument("issue", type=int)
     ed.add_argument("--title")
     ed.add_argument("--body", type=Path, help="file with the new body; the parent line is kept")

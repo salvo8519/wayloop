@@ -48,7 +48,11 @@ identifier and issue number. Nothing else cites it, so the two schemes cannot dr
   be read is refused by name before GitHub is asked anything.
   Change the title or body of a planned issue only with
   `python scripts/roadmap.py edit <issue> [--title "<title>"] [--body <file>]`: it keeps or
-  restores the parent line, checks the title and updates the file in the same run. A Claude Code
+  restores the parent line, puts the issue in the milestone of the plan, links a task to its
+  epic as a sub-issue, checks the title and updates the file in the same run. Without
+  `--title` and `--body` it repairs only those links: an issue opened outside `new`, such as a
+  failure report of the workflows planned as a task, joins the plan this way, in the same pull
+  request that adds its entry, or the scheduled `links` check fails on `main`. A Claude Code
   hook (`.claude/hooks/protect_issues.py`) refuses `gh issue edit` with a title or body and
   `gh api` calls that set the title or body of an issue; comments, labels and closing stay
   allowed.
