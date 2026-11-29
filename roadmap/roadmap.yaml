@@ -189,6 +189,7 @@ milestones:
           - { issue: 380, title: "Due events for awaiting checks and notices of holds", spec: "0002", status: open }
           - { issue: 381, title: "Discard of a failed attempt as a core action with cumulative notes", spec: "0002", status: open }
           - { issue: 382, title: "Retry limits of the project steps", spec: "0002", status: open }
+          - { issue: 393, title: "Contracts of verifiable checklists", spec: "0002", status: open }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]

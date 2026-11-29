@@ -5,7 +5,7 @@
 | Status | Draft |
 | Specifications | SPEC-0002 and SPEC-0003, Draft, reopened on 2026-11-25; this plan starts when the maintainer approves the amended versions |
 | Issues | #48 (transition table and guards), #49 (next step and ready work), #50 (append-only writer), #51 (projection and replay, in part), #58 (dry run on local fixtures), #161 (pull request events), #162 (checkout and lease, in part), #347 (artifact transitions as data) |
-| Prerequisites | #228 (done); SPEC-0001 T1 to T12 (done): canonical JSON, SHA-256, envelope, schema interpreter, contract generator; the answers to SPEC-0002 Q39 to Q54 (#376) before T2d |
+| Prerequisites | #228 (done); SPEC-0001 T1 to T12 (done): canonical JSON, SHA-256, envelope, schema interpreter, contract generator; the answers to SPEC-0002 Q39 to Q54 (#376), given by the maintainer on 2026-11-29, before T2d (#393) |
 
 This plan builds the smallest vertical slice of the issue cycle, decided by the maintainer on
 2026-11-25 from section 4 of the counter-review of SPEC-0002 and SPEC-0003: its requirements in
@@ -56,7 +56,7 @@ byte-identical state. That covers the four scenarios of
 | Sessions S1 to S6 | Checkout, lease and hand-over of #162 |
 | The baseline `plan_observed` | Readiness, lanes and `coverage_planned`; later plan observations (items 16 to 19) are out |
 | R60 to R66 (ADR 0032, #372) | Built with profiles from the start (ADR 0032, What follows): the effective set of R60, the floor of R61, the waived resolutions of R62 for the questions of the slice, the mark of R63, R64 in `next_steps`, the refusals of R52, the constant of R65 listing only `supervised`, R66 for the merge gate with the default paths of `genesis`. The tables and the explorer cover every effective set the model reaches; the engine of the slice accepts only `supervised`, with or without the waiver of `merge` of the tier `small`, until the pull request of rollback (#370) widens the constant (R65). The notification of R63 is an adapter (SPEC-0007 R10), outside the slice. R67 (brief and roadmap change) is outside the slice with the project gates |
-| R68 to R75, R78 to R81, R83 to R85 (#376) | Checklists with their four kinds and the confirmations by the engine and by another agent, the refutation of I52, the skips of R72, the entry checklist of R73, the issue budget, the stop that closes a dispatch with the action `cancel`, `verify_checks` and `checks_incomplete`, the merge gate in the floor without required checks, the comparison of status changes of R79 (I53), the rulings of R80, the independence of `counter_review`, the threshold and the limit of questions, the fresh context, and the overlap of lanes (I53). R76, R77 and R82 (stop of a brief, pause of the loop, counter-review of a waived subject) are outside the slice with the project transitions; R77 enters with R46, since both stop the whole loop. The mirror on the tracker is SPEC-0005, outside the slice |
+| R68 to R75, R78 to R81, R83 to R87 (#376) | Checklists with their four kinds, identifiers assigned by the engine and `checklist_item_invalid`, the confirmations by the engine and by the verifiers of `review` only (Q41), the refutation of I52 with its scope, the hold of I54, the skip of `review` of R72, the entry checklist of R73 (without `complexity`, Q45), the issue budget, the stop that closes a dispatch with the action `cancel` and its lifetime, `verify_checks` and `checks_incomplete`, the drop of the items of a removed check (R87), the merge gate in the floor without required checks, the comparison of status changes of R79 (I53) and its exit, the rulings of R80, the independence of `counter_review` and the stop `independent_agent_unavailable` (R86), the threshold and the limit of questions with `redo_turns`, the context of a dispatch as its identity, and the overlap of lanes with the question `lane_overlap` (I53). R76, R77 and R82 (stop of a brief, pause of the loop, counter-review of a waived subject) are outside the slice with the project transitions; R77 enters with R46, since both stop the whole loop. The mirror on the tracker is SPEC-0005, outside the slice |
 
 Out of the slice, built later in M1 or M2: R8 (panel of tier `contract`); R12, and R13 to R16 for
 gates other than merge and question; R40 (superseded task); R45 to R48 (configuration gate,
@@ -97,7 +97,7 @@ second counter-review B9, decided by the maintainer on 2026-11-25), `session_sta
 `approval_recorded`, `question_answered`, `input_ignored`, `step_started`, `step_completed`,
 `step_retried`, `step_failed`, `attempt_failed`, `issue_blocked`, `issue_unblocked`,
 `issue_done`, `artifact_status_changed`, `budget_exhausted`, `budget_restored`,
-`reconciliation_required`, `coverage_planned` and `coverage_verdict`: 44 kinds. Task T2d adds
+`reconciliation_required`, `coverage_planned` and `coverage_verdict`: 44 kinds. Task T2d (#393) adds
 `ruling_recorded` and the four checklist kinds of #376 (`checklist_items_defined`,
 `checklist_item_checked`, `checklist_item_confirmed`, `checklist_item_refuted`) before 0.1.0 is
 released, so that 0.1.0 registers 49 kinds and needs no `min_engine_version_raised` for them
@@ -116,14 +116,16 @@ opened SPEC-0002 Q24 to Q33, all answered by the maintainer on 2026-11-28 with t
 its counter-review. SPEC-0002 Q34 (the rule waivers before SPEC-0021) was answered the same day: SPEC-0021 R7 is a
 precondition of the widening of the constant of R65, outside the slice.
 
-The amendment of #376 (2026-11-29) opened SPEC-0002 Q39 to Q54; the specification is written to
-their recommendations, and an answer that differs changes the rows named in each question.
+The amendment of #376 (2026-11-29) opened SPEC-0002 Q39 to Q54. The critic reviewed it the same
+day, and the maintainer answered every question on 2026-11-29 (SPEC-0002 section Open
+questions); the findings of the critic are applied in the specification. No question blocks a
+task of the slice.
 
 | Question | Blocks |
 | --- | --- |
-| Q39 to Q42, Q44, Q47 | T2d (the shape of the items, the evidence and `verify_checks` in the contracts), T14 to T16 (I52, the selectors and guards of the checklist) |
-| Q43, Q45, Q46, Q48 to Q52, Q54 | T2d (members of the contracts) and the tasks of `decide` that build their rows |
-| Q53 | Nothing in the slice (project transitions) |
+| Q39 to Q42, Q44, Q47 | Nothing: answered on 2026-11-29; they shape T2d and T14 to T16 |
+| Q43, Q45, Q46, Q48 to Q52, Q54 | Nothing: answered on 2026-11-29; they shape T2d and the tasks of `decide` |
+| Q53 | Nothing: answered on 2026-11-29; outside the slice (project transitions) |
 
 ## Design
 
@@ -201,14 +203,15 @@ crates/wayloop-runtime/src/ledger/
 pub fn decide(state: &State, input: &Input, at: Timestamp) -> Result<Vec<Event>, ErrorReport>;
 pub fn apply(state: State, event: &Event) -> State;
 pub fn due_events(state: &State, now: Timestamp) -> Vec<Event>;
-pub fn next_steps(state: &State, integrity: Integrity, free_workers: u32) -> NextSteps;
+pub fn next_steps(state: &State, integrity: Integrity, free_workers: u32, verifiers: &[Verifier])
+    -> NextSteps; // verifiers: the identities the runtime can dispatch (SPEC-0002 R86)
 pub fn genesis(configuration: &Configuration, ledger_id: LedgerId, at: Timestamp)
     -> Result<Vec<Event>, ErrorReport>; // ledger_created, limits_set, policy_set (S2)
 
 pub enum Integrity { Valid, Broken, Regressed }
 
 pub struct Transition {
-    pub id: TransitionId,          // I0 to I51, S1 to S6, G1 to G7, P1 to P13
+    pub id: TransitionId,          // I0 to I54, S1 to S6, G1 to G7, P1 to P17
     pub from: &'static [From],     // source states, as in the From column
     pub input: InputKind,
     pub selectors: &'static [SelectorId], // choose the row; no code (R55)
@@ -302,7 +305,7 @@ task applies them, and the review checks them.
 10. **The table is explored before code builds on it** (decided by the maintainer on 2026-11-25:
     reading-based reviews converge slowly; the explorer finds row interactions). Tasks T14 to
     T16 come before `apply` (T5) and every task of `decide`:
-    - **Table.** The rows of the slice, I0 to I53 (I52 and I53 added by #376), S1 to S6 and G1 to G7, are one constant table
+    - **Table.** The rows of the slice, I0 to I54 (I52 to I54 added by #376), S1 to S6 and G1 to G7, are one constant table
       (rule 1), kept equal to `spec.md` by the test of AC54, with the map of guards and codes of
       AC55 (T14). The table also holds the seven conditions of section Named conditions of the
       specification (`new_head`, `stale_head`, `at_verified_head`, `moved_after_verify`,
@@ -399,11 +402,19 @@ task applies them, and the review checks them.
         approver as actor, under every configuration.
       - E9 (AC116; #376, decided by the maintainer on 2026-11-29): no `gate_opened` of kind
         `merge`, no `gate_waived` of kind `merge` and no merge accepted by I18 while an item of
-        the checklist is not confirmed. The model holds the checklist as one item per evidence
-        kind and per phase that the issue uses, each in its state (`open`, `checked`,
-        `confirmed`), with the agent that checked it as one of two agents; a result may check,
-        confirm or refute any item due, so that I52 and the reopenings of section Checklists are
-        explored, and E4 and E5 hold with them.
+        the checklist is neither confirmed nor dropped. The model holds three abstract items, a
+        `requirement` item of `analysis_and_planning`, a `test` item of `development` and a
+        derived `requirement` item of `review`, each in its state (`open`, `checked`,
+        `confirmed`), and the agent identities that the tier of the configuration needs (three
+        for `substantial`: one for `reanalysis`, `checklist` and `build`, one for
+        `counter_review`, one for `review`; the same for `small` when R72 prevents the skip),
+        each item with the identity that checked it; a result may check, confirm or refute any
+        item that the rules of section Checklists admit, so that I52, I54 and the reopenings are
+        explored, and E4 and E5 hold with them. A configuration with fewer identities than the
+        tier needs is not explored: R86 reports it as a stop, tested on the state by AC117. T16
+        measures the time and the number of model states with these items against the budget of
+        this rule (critic findings 6 and 19; the three items and the identities, #376, decided by
+        the orchestrator on 2026-11-29 by the maintainer's criterion).
       - E7 of ADR 0032 (a hold on one issue never stops a ready issue of another lane) is not a
         property of this explorer, which keeps one issue: AC91 checks it on the real code with a
         property test and a structural test of readiness (SPEC-0002 Q31, decided by the maintainer on 2026-11-28).
@@ -497,9 +508,13 @@ All new or additive; no released contract changes. Every task that adds a snapsh
   SPEC-0001 (Q7), in SPEC-0001 T28 under #377. No release holds these contracts: each change follows the
   version rules of ADR 0030 against the snapshots of `main`, and needs the maintainer's
   approval as a contract change.
-- #376, in T2d, after T2c: the members, kinds, enum values and codes listed in SPEC-0002
-  section Interfaces under "Contract changes of #376", and the payloads of the checklist kinds
-  and of `ruling_recorded` (SPEC-0003 section Payloads). The result contracts of the steps gain
+- #376, in T2d (#393), after T2c: the members, kinds, enum values and codes listed in SPEC-0002
+  section Interfaces under "Contract changes of #376" (`redo_turns` in the question, not
+  `cost_if_wrong`; no `context` in `step_started`; no `complexity` in `plan_observed`;
+  `approval_recorded` with `status_change`; the values `lane_overlap`, `awaiting_lane`,
+  `rebuild`, `checklist_unconfirmed` and `independent_agent_unavailable`; the code
+  `checklist_item_invalid`), and the payloads of the checklist kinds and of `ruling_recorded`
+  (SPEC-0003 section Payloads). The result contracts of the steps gain
   the checklist part, the rulings and the context (SPEC-0008 owns the result schemas of the
   executor steps; until it is built, the slice tests them with fixtures of the core). The policy
   contract of SPEC-0021 gains `verify_checks`. No release holds these contracts: each change
@@ -538,25 +553,25 @@ Acceptance criteria per task:
 | T2a | (value types, header, `found` and `Source`) | AC61 |
 | T2b | (payloads of the 44 kinds; the head required in the result of `pull_request`; `result_head_mismatch` with its `found` shape) | AC46 |
 | T2c | (the contract members of ADR 0032: `policy_set`, `limits_set`, `gate_waived`, `artifact_status_changed`, the hold reasons and the enums of section Autonomy profiles; #372) | |
-| T2d | (the contract members of #376: the checklist kinds, `ruling_recorded`, `verify_checks`, the limits and the budget, the members of `step_started`, `attempt_failed`, `branch_changes_observed`, `plan_observed` and `gate_opened`) | AC73 (schemas), AC74 (registration) |
+| T2d | (the contract members of #376: the checklist kinds, `ruling_recorded`, `verify_checks`, the limits and the budget, the members of `step_started`, `attempt_failed`, `branch_changes_observed`, `approval_recorded`, `gate_opened` and `gate_waived`) | AC73 (schemas), AC74 (registration) |
 | T3 | AC58 (finishing part) | AC2, AC10, AC11, AC12 (genesis and format), AC17, AC26, AC49, AC50, AC56, AC57, AC58, AC65 (malformed line), each on the regenerated fixtures (B11) |
 | T4 | (dependency of P10, P11, I34, R43) | |
 | T14 | AC54, AC55 | |
 | T15 | AC1 (selector clause, and a positive and a negative case of each guard, for every row of the slice, on the model) | |
-| T16 | AC86 (E3 to E5, with items (a) and (b) of its environment, under every configuration of plan rule 10), AC92 (E6), AC116 (E9, and E4 and E5 with I52), and E1, E2 of plan rule 10 | |
+| T16 | AC86 (E3 to E5, with items (a) and (b) of its environment, under every configuration of plan rule 10), AC92 (E6), AC116 (E9, and E4 and E5 with I52 and I54), and E1, E2 of plan rule 10 | |
 | T5 | AC56, AC57, AC2 (`apply`) | AC16 (state part) |
-| T6a | AC1 (rows I0 to I4), AC18, AC22, AC31 (first half), AC40, AC44, AC45 (first two clauses), AC47 (causes), AC52, AC53, AC58, AC62, AC63, AC64 (except the clause of `branch_type` `fix`), AC79, AC87, AC93, AC103, AC108 (its `wayloop init` clause), AC111, AC114 (its request clause) | AC14 (revision rule) |
-| T6b | AC1 (rows I5 to I14, I27 to I29, I38, I46, I48, I50), AC5, AC6, AC7, AC23, AC25, AC26, AC27, AC28, AC29, AC31 (second half, by a fixture `limits_set`), AC32 (second half and the clause of S8, by a fixture `limits_set`), AC51, AC59, AC60, AC67, AC78 (except the clause of the answer), AC80, AC98, AC99, AC101, AC102, AC104, AC108 (its `checks_incomplete` clause), AC110 (its result clauses), AC113, AC114 (its result clause), and AC1 for I52 | AC9, AC16, AC43 (refusal), AC59, AC72, AC73 (order of the events), AC74 (rulings) |
-| T7a | AC1 (rows I15 to I17, I20 to I23, I39, I41 to I44, I47, I49, I51, I53), AC35, AC38, AC65, AC66, AC68 (except its last clause), AC74, AC75, AC100, AC108 (its merge gate clause), AC109, AC115 | AC27 |
-| T7b | AC1 (rows I18, I19, I24 to I26, I32 to I37, I45, G1 to G7 for merge and question gates), AC13, AC14, AC17, AC88 (its merge and question clauses, without its rule-waiver clauses), AC89, AC90 (its merge and question clauses), AC97 (its review clause), AC30, AC33, AC34, AC36, AC37, AC68 (last clause), AC69, AC70 (first and third parts), AC72, AC73, AC76, AC78 (clause of the answer, and the clause of `review_left`), AC84 (its clauses of I16 and I39, and its six clauses of 2026-11-28 on `result_head_mismatch`, the rejected push, the check run while `verified_head` is not in `heads`, the force-push back with `seen_checks`, and `head_unchanged` at the recorded head, rest on T5, T6b and T7a; its clauses of final check 6 on a stale check run kept in `seen_checks` also rest on T7a) (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability), AC85 | |
+| T6a | AC1 (rows I0 to I4), AC18, AC22, AC31 (first half), AC40, AC44, AC45 (first two clauses), AC47 (causes), AC52, AC53, AC58, AC62, AC63, AC64 (except the clause of `branch_type` `fix`), AC79, AC87, AC93, AC103, AC108 (its `wayloop init` clause), AC111 | AC14 (revision rule) |
+| T6b | AC1 (rows I5 to I14, I27 to I29, I38, I46, I48, I50), AC5, AC6, AC7, AC23, AC25, AC26, AC27, AC28, AC29, AC31 (second half, by a fixture `limits_set`), AC32 (second half and the clause of S8, by a fixture `limits_set`), AC51, AC59, AC60, AC67, AC78 (except the clause of the answer), AC80, AC98, AC99, AC101, AC102, AC104, AC108 (its `checks_incomplete` clause), AC110 (its result clauses), AC113, AC114, AC118, and AC1 for I52 | AC9, AC16, AC43 (refusal), AC59, AC72, AC73 (order of the events), AC74 (rulings) |
+| T7a | AC1 (rows I15 to I17, I20 to I23, I39, I41 to I44, I47, I49, I51, I53, I54), AC35, AC38, AC65, AC66, AC68 (except its last clause), AC74, AC75, AC100, AC108 (its merge gate clause), AC109, AC115, AC121 | AC27 |
+| T7b | AC1 (rows I18, I19, I24 to I26, I32 to I37, I45, G1 to G7 for merge and question gates), AC13, AC14, AC17, AC88 (its merge and question clauses, without its rule-waiver clauses), AC89, AC90 (its merge and question clauses), AC97 (its review clause), AC30, AC33, AC34, AC36, AC37, AC68 (last clause), AC69, AC70 (first and third parts), AC72, AC73, AC76, AC78 (clause of the answer, and the clause of `review_left`), AC84 (its clauses of I16 and I39, and its six clauses of 2026-11-28 on `result_head_mismatch`, the rejected push, the check run while `verified_head` is not in `heads`, the force-push back with `seen_checks`, and `head_unchanged` at the recorded head, rest on T5, T6b and T7a; its clauses of final check 6 on a stale check run kept in `seen_checks` also rest on T7a) (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability), AC85, AC119 (the answers and the hold `awaiting_lane`; its clauses of a later head rest on T7a), AC120 | |
 | T7c | AC1 (rows I30, I31, S1 to S6), AC71, AC81, AC110 (its hand-over clause) | AC44, AC45, AC47 (without the quarantine) |
-| T8 | AC3, AC19, AC20, AC21, AC24, AC39, AC41, AC77, AC82, AC91 (its issue clauses, its property test and its structural test of readiness; the project gates are outside the slice), AC105 (the row I33 of T7b with the action `cancel`) | AC5 (decision part), AC41 (due events part), AC70 |
+| T8 | AC3, AC19, AC20, AC21, AC24, AC39, AC41, AC77, AC82, AC91 (its issue clauses, its property test and its structural test of readiness; the project gates are outside the slice), AC105 (the row I33 of T7b with the action `cancel`), AC117 | AC5 (decision part), AC41 (due events part), AC70 |
 | T9 | AC61 (except its last clause) | AC13, AC14, AC15, AC22 (rewrite), AC24, AC48, AC63, AC64, AC65, AC68, AC71 |
 | T10 | AC46, AC47 (replay) | AC1, AC21, AC22 (mismatch), AC67, AC69 |
 | T11 | AC43 | |
 | T13 (after the slice) | AC64 (clause of `branch_type` `fix`) | |
 
-Every row of the tables Issue transitions and Session transitions, I52 and I53 of #376 included,
+Every row of the tables Issue transitions and Session transitions, I52 to I54 of #376 included,
 and every row G1 to G7 for merge and question gates, is in exactly one AC1 list of T6a to T7c
 above (second counter-review
 S11); T15 checks the selector clause of AC1 for all of them on the model first, and each task of
@@ -610,7 +625,7 @@ part), AC51 to AC55, AC60, AC62, AC66.
   events against `lock_timeout_seconds` (10 seconds) and reports it in its pull request;
   SPEC-0003 Q16 decides the content.
 - **Approval first.** Every task can start once the maintainer approves the amended
-  specifications; no question of the amendment of ADR 0032 blocks a task of the slice.
+  specifications; no question of the amendment of ADR 0032 or of #376 blocks a task of the slice.
 - **Safety moves from person gates to verification and rollback (ADR 0032).** A gap in the
   explorer or in the checks is merged without a person under a wide profile. Mitigation: the
   explorer runs every property under every effective set the model reaches (AC86, AC92), the

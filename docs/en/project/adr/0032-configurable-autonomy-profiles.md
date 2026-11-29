@@ -145,6 +145,10 @@ The default holds only with rollback in place: see D7.
   (decided by the maintainer on 2026-11-28). Marking a path tightens; unmarking it loosens.
 - **The engine account is never an approver** (SPEC-0002 R44, R46). No profile changes this.
 - Everything else is delegable, contract merges included.
+- Amended on 2026-11-29 (#376, decided by the maintainer on 2026-11-29): the floor also keeps the
+  merge gate of an issue while the recorded policy lists no required check, since no check on
+  the tracker then confirms the head that merges (SPEC-0002 R61, R78). "Everything else is
+  delegable" reads with this addition.
 
 ### D4. A waiver is recorded as a waiver, and people are informed
 
@@ -163,7 +167,14 @@ The default holds only with rollback in place: see D7.
   - `needs_validation` raised because the task has no coverage unit (I46): not waivable, because
     the waiver would pass work that no lens can verify; the issue stays held;
   - `invalid_tracker_block`: no answer; the hold remains until a valid `plan_observed` withdraws
-    it.
+    it;
+  - `lane_overlap`, raised by the engine when the changed paths of an issue overlap another
+    active lane: `rebuild`; the attempt is counted and the issue returns to `build`, so that no
+    change that overlaps another lane reaches the merge without a person; at the limits of
+    attempts, the `repeated_failure` that follows takes its own resolution (amended on
+    2026-11-29, #376, decided by the maintainer on 2026-11-29: a category of its own with fixed
+    options `rebuild`, `proceed` and `wait`, so that `broken_plan` keeps its meaning above, a
+    recommendation that reaches the next brief; SPEC-0002 R85).
 - A waived gate of a class that the profile `critical` keeps is a **critical waiver**. The engine
   marks it as such in `gate_waived`, and the adapters notify the approvers. A notification is
   information, never a stop.
