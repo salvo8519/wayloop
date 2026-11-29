@@ -490,16 +490,29 @@ def test_reports_of_the_automation_are_not_untriaged() -> None:
 
 
 class FakeApi:
-    """GitHub for `roadmap.edit_issue`: one issue to read, every write recorded."""
+    """GitHub for `roadmap.edit_issue`: one issue to read, every write recorded.
 
-    def __init__(self, issue: dict[str, Any]) -> None:
-        self.issue = issue
+    By default the issue is already linked as the plan says (its milestone, a sub-issue of its
+    epic); `linked=False` gives an issue opened outside `new`, with neither.
+    """
+
+    def __init__(self, issue: dict[str, Any], *, linked: bool = True) -> None:
+        found = roadmap.planned_item(roadmap.load(), issue["number"])
+        self.milestone = found[2] if found else "M0"
+        self.issue = {"id": 7000 + issue["number"], **issue}
+        if linked:
+            self.issue.setdefault("milestone", {"title": self.milestone})
+        self.children = [{"number": issue["number"]}] if linked else []
         self.writes: list[tuple[str, str, dict[str, Any] | None]] = []
 
     def __call__(
         self, path: str, *, method: str = "GET", payload: dict[str, Any] | None = None
     ) -> Any:
         if method == "GET":
+            if "/milestones?" in path:
+                return [{"title": self.milestone, "number": 3}] if path.endswith("page=1") else []
+            if "/sub_issues?" in path:
+                return self.children if path.endswith("page=1") else []
             return self.issue
         self.writes.append((path, method, payload))
         return {**self.issue, **(payload or {})}
@@ -596,7 +609,6 @@ def test_edit_of_an_epic_keeps_its_body_without_a_parent_line(
         (99999, "Anything", "#99999 is not in the roadmap"),
         (None, "feat: a type prefix", "without a type prefix"),
         (None, "A full stop.", "without a type prefix or a full stop"),
-        (None, None, "nothing to change"),
     ],
 )
 def test_edit_refuses_before_writing(
@@ -640,3 +652,40 @@ def test_check_reports_a_pull_request_body_file_it_cannot_read(tmp_path: Path) -
     missing = tmp_path / "Closes #1"
     with pytest.raises(SystemExit, match="Cannot read the pull request body"):
         roadmap.check(missing)
+
+
+def test_edit_alone_adopts_an_issue_opened_outside_new(planned: dict[str, Any]) -> None:
+    # #387: a report of the workflows, planned as a task by hand, had no milestone, no parent
+    # line and no parent; the scheduled `links` check failed on main until it was repaired.
+    task, epic = planned["task"], planned["epic"]
+    api = FakeApi(
+        {"number": task["issue"], "title": task["title"], "body": "Report."}, linked=False
+    )
+    assert roadmap.edit_issue(task["issue"], None, None, api) == 0
+    assert api.writes == [
+        (
+            f"repos/{roadmap.REPO}/issues/{task['issue']}",
+            "PATCH",
+            {"body": f"Part of #{epic}.\n\nReport.", "milestone": 3},
+        ),
+        (
+            f"repos/{roadmap.REPO}/issues/{epic}/sub_issues",
+            "POST",
+            {"sub_issue_id": 7000 + task["issue"], "replace_parent": True},
+        ),
+    ]
+    # A second run finds it in line and writes nothing.
+    linked = FakeApi(
+        {"number": task["issue"], "title": task["title"], "body": f"Part of #{epic}.\n\nReport."}
+    )
+    assert roadmap.edit_issue(task["issue"], None, None, linked) == 0
+    assert linked.writes == []
+
+
+def test_edit_refuses_a_milestone_missing_on_github(planned: dict[str, Any]) -> None:
+    task = planned["task"]
+    api = FakeApi({"number": task["issue"], "title": task["title"], "body": ""}, linked=False)
+    api.milestone = "Another"
+    with pytest.raises(SystemExit, match="does not exist on GitHub"):
+        roadmap.edit_issue(task["issue"], None, None, api)
+    assert api.writes == []

@@ -51,6 +51,10 @@ the file, `roadmap.py check` and `roadmap.py links` passing.
      body only with `uv run python scripts/roadmap.py edit <n> [--title "<title>"]
      [--body <file>]`, which keeps the parent line and the file in step (never `gh issue edit`
      or `gh api`);
+   - an existing issue opened outside `new` (a failure report of the workflows) planned as a
+     task: add its entry to `roadmap/roadmap.yaml`, then
+     `uv run python scripts/roadmap.py edit <n>`, which sets its milestone, parent line and
+     parent epic;
    - dropped: close the issue as not planned with a comment that says why
      (`gh issue close <n> --reason "not planned" --comment "<reason>"`), then
      `uv run python scripts/roadmap.py sync --write`. The task stays in the file with status
