@@ -100,7 +100,7 @@ confirmed by the maintainer on the same day.
 | `merge` of tier `small` | Person gate | Waived | Waived |
 | `merge` of tier `substantial` | Person gate | Waived | Waived |
 | `merge` of tier `contract` | Person gate | Person gate | Waived |
-| `question` of the categories `repeated_failure`, `needs_validation`, `decision`, `methodology_choice`, `broken_plan`, `outside_worktree`, `invalid_tracker_block` | Person gate | Person gate | Waived, with the resolution of D4 |
+| `question` of the categories `repeated_failure`, `needs_validation`, `decision`, `methodology_choice`, `broken_plan`, `outside_worktree`, `invalid_tracker_block`, `lane_overlap` | Person gate | Person gate | Waived, with the resolution of D4 |
 | Stop `rejected_awaiting_input` after a rejection by a person (R12) | Person action | Person action | Person action |
 | Floor of D3 | Person gate | Person gate | Person gate |
 
