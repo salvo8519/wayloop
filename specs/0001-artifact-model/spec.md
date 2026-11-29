@@ -47,6 +47,8 @@ Every level of the loop must have a validated structure so that the engine can c
 - **R24**: WHEN an epic moves to another milestone, THE ENGINE SHALL change the milestone of every story and task of the epic in a non-terminal status in the same plan change.
 - **R25**: WHEN the tracker item of a plan item is created, THE ENGINE SHALL treat the tracker form as the source and remove the plan file in the same change.
 - **R26**: WHEN the documents of a validation were discovered in a project and no folder of the locations of Where artifacts live exists there, THE ENGINE SHALL report the warning `artifact_location_missing` and SHALL NOT refuse the set for it (#320, decided by the maintainer on 2026-11-23).
+- **R27**: WHERE the input of a validation gives the milestones of the roadmap file in `milestones`, THE ENGINE SHALL resolve a link to a milestone that no artifact of the set carries when one of them has its identifier, and SHALL find a milestone artifact of the set first (#229, decided by the maintainer on 2026-11-29).
+- **R28**: IF the input of a validation reports in `roadmap_unreadable` that the roadmap file exists but was not read, THEN THE ENGINE SHALL report the warning `roadmap_unreadable` at `/roadmap_unreadable`, with the reason `syntax` for the fault `syntax` and `state` for the others, `source` the roadmap file with the line of the fault when one is given, no `fix`, and the message of the input quoted within 80 characters; SHALL NOT refuse the set for it; and SHALL still resolve links against the milestones given beside it in `milestones` (R27) (#229, decided by the maintainer on 2026-11-29).
 
 ## Acceptance criteria
 - **AC1** (R1, R3, R5, R6, R9, R12, R14): Given one valid and one invalid example per artifact type and per input, when validated, then only the invalid ones fail, each with its field. Verification: TDD, with the files of `examples/` as fixtures.
@@ -87,6 +89,8 @@ Every level of the loop must have a validated structure so that the engine can c
 - **AC36** (R6, R12): Given a living specification in Markdown with the extra section `## Notes`, the verification text `property test for production, TDD for validation`, and the heading `## Requisiti` instead of `## Requirements (EARS)`, when normalised, then `## Notes` and `## Requisiti` are kept as prose, `verification` is `[property, tdd]`, and `/requirements` is reported with the reason `missing`. Verification: TDD.
 - **AC37** (R26): Given a discovery that found no folder of a location (`locations: []`), when validated, then the result succeeds with the warning `artifact_location_missing`, reason `missing`, at `/locations`, and the check `artifact_locations` is listed as run; given documents named or sent directly, without `locations`, then the check is listed as not done with the reason `input_absent`. Verification: TDD.
 - **AC38** (R13): Given a brief in `draft` and the transition to `approved` asked by the engine with no waiver, when it is checked against the transitions held as data, then it is refused with `transition_refused`, the reason `state` and no target in `expected`; given the same transition asked by the engine with the reference of a `gate_waived` of kind `brief`, then it is allowed and recorded with the engine as actor and that reference; given the move of the brief to `superseded` asked by the engine with a reference of a `gate_waived`, then it is refused, since no gate guards it; given the transition of the brief to `approved` asked by the engine with the reference of a `gate_waived` of kind `council_report`, or of kind `brief` whose subject is another brief, then it is refused with `transition_refused` and the reason `state`; given the gate issue of a waived brief moved to `done` with `waiver` and no `approved_by`, then it is valid, and given it with both, or with neither, then it is refused with the reason `requires` (#372, ADR 0032 D6, decided by the maintainer on 2026-11-28; the negative cases, #372 point 8, and the member `waiver`, Q7, decided by the maintainer on 2026-11-28). Verification: TDD.
+- **AC39** (R3, R27): Given a living specification in milestone M2 that no artifact of the set carries, when validated with `milestones: ["M3", "M2"]`, then it passes; given `milestones` without M2, then it is refused with `link_missing` at its milestone; given a milestone M1 of the set in status `superseded` and M1 among `milestones`, then a link to M1 is still `link_superseded`. Verification: TDD and contract test.
+- **AC40** (R28): Given `roadmap_unreadable` with the fault `syntax` at line 2, when validated, then the result succeeds with the one warning `roadmap_unreadable`, reason `syntax`, at `/roadmap_unreadable`, whose `source` is `roadmap/roadmap.yaml` at line 2, without `fix`, and a link to a milestone only the file would hold is `link_missing`; given the fault `link`, `not_a_file` or `read`, then the reason is `state` and `source` has no line; given the fault `read` with a message, then the warning carries the message, and a message longer than 80 characters is cut to 80, then `...`; given a living specification in M7, `milestones: ["M7"]` and `roadmap_unreadable` with the fault `link`, then the result succeeds with the one warning and no error. Verification: TDD and contract test.
 
 ## Artifact model
 
@@ -238,34 +242,37 @@ two writable copies of one item would drift. `wayloop init` creates the folders 
 
 Milestones of the roadmap file. A project that keeps its plan in the file `roadmap/roadmap.yaml`, as
 this repository does, plans its milestones there, one place where milestones live, so `wayloop
-validate` reads them too (#229, decided by the maintainer on 2026-11-29). The identifier of each is
-the first word of the `title` of an entry of its list `milestones`, kept when it has the form of a
-milestone identifier, as the header row `Milestone` of a living specification is read (`M0 ·
-Foundations` gives `M0`); any other member, entry or title gives none, since the file is checked by
-the tools that write it, not by `validate`. The identifiers reach the engine in the member
-`milestones` of the input of `validate`, in the order of the file, an additive member of version 1,
-which no release holds, so the existing contract cases `maximal` and `null-is-absent` gain it (#229,
-decided by the maintainer on 2026-11-29). A link to one of them resolves when no artifact of the set
-carries it; a milestone artifact of the set is found first, so its status still counts, and a
-milestone of the file, which has no status of the model, is never superseded. When the file does not
-exist, nor its folder, `milestones` is not given and links to milestones resolve against the set
-only. The file is read alone, not counted in the 32 MiB of the set. A file that exists but is not
-read never stops the command and is never ignored silently: `milestones` is not given, and the
-fact reaches the engine in the member `roadmap_unreadable` of the input, `{reason, line, message}`,
-an additive member of version 1 given to the contract cases `maximal` and `null-is-absent` as
-`milestones` is. Its `reason` is `syntax` for a file larger than 1 MiB, not UTF-8, not valid YAML,
+validate` reads them too (R27; #229, decided by the maintainer on 2026-11-29). The identifier of
+each is the first word of the `title` of an entry of its list `milestones`, kept when it has the
+form of a milestone identifier, as the header row `Milestone` of a living specification is read
+(`M0 · Foundations` gives `M0`); any other member, entry or title gives none, since the file is
+checked by the tools that write it, not by `validate`. The identifiers reach the engine in the
+member `milestones` of the input of `validate`, in the order of the file, an additive member of
+version 1, which no release holds, so the existing contract cases `maximal` and `null-is-absent`
+gain it (#229, decided by the maintainer on 2026-11-29). A milestone of the file has no status of
+the model, so it is never superseded; a milestone artifact of the set is found first, so its
+status still counts (R27). When the file does not exist, nor its folder, `milestones` is not
+given and links to milestones resolve against the set only. The file is read alone, not counted
+in the 32 MiB of the set.
+
+A roadmap file that exists but is not read never stops the command and is never ignored
+silently (R28): `milestones` is not given, and the fact reaches the engine in the member
+`roadmap_unreadable` of the input, `{fault, line, message}`, an additive member of version 1
+given to the contract cases `maximal` and `null-is-absent` as `milestones` is. The member is
+`fault`, not `reason`, so that `reason` keeps the one vocabulary of the reasons of an error
+(ADR 0009 C3). Its `fault` is `syntax` for a file larger than 1 MiB, not UTF-8, not valid YAML,
 empty, holding several YAML documents, whose root is not a mapping or whose document would take
-more than 8 MiB of counted bytes, with the `line` of the fault from 1; `link` when the file, or a
-folder above it, is a symbolic link; `not_a_file` when something else is in their place, such as a
-folder in place of the file; `read` when the platform does not let it be read. `line` is absent
-when no line applies, and `message` carries what the parser or the platform reported. The engine
-then reports the warning `roadmap_unreadable` (a new code for a new meaning, ADR 0009 C8) at
-`/roadmap_unreadable`, reason `syntax` for the reason `syntax` and `state` for the others, with
-`source` the file and, when given, its line, and no `fix`, since no value written at the member
-makes the file readable; links to milestones resolve against the set only, so a link to a
-milestone only the file would hold gets its `link_missing`. Milestones given beside the member
-still resolve: each member keeps its meaning, and the command line never gives both (#229,
-decided by the maintainer on 2026-11-29).
+more than 8 MiB of counted bytes, with the `line` of the fault from 1; `link` when the file, or
+a folder above it, is a symbolic link; `not_a_file` when something else is in their place, such
+as a folder in place of the file; `read` when the platform does not let it be read. `line` is
+absent when no line applies, and `message` carries what the parser or the platform reported.
+The warning `roadmap_unreadable` is a new code for a new meaning (ADR 0009 C8); it has no `fix`,
+since no value written at the member makes the file readable, and it quotes the message within
+the bound of every quote of the engine, 80 characters. Without `milestones`, links to milestones
+resolve against the set only, so a link to a milestone only the file would hold gets its
+`link_missing`, and the message of the warning says so. Milestones given beside the member still
+resolve: each member keeps its meaning, and the command line never gives both (#229, decided by
+the maintainer on 2026-11-29).
 
 ### Statuses and transitions
 
@@ -957,7 +964,7 @@ C8).
 | R20 | `delta_conflict` | `conflict` |
 | R22 | `handover_input` | `unknown_field`, and the reasons of `artifact_schema` |
 | R26 | `artifact_location_missing` (warning) | `missing` |
-| R3 (milestones of the roadmap file) | `roadmap_unreadable` (warning) | `syntax`, `state` (#229, decided by the maintainer on 2026-11-29) |
+| R28 | `roadmap_unreadable` (warning) | `syntax`, `state` (#229, decided by the maintainer on 2026-11-29) |
 
 Every artifact type and input kind of this specification has its schema built. A document of a
 type whose schema the engine has not loaded is a failure of the engine, the internal error of

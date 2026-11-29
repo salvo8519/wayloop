@@ -261,7 +261,11 @@ fn across(
         }
     }
     if let Some(unreadable) = &input.roadmap_unreadable {
-        validation.warnings.push(roadmap_unreadable(unreadable));
+        // An empty list of milestones resolves nothing more than the set, as an absent one.
+        let resolve = !input.milestones.is_empty();
+        validation
+            .warnings
+            .push(roadmap_unreadable(unreadable, resolve));
     }
 }
 
@@ -301,12 +305,14 @@ fn no_location() -> Error {
 }
 
 /// The warning of a roadmap file the caller did not read, at the member that reports it, with
-/// the file and the line of the fault (#229, decided by the maintainer on 2026-11-29). It has no
-/// `fix`: no value written at the member reads the file. The milestones of the file are not
-/// given, so a link to one of them is missing unless an artifact of the set carries it.
-fn roadmap_unreadable(unreadable: &RoadmapUnreadable) -> Error {
+/// the file and the line of the fault (SPEC-0001 R28; #229, decided by the maintainer on
+/// 2026-11-29). It has no `fix`: no value written at the member reads the file. The message of
+/// the input is quoted within [`QUOTED_CHARS`](super::locations::QUOTED_CHARS). Unless
+/// `resolve`, no milestones are given beside it, and the message says that links to milestones
+/// resolve against the set only; milestones given beside it still resolve (SPEC-0001 R27).
+fn roadmap_unreadable(unreadable: &RoadmapUnreadable, resolve: bool) -> Error {
     let file = super::locations::ROADMAP_FILE;
-    let (what, reason) = match unreadable.reason {
+    let (what, reason) = match unreadable.fault {
         RoadmapFault::Syntax => (" is not a YAML document the engine reads", Reason::Syntax),
         RoadmapFault::Link => (
             ", or a folder above it, is a symbolic link, which is not followed",
@@ -321,12 +327,14 @@ fn roadmap_unreadable(unreadable: &RoadmapUnreadable) -> Error {
     let said = unreadable
         .message
         .as_deref()
-        .map(|message| format!(": {message}"))
+        .map(|message| format!(": {}", super::locations::quoted(message)))
         .unwrap_or_default();
-    let message = format!(
-        "The roadmap file `{file}`{what}{said}. Links to its milestones resolve against the \
-         artifacts of the set only."
-    );
+    let links = if resolve {
+        "Links to milestones resolve against the artifacts of the set and the milestones given."
+    } else {
+        "Links to its milestones resolve against the artifacts of the set only."
+    };
+    let message = format!("The roadmap file `{file}`{what}{said}. {links}");
     let pointer = Pointer::root().join("roadmap_unreadable");
     Error::new(codes::ROADMAP_UNREADABLE, message, pointer, reason).with_location(
         crate::Source::File {

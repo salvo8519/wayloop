@@ -1,7 +1,8 @@
 {
   "description": "A living specification whose milestone neither an artifact of the set nor the milestones of the roadmap file carry is refused with link_missing at its milestone, with the line of the header row (#229, decided by the maintainer on 2026-11-29).",
   "covers": [
-    "SPEC-0001 R3"
+    "SPEC-0001 R3",
+    "SPEC-0001 R27"
   ],
   "input": {
     "documents": [

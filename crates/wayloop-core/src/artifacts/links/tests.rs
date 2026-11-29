@@ -9,7 +9,7 @@ use wayloop_schemas::examples::{
 use wayloop_schemas::value::ProjectPath;
 use wayloop_schemas::{NotDoneReason, Source};
 
-use crate::artifacts::locations::ROADMAP_FILE;
+use crate::artifacts::locations::{QUOTED_CHARS, ROADMAP_FILE};
 use crate::artifacts::tests::{
     at, entry, found, linked, project, read, read_input, stored, the_only_error, titled, validate,
     validated, validated_beside, with,
@@ -892,14 +892,14 @@ fn an_unreadable_roadmap_file_gives_a_warning_and_the_links_resolve_against_the_
     let roadmap = Some(ProjectPath::new(ROADMAP_FILE));
     for (unreadable, reason, line) in [
         (
-            json!({"reason": "syntax", "line": 2, "message": "did not find expected node content"}),
+            json!({"fault": "syntax", "line": 2, "message": "did not find expected node content"}),
             Reason::Syntax,
             Some(2),
         ),
-        (json!({"reason": "link"}), Reason::State, None),
-        (json!({"reason": "not_a_file"}), Reason::State, None),
+        (json!({"fault": "link"}), Reason::State, None),
+        (json!({"fault": "not_a_file"}), Reason::State, None),
         (
-            json!({"reason": "read", "message": "Permission denied (os error 13)"}),
+            json!({"fault": "read", "message": "Permission denied (os error 13)"}),
             Reason::State,
             None,
         ),
@@ -932,16 +932,41 @@ fn an_unreadable_roadmap_file_gives_a_warning_and_the_links_resolve_against_the_
         if let Some(said) = unreadable["message"].as_str() {
             assert!(warning.message().contains(said), "{warning:?}");
         }
+        // Without milestones, links to them resolve against the set only, and the message
+        // says so.
+        assert!(warning.message().contains(SET_ONLY), "{warning:?}");
     }
     // Milestones given beside the member still resolve: each member keeps its meaning, and
-    // the runtime never gives both.
+    // the runtime never gives both. The message then does not claim the set alone resolves
+    // them (SPEC-0001 R28).
     let spec = with(specification_in("M7"), "id", json!("SPEC-0007"));
-    let beside = json!({"milestones": ["M7"], "roadmap_unreadable": {"reason": "link"}});
+    let beside = json!({"milestones": ["M7"], "roadmap_unreadable": {"fault": "link"}});
     let both = validated_beside(vec![spec], beside.as_object().cloned().unwrap());
-    assert_eq!(
-        only_warning(&both).code().clone(),
-        codes::ROADMAP_UNREADABLE
-    );
+    let warning = only_warning(&both);
+    assert_eq!(warning.code().clone(), codes::ROADMAP_UNREADABLE);
+    assert!(!warning.message().contains(SET_ONLY), "{warning:?}");
+}
+
+/// What the warning `roadmap_unreadable` says when no milestones are given beside it.
+const SET_ONLY: &str = "resolve against the artifacts of the set only";
+
+#[test]
+fn the_message_of_an_unreadable_roadmap_file_is_quoted_within_its_bound() {
+    // A message of the input is text of the caller: the warning carries it cut to
+    // `QUOTED_CHARS` characters, counted as characters, then `...`, as every quote of user
+    // text (SPEC-0001 R28).
+    let exact = "\u{e9}".repeat(QUOTED_CHARS);
+    for (given, carried) in [
+        (exact.clone(), exact.clone()),
+        (format!("{exact}x"), format!("{exact}...")),
+    ] {
+        let beside = json!({"roadmap_unreadable": {"fault": "read", "message": given}});
+        let validation = validated_beside(vec![], beside.as_object().cloned().unwrap());
+        let warning = only_warning(&validation);
+        let message = warning.message();
+        assert!(message.contains(&format!(": {carried}.")), "{message}");
+        assert!(!message.contains(&format!("{exact}x")), "{message}");
+    }
 }
 
 /// The living specification of the examples whose milestone is `milestone`.

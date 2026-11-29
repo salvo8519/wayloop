@@ -255,9 +255,9 @@ impl Roadmap {
 /// is not a mapping.
 #[must_use]
 pub fn roadmap(root: &Path) -> Roadmap {
-    let unreadable = |reason, line, message| {
+    let unreadable = |fault, line, message| {
         Roadmap::Unreadable(RoadmapUnreadable {
-            reason,
+            fault,
             line,
             message,
         })

@@ -24,7 +24,7 @@
 //!   copied: an alias bomb, a large value repeated by aliases and nested anchors are not built.
 //! - The file holds one document, a mapping. A number JSON cannot hold (`.inf`, `.nan`, a
 //!   value beyond a double) is refused. A message quotes user text, a key or a value, cut to
-//!   80 characters.
+//!   [`QUOTED_CHARS`](wayloop_core::artifacts::locations::QUOTED_CHARS) characters.
 //!
 //! Integers are written as JSON writes them: within the range of a 64-bit integer as such,
 //! beyond it as the nearest double, as a JSON parser reads them; the core applies the integer

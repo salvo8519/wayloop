@@ -27,6 +27,10 @@ pub const ID: &str = "id";
 pub const TITLE: &str = "title";
 /// The greatest length of the title of an artifact, in characters (Unicode code points).
 pub const TITLE_MAX_CHARS: usize = 120;
+/// The most characters (Unicode code points) of text written by a user, or reported by a
+/// parser or the platform, that a message quotes; a longer text is cut and ends with `...`. The
+/// descriptions that state the bound are kept equal to it by a test.
+pub const QUOTED_CHARS: usize = 80;
 /// The name of the member that lists the replacements of an artifact, required when it is
 /// superseded and used as the fix of a link to it (SPEC-0001, Common rules, R4).
 pub const SUPERSEDED_BY: &str = "superseded_by";

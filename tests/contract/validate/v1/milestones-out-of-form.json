@@ -1,7 +1,8 @@
 {
   "description": "A milestone identifier out of its form in `milestones` (a leading zero) is refused by the schema of the command input at its pointer, with the reason `syntax` of a format and its one spelling, `M1`, as the fix; no check of the documents runs (#229).",
   "covers": [
-    "SPEC-0001 R3"
+    "SPEC-0001 R3",
+    "SPEC-0001 R27"
   ],
   "input": {
     "documents": [

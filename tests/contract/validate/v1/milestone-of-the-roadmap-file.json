@@ -1,7 +1,8 @@
 {
   "description": "A living specification whose milestone no artifact of the set carries, given among the milestones of the roadmap file, links with no error; the order of milestones has no meaning (#229, decided by the maintainer on 2026-11-29).",
   "covers": [
-    "SPEC-0001 R3"
+    "SPEC-0001 R3",
+    "SPEC-0001 R27"
   ],
   "input": {
     "documents": [

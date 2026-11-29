@@ -460,3 +460,26 @@ fn no_case_asserts_what_changes_as_the_engine_grows() {
         assert_eq!(found, Vec::<&str>::new(), "{name}");
     }
 }
+
+#[test]
+fn the_message_of_an_unreadable_roadmap_file_reaches_its_warning() {
+    // SPEC-0001 R28: the warning carries what the parser or the platform reported. A case
+    // does not assert the wording of a message, so the carriage is checked here, on every
+    // case that gives a message no longer than the bound of a quote.
+    let mut seen = 0;
+    for (name, case) in cases() {
+        let Some(said) = case["input"]["roadmap_unreadable"]["message"].as_str() else {
+            continue;
+        };
+        let written: Value =
+            serde_json::from_str(&envelope_json(&envelope(&case)).unwrap()).unwrap();
+        let warnings = written["diagnostics"]["warnings"].as_array().unwrap();
+        let carried = warnings.iter().any(|w| {
+            w["code"] == "roadmap_unreadable"
+                && w["message"].as_str().is_some_and(|m| m.contains(said))
+        });
+        assert!(carried, "{name}: {written}");
+        seen += 1;
+    }
+    assert_ne!(seen, 0);
+}

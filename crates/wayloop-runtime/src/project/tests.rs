@@ -1241,10 +1241,10 @@ fn roadmap_warning(envelope: &Value) -> Value {
     warning.clone()
 }
 
-/// The roadmap file not read, for `reason`, with no line and no message.
-fn unreadable(reason: RoadmapFault) -> Roadmap {
+/// The roadmap file not read, for `fault`, with no line and no message.
+fn unreadable(fault: RoadmapFault) -> Roadmap {
     Roadmap::Unreadable(RoadmapUnreadable {
-        reason,
+        fault,
         line: None,
         message: None,
     })
@@ -1315,7 +1315,7 @@ fn something_else_in_place_of_the_roadmap_file_is_reported_not_ignored() {
     let input = folder.input();
     assert_eq!(input.milestones, None);
     assert_eq!(
-        input.roadmap_unreadable.map(|u| u.reason),
+        input.roadmap_unreadable.map(|u| u.fault),
         Some(RoadmapFault::NotAFile)
     );
     let envelope = folder.envelope();
@@ -1358,7 +1358,7 @@ fn a_roadmap_file_reached_through_a_link_is_reported_not_read() {
     let input = folder.input();
     assert_eq!(input.milestones, None);
     assert_eq!(
-        input.roadmap_unreadable.map(|u| u.reason),
+        input.roadmap_unreadable.map(|u| u.fault),
         Some(RoadmapFault::Link)
     );
     let envelope = folder.envelope();
@@ -1389,7 +1389,7 @@ fn a_roadmap_file_that_cannot_be_parsed_is_reported_with_its_line() {
         let Roadmap::Unreadable(fault) = roadmap(project.root()) else {
             panic!("{name}: the roadmap file was read");
         };
-        assert_eq!(fault.reason, RoadmapFault::Syntax, "{name}");
+        assert_eq!(fault.fault, RoadmapFault::Syntax, "{name}");
         assert_eq!(fault.line.map(|l| l.get().get()), Some(line), "{name}");
         assert_ne!(fault.message.as_deref().unwrap_or_default(), "", "{name}");
         let input = project_input(project.root(), Vec::new()).unwrap();

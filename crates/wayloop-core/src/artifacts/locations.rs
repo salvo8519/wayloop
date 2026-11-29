@@ -33,6 +33,9 @@
 //! - [`MAX_PROJECT_BYTES`]: the counted bytes of every file read and every document built for
 //!   one set; a file beyond it is not loaded.
 //!
+//! - [`QUOTED_CHARS`]: the characters of a key, a value or a message of the input that a
+//!   message quotes, through [`quoted`].
+//!
 //! A file refused for a bound becomes an `unreadable` entry of the input, never an abort, so
 //! the envelope is always written. Counted bytes estimate the memory of the loaded input; the
 //! test `crates/wayloop-runtime/tests/memory.rs` checks on Linux that the resident memory a
@@ -77,6 +80,19 @@ pub const MAX_PROJECT_BYTES: usize = 32 << 20;
 
 // The set holds at least one file of the largest size and its document.
 const _: () = assert!(MAX_PROJECT_BYTES >= MAX_FILE_BYTES + MAX_DOCUMENT_BYTES);
+
+pub use wayloop_schemas::contract::rules::QUOTED_CHARS;
+
+/// `text`, written by a user or reported by a parser or the platform, as a message quotes it:
+/// at most [`QUOTED_CHARS`] characters, then `...` when it is longer. The scan stops at the
+/// bound, so a text of any size costs the bound.
+#[must_use]
+pub fn quoted(text: &str) -> String {
+    match text.char_indices().nth(QUOTED_CHARS) {
+        Some((end, _)) => format!("{}...", text.get(..end).unwrap_or_default()),
+        None => text.to_owned(),
+    }
+}
 
 /// How a stored file is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -490,8 +506,9 @@ pub fn given<S: AsRef<str>>(
 mod tests {
     use super::{
         ADR_FOLDER, LOCATIONS, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_NESTING,
-        MAX_PROJECT_BYTES, Refused, Stored, StoredFile, VALUE_COST_BYTES, adr_numbers, discovered,
-        given, is_adr, is_stored, named_identifier, roadmap_milestones, stored_by_extension,
+        MAX_PROJECT_BYTES, QUOTED_CHARS, Refused, Stored, StoredFile, VALUE_COST_BYTES,
+        adr_numbers, discovered, given, is_adr, is_stored, named_identifier, quoted,
+        roadmap_milestones, stored_by_extension,
     };
     use serde_json::json;
     use wayloop_schemas::value::ProjectPath;
@@ -501,6 +518,16 @@ mod tests {
             path: ProjectPath::new(path),
             stored,
         }
+    }
+
+    #[test]
+    fn a_long_text_is_quoted_cut_on_a_character() {
+        assert_eq!(QUOTED_CHARS, 80);
+        let exact = "\u{e9}".repeat(QUOTED_CHARS);
+        assert_eq!(quoted(&exact), exact);
+        let longer = format!("{exact}x");
+        assert_eq!(quoted(&longer), format!("{exact}..."));
+        assert_eq!(quoted(""), "");
     }
 
     #[test]

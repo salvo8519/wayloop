@@ -177,14 +177,16 @@ crate::contract_enum! {
 /// maintainer on 2026-11-29).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RoadmapUnreadable {
-    /// Why the file was not read.
-    pub reason: RoadmapFault,
-    /// Line of the fault, counted from 1, with the reason `syntax`. Absent when no line
+    /// Why the file was not read. Named `fault`, not `reason`, so that `reason` keeps the one
+    /// vocabulary of the reasons of an error (ADR 0009 C3).
+    pub fault: RoadmapFault,
+    /// Line of the fault, counted from 1, with the fault `syntax`. Absent when no line
     /// applies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<Line>,
     /// What the parser or the platform reported, for a person. Absent when there is nothing
-    /// more to say than the reason.
+    /// more to say than the fault. The warning quotes at most its first 80 characters, then
+    /// `...`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -334,9 +336,9 @@ pub struct ValidateInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub milestones: Option<Vec<MilestoneId>>,
     /// The roadmap file of the project exists but was not read, and why, for the warning
-    /// `roadmap_unreadable` (#229, decided by the maintainer on 2026-11-29); the command line
-    /// then gives no `milestones`. Absent: nothing to report, the file was read or does not
-    /// exist.
+    /// `roadmap_unreadable` (SPEC-0001 R28; #229, decided by the maintainer on 2026-11-29); the
+    /// command line then gives no `milestones`. Milestones given beside it still resolve.
+    /// Absent: nothing to report, the file was read or does not exist.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub roadmap_unreadable: Option<RoadmapUnreadable>,
     /// Language of the project: the language of the prose of a document without its own
@@ -419,6 +421,7 @@ pub struct ValidateData {
 #[cfg(test)]
 mod tests {
     use super::{ArtifactFolder, DocumentEntry, EntryFormat, ValidateData, ValidateInput};
+    use crate::contract::rules::QUOTED_CHARS;
     use crate::contract::{Direction, schema_for};
     use serde_json::json;
 
@@ -433,6 +436,20 @@ mod tests {
             let line = format!("- `{}`: The folder `{}`:", folder.id(), folder.path());
             assert!(description.contains(&line), "{line} in {description}");
         }
+    }
+
+    #[test]
+    fn the_message_of_an_unreadable_roadmap_states_the_bound_of_a_quote() {
+        // The warning quotes the message within the one bound of a quote; the description
+        // states it, and this test keeps the two equal.
+        let schema = schema_for::<ValidateInput>(Direction::Input).unwrap();
+        let unreadable = &schema["$defs"]["RoadmapUnreadable"];
+        assert_eq!(unreadable["required"], json!(["fault"]));
+        let described = unreadable["properties"]["message"]["description"]
+            .as_str()
+            .unwrap();
+        let bound = format!("at most its first {QUOTED_CHARS} characters");
+        assert!(described.contains(&bound), "{described}");
     }
 
     #[test]

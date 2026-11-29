@@ -261,22 +261,22 @@
       "additionalProperties": false,
       "description": "The roadmap file of the project exists but was not read, and why (#229, decided by the maintainer on 2026-11-29).",
       "properties": {
+        "fault": {
+          "$ref": "#/$defs/RoadmapFault",
+          "description": "Why the file was not read. Named `fault`, not `reason`, so that `reason` keeps the one vocabulary of the reasons of an error (ADR 0009 C3)."
+        },
         "line": {
-          "description": "Line of the fault, counted from 1, with the reason `syntax`. Absent when no line applies.",
+          "description": "Line of the fault, counted from 1, with the fault `syntax`. Absent when no line applies.",
           "minimum": 1,
           "type": "integer"
         },
         "message": {
-          "description": "What the parser or the platform reported, for a person. Absent when there is nothing more to say than the reason.",
+          "description": "What the parser or the platform reported, for a person. Absent when there is nothing more to say than the fault. The warning quotes at most its first 80 characters, then `...`.",
           "type": "string"
-        },
-        "reason": {
-          "$ref": "#/$defs/RoadmapFault",
-          "description": "Why the file was not read."
         }
       },
       "required": [
-        "reason"
+        "fault"
       ],
       "type": "object"
     },
@@ -348,7 +348,7 @@
     },
     "roadmap_unreadable": {
       "$ref": "#/$defs/RoadmapUnreadable",
-      "description": "The roadmap file of the project exists but was not read, and why, for the warning `roadmap_unreadable` (#229, decided by the maintainer on 2026-11-29); the command line then gives no `milestones`. Absent: nothing to report, the file was read or does not exist."
+      "description": "The roadmap file of the project exists but was not read, and why, for the warning `roadmap_unreadable` (SPEC-0001 R28; #229, decided by the maintainer on 2026-11-29); the command line then gives no `milestones`. Milestones given beside it still resolve. Absent: nothing to report, the file was read or does not exist."
     }
   },
   "required": [
