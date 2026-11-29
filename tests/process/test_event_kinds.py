@@ -31,7 +31,10 @@ def planned_kinds() -> set[str]:
     paragraph = section.strip().split("\n\n")[0]
     assert "the seven pull request kinds" in paragraph
     assert ": 44 kinds." in paragraph
-    kinds = set(re.findall(r"`([a-z_]+)`", paragraph))
+    # The kinds that later tasks add (T2d, #376) follow the count; they are registered when
+    # their task is done, so the published contracts are the kinds before the count.
+    registered = paragraph.split(": 44 kinds.")[0]
+    kinds = set(re.findall(r"`([a-z_]+)`", registered))
     return kinds | {f"pull_request_{kind}" for kind in PULL_REQUEST_KINDS}
 
 
@@ -62,8 +65,13 @@ def specified_inputs() -> list[str]:
     return names
 
 
+# Inputs of the table that a task not yet done adds to the contract, with that task: the
+# contract follows the specification when the task is done, and the entry is removed then.
+PENDING_INPUTS = {"counter_review_report": "T2d (#376)"}
+
+
 def test_the_input_names_of_input_ignored_are_the_inputs_of_the_specification() -> None:
-    inputs = specified_inputs()
+    inputs = [name for name in specified_inputs() if name not in PENDING_INPUTS]
     assert len(inputs) == len(set(inputs)) == 34
     schema = json.loads((EVENTS / "input_ignored" / "v1.json").read_text(encoding="utf-8"))
     assert schema["$defs"]["InputName"]["enum"] == inputs

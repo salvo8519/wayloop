@@ -286,9 +286,12 @@ sets it to `Approved` (SPEC-0002, section Gates and approval states).
 `validate` checks the form of a change: it compares each artifact with its status on the default
 branch and sees a change of a document, not who made it, so it refuses a change that no actor
 may take, with the statuses any actor may reach in `expected`, and an unchanged status is no
-change. The actor is not checked by `validate`: the engine will compare each status change in
-the files it observes with the ledger and refuse one without a recorded approval or waiver, as
-planned in #376 (SPEC-0002, #376; #6, decided by the maintainer on 2026-11-28). The command line
+change. The actor is not checked by `validate`: the engine compares each status change in
+the files of a head it observes, against the same base, the default branch, with the ledger, and
+holds the issue with `reconciliation_required` and the code `status_change_unapproved` when no
+recorded approval or waiver allows it; it holds rather than refuses, since the observation of a
+head is never refused (SPEC-0002 R79, R32; #6, decided by the maintainer on 2026-11-28; the hold
+and the base, #376, decided by the maintainer on 2026-11-29). The command line
 reads the default branch through git; when the root of the project is outside the work tree of a
 repository, or is ignored by git there, it gives no base, and a project newly added on a branch
 is compared with a default branch that holds none of its artifacts, so each is new (#6, decided

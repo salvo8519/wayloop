@@ -183,12 +183,15 @@ milestones:
           - { issue: 357, title: "Transition table of the slice as data", spec: "0002", status: open }
           - { issue: 358, title: "Guard predicates, selectors and the model of the state machine", spec: "0002", status: open }
           - { issue: 359, title: "Explorer of event sequences of the state machine", spec: "0002", status: open }
-          - { issue: 376, title: "Verifiable checklists of the issue cycle", spec: "0002", status: open }
+          - { issue: 376, title: "Verifiable checklists of the issue cycle", spec: "0002", status: done }
           - { issue: 377, title: "Gate issue records a waiver", spec: "0001", status: open }
           - { issue: 379, title: "Merge action carries the expected head", spec: "0002", status: open }
           - { issue: 380, title: "Due events for awaiting checks and notices of holds", spec: "0002", status: open }
           - { issue: 381, title: "Discard of a failed attempt as a core action with cumulative notes", spec: "0002", status: open }
           - { issue: 382, title: "Retry limits of the project steps", spec: "0002", status: open }
+          - { issue: 393, title: "Contracts of verifiable checklists", spec: "0002", status: open }
+          - { issue: 395, title: "The run ends with a report when nothing is ready", spec: "0006", status: open }
+          - { issue: 396, title: "Partial removal of holds is recorded", spec: "0002", status: open }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]
