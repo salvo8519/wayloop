@@ -18,6 +18,8 @@ PARALLEL = "parallel"
 MAINTAINER = "maintainer"
 NEEDS_DECISION = "needs-decision"
 NO_ISSUE = "no-issue"
+# Waives the release note fragment of a change that users see (scripts/pr_gate.py).
+NO_RELEASE_NOTE = "no-release-note"
 BREAKING_CHANGE = "breaking-change"
 # The prefix of the one area label of an issue (`area:core`).
 AREA_PREFIX = "area:"

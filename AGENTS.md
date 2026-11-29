@@ -47,7 +47,8 @@ structural.
 3. Work in one git worktree per session when other sessions are active:
    `git worktree add ../wayloop-<issue> -b <type>/<issue>-<slug> origin/main`.
 4. Test first where it pays: acceptance criteria and bug fixes.
-5. Run `uv run just check` before every pull request.
+5. Run `uv run just check` before every pull request, then open it with `uv run just pr open`
+   (never `gh api` or `gh pr create` directly), which checks it first.
 6. Leave the code better than you found it. A defect found during any work, in or out of the
    task, is fixed in the same change, with a test where it pays; it is never deferred, because
    deferred defects are forgotten. A defect too large for the change in hand (its own design,
@@ -136,6 +137,7 @@ change and the order of dependent branches stays with whoever built them.
 | --- | --- |
 | Set up | `uv sync --all-groups` |
 | Full gate | `uv run just check` |
+| Pull request: check title, body, roadmap, release fragment and Clippy; then open it or update its body | `uv run just pr check --title "<header>" --body <file>` / `open` / `update --number <n>` |
 | Contract snapshots: generate from the types, check against `origin/main` | `uv run just generate` / `uv run just schemas` |
 | Duplicated code (jscpd, part of the full gate) | `uv run just dup` |
 | Format | `uv run just fmt` |

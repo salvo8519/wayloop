@@ -28,10 +28,14 @@ A gate run, a journal hand-over, a commit and a pull request, a hand-over commen
    checks it.
 7. **Push.** `git push -u origin <branch>`. Never force-push a branch someone else reviewed
    without telling the maintainer.
-8. **Pull request.** Create it, or update its body: title as the Conventional Commit summary
-   of the whole change; body with Summary, `Closes #<n>` (or `Refs #<n>`), the requirements
-   covered, changes by area, documentation and translation status, tests run, risks and
-   follow-ups, tier and labels. Draft if the gate failed or tasks remain.
+8. **Pull request.** Write the title and body: title as the Conventional Commit summary of the
+   whole change; body with Summary, `Closes #<n>` (or `Refs #<n>`), the requirements covered,
+   changes by area, documentation and translation status, tests run, risks and follow-ups,
+   tier and labels. Save the body to a file and create the pull request with
+   `uv run just pr open --title "<title>" --body <file>` (`--draft` if the gate failed or tasks
+   remain), or update it with `uv run just pr update --number <n> --body <file>`; both run
+   `just pr check` first and send nothing when it fails. Never use `gh api` or
+   `gh pr create` directly.
 9. **Hand-over comment.** Post on the issue the journal entry's Checkout, Not done and Next
    steps under the heading `Hand-over`, with a link to the journal file and the pull request.
    Keep `in-progress` while the work is unfinished; remove it when the pull request is ready.

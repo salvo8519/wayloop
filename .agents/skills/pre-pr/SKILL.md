@@ -50,8 +50,15 @@ A green `uv run just check`, a review of the whole branch by tier with every fin
      result; review verdicts and findings rejected with their reason; documentation and
      translation status; risks and follow-ups. Tick the checklist only for what was verified.
 7. **Check the description.** Write the body to a temporary file, then run
-   `uv run python scripts/conventions.py pr --title "<title>" --branch <branch> --body "$(cat <file>)"`
-   and `uv run python scripts/roadmap.py check --pr-body <file>`. Both pass.
+   `uv run just pr check --title "<title>" --body <file>` (add `--label no-release-note` or
+   another label the pull request will carry). It checks the title, the branch, the linked
+   issue, the roadmap with the body, the release fragment and Clippy on every target, as CI
+   does, and stops at the first failure. Fix and re-run until it passes; a note that Clippy ran
+   with a toolchain other than the pinned one goes into the report.
+8. **Open.** `uv run just pr open --title "<title>" --body <file>` (or
+   `uv run just pr update --number <n> --body <file>` for an open pull request). Never open or
+   edit a pull request with `gh api` or `gh pr create` directly: the command runs the gate
+   again and sends nothing when it fails.
 
 ## Stop and ask
 - The gate fails for a reason outside the issue: report it and propose a draft pull request.
@@ -60,5 +67,5 @@ A green `uv run just check`, a review of the whole branch by tier with every fin
 
 ## Report
 - Gate result; tier; reviewers and their verdicts; findings fixed and rejected.
-- The title and body drafted, and the output of the two description checks.
+- The title and body drafted, the output of `just pr check` and the pull request opened.
 - What was not verified (for example CI on other platforms) and the risks.

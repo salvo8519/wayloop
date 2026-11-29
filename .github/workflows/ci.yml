@@ -55,12 +55,8 @@ jobs:
         if: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'no-release-note') }}
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: |
-          if git diff --name-only "origin/$BASE_REF...HEAD" | grep -qE '^(crates/[^/]+/src/|schemas/)'; then
-            uv run towncrier check --compare-with "origin/$BASE_REF"
-          else
-            echo "No user-facing source changes."
-          fi
+        # The rule has one source, the gate that `just pr` runs before a pull request is opened.
+        run: uv run python scripts/pr_gate.py fragment --base "origin/$BASE_REF"
       - run: uv run python scripts/check_yaml.py
       - run: uv run python scripts/check_task_ids.py
       - name: Roadmap consistent (and with the pull request body)

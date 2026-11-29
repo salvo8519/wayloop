@@ -70,7 +70,7 @@ RULES: list[tuple[str, str, str]] = [
         "schemas changed: update docs/en/reference/",
     ),
     (
-        r"^scripts/(roadmap|sprint|conventions|bootstrap_github|required_checks|docs_sync)\.py$",
+        r"^scripts/(roadmap|sprint|conventions|bootstrap_github|required_checks|docs_sync|pr_gate)\.py$",
         r"^(docs/en/project/conventions\.md|CONTRIBUTING\.md|AGENTS\.md)$",
         "process script changed: update the conventions page, CONTRIBUTING.md or AGENTS.md",
     ),

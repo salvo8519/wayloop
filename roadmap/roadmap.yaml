@@ -149,7 +149,7 @@ milestones:
           - { issue: 197, title: "Documentation and release skills: translate, release, onboarding, retrospective, learnings, debt", status: done }
           - { issue: 198, title: "Skills for the work this repository repeats: add a command, contract cases, new skill or agent", status: done }
           - { issue: 199, title: "Process hooks: protect contracts, session briefing, hand-over reminder", status: done }
-          - { issue: 388, title: "One command checks a pull request before it is opened", status: open }
+          - { issue: 388, title: "One command checks a pull request before it is opened", status: done }
           - { issue: 387, title: "Roadmap sync passes again on main", status: done }
 
   - title: "M1 · Engine core"

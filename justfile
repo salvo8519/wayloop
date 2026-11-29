@@ -59,6 +59,12 @@ schemas base="origin/main":
     python scripts/schema_snapshots.py --check
     python scripts/schema_snapshots.py --diff-against {{base}}
 
+# Gate of a pull request before it is opened (scripts/pr_gate.py): `just pr check`, `just pr open`
+# or `just pr update`, each with the options of the script.
+[positional-arguments]
+pr *args:
+    python scripts/pr_gate.py "$@"
+
 # Regenerate the canonical roadmap file.
 roadmap:
     python scripts/roadmap.py render

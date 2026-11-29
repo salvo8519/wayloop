@@ -39,7 +39,8 @@ One pull request per issue of the sprint, each from its own worktree and branch 
      `apply-review` skill fixes every confirmed finding in the same branch.
    - `pr`: before pushing,
      `uv run python scripts/sprint.py check-diff --branch <branch> --base origin/main` passes;
-     then push and open the pull request with `Closes #<issue>`.
+     then push and open the pull request with `Closes #<issue>` through
+     `uv run just pr open --title "<title>" --body <file>`, which checks it first.
 5. **Verify each lane's claim.** An agent's report of success is not evidence: read
    `git -C ../wayloop-<issue> log --oneline origin/main..HEAD` and the diff, and apply the
    `verify` skill before marking a step done.

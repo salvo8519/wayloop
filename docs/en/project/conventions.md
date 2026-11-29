@@ -146,6 +146,24 @@ Signed-off-by: Name Surname <email>
   `done` in `roadmap/roadmap.yaml`; `roadmap.py check --pr-body <file>`, with the body saved in
   that file, passes before the merge.
 - **Branch and issue agree**: the issue number in the branch is the one linked in the body.
+- **The gate before opening**: `uv run just pr check --title "<header>" --body <file>`
+  (`scripts/pr_gate.py`) runs the checks of CI that `just check` cannot run, because they read
+  the title, the body, the labels or the base, and stops at the first that fails: title, branch
+  and linked issue (`scripts/conventions.py`); the roadmap with the body
+  (`roadmap.py check --pr-body`), which refuses a closing keyword for an issue outside the plan
+  or a task not yet `done`, even in prose; the release note fragment against the base
+  (`--base`, by default `origin/main`); and `cargo clippy --workspace --all-targets -- -D warnings`.
+  Labels the pull request will carry are passed with `--label` (`no-release-note`). The body is
+  always a file. A pull request is opened with `uv run just pr open` and its body changed with
+  `uv run just pr update --number <n>`: both run the gate first, and send nothing to GitHub
+  when it fails, when the working tree holds uncommitted changes, or when the branch is not
+  pushed as it is. The release fragment step is the one CI runs (`pr_gate.py fragment`), so
+  the rule has one source.
+- **Clippy of the pinned toolchain**: the gate installs the toolchain of `rust-toolchain.toml`
+  when it is missing. Where it cannot be installed (no network, a proxy that refuses the
+  download), the gate runs the installed toolchain, or the one named by `RUSTUP_TOOLCHAIN`, and
+  prints a note that names both versions: CI runs the pinned one and may find lints that the
+  local run does not.
 - **One definition**: `scripts/conventions.py` owns the branch rule (`branch_issue`,
   `sprint_of`) and the closing keywords (`closed_issues`, `linked_issues`); the other scripts
   import them. The session briefing hook keeps a copy of the branch rule in shell, held equal
