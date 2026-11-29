@@ -31,6 +31,15 @@ REMOTE = re.compile(r"github\.com[:/](?P<repo>[^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 # MAX_PAGES pages: an endpoint that never ends stops the script instead of looping.
 PER_PAGE = 100
 MAX_PAGES = 100
+# A read that fails for a reason of GitHub or of the network (a 5xx answer, a timeout, a dropped
+# connection) is tried again up to READ_RETRIES times: reading twice changes nothing, and one
+# 502 must not turn a scheduled check red (2026-11-29, the Roadmap sync on main). A write is
+# never retried by default, since a repeated POST can do its work twice.
+READ_RETRIES = 3
+TRANSIENT = re.compile(
+    r"HTTP 5\d\d|timed? ?out|connection (?:reset|refused)|unexpected EOF|TLS handshake",
+    re.IGNORECASE,
+)
 
 
 def repo_of_url(url: str) -> str | None:
@@ -48,11 +57,17 @@ def repository() -> str:
 
 
 def cli(
-    args: Sequence[str], stdin: str | None = None, *, retries: int = 0, required: bool = True
+    args: Sequence[str],
+    stdin: str | None = None,
+    *,
+    retries: int = 0,
+    required: bool = True,
+    transient_retries: int = 0,
 ) -> str:
-    """Output of `gh <args>`. A failure is retried `retries` times with a growing pause; then it
-    stops the script with the message of `gh` when `required`, or gives an empty string."""
-    for attempt in range(retries + 1):
+    """Output of `gh <args>`. A failure is retried `retries` times with a growing pause, and a
+    transient failure (TRANSIENT) up to `transient_retries` times as well; then it stops the
+    script with the message of `gh` when `required`, or gives an empty string."""
+    for attempt in range(max(retries, transient_retries) + 1):
         out = subprocess.run(
             ["gh", *args],
             input=stdin,
@@ -63,8 +78,12 @@ def cli(
         )
         if out.returncode == 0:
             return out.stdout
-        if attempt < retries:
-            time.sleep(2 * (attempt + 1))
+        again = attempt < retries or (
+            attempt < transient_retries and TRANSIENT.search(out.stderr) is not None
+        )
+        if not again:
+            break
+        time.sleep(2 * (attempt + 1))
     if required:
         sys.exit(f"gh {' '.join(args[:2])} failed: {out.stderr.strip()}")
     return ""
@@ -88,6 +107,7 @@ def api(
         json.dumps(payload) if payload is not None else None,
         retries=retries,
         required=required,
+        transient_retries=READ_RETRIES if method == "GET" else 0,
     )
     return json.loads(text) if text.strip() else None
 
