@@ -507,7 +507,13 @@ Decisions; a decision of ADR 0032 is always written with its record, as ADR 0032
   the rollback (section State), and SHALL apply to it the deadline rule of the wait for the checks
   of a pull request, SPEC-0002 R38 as amended by #389, with the rollback as subject, the recorded
   revert pull request and head in place of those of an issue, and the limit
-  `limits.checks_wait_minutes`; this specification restates no part of that rule. `since` is the
+  `limits.checks_wait_minutes`; this specification restates no part of that rule and only names
+  the events that SPEC-0002 defines for it: at the first deadline, `pull_request_checks_requested`
+  with the rollback as `subject`, the recorded revert pull request as `pull_request`, the recorded
+  revert head as `head_sha`, the required checks still awaited as `checks` and the cause
+  `timed_out`; at the second, `reconciliation_required` with the code
+  `pull_request_checks_overdue`, which adds no hold: the stop reason `awaiting_checks` stays and
+  the run ends with its report (SPEC-0002 R38 as amended by #389; SPEC-0006, #395). `since` is the
   `recorded_at` of the event after which the rollback entered that condition (K4, or the
   resumption of R19), and a `run_started` starts the wait anew, as for the wait of R39; the wait
   is cleared when the rollback leaves the condition: by R14, by a hold, or at its end (R20, R21).
@@ -552,7 +558,7 @@ Decisions; a decision of ADR 0032 is always written with its record, as ADR 0032
 - **AC34** (R38, R27): Given the required checks `docs` and `rust`, an issue at `merge` with an approved gate and a rollback in `merge` with a waived gate, and a merge of commit C2 into the default branch after runs of both checks at C1, when the merge is decided, then `default_branch_checks_requested` names C2, `docs` and `rust` with the cause `head_changed`, no `merge` action is proposed and `stops` holds `default_branch_checks_pending` naming C2 for the issue and the rollback; given then a run at C2 with `docs` `success` and `rust` `cancelled`, then the same, and `default_branch_checks_requested` names C2 and `rust` with the cause `run_cancelled`; given a second run at C2 with `rust` `cancelled`, then no request is recorded and the stop remains; given a run at C2 with `rust` `failure`, then both `merge` actions are proposed; given then late re-runs of `rust` at C1 and at C0, then the run at C2 stays kept and both `merge` actions are still proposed; given a `policy_set` that adds the required check `lint`, then `default_branch_checks_requested` names C2 and `lint` with the cause `check_added` and the merges are withheld until a run of `lint` at C2; given a policy with no required check, then they are proposed at once; given a ledger with no merge or push recorded, then `default_branch_settled` holds and the first merge is proposed; given a `default_branch_pushed` of C3, then they are withheld again until both checks complete at C3; given `rust` suspected at C3 (R28), then they are withheld with the stop reason naming C3 until the confirming run concludes. Verification: TDD.
 - **AC35** (R39, R38): Given `limits.checks_wait_minutes` 60, the required checks `docs` and `rust`, an issue at `merge` with an approved gate, and a merge of C2 into the default branch recorded at T, after which a run at C2 reports `docs` `success` and no run of `rust` completes, when `due_events` is called at T plus 59 minutes, then it returns nothing; at T plus 60 minutes, then it returns `default_branch_checks_requested` naming C2 and `rust` with the cause `timed_out`, and once recorded, a call at T plus 61 minutes returns nothing; at T plus 120 minutes, then it returns `reconciliation_required` with `default_branch_checks_overdue` naming C2 and `rust`, `next_steps` proposes no `merge` and `stops` holds `default_branch_checks_pending` naming C2; a call at T plus 500 minutes returns nothing; given then a `run_started` recorded at T plus 300 minutes with `rust` still awaited at C2, then the wait starts again at that event: `due_events` returns nothing at T plus 359 minutes, the request with `timed_out` naming C2 and `rust` at T plus 360 minutes and `default_branch_checks_overdue` at T plus 420 minutes (second critic pass, B3); when a run at C2 then reports `rust` `success`, then the `merge` is proposed and the wait is cleared; given instead a `default_branch_pushed` of C3 recorded at T plus 90 minutes, then the wait starts again at that event and the next deadline falls at T plus 150 minutes; given `rust` suspected at C1 other than the head C2, with its confirming run in progress at the first deadline, then `due_events` returns two requests with `timed_out`, the first naming C2 and `rust`, the second naming C1 and `rust`; given a configuration with `limits.checks_wait_minutes` 0, then `wayloop init` refuses it with `limit_range`; given none, then the default is recorded in the first `limits_set` and listed in `meta.defaults_applied` (#370, decided by the maintainer on 2026-11-29). Verification: TDD.
 - **AC36** (R18, R33, K17): Given a rollback R1 in `reverting` with its `revert` dispatch D1 open, when an approver sends `stop_requested` naming R1, then `rollback_blocked` with `stopped_by_person` is recorded, D1 is closed and kept in `cancelled_dispatches` of R1, `next_steps` proposes `cancel` naming D1 and no other action of R1, and after the `executor_call_recorded` caused by D1, a call record with zero tokens that charges no budget, `cancel` is no longer proposed (Q21); when an approver sends `unblock_requested`, then `revert` is proposed and its dispatch records the branch with the next ordinal; given a pull request opened on the branch of D1 before the stop, then it is added to `open_pull_requests` and `close_pull_request` is proposed for it after the rollback resumes; given the loop paused (SPEC-0002 R77) with a rollback in `reverting` without a hold and a rollback in `merge` with a waived gate, when `next_steps` is computed, then no `revert`, `merge` or `close_pull_request` of a rollback is proposed and `stops` holds `loop_paused`, while a `cancel` of a rollback is still proposed; given a confirmed failure of R29 while the loop is paused, then `rollback_decided` is recorded and no action of it is proposed until `loop_resumed` (#370, decided by the maintainer on 2026-11-29). Verification: TDD.
-- **AC37** (R40): Given `limits.checks_wait_minutes` 60, the required check `rust` and a rollback that enters `awaiting_checks` at T with its revert pull request 58 at H1, when no run of `rust` at H1 completes, then `due_events` returns nothing at T plus 59 minutes and returns at T plus 60 and at T plus 120 minutes the events that SPEC-0002 R38, as amended by #389, returns at the two deadlines of the wait for the checks of a pull request, each naming the rollback, pull request 58 and H1; the rollback stays in `awaiting_checks` and `stops` holds `awaiting_checks` naming it; given instead a `stop_requested` at T plus 30 minutes and an `unblock_requested` at T plus 200 minutes, then no deadline is returned while it is held and the wait starts again at the `unblock_requested`; given a `run_started` while the wait lasts, then the wait starts again at it; given a run at H1 with `rust` `success` and pure paths, then the rollback moves to `merge` and the wait is cleared (#370, decided by the maintainer on 2026-11-29; second critic pass, B2). Verification: TDD.
+- **AC37** (R40): Given `limits.checks_wait_minutes` 60, the required check `rust` and a rollback that enters `awaiting_checks` at T with its revert pull request 58 at H1, when no run of `rust` at H1 completes, then `due_events` returns nothing at T plus 59 minutes and returns at T plus 60 minutes `pull_request_checks_requested` with the rollback as `subject`, `pull_request` 58, `head_sha` H1, `checks` `rust` and the cause `timed_out`, and at T plus 120 minutes `reconciliation_required` with `pull_request_checks_overdue` naming the rollback, pull request 58 and H1, the events of SPEC-0002 R38 as amended by #389; no hold is added, the rollback stays in `awaiting_checks` and `stops` holds `awaiting_checks` naming it; given instead a `stop_requested` at T plus 30 minutes and an `unblock_requested` at T plus 200 minutes, then no deadline is returned while it is held and the wait starts again at the `unblock_requested`; given a `run_started` while the wait lasts, then the wait starts again at it; given a run at H1 with `rust` `success` and pure paths, then the rollback moves to `merge` and the wait is cleared (#370, decided by the maintainer on 2026-11-29; second critic pass, B2). Verification: TDD.
 ## Model
 
 ### Targets
@@ -687,18 +693,12 @@ retries of a rollback (R36), which the rows of those keys in SPEC-0002 state. On
 every wait for checks: the wait of SPEC-0002 R38, as amended by #389, for the checks of a pull
 request; the wait of R39 for the checks of the default branch; and the wait of R40 for the checks
 of a revert pull request (#370, decided by the maintainer on 2026-11-29: one rule, one limit;
-second critic pass, B2). It is one row of the table Limits and budgets of SPEC-0002, held there
-once; this specification adds that row when #389 has not added it, and no other configuration key
-(#370, decided by the maintainer on 2026-11-29):
-
-| Limit | Key (ADR 0010) | Default | Minimum | Counts | On reaching it |
-| --- | --- | --- | --- | --- | --- |
-| Wait for checks | `limits.checks_wait_minutes` | 60 minutes (Q20) | 1 (Q20) | Minutes since the start of a wait for checks, its `since`: of an issue (SPEC-0002 R38), of the default branch (`default_branch_wait`, R39) or of a rollback (`checks_wait`, R40) | At the limit, one request of the checks still awaited; at twice the limit, `reconciliation_required`, the stop kept and the run ended with its report; for the default branch, the request has the cause `timed_out` and the code is `default_branch_checks_overdue` (SPEC-0002 R38, R39, R40) |
-
-It follows the rules of every limit of SPEC-0002: an integer of at least its minimum, refused
-with `limit_range` below it, its default written by `genesis` and listed in
-`meta.defaults_applied` (SPEC-0002 R53), and a change of it takes the direction that the table
-Direction of a configuration change of SPEC-0002 gives to the other limits.
+second critic pass, B2). That limit is `limits.checks_wait_minutes`, one row of the table Limits
+and budgets of SPEC-0002, added by #389 and held there once, with its default, its minimum and
+the rules of every limit of SPEC-0002 (Q20, #370, decided by the maintainer on 2026-11-29). This
+specification reads it for the waits of R39 (`default_branch_wait`) and R40 (`checks_wait` of a
+rollback), restates none of its values and adds no configuration key (#370, decided by the
+maintainer on 2026-11-29).
 
 Known limits, stated:
 
@@ -852,9 +852,9 @@ a commit for these codes.
 - `wayloop status` and `wayloop next` (SPEC-0004) report rollbacks, their state, holds and actions,
   and the merges of the rollback index with their pull request numbers; additive output members.
 - Error codes of section Errors, as constants of `Code`. New.
-- Configuration: one limit, `limits.checks_wait_minutes` (R39, R40, section Limits), shared with
-  SPEC-0002 R38 as amended by #389, a new member of the limits recorded by `limits_set`, in a new
-  version of that released contract (SPEC-0003 R61); no other key. D1 removed the rollback window and its key (#370, decided by the
+- Configuration: no new key. R39 and R40 read the limit `limits.checks_wait_minutes` of
+  SPEC-0002, added by #389 with its member of the limits recorded by `limits_set` (section
+  Limits). D1 removed the rollback window and its key (#370, decided by the
   maintainer on 2026-11-29).
 
 ## Dependencies
@@ -887,8 +887,9 @@ a commit for these codes.
     rollback.
   - R54: the rows K1 to K24 join the constant transition table; P13 is selected after K13 and
     applied by K20; the explorer of AC86 is extended for AC33.
-  - Section Limits and budgets: the row `limits.checks_wait_minutes`, one row for every wait for
-    checks (SPEC-0002 R38, R39, R40); section Ready work and lanes, Order: `due_events` returns the
+  - Section Limits and budgets: no row added; the row `limits.checks_wait_minutes` of #389, with
+    its default and minimum (Q20), bounds also the waits of R39 and R40; section Ready work and
+    lanes, Order: `due_events` returns the
     events of R39, then those of R40 by `RollbackRef` in code point order, after those of the
     sessions and those of SPEC-0002 R38 for issues; item 0: the `cancel` of a rollback after those of issues (R33).
   - R75, R77 and R42, as amended by #376: R75 applies to the dispatches of a rollback (R18,
@@ -936,8 +937,9 @@ a commit for these codes.
 Questions answered by the maintainer on 2026-11-28 and 2026-11-29 (#370), each with the option
 taken, two questions of the third counter-review first decided by the orchestrator by the
 maintainer's criterion and confirmed by the maintainer on 2026-11-29 (Q18, Q19), the decisions
-of 2026-11-29 on the deadline of the wait and the alignment with #376 (D4, D5), and Q21 of the
-second critic pass, decided by the maintainer on 2026-11-29 as the critic recommended; the
+of 2026-11-29 on the deadline of the wait and the alignment with #376 (D4, D5), the values of its
+limit (Q20), and Q21 of the second critic pass, decided by the maintainer on 2026-11-29 as the
+critic recommended; the
 questions on the rollback of statuses, plan changes and configurations (Q6 to Q9 of the first
 draft) left with the targets they concerned, and Q16 of the second draft (the values of a rollback
 window) left with the window (D1).
@@ -957,7 +959,7 @@ window) left with the window (D1).
   2026-11-28).
 - [x] **D4. Is the wait for the checks of the default branch bounded?** Yes: the loop runs to its
   end and no wait is unbounded. A limit `limits.checks_wait_minutes`, with a default and
-  a declared minimum, read by `due_events`; at the first deadline one more request of the runs
+  a declared minimum (Q20), read by `due_events`; at the first deadline one more request of the runs
   with the cause `timed_out`; at the second the stop stays, the merge is never unblocked by
   default, `default_branch_checks_overdue` is recorded and the run ends with its report
   (SPEC-0006, #395) (R38, R39, section Limits, AC35) (#370, decided by the maintainer on
@@ -989,14 +991,9 @@ window) left with the window (D1).
 - [x] **Q17. Should the engine propose no merge while the head of the default branch has no completed run of the required checks?** (a) No restriction, as written: the engine merges as soon as an issue or a rollback allows it. (b) The engine proposes no action `merge`, of an issue or a rollback, while a required check of the recorded policy has no completed run (`success`, `failure` or `timed_out`; `cancelled` does not count) at the head of the default branch, and reports the stop reason `default_branch_checks_pending`; a merge done by a person outside the loop is not prevented. (c) As (b), as an option of the policy that the project switches on. Trade-off: (b) makes every merge of the loop land on a head whose checks completed, so that R28 finds a kept run at its first parent and the engine trigger attributes the failure instead of recording `regression_unattributed`; and since no newer merge starts a run while one is pending, runs are no longer cancelled by the next merge. The cost is speed: merges of the loop are serialised on the duration of the checks of the default branch, and a run that never completes stops every merge until a person acts. (a) keeps the loop fast and leaves attribution to chance under frequent merges (section Limits). (c) adds a configuration key and a direction to decide. Decided: (b), as recommended: R38, `default_branch_settled`, the stop reason `default_branch_checks_pending` and the amendment of SPEC-0002 R39 (#370, decided by the maintainer on 2026-11-29).
 - [x] **Q18. What hold does a waived question `rollback_blocked` leave?** The hold `stopped_by_policy`, as SPEC-0002 R62 and Q25 for a waived `repeated_failure`: one name and one form for a waived stop across the system; the reason whose question was waived is the `cause` in `rollback_blocked`; an approver removes the hold with `unblock_requested`, with the effect of the answer `retry`; and a rollback holds at most one hold with a question gate, never together with `stopped_by_policy` (R18, section Rollback cycle, invariants) (the critic's Q16 of the third counter-review; #370, decided by the maintainer on 2026-11-29).
 - [x] **Q19. May the loop merge while a confirming re-run is pending?** No: while a required check has a suspected commit, `default_branch_settled` does not hold and R38 withholds every merge of the loop, so that a regression is never left unconfirmed under later merges; a confirming run that is cancelled ends the suspicion with `regression_unconfirmed`, so that the wait always ends (R29, R38) (the critic's Q17 of the third counter-review; #370, decided by the maintainer on 2026-11-29). Since D4, the wait is also bounded by the deadlines of R39.
+- [x] **Q20. What are the default and the minimum of `limits.checks_wait_minutes`?** Default 60 minutes, the order of a full run of the required checks with a margin; minimum 1, as `limits.lease_minutes`. The values are held once, in the row of the limit in the table Limits and budgets of SPEC-0002 (#389), and bound every wait for checks: of a pull request (SPEC-0002 R38 as amended by #389), of the default branch (R39) and of a revert pull request (R40); this specification refers to that row and does not restate them (section Limits, AC35, AC37) (#370, decided by the maintainer on 2026-11-29).
 - [x] **Q21. How does the runtime acknowledge a cancelled `revert` dispatch?** SPEC-0002 R75 removes an entry of `cancelled_dispatches` at the `executor_call_recorded` caused by the dispatch or at the `session_ended` of its session; a rollback has no session, and the step `revert` runs no model (R10). Decided: the runtime records for every `revert` dispatch an executor call record with zero tokens, which charges no budget and, for a cancelled dispatch, is the acknowledgement that R75 names; R75 is reused as it is and no event kind is added (R18, AC36, section Dependencies, SPEC-0006) (the critic's recommendation, second critic pass; #370, decided by the maintainer on 2026-11-29).
 
 ## Open questions
-- [ ] **Q20. What are the default and the minimum of `limits.checks_wait_minutes`?**
-  D4 decides a limit with a default and a declared minimum, not their values. Proposed: default
-  60 minutes, the order of a full run of the required checks with a margin; minimum 1, as
-  `limits.lease_minutes`. A lower default ends runs sooner on a slow CI; a higher one leaves the
-  merges withheld longer before a person is told. Since B2 of the second critic pass the limit
-  also bounds the wait for the checks of a pull request (SPEC-0002 R38 as amended by #389, R40),
-  so the values hold for both. Written in R39, section Limits, AC35 and AC37 as proposed until
-  the maintainer answers.
+None. Every question of this specification is answered and recorded in section Decisions; the
+status stays Draft until the maintainer approves it.
