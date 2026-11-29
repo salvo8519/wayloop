@@ -104,3 +104,35 @@ def test_pages_stops_after_the_maximum_number_of_pages() -> None:
 def test_pages_refuses_an_answer_that_is_not_a_list() -> None:
     with pytest.raises(SystemExit, match="not a list"):
         _github.pages("repos/o/r/rulesets", lambda path: {"message": "Not Found"})
+
+
+def test_a_read_is_retried_after_a_transient_failure_of_github(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 2026-11-29: one HTTP 502 on page 3 of the issues turned the Roadmap sync on main red.
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    run = FakeRun(done(1, "", "gh: Server Error (HTTP 502)"), done(0, "[1]"))
+    monkeypatch.setattr(subprocess, "run", run)
+    assert _github.api("repos/o/r/issues?page=3") == [1]
+    assert len(run.calls) == 2
+    # It gives up after READ_RETRIES further tries.
+    failures = [done(1, "", "HTTP 503")] * (_github.READ_RETRIES + 1)
+    run = FakeRun(*failures)
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(SystemExit, match="HTTP 503"):
+        _github.api("repos/o/r/issues")
+    assert len(run.calls) == _github.READ_RETRIES + 1
+
+
+def test_a_write_and_a_lasting_failure_are_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    run = FakeRun(done(1, "", "HTTP 502"))
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(SystemExit, match="HTTP 502"):
+        _github.api("repos/o/r/issues", method="POST", payload={"title": "t"})
+    assert len(run.calls) == 1
+    run = FakeRun(done(1, "", "HTTP 404"))
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(SystemExit, match="HTTP 404"):
+        _github.api("repos/o/r/x")
+    assert len(run.calls) == 1
