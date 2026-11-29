@@ -8,17 +8,17 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use wayloop_core::artifacts::codes;
 use wayloop_core::artifacts::locations::{
-    ADR_DEPTH, ADR_FOLDER, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_LISTED, Stored, StoredFile,
-    adr_numbers, is_adr,
+    ADR_DEPTH, ADR_FOLDER, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_LISTED, ROADMAP_FILE, Stored,
+    StoredFile, adr_numbers, is_adr,
 };
 use wayloop_core::{Command, Context, run};
 use wayloop_schemas::Code;
 use wayloop_schemas::validate::{ArtifactFolder, EntryFormat, ValidateInput};
-use wayloop_schemas::value::{AdrNumber, ProjectPath};
+use wayloop_schemas::value::{AdrNumber, MilestoneId, ProjectPath};
 
 use super::{
     Content, LoadError, adrs, discover, discovered_input, entry, list, load, load_within,
-    project_input, segments,
+    milestones, project_input, segments,
 };
 use crate::test_support::{TempProject, ran};
 use wayloop_core::artifacts::locations::Refused;
@@ -1189,4 +1189,117 @@ fn the_living_specification_of_the_artifact_model_normalises_with_no_error() {
     assert_eq!(summary["kind"], "specification");
     assert_eq!(summary["id"], "SPEC-0001");
     assert_eq!(summary["origin"]["file"], path);
+}
+
+/// The identifiers of `milestones`, as text.
+fn milestone_ids(milestones: Option<Vec<MilestoneId>>) -> Option<Vec<String>> {
+    milestones.map(|ids| ids.iter().map(|id| id.as_str().to_owned()).collect())
+}
+
+/// The living specification of the case `markdown-valid` whose header names the milestone
+/// `M7`, which no artifact of the project carries.
+fn specification_in_m7() -> String {
+    let text = case_input("markdown-valid")["documents"][0]["text"].clone();
+    let text = text.as_str().unwrap().to_owned();
+    assert!(text.contains("| Milestone | M1 "));
+    text.replacen("| Milestone | M1 ", "| Milestone | M7 ", 1)
+}
+
+/// The errors of `envelope` at the milestone of a document.
+fn milestone_errors(envelope: &Value) -> Vec<Value> {
+    envelope["error"]["errors"]
+        .as_array()
+        .map(|errors| {
+            errors
+                .iter()
+                .filter(|e| e["pointer"] == "/milestone")
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_milestones_of_the_roadmap_file_are_read_for_the_links() {
+    // #229, decided by the maintainer on 2026-11-29: `validate` also reads the milestones of
+    // `roadmap/roadmap.yaml`; the rule of their identifiers is in the core.
+    let specification = specification_in_m7();
+    let roadmap = "milestones:\n  - title: \"M7 · Later\"\n    epics: []\n  - title: M0\n";
+    let project = Project::new(
+        "roadmap",
+        &[
+            ("specs/0001-time-entries/spec.md", specification.as_bytes()),
+            (ROADMAP_FILE, roadmap.as_bytes()),
+        ],
+    );
+    let read = Some(vec!["M0".to_owned(), "M7".to_owned()]);
+    assert_eq!(milestone_ids(milestones(project.root()).unwrap()), read);
+    assert_eq!(milestone_ids(project.input().milestones), read);
+    // Named files are checked against the milestones of the project too.
+    let given = project_input(project.root(), Vec::new()).unwrap();
+    assert_eq!(milestone_ids(given.milestones), read);
+    assert_eq!(milestone_errors(&project.envelope()), Vec::<Value>::new());
+}
+
+#[test]
+fn a_project_without_the_roadmap_file_gives_no_milestones() {
+    // Absent, a folder in its place or reached through a link: the links to milestones resolve
+    // against the artifacts of the set only, as before #229.
+    let specification = specification_in_m7();
+    let project = Project::new(
+        "no-roadmap",
+        &[("specs/0001-time-entries/spec.md", specification.as_bytes())],
+    );
+    assert_eq!(milestones(project.root()).unwrap(), None);
+    assert_eq!(project.input().milestones, None);
+    let [error] = &milestone_errors(&project.envelope())[..] else {
+        panic!("the link to M7 resolved without the roadmap file");
+    };
+    assert_eq!(error["code"], "link_missing");
+    let folder = Project::new("roadmap-is-a-folder", &[("roadmap/roadmap.yaml/x", b"")]);
+    assert_eq!(milestones(folder.root()).unwrap(), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_roadmap_file_reached_through_a_link_is_not_read() {
+    use std::os::unix::fs::symlink;
+    let outside = Project::new("roadmap-outside", &[("roadmap.yaml", b"milestones: []\n")]);
+    let project = Project::new("roadmap-link", &[]);
+    fs::create_dir_all(project.root().join("roadmap")).unwrap();
+    symlink(
+        outside.root().join("roadmap.yaml"),
+        project.root().join(ROADMAP_FILE),
+    )
+    .unwrap();
+    assert_eq!(milestones(project.root()).unwrap(), None);
+}
+
+#[test]
+fn a_roadmap_file_that_cannot_be_read_stops_the_command_with_its_line() {
+    // A roadmap file that does not parse, is not UTF-8 or is beyond the bound of a file is an
+    // input the command cannot read (exit code 3), named on standard error with the line of
+    // its fault: the links to milestones cannot be resolved without it.
+    let oversized = vec![b'#'; MAX_FILE_BYTES + 1];
+    for (name, content, line) in [
+        ("roadmap-syntax", b"milestones: [\n".as_slice(), "line 2"),
+        (
+            "roadmap-not-utf8",
+            b"milestones: []\n\xff\n".as_slice(),
+            "line 2",
+        ),
+        ("roadmap-oversized", oversized.as_slice(), "line 1"),
+    ] {
+        let project = Project::new(name, &[(ROADMAP_FILE, content)]);
+        let Err(LoadError::Read(error)) = milestones(project.root()) else {
+            panic!("{name}: the roadmap file was read");
+        };
+        assert!(error.path().ends_with(ROADMAP_FILE), "{name}: {error}");
+        assert_eq!(
+            error.error().kind(),
+            std::io::ErrorKind::InvalidData,
+            "{name}"
+        );
+        assert!(error.to_string().contains(line), "{name}: {error}");
+    }
 }

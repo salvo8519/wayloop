@@ -18,8 +18,8 @@ use crate::artifact::ArtifactKind;
 use crate::contract::rules;
 use crate::error::document_index;
 use crate::value::{
-    AdrNumber, IssueNumber, LanguageTag, Line, MilestoneNumber, PolicyName, ProjectPath, ToolName,
-    free_object_schema,
+    AdrNumber, IssueNumber, LanguageTag, Line, MilestoneId, MilestoneNumber, PolicyName,
+    ProjectPath, ToolName, free_object_schema,
 };
 use crate::{Check, Pointer};
 
@@ -291,6 +291,13 @@ pub struct ValidateInput {
     /// the check is listed in `diagnostics.not_done` with the reason `input_absent`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adrs: Option<Vec<AdrNumber>>,
+    /// Identifiers of the milestones listed in the roadmap file of the project, for the check
+    /// `links`: a link to one of them resolves, as a link to a milestone of the set does; a
+    /// milestone of the set is found first (SPEC-0001, Where artifacts live; #229). Their order
+    /// and a repeated identifier have no meaning. Absent: links to milestones resolve against
+    /// the milestones of the set only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestones: Option<Vec<MilestoneId>>,
     /// Language of the project: the language of the prose of a document without its own
     /// `language`. When it is absent and a check needs it, the default is listed in
     /// `meta.defaults_applied`; no check of this version reads it.

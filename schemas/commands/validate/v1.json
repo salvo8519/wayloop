@@ -300,6 +300,15 @@
       },
       "type": "array"
     },
+    "milestones": {
+      "description": "Identifiers of the milestones listed in the roadmap file of the project, for the check `links`: a link to one of them resolves, as a link to a milestone of the set does; a milestone of the set is found first (SPEC-0001, Where artifacts live; #229). Their order and a repeated identifier have no meaning. Absent: links to milestones resolve against the milestones of the set only.",
+      "items": {
+        "description": "Identifier of a milestone: `M` and a number from 0 without a leading zero, for example `M0` or `M12`; it records the order of creation, not of delivery.",
+        "format": "milestone-id",
+        "type": "string"
+      },
+      "type": "array"
+    },
     "policy": {
       "$ref": "#/$defs/Policy",
       "description": "The subset of the project policy. Absent: the default policy applies."

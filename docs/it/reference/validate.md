@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 7d974d185b64
+source_hash: 30660985628c
 ---
 # wayloop validate
 
@@ -69,6 +69,16 @@ speciali e i nomi non UTF-8 sono saltati, e una cartella senza alcun file di ADR
 `adrs: []`, così ogni citazione è segnalata. Quando la cartella non esiste, è un file o è
 raggiunta attraverso un link simbolico, `adrs` non è dato e il controllo `adr_citations` non è
 eseguito. Una cartella con più di 10.000 file di ADR è rifiutata come errore d'uso.
+
+Che i file siano trovati o indicati, il comando dà anche in `milestones` gli identificativi
+delle milestone elencate nel file della roadmap `roadmap/roadmap.yaml`, dove un progetto come
+questo repository tiene il suo piano: la prima parola del `title` di ogni voce della sua lista
+`milestones`, quando ha la forma di un identificativo di milestone, così `M0 · Foundations` dà
+`M0`, come si legge la riga di intestazione `Milestone` di una specifica vivente. Ogni altro
+membro, voce o titolo non ne dà alcuno. Quando il file non esiste, non è un file regolare o è
+raggiunto attraverso un link simbolico, `milestones` non è dato. Il file è letto con i limiti di
+un file salvato; uno più grande, non UTF-8 o che non si analizza è un input che non può essere
+letto (codice di uscita 3, motivo `state`), con la riga del suo difetto sullo standard error.
 
 I file YAML sono letti con lo schema core di YAML 1.2: `no`, `on`, `yes` e le date come
 `2026-11-17` sono stringhe, e un valore tra virgolette è sempre una stringa. Un file è
@@ -232,7 +242,10 @@ tracker non viene letto, quindi un collegamento verso di esso è mancante.
 | Ogni tipo | `superseded_by` |
 
 - Un collegamento a un identificativo che nessun artefatto dell'insieme porta è
-  `link_missing`, motivo `missing`, al membro del collegamento.
+  `link_missing`, motivo `missing`, al membro del collegamento, salvo quando l'identificativo è
+  tra `milestones`: anche una milestone del file della roadmap è una destinazione. Una milestone
+  dell'insieme è trovata per prima, così il suo stato conta ancora; una milestone del file della
+  roadmap non ha uno stato del modello, quindi non è mai in stato `superseded`.
 - Un collegamento a un artefatto in stato `superseded` è `link_superseded`, motivo `state`. I
   suoi sostituti sono gli identificativi del suo `superseded_by`. Con esattamente uno,
   quell'identificativo è in `fix`, applicabile così com'è, per esempio `"SPEC-0001"`, ed
@@ -607,6 +620,7 @@ un membro assente. Lo schema di input è chiuso: un membro che non elenca è rif
 | `base` | lista di `{id, status}` | no | Stati sul branch predefinito degli artefatti dell'insieme, per il controllo `statuses`; una voce per identificativo: un identificativo dato una seconda volta è rifiutato come input del comando (`command_input`, `duplicate` nel suo `id`, l'`id` della prima voce e poi il proprio in `pointers`), perché il motore non sceglie tra due stati. Una voce che non indica alcun artefatto dell'insieme non viene letta. Assente: il controllo non è eseguito. La riga di comando lo legge da git (vedi Uso) |
 | `policy` | oggetto `{types, scopes, areas}`: al massimo 32 tipi, 256 scope e 256 aree, ciascuno un nome della policy, una parola minuscola di lettere ASCII, cifre e trattini che inizia con una lettera, di al massimo 32 caratteri (formato `policy-name`) | no | La parte della policy del progetto che il modello legge. I controlli `title_format` e `branch_name` ne leggono i `types`, il controllo `commit_header` i `types` e gli `scopes`, il controllo `areas` le `areas`. Assente: vale la policy predefinita, la policy del repository di Wayloop, e `meta.defaults_applied` la elenca quando l'insieme contiene un epic, un task, una pull request o un commit, i cui controlli la leggono. Una policy con più nomi, o con un nome fuori dalla sua forma o più lungo di 32 caratteri, è rifiutata come input del comando (`command_input`), nella lista o nel nome, e nessun controllo dei documenti viene eseguito |
 | `adrs` | lista di interi da 1 | no | Numeri degli ADR del progetto, per il controllo `adr_citations`. Assente: le citazioni non sono controllate, e il controllo non è eseguito. La riga di comando lo compila dai nomi dei file di `docs/en/project/adr/` quando quella cartella esiste |
+| `milestones` | lista di identificativi di milestone, come `M0` | no | Identificativi delle milestone elencate nel file della roadmap, per il controllo `links`: un collegamento a una di esse si risolve quando nessun artefatto dell'insieme lo porta. Il loro ordine e un identificativo ripetuto non hanno significato. Assente: i collegamenti alle milestone si risolvono solo sull'insieme. La riga di comando lo compila da `roadmap/roadmap.yaml` quando quel file esiste |
 | `locations` | lista di `plan_briefs`, `plan_council`, `plan_items`, `specs`, per le cartelle `plan/briefs`, `plan/council`, `plan/items` e `specs` | no | Le cartelle delle posizioni che esistono nel progetto, quando i documenti vi sono stati scoperti; il loro ordine e una cartella ripetuta non hanno significato, non sono confrontate con le origini `file` dei documenti, e `[]` significa nessuna, e dà l'avviso `artifact_location_missing`. Assente: i documenti sono stati indicati per nome o inviati direttamente, e il controllo `artifact_locations` non è eseguito |
 | `language` | tag BCP 47, per esempio `it` o `en-GB` | no | La lingua del progetto. Nessun controllo di questa versione la legge, quindi quando è assente nessun default viene applicato né riportato; un controllo che ne ha bisogno elenca il default in `meta.defaults_applied` |
 

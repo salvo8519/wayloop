@@ -392,6 +392,13 @@ fn verification_values(text: &str) -> Vec<Verification> {
     values
 }
 
+/// The first word of `value`, as the header row `Milestone` is read: `M0` of
+/// `M0 · Foundations`; empty when it has none. The titles of the milestones of the roadmap file
+/// are read the same way (#229).
+pub(crate) fn first_word(value: &str) -> &str {
+    value.split_whitespace().next().unwrap_or_default()
+}
+
 /// Writes the document model and the line of each value.
 struct Writer<'f> {
     normalised: Normalised,
@@ -549,10 +556,7 @@ impl Writer<'_> {
         match how {
             RowValue::Text => self.put(key, value, Some(line)),
             RowValue::Status => self.put(key, value.to_lowercase(), Some(line)),
-            RowValue::FirstWord => {
-                let first = value.split_whitespace().next().unwrap_or_default();
-                self.put(key, first, Some(line));
-            }
+            RowValue::FirstWord => self.put(key, first_word(value), Some(line)),
             RowValue::List(separators) => {
                 let values = value
                     .split(*separators)

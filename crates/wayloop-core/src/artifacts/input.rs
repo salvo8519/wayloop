@@ -46,6 +46,9 @@ pub(crate) struct Input {
     pub(crate) policy: Option<Policy>,
     /// The numbers of the ADRs of the project, when they are given.
     pub(crate) adrs: Option<BTreeSet<u64>>,
+    /// The identifiers of the milestones of the roadmap file, once each; empty when they are
+    /// not given, since links to milestones then resolve against the set only (#229).
+    pub(crate) milestones: BTreeSet<String>,
 }
 
 /// Where a document was read: the one member of its origin.
@@ -145,12 +148,19 @@ pub(crate) fn read(input: &Value) -> Result<Input, Box<Error>> {
     let adrs = typed
         .adrs
         .map(|numbers| numbers.into_iter().map(|n| n.get().get()).collect());
+    let milestones = typed
+        .milestones
+        .unwrap_or_default()
+        .iter()
+        .map(|id| id.as_str().to_owned())
+        .collect();
     Ok(Input {
         documents,
         base: typed.base,
         locations: typed.locations,
         policy: typed.policy,
         adrs,
+        milestones,
     })
 }
 

@@ -205,7 +205,7 @@ fn across(
     let issues = identifiers::issues(index);
     let duplicates = identifiers::duplicates(index, &carriers);
     let warnings = identifiers::locations(index);
-    let linked = links::check(index, &carriers);
+    let linked = links::check(index, &carriers, &input.milestones);
     let parted = parts::check(index, &carriers);
     validation.errors.extend(duplicates);
     validation.errors.extend(linked.errors);

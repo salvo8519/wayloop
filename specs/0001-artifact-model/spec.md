@@ -236,6 +236,23 @@ two writable copies of one item would drift. `wayloop init` creates the folders 
 `plan/council/` and `plan/items/`. The local cache of the tracker is never a source of truth
 (ADR 0002).
 
+Milestones of the roadmap file. A project that keeps its plan in the file
+`roadmap/roadmap.yaml`, as this repository does, plans its milestones there, one place where
+milestones live, so `wayloop validate` reads them too (#229, decided by the maintainer on
+2026-11-29). The identifier of each is the first word of the `title` of an entry of its list
+`milestones`, kept when it has the form of a milestone identifier, as the header row
+`Milestone` of a living specification is read (`M0 · Foundations` gives `M0`); any other member,
+entry or title gives none, since the file is checked by the tools that write it, not by
+`validate`. The identifiers reach the engine in the member `milestones` of the input of
+`validate`. A link to one of them resolves when no artifact of the set carries it; a milestone
+artifact of the set is found first, so its status still counts, and a milestone of the file,
+which has no status of the model, is never superseded. Without the file, or reached through a
+link, `milestones` is not given and links to milestones resolve against the set only. A file
+beyond the bound of a stored file, not UTF-8 or that does not parse stops the command as an
+input that cannot be read (exit code 3, reason `state`), with the line of its fault on standard
+error, since the links to milestones cannot be resolved without it (#229, chosen in the pull
+request and submitted to the maintainer).
+
 ### Statuses and transitions
 
 The tables list the transitions the model allows (R13) and the initial statuses (R19).

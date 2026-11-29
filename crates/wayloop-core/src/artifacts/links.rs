@@ -11,6 +11,10 @@
 //! - A link to an identifier no artifact of the set carries is `link_missing` with the reason
 //!   `missing` (R3, R9): a link to an item that is only in the tracker too, until the tracker
 //!   adapter of SPEC-0005 sends tracker items (plan, Canonical input).
+//! - A link to an identifier of `milestones`, the milestones of the roadmap file, resolves when
+//!   no artifact of the set carries it: the plan of this repository keeps its milestones in
+//!   `roadmap/roadmap.yaml` (#229, decided by the maintainer on 2026-11-29). An artifact of the
+//!   set is found first, so its status still counts.
 //! - A link to a superseded artifact is `link_superseded` with the reason `state`. Its
 //!   replacements, the `superseded_by` of the target without the target and the holder, are
 //!   given by [`Indexed::replaced`]: exactly one is `expected` and `fix`; several are named by
@@ -183,8 +187,13 @@ fn requirements<'i>(index: &'i [Indexed<'_>]) -> BTreeMap<u64, Requirements<'i>>
 }
 
 /// The errors and warnings of the links of every artifact of `index` with no error of its own;
-/// `carriers` is the map of the identifiers of `index`.
-pub(super) fn check(index: &[Indexed<'_>], carriers: &Carriers<'_, '_>) -> Found {
+/// `carriers` is the map of the identifiers of `index`, and `planned` the identifiers of the
+/// milestones of the roadmap file (#229).
+pub(super) fn check(
+    index: &[Indexed<'_>],
+    carriers: &Carriers<'_, '_>,
+    planned: &BTreeSet<String>,
+) -> Found {
     let requirements = requirements(index);
     let mut found = Found::default();
     for holder in index.iter().filter(|artifact| artifact.clean) {
@@ -193,6 +202,7 @@ pub(super) fn check(index: &[Indexed<'_>], carriers: &Carriers<'_, '_>) -> Found
         };
         let mut links = Links {
             carriers,
+            planned,
             requirements: &requirements,
             holder,
             document,
@@ -209,6 +219,7 @@ pub(super) fn check(index: &[Indexed<'_>], carriers: &Carriers<'_, '_>) -> Found
 /// The links of one artifact, `holder`, read from `document`, its contract form.
 struct Links<'s, 'i, 'a> {
     carriers: &'s Carriers<'i, 'a>,
+    planned: &'s BTreeSet<String>,
     requirements: &'s BTreeMap<u64, Requirements<'i>>,
     holder: &'i Indexed<'a>,
     document: &'i Map<String, Value>,
@@ -271,6 +282,11 @@ impl<'i, 'a> Links<'_, 'i, 'a> {
     fn link(&mut self, at: Pointer, target: &str, accepts: Accepts) {
         let holder = &self.holder.id;
         let Some(found) = self.find(target) else {
+            // A milestone of the roadmap file has no status of the model: it is never
+            // superseded, so the link holds.
+            if self.planned.contains(target) {
+                return;
+            }
             let message = format!("{holder} links {target}, which no artifact of the set carries.");
             self.broken(at, Reason::Missing, message, None);
             return;

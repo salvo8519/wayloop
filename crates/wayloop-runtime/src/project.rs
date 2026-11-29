@@ -32,6 +32,11 @@
 //!   listed and within the same bound, and passes their paths to the core, which keeps the
 //!   numbers of the ADRs; with no such folder, `adrs` stays absent and the core does not check
 //!   the citations of ADRs.
+//! - [`milestones`] reads the roadmap file that the core names, with the bounds of a stored
+//!   file, and passes its document to the core, which keeps the identifiers of its milestones
+//!   (#229); with no such regular file, reached without a link, `milestones` stays absent. A
+//!   roadmap file that is too large, is not UTF-8 or does not parse is an error of the
+//!   environment, with the line of its fault: the links to milestones need it.
 //!
 //! The entries carry the path of their file as their origin, so every error of the core gives
 //! the file and the line of the faulty value in `source` (R12).
@@ -46,12 +51,12 @@ use std::path::{Component, Path, PathBuf};
 
 use wayloop_core::artifacts::locations::{
     self, ADR_DEPTH, ADR_FOLDER, LOCATIONS, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_LISTED,
-    MAX_PROJECT_BYTES, Refused, Stored, StoredFile,
+    MAX_PROJECT_BYTES, ROADMAP_FILE, Refused, Stored, StoredFile,
 };
 use wayloop_schemas::validate::{
     ArtifactFolder, DocumentEntry, EntryFormat, FreeDocument, Origin, ParseError, ValidateInput,
 };
-use wayloop_schemas::value::{AdrNumber, ProjectPath};
+use wayloop_schemas::value::{AdrNumber, MilestoneId, ProjectPath};
 
 use crate::refusal::fault;
 use crate::yaml;
@@ -201,10 +206,59 @@ pub fn discovered_input(root: &Path) -> Result<ValidateInput, LoadError> {
 /// first file that cannot be read or is not a regular file; and as [`adrs`].
 pub fn project_input(root: &Path, files: Vec<StoredFile>) -> Result<ValidateInput, LoadError> {
     let adrs = adrs(root)?;
+    let milestones = milestones(root)?;
     Ok(ValidateInput {
         adrs,
+        milestones,
         ..load(root, files)?
     })
+}
+
+/// The identifiers of the milestones of the roadmap file of the project at `root`, which the
+/// core reads from its document ([`locations::roadmap_milestones`]; #229, decided by the
+/// maintainer on 2026-11-29); `None` when [`ROADMAP_FILE`] does not exist, is not a regular
+/// file or is reached through a link, in itself or in a folder above it. It is read with the
+/// bounds of a stored file: at most [`MAX_FILE_BYTES`], parsed into at most
+/// [`MAX_DOCUMENT_BYTES`] counted bytes.
+///
+/// # Errors
+///
+/// [`LoadError::Read`] when the file, or a folder above it, exists but cannot be read, and,
+/// with the kind [`io::ErrorKind::InvalidData`] and the line of the fault in the message, when
+/// the file is beyond its bound, is not UTF-8 or does not parse.
+pub fn milestones(root: &Path) -> Result<Option<Vec<MilestoneId>>, LoadError> {
+    let folder = ROADMAP_FILE.rsplit_once('/').map(|(folder, _)| folder);
+    if let Some(folder) = folder
+        && !is_real_folder(root, folder)?
+    {
+        return Ok(None);
+    }
+    let path = root.join(ROADMAP_FILE);
+    match fs::symlink_metadata(&path) {
+        // The metadata of a link is that of the link, which is not a regular file.
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(ReadError::new(&path, error).into()),
+    }
+    let mut budget = Budget::new(MAX_PROJECT_BYTES);
+    let content = read(&path, &budget).map_err(|e| ReadError::new(&path, e))?;
+    let file = StoredFile {
+        path: ProjectPath::new(ROADMAP_FILE),
+        stored: Stored::Yaml,
+    };
+    let entry = budget.entry(file, content);
+    match (entry.document, entry.error) {
+        (Some(document), _) => Ok(Some(locations::roadmap_milestones(&document.0))),
+        (None, error) => {
+            let message = error.map_or_else(
+                || "the roadmap file gave no document".to_owned(),
+                |e| format!("line {}: {}", e.line.get(), e.message),
+            );
+            let error = io::Error::new(io::ErrorKind::InvalidData, message);
+            Err(ReadError::new(&path, error).into())
+        }
+    }
 }
 
 /// The numbers of the ADRs of the project at `root`, which the core reads from the names of
@@ -350,6 +404,7 @@ pub(crate) fn load_within(
         base: None,
         policy: None,
         adrs: None,
+        milestones: None,
         language: None,
         locations: None,
     })

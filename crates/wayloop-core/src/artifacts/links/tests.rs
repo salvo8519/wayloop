@@ -845,3 +845,81 @@ fn a_requirement_listed_twice_is_read_as_its_first_entry() {
         coded(codes::PART_INVALID, "/requirements/4/id", Reason::Duplicate)
     );
 }
+
+/// The [`project`] with `extra` after it, validated with the milestones of the roadmap file
+/// `milestones` (#229).
+fn validated_with_roadmap(extra: Vec<Value>, milestones: &[&str]) -> Validation {
+    let documents: Vec<Value> = project().into_iter().chain(extra).map(entry).collect();
+    validate(&read_input(
+        json!({"documents": documents, "milestones": milestones}),
+    ))
+}
+
+#[test]
+fn a_milestone_planned_in_the_roadmap_file_resolves_a_link_no_artifact_carries() {
+    // #229, decided by the maintainer on 2026-11-29: the milestones of `roadmap/roadmap.yaml`
+    // are targets of links, as the milestone artifacts of the set are.
+    // Without the roadmap, the link is missing.
+    let missing = validated(vec![with(specification_in("M7"), "id", json!("SPEC-0007"))]);
+    assert_eq!(
+        found(&missing.errors),
+        coded(codes::LINK_MISSING, "/milestone", Reason::Missing)
+    );
+    // With it, the milestone is found; another milestone is not.
+    let spec = with(specification_in("M7"), "id", json!("SPEC-0007"));
+    let resolved = validated_with_roadmap(vec![spec.clone()], &["M0", "M7"]);
+    assert_eq!(resolved.errors, []);
+    let other = validated_with_roadmap(vec![spec], &["M6"]);
+    assert_eq!(
+        found(&other.errors),
+        coded(codes::LINK_MISSING, "/milestone", Reason::Missing)
+    );
+    // A story too: its link resolves, and its milestone, which differs from that of its epic
+    // (M1), is still refused by the hierarchy (R15).
+    let story = story_with("STORY-0002", "milestone", json!("M7"));
+    let hierarchy = validated_with_roadmap(vec![story], &["M7"]);
+    assert_eq!(
+        found(&hierarchy.errors),
+        coded(codes::HIERARCHY_MISMATCH, "/milestone", Reason::Conflict)
+    );
+}
+
+/// The living specification of the examples whose milestone is `milestone`.
+fn specification_in(milestone: &str) -> Value {
+    with(specification(), "milestone", json!(milestone))
+}
+
+#[test]
+fn a_milestone_artifact_of_the_set_is_found_before_the_roadmap_file() {
+    // #229: the roadmap file adds targets, it never hides the status of an artifact. M1,
+    // superseded by M2 of the roadmap, is still superseded for the links to it.
+    let superseded = with(milestone(), "status", json!("superseded"));
+    let superseded = with(superseded, "superseded_by", json!(["M2"]));
+    let entries: Vec<Value> = project()
+        .into_iter()
+        .map(|d| {
+            if d["id"] == "M1" {
+                superseded.clone()
+            } else {
+                d
+            }
+        })
+        .map(entry)
+        .collect();
+    let validation = validate(&read_input(
+        json!({"documents": entries, "milestones": ["M1", "M2"]}),
+    ));
+    let reasons: Vec<(Code, String, Reason)> = found(&validation.errors);
+    assert!(!reasons.is_empty());
+    assert!(
+        reasons
+            .iter()
+            .all(|(code, _, reason)| *code == codes::LINK_SUPERSEDED && *reason == Reason::State),
+        "{reasons:?}"
+    );
+    // `superseded_by` of the milestone names M2, which only the roadmap file holds: resolved.
+    assert!(
+        !reasons.iter().any(|(_, at, _)| at == "/superseded_by/0"),
+        "{reasons:?}"
+    );
+}
