@@ -1,5 +1,5 @@
 {
-  "description": "Every member of the input given: two briefs read from files with their lines, the statuses of the default branch, the policy, the ADR numbers and the folders of the locations found.",
+  "description": "Every member of the input given: two briefs read from files with their lines, the statuses of the default branch, the policy, the ADR numbers, the folders of the locations found and the milestones of the roadmap file (added to version 1, never released: #229, decided by the maintainer on 2026-11-29).",
   "covers": [
     "SPEC-0001 R1",
     "SPEC-0001 R12"
@@ -109,6 +109,9 @@
     "language": "en",
     "locations": [
       "plan_briefs"
+    ],
+    "milestones": [
+      "M1"
     ]
   },
   "expect": {
@@ -125,7 +128,7 @@
       },
       "/data/documents/1/id": "BRIEF-0002",
       "/data/documents/1/status": "draft",
-      "/meta/input_hash": "aa10d45af50e8760e3b77a5398fa56392744e162d8d1a57ec116ed35f6d8dea1"
+      "/meta/input_hash": "99515663c7302ca18623b130bfb198ce735191e815a9558d86cb9c918099bc58"
     },
     "absent": [
       "/error"

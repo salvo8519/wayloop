@@ -244,7 +244,8 @@ milestones live, so `wayloop validate` reads them too (#229, decided by the main
 `Milestone` of a living specification is read (`M0 · Foundations` gives `M0`); any other member,
 entry or title gives none, since the file is checked by the tools that write it, not by
 `validate`. The identifiers reach the engine in the member `milestones` of the input of
-`validate`. A link to one of them resolves when no artifact of the set carries it; a milestone
+`validate`, an additive member of version 1, which no release holds, so the existing contract
+case `maximal` gains it (#229, decided by the maintainer on 2026-11-29). A link to one of them resolves when no artifact of the set carries it; a milestone
 artifact of the set is found first, so its status still counts, and a milestone of the file,
 which has no status of the model, is never superseded. Without the file, or reached through a
 link, `milestones` is not given and links to milestones resolve against the set only. A file
