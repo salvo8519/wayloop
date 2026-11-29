@@ -42,7 +42,8 @@
     "base": null,
     "policy": null,
     "adrs": null,
-    "milestones": null
+    "milestones": null,
+    "roadmap_unreadable": null
   },
   "expect": {
     "exit_code": 0,

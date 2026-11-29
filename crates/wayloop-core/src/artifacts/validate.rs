@@ -22,8 +22,10 @@ use wayloop_schemas::artifact::ArtifactKind;
 use wayloop_schemas::contract::rules::{ID, KIND, STATUS};
 use wayloop_schemas::contract::{Part, VALIDATE};
 use wayloop_schemas::validate::{
-    ArtifactFolder, DocumentSummary, InputKind, Origin, Policy, ValidateData, Waiver,
+    ArtifactFolder, DocumentSummary, InputKind, Origin, Policy, RoadmapFault, RoadmapUnreadable,
+    ValidateData, Waiver,
 };
+use wayloop_schemas::value::ProjectPath;
 use wayloop_schemas::{DefaultApplied, Diagnostics, ErrorReport, NotDone, NotDoneReason, Outcome};
 
 use super::identifiers::{self, Indexed};
@@ -190,8 +192,8 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
 /// (stage 4), the parts (stage 5), the statuses when `base` is given (stage 6), the titles
 /// (stage 7), the areas, the names of pull requests
 /// and commits with the links of pull requests, the citations of ADRs when `adrs` is given,
-/// then the locations when `locations` is given; a check whose input is absent is added to
-/// `not_done`.
+/// then the locations when `locations` is given, then the roadmap file when `roadmap_unreadable`
+/// reports it; a check whose input is absent is added to `not_done`.
 fn across(
     index: &[Indexed<'_>],
     titled: &[Titled<'_>],
@@ -258,6 +260,9 @@ fn across(
             ));
         }
     }
+    if let Some(unreadable) = &input.roadmap_unreadable {
+        validation.warnings.push(roadmap_unreadable(unreadable));
+    }
 }
 
 /// The policy the checks read: the policy of `input`, or else the default policy, reported in
@@ -292,6 +297,42 @@ fn no_location() -> Error {
         message,
         pointer,
         Reason::Missing,
+    )
+}
+
+/// The warning of a roadmap file the caller did not read, at the member that reports it, with
+/// the file and the line of the fault (#229, decided by the maintainer on 2026-11-29). It has no
+/// `fix`: no value written at the member reads the file. The milestones of the file are not
+/// given, so a link to one of them is missing unless an artifact of the set carries it.
+fn roadmap_unreadable(unreadable: &RoadmapUnreadable) -> Error {
+    let file = super::locations::ROADMAP_FILE;
+    let (what, reason) = match unreadable.reason {
+        RoadmapFault::Syntax => (" is not a YAML document the engine reads", Reason::Syntax),
+        RoadmapFault::Link => (
+            ", or a folder above it, is a symbolic link, which is not followed",
+            Reason::State,
+        ),
+        RoadmapFault::NotAFile => (
+            ", or a folder above it, is not a regular file or a folder",
+            Reason::State,
+        ),
+        RoadmapFault::Read => (" could not be read", Reason::State),
+    };
+    let said = unreadable
+        .message
+        .as_deref()
+        .map(|message| format!(": {message}"))
+        .unwrap_or_default();
+    let message = format!(
+        "The roadmap file `{file}`{what}{said}. Links to its milestones resolve against the \
+         artifacts of the set only."
+    );
+    let pointer = Pointer::root().join("roadmap_unreadable");
+    Error::new(codes::ROADMAP_UNREADABLE, message, pointer, reason).with_location(
+        crate::Source::File {
+            file: ProjectPath::new(file),
+            line: unreadable.line,
+        },
     )
 }
 

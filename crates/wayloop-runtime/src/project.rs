@@ -32,12 +32,12 @@
 //!   listed and within the same bound, and passes their paths to the core, which keeps the
 //!   numbers of the ADRs; with no such folder, `adrs` stays absent and the core does not check
 //!   the citations of ADRs.
-//! - [`milestones`] reads the roadmap file that the core names, alone and within the bounds of
+//! - [`roadmap`] reads the roadmap file that the core names, alone and within the bounds of
 //!   one file and one document, and passes its document to the core, which keeps the
-//!   identifiers of its milestones (#229); with no such regular file, reached without a link,
-//!   `milestones` stays absent. A roadmap file that is too large, is not UTF-8, is not valid
-//!   YAML, is empty, holds several documents or has a root that is not a mapping is an error
-//!   of the environment, with the line of its fault: the links to milestones need it.
+//!   identifiers of its milestones (#229); with no such file, `milestones` stays absent. A
+//!   roadmap file that exists but is not read is never an error of the command: it is given in
+//!   `roadmap_unreadable`, with the line of its fault and what the parser or the platform
+//!   said, and the core warns of it (#229, decided by the maintainer on 2026-11-29).
 //!
 //! The entries carry the path of their file as their origin, so every error of the core gives
 //! the file and the line of the faulty value in `source` (R12).
@@ -55,7 +55,8 @@ use wayloop_core::artifacts::locations::{
     MAX_PROJECT_BYTES, ROADMAP_FILE, Refused, Stored, StoredFile,
 };
 use wayloop_schemas::validate::{
-    ArtifactFolder, DocumentEntry, EntryFormat, FreeDocument, Origin, ParseError, ValidateInput,
+    ArtifactFolder, DocumentEntry, EntryFormat, FreeDocument, Origin, ParseError, RoadmapFault,
+    RoadmapUnreadable, ValidateInput,
 };
 use wayloop_schemas::value::{AdrNumber, MilestoneId, ProjectPath};
 
@@ -207,41 +208,76 @@ pub fn discovered_input(root: &Path) -> Result<ValidateInput, LoadError> {
 /// first file that cannot be read or is not a regular file; and as [`adrs`].
 pub fn project_input(root: &Path, files: Vec<StoredFile>) -> Result<ValidateInput, LoadError> {
     let adrs = adrs(root)?;
-    let milestones = milestones(root)?;
+    let (milestones, roadmap_unreadable) = roadmap(root).members();
     Ok(ValidateInput {
         adrs,
         milestones,
+        roadmap_unreadable,
         ..load(root, files)?
     })
 }
 
-/// The identifiers of the milestones of the roadmap file of the project at `root`, which the
-/// core reads from its document ([`locations::roadmap_milestones`]; #229, decided by the
-/// maintainer on 2026-11-29); `None` when [`ROADMAP_FILE`] does not exist, is not a regular
-/// file or is reached through a link, in itself or in a folder above it. It is read alone, not
-/// counted in the bound of the set: at most [`MAX_FILE_BYTES`], parsed into at most
+/// What the roadmap file of a project gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Roadmap {
+    /// [`ROADMAP_FILE`] does not exist, nor does a folder above it.
+    Absent,
+    /// The identifiers of its milestones, in the order of the file.
+    Milestones(Vec<MilestoneId>),
+    /// It exists but was not read, and why.
+    Unreadable(RoadmapUnreadable),
+}
+
+impl Roadmap {
+    /// The members `milestones` and `roadmap_unreadable` of the input of `validate`; at most
+    /// one is given.
+    #[must_use]
+    pub fn members(self) -> (Option<Vec<MilestoneId>>, Option<RoadmapUnreadable>) {
+        match self {
+            Roadmap::Absent => (None, None),
+            Roadmap::Milestones(milestones) => (Some(milestones), None),
+            Roadmap::Unreadable(unreadable) => (None, Some(unreadable)),
+        }
+    }
+}
+
+/// The roadmap file of the project at `root`, whose milestones the core reads from its document
+/// ([`locations::roadmap_milestones`]; #229, decided by the maintainer on 2026-11-29). It is read
+/// alone, not counted in the bound of the set: at most [`MAX_FILE_BYTES`], parsed into at most
 /// [`MAX_DOCUMENT_BYTES`] counted bytes, as one YAML document whose root is a mapping.
 ///
-/// # Errors
-///
-/// [`LoadError::Read`] when the file, or a folder above it, exists but cannot be read, and,
-/// with the kind [`io::ErrorKind::InvalidData`] and the line of the fault in the message, when
-/// the file is beyond its bound, is not UTF-8, is not valid YAML, is empty, holds several
-/// documents or has a root that is not a mapping.
-pub fn milestones(root: &Path) -> Result<Option<Vec<MilestoneId>>, LoadError> {
-    if !is_real(root, ROADMAP_FILE, fs::Metadata::is_file)? {
-        return Ok(None);
+/// A file that exists but is not read is never an error: it is [`Roadmap::Unreadable`], with
+/// the fault [`RoadmapFault::Link`] when it, or a folder above it, is a symbolic link,
+/// [`RoadmapFault::NotAFile`] when something else is in their place,
+/// [`RoadmapFault::Read`] with the error of the platform when it cannot be read, and
+/// [`RoadmapFault::Syntax`] with the line and the message of the fault when it is beyond its
+/// bound, is not UTF-8, is not valid YAML, is empty, holds several documents or has a root that
+/// is not a mapping.
+#[must_use]
+pub fn roadmap(root: &Path) -> Roadmap {
+    let unreadable = |reason, line, message| {
+        Roadmap::Unreadable(RoadmapUnreadable {
+            reason,
+            line,
+            message,
+        })
+    };
+    let failed = |error: &io::Error| unreadable(RoadmapFault::Read, None, Some(error.to_string()));
+    match reach(root, ROADMAP_FILE, fs::Metadata::is_file) {
+        Ok(Reach::Real) => {}
+        Ok(Reach::Missing) => return Roadmap::Absent,
+        Ok(Reach::Link) => return unreadable(RoadmapFault::Link, None, None),
+        Ok(Reach::Other) => return unreadable(RoadmapFault::NotAFile, None, None),
+        Err(error) => return failed(error.error()),
     }
-    let path = root.join(ROADMAP_FILE);
-    let content =
-        read(&path, &Budget::new(MAX_FILE_BYTES)).map_err(|e| ReadError::new(&path, e))?;
-    let parsed = text(content)
-        .and_then(|text| yaml::parse(&text, MAX_DOCUMENT_BYTES))
-        .map_err(|fault| {
-            let message = format!("line {}: {}", fault.line.get(), fault.message);
-            ReadError::new(&path, io::Error::new(io::ErrorKind::InvalidData, message))
-        })?;
-    Ok(Some(locations::roadmap_milestones(&parsed.document)))
+    let content = match read(&root.join(ROADMAP_FILE), &Budget::new(MAX_FILE_BYTES)) {
+        Ok(content) => content,
+        Err(error) => return failed(&error),
+    };
+    match text(content).and_then(|text| yaml::parse(&text, MAX_DOCUMENT_BYTES)) {
+        Ok(parsed) => Roadmap::Milestones(locations::roadmap_milestones(&parsed.document)),
+        Err(fault) => unreadable(RoadmapFault::Syntax, Some(fault.line), Some(fault.message)),
+    }
 }
 
 /// The numbers of the ADRs of the project at `root`, which the core reads from the names of
@@ -273,11 +309,24 @@ fn refused_set(refused: Refused) -> LoadError {
     }
 }
 
-/// Whether `path`, below `root` with `/` separators, is reached without a link and is what
-/// `is` accepts: every segment exists and is not a symbolic link, every segment but the last
-/// is a folder, and `is` accepts the last, for example [`fs::Metadata::is_dir`] for a folder
-/// or [`fs::Metadata::is_file`] for a regular file. Anything else in its place makes it absent.
-fn is_real(root: &Path, path: &str, is: fn(&fs::Metadata) -> bool) -> Result<bool, ReadError> {
+/// What is at a path below the root, reached segment by segment without following a link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// Every segment is what it must be.
+    Real,
+    /// A segment does not exist.
+    Missing,
+    /// A segment is a symbolic link.
+    Link,
+    /// A segment is something else: not a folder above the last, or not what the last must be.
+    Other,
+}
+
+/// What `path`, below `root` with `/` separators, is: [`Reach::Real`] when every segment exists
+/// and is not a symbolic link, every segment but the last is a folder, and `is` accepts the
+/// last, for example [`fs::Metadata::is_dir`] for a folder or [`fs::Metadata::is_file`] for a
+/// regular file; otherwise the first segment that is not.
+fn reach(root: &Path, path: &str, is: fn(&fs::Metadata) -> bool) -> Result<Reach, ReadError> {
     let mut at = root.to_path_buf();
     let mut segments = path.split('/').peekable();
     while let Some(segment) = segments.next() {
@@ -288,14 +337,21 @@ fn is_real(root: &Path, path: &str, is: fn(&fs::Metadata) -> bool) -> Result<boo
             is
         };
         match fs::symlink_metadata(&at) {
-            // The metadata of a link is that of the link, which is neither a folder nor a file.
-            Ok(meta) if !expected(&meta) => return Ok(false),
+            // The metadata of a link is that of the link, not of its target.
+            Ok(meta) if meta.file_type().is_symlink() => return Ok(Reach::Link),
+            Ok(meta) if !expected(&meta) => return Ok(Reach::Other),
             Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Reach::Missing),
             Err(error) => return Err(ReadError::new(&at, error)),
         }
     }
-    Ok(true)
+    Ok(Reach::Real)
+}
+
+/// Whether `path`, below `root`, is reached without a link and is what `is` accepts
+/// ([`reach`]); anything else in its place makes it absent.
+fn is_real(root: &Path, path: &str, is: fn(&fs::Metadata) -> bool) -> Result<bool, ReadError> {
+    Ok(reach(root, path, is)? == Reach::Real)
 }
 
 /// Adds to `found` the paths of the regular files below `folder`, a folder reached without a
@@ -395,6 +451,7 @@ pub(crate) fn load_within(
         policy: None,
         adrs: None,
         milestones: None,
+        roadmap_unreadable: None,
         language: None,
         locations: None,
     })

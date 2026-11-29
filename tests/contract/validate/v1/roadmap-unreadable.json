@@ -1,0 +1,39 @@
+{
+  "description": "The roadmap file of the project exists but was not read, reported in roadmap_unreadable with the line of its fault: the result succeeds with the one warning roadmap_unreadable at the member, whose source is the file and its line, and no fix (#229, decided by the maintainer on 2026-11-29).",
+  "covers": [
+    "SPEC-0001 R3"
+  ],
+  "input": {
+    "documents": [],
+    "roadmap_unreadable": {
+      "reason": "syntax",
+      "line": 2,
+      "message": "did not find expected node content"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/diagnostics/warnings/0/code": "roadmap_unreadable",
+      "/diagnostics/warnings/0/pointer": "/roadmap_unreadable",
+      "/diagnostics/warnings/0/reason": "syntax",
+      "/diagnostics/warnings/0/source": {
+        "file": "roadmap/roadmap.yaml",
+        "line": 2
+      },
+      "/meta/input_hash": "e9d70354d807f04b2565f63594475ce34c194113b7bd92d960cb0bdad3c9585f"
+    },
+    "absent": [
+      "/error",
+      "/diagnostics/warnings/0/fix",
+      "/diagnostics/warnings/0/expected",
+      "/diagnostics/warnings/0/document"
+    ],
+    "lengths": {
+      "/data/documents": 0,
+      "/diagnostics/warnings": 1
+    }
+  }
+}

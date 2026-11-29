@@ -1,0 +1,34 @@
+{
+  "description": "The roadmap file, or its folder, is reached through a symbolic link: it is reported in roadmap_unreadable with the reason link and no line, and the result succeeds with the one warning roadmap_unreadable, reason state, whose source is the file without a line (#229, decided by the maintainer on 2026-11-29).",
+  "covers": [
+    "SPEC-0001 R3"
+  ],
+  "input": {
+    "documents": [],
+    "roadmap_unreadable": {
+      "reason": "link"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/diagnostics/warnings/0/code": "roadmap_unreadable",
+      "/diagnostics/warnings/0/pointer": "/roadmap_unreadable",
+      "/diagnostics/warnings/0/reason": "state",
+      "/diagnostics/warnings/0/source": {
+        "file": "roadmap/roadmap.yaml"
+      },
+      "/meta/input_hash": "247385bd9efbc42da400efc71cfa1dceaf87e1faa46484b48a5ded4fc3f2c856"
+    },
+    "absent": [
+      "/error",
+      "/diagnostics/warnings/0/fix"
+    ],
+    "lengths": {
+      "/data/documents": 0,
+      "/diagnostics/warnings": 1
+    }
+  }
+}

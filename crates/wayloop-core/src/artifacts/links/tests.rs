@@ -3,11 +3,13 @@
 //! are contract cases in `tests/contract/validate/v1/`.
 
 use serde_json::{Value, json};
-use wayloop_schemas::NotDoneReason;
 use wayloop_schemas::examples::{
     change, council_report, epic, gate, handover, milestone, specification, story, task,
 };
+use wayloop_schemas::value::ProjectPath;
+use wayloop_schemas::{NotDoneReason, Source};
 
+use crate::artifacts::locations::ROADMAP_FILE;
 use crate::artifacts::tests::{
     at, entry, found, linked, project, read, read_input, stored, the_only_error, titled, validate,
     validated, validated_beside, with,
@@ -879,6 +881,66 @@ fn a_milestone_planned_in_the_roadmap_file_resolves_a_link_no_artifact_carries()
     assert_eq!(
         found(&hierarchy.errors),
         coded(codes::HIERARCHY_MISMATCH, "/milestone", Reason::Conflict)
+    );
+}
+
+#[test]
+fn an_unreadable_roadmap_file_gives_a_warning_and_the_links_resolve_against_the_set() {
+    // #229, decided by the maintainer on 2026-11-29: the runtime reports a roadmap file it did
+    // not read, and gives no milestones; the core warns once, at the member, with the file and
+    // the line of the fault, and the link to a milestone only the file would hold is missing.
+    let roadmap = Some(ProjectPath::new(ROADMAP_FILE));
+    for (unreadable, reason, line) in [
+        (
+            json!({"reason": "syntax", "line": 2, "message": "did not find expected node content"}),
+            Reason::Syntax,
+            Some(2),
+        ),
+        (json!({"reason": "link"}), Reason::State, None),
+        (json!({"reason": "not_a_file"}), Reason::State, None),
+        (
+            json!({"reason": "read", "message": "Permission denied (os error 13)"}),
+            Reason::State,
+            None,
+        ),
+    ] {
+        let spec = with(specification_in("M7"), "id", json!("SPEC-0007"));
+        let beside = json!({"roadmap_unreadable": unreadable});
+        let validation = validated_beside(vec![spec], beside.as_object().cloned().unwrap());
+        assert_eq!(validation.failures, []);
+        assert_eq!(
+            found(&validation.errors),
+            coded(codes::LINK_MISSING, "/milestone", Reason::Missing),
+            "{unreadable}"
+        );
+        assert_eq!(
+            found(&validation.warnings),
+            coded(codes::ROADMAP_UNREADABLE, "/roadmap_unreadable", reason),
+            "{unreadable}"
+        );
+        let warning = &validation.warnings[0];
+        assert_eq!(warning.document(), None);
+        assert_eq!(warning.fix(), None);
+        assert_eq!(warning.expected(), None);
+        let Some(Source::File { file, line: at }) = warning.location() else {
+            panic!("{warning:?}");
+        };
+        assert_eq!(Some(file.clone()), roadmap);
+        assert_eq!(at.map(|l| l.get().get()), line);
+        // The message names the file and carries what the parser or the platform said.
+        assert!(warning.message().contains(ROADMAP_FILE), "{warning:?}");
+        if let Some(said) = unreadable["message"].as_str() {
+            assert!(warning.message().contains(said), "{warning:?}");
+        }
+    }
+    // Milestones given beside the member still resolve: each member keeps its meaning, and
+    // the runtime never gives both.
+    let spec = with(specification_in("M7"), "id", json!("SPEC-0007"));
+    let beside = json!({"milestones": ["M7"], "roadmap_unreadable": {"reason": "link"}});
+    let both = validated_beside(vec![spec], beside.as_object().cloned().unwrap());
+    assert_eq!(
+        only_warning(&both).code().clone(),
+        codes::ROADMAP_UNREADABLE
     );
 }
 

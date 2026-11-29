@@ -25,7 +25,7 @@ use serde_json::{Map, Value};
 use wayloop_schemas::contract::rules::ID;
 use wayloop_schemas::validate::{
     ArtifactFolder, BaseStatus, DocumentEntry, EntryFormat, InputKind, Origin, Policy,
-    ValidateInput,
+    RoadmapUnreadable, ValidateInput,
 };
 use wayloop_schemas::value::{IssueNumber, Line, MilestoneId, MilestoneNumber, ProjectPath};
 
@@ -49,6 +49,8 @@ pub(crate) struct Input {
     /// The identifiers of the milestones of the roadmap file, once each; empty when they are
     /// not given, since links to milestones then resolve against the set only (#229).
     pub(crate) milestones: BTreeSet<String>,
+    /// Why the roadmap file was not read, when the caller reports it (#229).
+    pub(crate) roadmap_unreadable: Option<RoadmapUnreadable>,
 }
 
 /// Where a document was read: the one member of its origin.
@@ -161,6 +163,7 @@ pub(crate) fn read(input: &Value) -> Result<Input, Box<Error>> {
         policy: typed.policy,
         adrs,
         milestones,
+        roadmap_unreadable: typed.roadmap_unreadable,
     })
 }
 

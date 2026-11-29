@@ -154,6 +154,41 @@ pub struct ParseError {
     pub message: String,
 }
 
+crate::contract_enum! {
+    /// Why the roadmap file of the project was not read (#229, decided by the maintainer on
+    /// 2026-11-29).
+    pub enum RoadmapFault {
+        /// The file is not one YAML document whose root is a mapping, within the bounds of one
+        /// file and one document: larger than its bound, not UTF-8, not valid YAML, empty,
+        /// several documents, another root, or a document beyond its bound. `line` gives where.
+        Syntax = "syntax",
+        /// The file, or a folder above it, is a symbolic link, which is not followed.
+        Link = "link",
+        /// Something else is in its place: a folder or a special file for the file, a file for
+        /// a folder above it.
+        NotAFile = "not_a_file",
+        /// The platform did not let the file, or a folder above it, be read, for example for
+        /// lack of permission.
+        Read = "read",
+    }
+}
+
+/// The roadmap file of the project exists but was not read, and why (#229, decided by the
+/// maintainer on 2026-11-29).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RoadmapUnreadable {
+    /// Why the file was not read.
+    pub reason: RoadmapFault,
+    /// Line of the fault, counted from 1, with the reason `syntax`. Absent when no line
+    /// applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<Line>,
+    /// What the parser or the platform reported, for a person. Absent when there is nothing
+    /// more to say than the reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
 /// A document in the normalised form of its type, a JSON object checked by the schema of its
 /// `kind`, not by the schema of the command.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -298,6 +333,12 @@ pub struct ValidateInput {
     /// the milestones of the set only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub milestones: Option<Vec<MilestoneId>>,
+    /// The roadmap file of the project exists but was not read, and why, for the warning
+    /// `roadmap_unreadable` (#229, decided by the maintainer on 2026-11-29); the command line
+    /// then gives no `milestones`. Absent: nothing to report, the file was read or does not
+    /// exist.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roadmap_unreadable: Option<RoadmapUnreadable>,
     /// Language of the project: the language of the prose of a document without its own
     /// `language`. When it is absent and a check needs it, the default is listed in
     /// `meta.defaults_applied`; no check of this version reads it.

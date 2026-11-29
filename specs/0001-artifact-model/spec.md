@@ -248,15 +248,24 @@ which no release holds, so the existing contract cases `maximal` and `null-is-ab
 decided by the maintainer on 2026-11-29). A link to one of them resolves when no artifact of the set
 carries it; a milestone artifact of the set is found first, so its status still counts, and a
 milestone of the file, which has no status of the model, is never superseded. When the file does not
-exist, is not a regular file or is reached through a symbolic link, in itself or in a folder above
-it, `milestones` is not given and links to milestones resolve against the set only. The file is read
-alone, not counted in the 32 MiB of the set. A file larger than 1 MiB, not UTF-8, not valid YAML,
-empty, holding several YAML documents, whose root is not a mapping or whose document would take more
-than 8 MiB of counted bytes stops the command as an input that cannot be read (exit code 3, reason
-`state`), with the line of its fault on standard error, since the links to milestones cannot be
-resolved without it (#229, chosen in the pull request; the maintainer decided on 2026-11-29 that
-such a file gives a warning instead and `validate` runs without `milestones`, which waits for a
-warning channel of the contract).
+exist, nor its folder, `milestones` is not given and links to milestones resolve against the set
+only. The file is read alone, not counted in the 32 MiB of the set. A file that exists but is not
+read never stops the command and is never ignored silently: `milestones` is not given, and the
+fact reaches the engine in the member `roadmap_unreadable` of the input, `{reason, line, message}`,
+an additive member of version 1 given to the contract cases `maximal` and `null-is-absent` as
+`milestones` is. Its `reason` is `syntax` for a file larger than 1 MiB, not UTF-8, not valid YAML,
+empty, holding several YAML documents, whose root is not a mapping or whose document would take
+more than 8 MiB of counted bytes, with the `line` of the fault from 1; `link` when the file, or a
+folder above it, is a symbolic link; `not_a_file` when something else is in their place, such as a
+folder in place of the file; `read` when the platform does not let it be read. `line` is absent
+when no line applies, and `message` carries what the parser or the platform reported. The engine
+then reports the warning `roadmap_unreadable` (a new code for a new meaning, ADR 0009 C8) at
+`/roadmap_unreadable`, reason `syntax` for the reason `syntax` and `state` for the others, with
+`source` the file and, when given, its line, and no `fix`, since no value written at the member
+makes the file readable; links to milestones resolve against the set only, so a link to a
+milestone only the file would hold gets its `link_missing`. Milestones given beside the member
+still resolve: each member keeps its meaning, and the command line never gives both (#229,
+decided by the maintainer on 2026-11-29).
 
 ### Statuses and transitions
 
@@ -948,6 +957,7 @@ C8).
 | R20 | `delta_conflict` | `conflict` |
 | R22 | `handover_input` | `unknown_field`, and the reasons of `artifact_schema` |
 | R26 | `artifact_location_missing` (warning) | `missing` |
+| R3 (milestones of the roadmap file) | `roadmap_unreadable` (warning) | `syntax`, `state` (#229, decided by the maintainer on 2026-11-29) |
 
 Every artifact type and input kind of this specification has its schema built. A document of a
 type whose schema the engine has not loaded is a failure of the engine, the internal error of

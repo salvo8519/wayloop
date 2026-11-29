@@ -61,9 +61,12 @@ pub const HANDOVER_INPUT: Code = Code::new("handover_input");
 /// A warning: the documents were discovered in a project where no folder of a location exists,
 /// for example because the command did not run at the root of the project (R26).
 pub const ARTIFACT_LOCATION_MISSING: Code = Code::new("artifact_location_missing");
+/// A warning: the roadmap file of the project exists but was not read, so links to its
+/// milestones resolve against the set only (#229, decided by the maintainer on 2026-11-29).
+pub const ROADMAP_UNREADABLE: Code = Code::new("roadmap_unreadable");
 
 /// Every code of SPEC-0001, in the order of its Errors table.
-pub const ALL: [Code; 23] = [
+pub const ALL: [Code; 24] = [
     ARTIFACT_SCHEMA,
     AREA_OUTSIDE_POLICY,
     LINK_MISSING,
@@ -87,6 +90,7 @@ pub const ALL: [Code; 23] = [
     DELTA_CONFLICT,
     HANDOVER_INPUT,
     ARTIFACT_LOCATION_MISSING,
+    ROADMAP_UNREADABLE,
 ];
 
 #[cfg(test)]
@@ -124,6 +128,7 @@ mod tests {
                 "delta_conflict",
                 "handover_input",
                 "artifact_location_missing",
+                "roadmap_unreadable",
             ]
         );
         assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), ids.len());

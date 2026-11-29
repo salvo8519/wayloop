@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: e0b96538cb5b
+source_hash: 545e13a70e43
 ---
 # wayloop validate
 
@@ -76,14 +76,19 @@ questo repository tiene il suo piano: la prima parola del `title` di ogni voce d
 `milestones`, quando ha la forma di un identificativo di milestone, così `M0 · Foundations` dà
 `M0`, come si legge la riga di intestazione `Milestone` di una specifica vivente. Sono dati
 nell'ordine del file. Ogni altro membro, voce o titolo non ne dà alcuno. Quando il file non
-esiste, non è un file regolare o è raggiunto attraverso un link simbolico, in sé o nella
-cartella `roadmap`, `milestones` non è dato. Il file è letto da solo: non è contato nei 32 MiB
-di byte contati dell'insieme. È un input che non può essere letto (codice di uscita 3, motivo
-`state`), con la riga del suo difetto sullo standard error, quando supera 1 MiB, non è UTF-8, è
-vuoto, contiene più di un documento YAML, contiene un documento che non è una mappa, o viola
-un'altra regola dei file YAML qui sotto: non è YAML valido, dà una chiave due volte nella stessa
-mappa, contiene un numero che JSON non può contenere o un tag fuori dallo schema core, annida
-valori oltre 64 livelli, o occuperebbe più di 8 MiB di byte contati una volta analizzato.
+esiste, né la cartella `roadmap`, `milestones` non è dato. Il file è letto da solo: non è
+contato nei 32 MiB di byte contati dell'insieme. Un file della roadmap che esiste ma non è letto
+non ferma mai il comando e non è mai ignorato: il comando non dà `milestones` e dà invece
+`roadmap_unreadable`, che il motore segnala con l'avviso `roadmap_unreadable`. Il suo motivo è
+`syntax`, con la riga del difetto, quando il file supera 1 MiB, non è UTF-8, è vuoto, contiene
+più di un documento YAML, contiene un documento che non è una mappa, o viola un'altra regola dei
+file YAML qui sotto: non è YAML valido, dà una chiave due volte nella stessa mappa, contiene un
+numero che JSON non può contenere o un tag fuori dallo schema core, annida valori oltre 64
+livelli, o occuperebbe più di 8 MiB di byte contati una volta analizzato. È `link` quando il
+file, o la cartella `roadmap`, è un link simbolico, che non viene seguito; `not_a_file` quando
+al loro posto c'è altro, come una cartella di nome `roadmap.yaml` o un file di nome `roadmap`; e
+`read` quando la piattaforma non lascia leggere il file, per esempio per mancanza di permessi. I
+collegamenti alle milestone si risolvono allora solo sull'insieme.
 
 I file YAML sono letti con lo schema core di YAML 1.2: `no`, `on`, `yes` e le date come
 `2026-11-17` sono stringhe, e un valore tra virgolette è sempre una stringa. Un file è
@@ -628,7 +633,8 @@ un membro assente. Lo schema di input è chiuso: un membro che non elenca è rif
 | `base` | lista di `{id, status}` | no | Stati sul branch predefinito degli artefatti dell'insieme, per il controllo `statuses`; una voce per identificativo: un identificativo dato una seconda volta è rifiutato come input del comando (`command_input`, `duplicate` nel suo `id`, l'`id` della prima voce e poi il proprio in `pointers`), perché il motore non sceglie tra due stati. Una voce che non indica alcun artefatto dell'insieme non viene letta. Assente: il controllo non è eseguito. La riga di comando lo legge da git (vedi Uso) |
 | `policy` | oggetto `{types, scopes, areas}`: al massimo 32 tipi, 256 scope e 256 aree, ciascuno un nome della policy, una parola minuscola di lettere ASCII, cifre e trattini che inizia con una lettera, di al massimo 32 caratteri (formato `policy-name`) | no | La parte della policy del progetto che il modello legge. I controlli `title_format` e `branch_name` ne leggono i `types`, il controllo `commit_header` i `types` e gli `scopes`, il controllo `areas` le `areas`. Assente: vale la policy predefinita, la policy del repository di Wayloop, e `meta.defaults_applied` la elenca quando l'insieme contiene un epic, un task, una pull request o un commit, i cui controlli la leggono. Una policy con più nomi, o con un nome fuori dalla sua forma o più lungo di 32 caratteri, è rifiutata come input del comando (`command_input`), nella lista o nel nome, e nessun controllo dei documenti viene eseguito |
 | `adrs` | lista di interi da 1 | no | Numeri degli ADR del progetto, per il controllo `adr_citations`. Assente: le citazioni non sono controllate, e il controllo non è eseguito. La riga di comando lo compila dai nomi dei file di `docs/en/project/adr/` quando quella cartella esiste |
-| `milestones` | lista di identificativi di milestone, come `M0` | no | Identificativi delle milestone elencate nel file della roadmap, per il controllo `links`: un collegamento a una di esse si risolve quando nessun artefatto dell'insieme lo porta. Il loro ordine e un identificativo ripetuto non hanno significato. Assente: i collegamenti alle milestone si risolvono solo sull'insieme. La riga di comando lo compila da `roadmap/roadmap.yaml` quando quel file esiste |
+| `milestones` | lista di identificativi di milestone, come `M0` | no | Identificativi delle milestone elencate nel file della roadmap, per il controllo `links`: un collegamento a una di esse si risolve quando nessun artefatto dell'insieme lo porta. Il loro ordine e un identificativo ripetuto non hanno significato. Assente: i collegamenti alle milestone si risolvono solo sull'insieme. La riga di comando lo compila da `roadmap/roadmap.yaml` quando quel file esiste ed è letto |
+| `roadmap_unreadable` | oggetto `{reason, line, message}` | no | Il file della roadmap esiste ma non è stato letto, e perché: `reason` è `syntax` (il file non è un solo documento YAML la cui radice è una mappa, entro i suoi limiti), `link` (il file, o una cartella sopra di esso, è un link simbolico), `not_a_file` (al loro posto c'è altro) o `read` (la piattaforma non ha lasciato leggerlo); `line`, un intero da 1, è la riga del difetto, assente quando nessuna riga si applica; `message` è ciò che hanno riportato il parser o la piattaforma, per una persona. Dà l'avviso `roadmap_unreadable`. Le milestone date accanto a esso si risolvono comunque; la riga di comando non dà mai entrambi. Assente: nulla da segnalare |
 | `locations` | lista di `plan_briefs`, `plan_council`, `plan_items`, `specs`, per le cartelle `plan/briefs`, `plan/council`, `plan/items` e `specs` | no | Le cartelle delle posizioni che esistono nel progetto, quando i documenti vi sono stati scoperti; il loro ordine e una cartella ripetuta non hanno significato, non sono confrontate con le origini `file` dei documenti, e `[]` significa nessuna, e dà l'avviso `artifact_location_missing`. Assente: i documenti sono stati indicati per nome o inviati direttamente, e il controllo `artifact_locations` non è eseguito |
 | `language` | tag BCP 47, per esempio `it` o `en-GB` | no | La lingua del progetto. Nessun controllo di questa versione la legge, quindi quando è assente nessun default viene applicato né riportato; un controllo che ne ha bisogno elenca il default in `meta.defaults_applied` |
 
@@ -789,7 +795,8 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 Gli avvisi sono elencati in `diagnostics.warnings`, nella forma di un errore; il risultato non
 è rifiutato per essi e il codice di uscita non cambia. Arrivano in un ordine fisso: gli avvisi
 `identifier_location` nell'ordine dei documenti, poi `link_broken_terminal`, poi
-`adr_citation_missing`, ciascuno nell'ordine dei documenti, poi `artifact_location_missing`.
+`adr_citation_missing`, ciascuno nell'ordine dei documenti, poi `artifact_location_missing`,
+poi `roadmap_unreadable`.
 
 | Codice | Motivo | Puntatore | Significato |
 | --- | --- | --- | --- |
@@ -797,6 +804,7 @@ Gli avvisi sono elencati in `diagnostics.warnings`, nella forma di un errore; il
 | `link_broken_terminal` | `missing`, `state` | Il membro del collegamento | Un collegamento di un artefatto in stato `done` o `superseded`, o di un record di passaggio di mano, è interrotto, come direbbero `link_missing` o `link_superseded` per un altro artefatto, con gli stessi `expected`, `fix` e `related` |
 | `adr_citation_missing` | `missing` | `/related/<i>` | Una specifica viva cita un ADR il cui numero non è in `adrs` |
 | `artifact_location_missing` | `missing` | `/locations` | Nel progetto in cui i documenti sono stati scoperti non esiste alcuna cartella di una posizione, per esempio perché il comando è stato eseguito in una sottocartella del progetto |
+| `roadmap_unreadable` | `syntax`, `state` | `/roadmap_unreadable` | Il file della roadmap esiste ma non è stato letto: `syntax` per il motivo `syntax`, `state` per `link`, `not_a_file` e `read`. `source` è il file `roadmap/roadmap.yaml` con la riga del difetto quando è data; non c'è `fix`, perché nessun valore scritto nel membro rende il file leggibile. I collegamenti alle milestone si risolvono solo sull'insieme, quindi un collegamento a una milestone che solo il file conterrebbe riceve `link_missing` |
 
 Un membro sconosciuto riceve in `fix` il membro più vicino, quando ce n'è uno vicino: per
 esempio `problem` per `problema`.
