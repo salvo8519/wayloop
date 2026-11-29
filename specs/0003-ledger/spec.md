@@ -7,7 +7,7 @@
 | Owner | @salvo8519 |
 | Related | #12, #48, #50, #51, #52, #58, #161, #162, #309, #316; ADR 0002, ADR 0003, ADR 0006, ADR 0007, ADR 0008, ADR 0009, ADR 0010, ADR 0013, ADR 0028, ADR 0029, ADR 0030; SPEC-0001, SPEC-0002, SPEC-0004, SPEC-0005, SPEC-0006, SPEC-0007, SPEC-0008, SPEC-0009, SPEC-0010, SPEC-0020, SPEC-0021 |
 | Commit scope | ledger |
-| History | Reopened on 2026-11-25 for the counter-review; approved by the maintainer on 2026-11-28 after six counter-review checks (#351), by the merge of this change (Q14) |
+| History | Reopened on 2026-11-25 for the counter-review; approved by the maintainer on 2026-11-28 after six counter-review checks (#351), by the merge of this change (Q14). Amended on 2026-11-29 for verifiable checklists and rulings in the issue cycle (#376): R64, R65, AC73, AC74, the kinds of the checklist and of SPEC-0002 #376; proposed, under review by the critic |
 
 ## Problem
 Agent sessions end, crash and hand over to each other, often in parallel worktrees of one
@@ -60,11 +60,16 @@ this draft that held the same numbers took the next free ones:
 The amendments of 2026-11-25 answer the counter-review of SPEC-0002 and SPEC-0003; each one
 names its item. R62 and R63 and AC63 to AC72 are new.
 
+The amendments of 2026-11-29 apply #376 (SPEC-0002 R68 to R85): R64 and R65 and AC73 and AC74
+are new, R5 gains its producer in the issue cycle, and the catalogue gains eight kinds. They cite
+"(#376, decided by the maintainer on 2026-11-29)"; a rule that waits for a question of SPEC-0002
+cites its question.
+
 - **R1**: THE ENGINE SHALL append every event to the ledger as one JSON Lines line and never rewrite, reorder or delete an acknowledged line; the only exceptions are the repair of a torn tail by the writer (R20), which removes no acknowledged line, and the recovery of R34.
 - **R2**: THE ENGINE SHALL store in every event, as `prev_hash`, the `hash` of the previous event of the ledger, and in the genesis event 64 zero digits.
 - **R3**: WHEN the ledger is replayed from the genesis event, THE ENGINE SHALL produce a state and a projection byte-identical to those the writer obtained by folding each event as it appended it, on every supported platform.
 - **R4**: IF the hash chain is broken, THEN THE ENGINE SHALL refuse every append and report the first broken event with `source` `{ledger, line}` (its segment and line, section Contracts of the ledger), its pointer, the expected value in `expected`, and in `found` the value found, its sequence number and the revision of the last valid event (`found`: decided by the maintainer on 2026-11-25, counter-review item 65).
-- **R5**: THE ENGINE SHALL record every ruling as an event with a decision, a reason and the cost if wrong, and refuse a ruling that lacks any of them.
+- **R5**: THE ENGINE SHALL record every ruling as an event with a decision, a reason and the cost if wrong, and refuse a ruling that lacks any of them. The rulings of the results of the issue cycle and of a hand-over are recorded by SPEC-0002 R80, one event per ruling in the order given; a result that carries a ruling without one of the three is rejected by the schema of its step (`result_schema`) (#376, decided by the maintainer on 2026-11-29).
 - **R6**: THE ENGINE SHALL produce session, issue and milestone summaries as JSON validated by the summary schema, each within the token budget of its level.
 - **R7**: THE ENGINE SHALL write snapshots of the state and, WHEN it loads the ledger, replay from the latest valid snapshot plus the events that follow it.
 - **R8**: WHEN the engine reads an event, a snapshot or a summary of an earlier known schema version, THE ENGINE SHALL verify the hash of the stored bytes first, then migrate the document in memory to the current version, and never rewrite a stored event.
@@ -123,6 +128,8 @@ names its item. R62 and R63 and AC63 to AC72 are new.
 - **R61**: THE PROJECT SHALL classify every change of a released contract of the areas `events` and `ledger` as a new version, additive changes included (section Contracts of the ledger, Q9).
 - **R62**: THE RUNTIME SHALL perform every operation of the writer on the files of section Storage through one storage interface (open, read, append, flush, truncate, rename, lock), so that tests inject a failure or an interruption at any operation and at any byte of an append (decided by the maintainer on 2026-11-25, counter-review section 3 on AC22 and AC48 and section 4, code pattern 7).
 - **R63**: IF a command that reads or writes the ledger finds no ledger under `<git common dir>/wayloop/`, THEN THE ENGINE SHALL refuse it with the code `ledger_missing` and exit code 3; THE ENGINE SHALL treat an empty last segment as valid, and `wayloop init` SHALL write the genesis event to a temporary file, flush it and rename it to the first segment, so that a torn genesis never exists (decided by the maintainer on 2026-11-25, counter-review item 68).
+- **R64**: THE ENGINE SHALL record the checklist of an issue (SPEC-0002 section Checklists) only as the events `checklist_items_defined`, `checklist_item_checked`, `checklist_item_confirmed` and `checklist_item_refuted`, with the payloads of section Payloads, and SHALL refuse with `event_schema` and the reason `conflict` an event that checks an item not defined for its issue, confirms or refutes an item not checked in the current pass, defines an identifier already defined for its issue, or gives evidence of a kind other than the kind of the item (#376, decided by the maintainer on 2026-11-29).
+- **R65**: THE ENGINE SHALL register in its contracts and its fold, from the version that builds SPEC-0002 #376 (task T2d), the kinds `ruling_recorded`, the four checklist kinds, `subject_stopped`, `loop_paused`, `loop_resumed` and `counter_review_recorded`, each preceded in a ledger by `min_engine_version_raised` under R53 when the ledger was created by an engine that did not register it (#376, decided by the maintainer on 2026-11-29).
 
 ## Acceptance criteria
 - **AC1** (R3): Given a ledger of 10,000 events produced by `decide` from random inputs through the writer (SPEC-0002 AC2), when it is replayed twice and compared with the incremental fold of the writer that appended it, then the three states, the three projections and the revisions are byte-identical. Verification: property test (events generated through `decide`: section 3 of the counter-review).
@@ -197,6 +204,8 @@ names its item. R62 and R63 and AC63 to AC72 are new.
 - **AC70** (R46): Given a session whose last command was recorded at 10:00 with a lease of 120 minutes, when an observation of the tracker on its issue is recorded at 11:00, then the lease still ends at 12:00; given a `step_started` of the session at 11:00, then it ends at 13:00. Verification: TDD.
 - **AC71** (R27): Given no `limits_set` recorded yet, when the given time is 121 minutes earlier than the last `recorded_at`, then the append is refused with `clock_behind`; given 119 minutes, then the event carries the last `recorded_at`. Verification: TDD, with a fake clock.
 - **AC72** (R59): Given a `step_result` whose `result_rejected` event would exceed `line_limit_bytes`, when it is decided, then `result_rejected` with `event_too_large` is recorded, its output is in a blob referenced by `{file, sha256}`, and the event is within the limit; given a command whose event would exceed the limit, then it is refused with `event_too_large` and the reason `length`. Verification: TDD.
+- **AC73** (R64): Given a ledger of issue 12 with `checklist_items_defined` of C1 (`exploration`, `requirement`), when an event `checklist_item_checked` of C2 is loaded, then it is refused with `event_schema` and the reason `conflict`; given `checklist_item_confirmed` of C1 before its check, or `checklist_item_checked` of C1 with the evidence of the kind `test`, then the same; given a second `checklist_items_defined` of C1, then the same; given the four kinds in a valid order, then each validates against its schema, a `found` is never carried, and the replayed checklist equals the one the writer held (#376, decided by the maintainer on 2026-11-29). Verification: contract test, TDD.
+- **AC74** (R65, R53, R5): Given a ledger created by 0.1.0, when the engine that builds #376 first appends `checklist_items_defined`, then `min_engine_version_raised` naming that kind precedes it, and 0.1.0 loading that ledger stops with `event_kind_unknown` reporting the new minimum; given a `build` result with two rulings, then two `ruling_recorded` follow its `executor_call_recorded` in the order given (#376, decided by the maintainer on 2026-11-29). Verification: TDD.
 
 ## Coverage and verification
 
@@ -306,7 +315,7 @@ only with it.
 | `lease_renewed` | Heartbeat of the holding session (R46) | SPEC-0003 | SPEC-0002 leases |
 | `checkout_released` | Checkout ended, with its reason (R11, R46) | SPEC-0003 | SPEC-0002 checkout, lanes |
 | `handover_recorded` | Hand-over record of SPEC-0001 (R12) | SPEC-0003 | Resume pack, roll-up |
-| `ruling_recorded` | Ruling (R5) | SPEC-0003 | Roll-up, `wayloop rulings` |
+| `ruling_recorded` | Ruling (R5), recorded by the rows of the issue cycle and S2 (SPEC-0002 R80; #376) | SPEC-0003 | Roll-up, `wayloop rulings`, resume pack |
 | `ruling_revoked` | Revocation of a ruling (R42) | SPEC-0003 | Roll-up, `wayloop rulings` |
 | `pull_request_opened` | Observation (R9) | SPEC-0003 | SPEC-0002 I15 |
 | `pull_request_synchronized` | Observation: new head (R9) | SPEC-0003 | SPEC-0002 I21, I22 |
@@ -344,7 +353,15 @@ only with it.
 | `attempt_failed` | Failed verification or required check, with the failure note | SPEC-0002 | SPEC-0002 attempts; SPEC-0006 R8 |
 | `issue_blocked` | Hold added | SPEC-0002 | SPEC-0002 holds |
 | `issue_unblocked` | Last hold removed | SPEC-0002 | SPEC-0002 holds |
-| `subject_resumed` | A rejected brief taken up again by an approver (SPEC-0002 P9) | SPEC-0002 | SPEC-0002 R48 |
+| `subject_resumed` | A rejected or stopped brief taken up again by an approver (SPEC-0002 P9) | SPEC-0002 | SPEC-0002 R48 |
+| `subject_stopped` | A brief stopped by an approver (SPEC-0002 P14, R76; #376) | SPEC-0002 | SPEC-0002 R48, stop reasons |
+| `loop_paused` | The whole loop paused by an approver (SPEC-0002 P15, R77; #376) | SPEC-0002 | SPEC-0002 R42, `next_steps` |
+| `loop_resumed` | The pause ended by an approver (SPEC-0002 P16, R77; #376) | SPEC-0002 | SPEC-0002 R42 |
+| `counter_review_recorded` | Counter-review of a specification, council report or plan proposal by an agent other than its author (SPEC-0002 P17, R82; #376) | SPEC-0002 | SPEC-0002 G7; audit |
+| `checklist_items_defined` | Items of the checklist of an issue, defined (R64; SPEC-0002 R68; #376) | SPEC-0003 | SPEC-0002 checklist; tracker mirror (SPEC-0005) |
+| `checklist_item_checked` | One item checked with its evidence (R64; SPEC-0002 R69; #376) | SPEC-0003 | SPEC-0002 checklist; roll-up |
+| `checklist_item_confirmed` | One item confirmed by the engine or by another agent (R64; SPEC-0002 R70; #376) | SPEC-0003 | SPEC-0002 checklist, invariant 11 |
+| `checklist_item_refuted` | One item refuted by another agent (R64; SPEC-0002 R71, I52; #376) | SPEC-0003 | SPEC-0002 I52; roll-up |
 | `issue_done` | Issue cycle completed by a merge | SPEC-0002 | SPEC-0002; roll-up |
 | `issue_superseded` | Issue cycle ended by a superseded task | SPEC-0002 | SPEC-0002; roll-up |
 | `artifact_status_changed` | Status of an artifact | SPEC-0002 | SPEC-0002 phase and readiness |
@@ -357,8 +374,9 @@ only with it.
 | `policy_evaluated` | Evaluation of the policy on a pull request | SPEC-0021 R7 | SPEC-0021 R8 |
 | `waiver_used` | Waiver of a policy rule | SPEC-0021 R7 | SPEC-0021 R8; SPEC-0002 R66 and the withdrawal of a merge waiver (section Gates and approval states; #372, decided by the maintainer on 2026-11-29) |
 
-The catalogue holds 58 kinds; `subject_resumed` was added on 2026-11-25 (counter-review item
-23). A stopped ledger is not an event: a broken chain cannot be
+The catalogue holds 66 kinds; `subject_resumed` was added on 2026-11-25 (counter-review item
+23), and `subject_stopped`, `loop_paused`, `loop_resumed`, `counter_review_recorded` and the four
+checklist kinds on 2026-11-29 (#376, decided by the maintainer on 2026-11-29). A stopped ledger is not an event: a broken chain cannot be
 appended to, and SPEC-0002 reports it with the stop reason `ledger_broken`.
 
 ### Payloads
@@ -376,7 +394,11 @@ Payloads owned by this specification, version 1. Payloads are objects at most fo
 | `lease_renewed` | none |
 | `checkout_released` | `holder`, `reason`: `handed_over` (the session ended with a hand-over), `awaiting_checks` (the result of the `pull_request` step closed its dispatch, SPEC-0002 R35 and I44; it replaces `awaiting_merge`, which no released version holds: decided by the maintainer on 2026-11-25, SPEC-0002 Q15), `merged` (merged before it reached `merge`, SPEC-0002 I24), `pull_request_closed` (SPEC-0002 I25), `lease_expired` (R11) or `superseded` (the task was superseded); `lease_ended_at` (when `lease_expired`, computed as in section Clock times) |
 | `handover_recorded` | `record`: the hand-over record of SPEC-0001, whose `recorded_at` equals that of the event; `late` (`true`, only for a late hand-over of R12) |
-| `ruling_recorded` | `decision`, `reason`, `cost_if_wrong`, `question` (optional, the hash of the question gate it answers) |
+| `ruling_recorded` | `decision`, `reason`, `cost_if_wrong`, `question` (optional, the hash of the question gate it answers); the header names the issue, and the `dispatch` of the result or the `input_hash` of the hand-over that carried it (SPEC-0002 R80; #376) |
+| `checklist_items_defined` | `items` (list of `{id, phase, evidence}`, sorted by `id`, each once; `id` `C<k>`; `phase` a value of `cycle_phase`; `evidence` `{kind, target}`, `kind` a value of `evidence_kind` (`command`, `file`, `test` or `requirement`), `target` the check name, the project path, `{file, name}` of the test, or the requirement or coverage unit, as SPEC-0002 section Checklists gives them) (#376) |
+| `checklist_item_checked` | `item` (`C<k>`), `step` (the step that checked it), `by` (`{executor, holder}`; absent when the engine checks a derived item of the phase `review`), `evidence` (for `command` and `file`, `{head_sha}`; for `test`, `{red_commit}`; for `requirement`, `{citations}`, a list of `{role, file, line, end_line}` as in `coverage_verdict`, at least one) (#376) |
+| `checklist_item_confirmed` | `item`, `source` (`engine` or `agent`), `by` (`{executor, holder}`, required for `agent`, absent for `engine`), `head_sha` (for `engine`, the head of the `verification_result` or of the required checks that confirmed it) (#376) |
+| `checklist_item_refuted` | `item`, `by` (`{executor, holder}`), `reason` (text, 1 to 2,000 characters, in controlled English) (#376) |
 | `ruling_revoked` | `ruling` (hash of the `ruling_recorded` event), `reason` |
 | `pull_request_opened` | `number`, `branch`, `head_sha`, `title` |
 | `pull_request_synchronized` | `number`, `branch`, `head_sha`, `previous_head_sha` |
@@ -400,6 +422,11 @@ Payloads owned by this specification, version 1. Payloads are objects at most fo
 The event header carries the issue (`issue`) for every kind that concerns one. The pull request
 events link their issue through the header `issue` and their branch: R9 requires both, and the
 writer refuses a pull request event whose branch names another issue (SPEC-0001 R10).
+
+The checklist kinds carry the header `issue` always. A refuted item is not deleted: its check
+and its confirmations stay in the ledger, and `apply` reopens it (SPEC-0002 R71). The kinds
+`subject_stopped`, `loop_paused`, `loop_resumed` and `counter_review_recorded` are owned by
+SPEC-0002, which gives their payloads (#376, decided by the maintainer on 2026-11-29).
 
 `lease_ended_at` is the only time computed by the engine; it is derived from recorded times and
 `limits.lease_minutes`, never from the clock.
@@ -958,7 +985,7 @@ not ready (SPEC-0002 R19).
 
 | Requirement | Code | Reasons | Severity |
 | --- | --- | --- | --- |
-| R1, R5, R9, R29, R45, R56 | `event_schema` | `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `syntax`, `requires`, `conflict`, `duplicate` (`conflict` for a rule of a payload that the type refuses, `duplicate` for a sorted list whose key repeats (#356, decided by the maintainer on 2026-11-28)) | refusal |
+| R1, R5, R9, R29, R45, R56, R64 (#376) | `event_schema` | `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `syntax`, `requires`, `conflict`, `duplicate` (`conflict` for a rule of a payload that the type refuses, `duplicate` for a sorted list whose key repeats (#356, decided by the maintainer on 2026-11-28)) | refusal |
 | R2, R4 | `ledger_chain_broken` | `conflict` | refusal |
 | R57 | `ledger_genesis` | `missing`, `conflict` | refusal |
 | R58 | `ledger_hash_mismatch` | `conflict` | refusal |
@@ -1074,6 +1101,7 @@ SPEC-0002 and this specification share the catalogue above. In particular:
 - Ledger files under `<git common dir>/wayloop/` with the layout of section Storage. New.
 - Contracts: the header `Event<P>` and the payloads owned here, the summary and the snapshot, as types of `wayloop-schemas` registered in `contract::CONTRACTS` under section Contracts of the ledger (`events/<kind>`, `ledger/summary`, `ledger/snapshot`); snapshots and their history are generated (ADR 0030). New.
 - New event kinds of #309: `coverage_planned`, `coverage_verdict` and `coverage_stale`, schema version 1, in the catalogue.
+- New event kinds of #376: `checklist_items_defined`, `checklist_item_checked`, `checklist_item_confirmed`, `checklist_item_refuted` (owned here) and `subject_stopped`, `loop_paused`, `loop_resumed`, `counter_review_recorded` (owned by SPEC-0002), schema version 1; `ruling_recorded` registered from the same version (R65). No release holds them; task T2d of `specs/0002-state-machine/tasks.md` adds them. Additive to the catalogue.
 - Configuration: `[ledger]` and `[ledger.budgets]` of `wayloop.toml` (ADR 0010), keys of section Budgets; the budgets and the lease reach the ledger through `limits_set` (SPEC-0002). New.
 - Commands, to be added to SPEC-0004: `wayloop history`, `wayloop rulings` (existing), `wayloop ledger verify [--full]`, `wayloop ledger snapshot`, `wayloop ledger recover --confirm <hash>` (person only, section Person-only commands), `wayloop index rebuild`, `wayloop checkout`, `wayloop handover`, `wayloop summary <level> <subject>`. All results that read state report `meta.revision` (SPEC-0004 R12).
 - Error codes of section Errors. New.
@@ -1090,6 +1118,7 @@ SPEC-0002 and this specification share the catalogue above. In particular:
 - SPEC-0020 R4 provides the secret check called by R40; until SPEC-0020 is approved, R40 cannot be verified, and AC38 waits for it.
 - SPEC-0005 performs the tracker calls of publication and reports the author of a comment.
 - ADR 0013 is Proposed; the worktree name in a checkout follows it.
+- SPEC-0002 as amended by #376 (R68 to R85, section Checklists): the meaning of the checklist kinds, the order in which they are recorded, the reopening of items by `apply` and the rulings of R80; its open questions Q39 to Q42 shape the items and their evidence.
 
 ## Plan and tasks
 The smallest vertical slice of the issue cycle, decided by the maintainer on 2026-11-25
