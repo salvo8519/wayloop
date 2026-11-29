@@ -1,0 +1,33 @@
+{
+  "description": "A roadmap file reported unread through a symbolic link, with a line: only the fault syntax has a line, so the input is refused as a command input with the reason conflict at /roadmap_unreadable/line, without fix or expected, and no document is checked (#229, decided by the maintainer on 2026-11-29).",
+  "covers": [
+    "SPEC-0001 R28"
+  ],
+  "input": {
+    "documents": [],
+    "roadmap_unreadable": {
+      "fault": "link",
+      "line": 2
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/error/code": "command_input",
+      "/error/pointer": "/roadmap_unreadable/line",
+      "/error/reason": "conflict",
+      "/meta/input_hash": "4c526d43f91ccc047499fa85ae9e73bcc46ceaf5167e2326e6291f0bb6f5820a"
+    },
+    "absent": [
+      "/data",
+      "/error/document",
+      "/error/expected",
+      "/error/fix"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

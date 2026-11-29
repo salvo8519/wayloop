@@ -7,7 +7,7 @@
       "introduced_in": "unreleased",
       "output_file": "commands/validate/v1.output.json",
       "output_sha256": "f69d7a852af25a82563e4f50c368a9d1146b8aaca07856aeca1797ba3fedc844",
-      "sha256": "302cca9be28ef7513764e4359027ffbe847ba58574598198fba3ca6fa664dd3c"
+      "sha256": "dea9c025f0dcb786e8886f3e30278a316c2b467c9f4b4588ec1a8c4cee2fb061"
     }
   }
 }

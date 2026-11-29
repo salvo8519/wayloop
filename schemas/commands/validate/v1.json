@@ -266,7 +266,7 @@
           "description": "Why the file was not read. Named `fault`, not `reason`, so that `reason` keeps the one vocabulary of the reasons of an error (ADR 0009 C3)."
         },
         "line": {
-          "description": "Line of the fault, counted from 1, with the fault `syntax`. Absent when no line applies.",
+          "description": "Line of the fault, counted from 1, with the fault `syntax` only: beside another fault it is refused with the reason `conflict` (SPEC-0001 R28). Absent when no line applies.",
           "minimum": 1,
           "type": "integer"
         },

@@ -335,7 +335,7 @@ fn roadmap_unreadable(unreadable: &RoadmapUnreadable, resolve: bool) -> Error {
         "Links to its milestones resolve against the artifacts of the set only."
     };
     let message = format!("The roadmap file `{file}`{what}{said}. {links}");
-    let pointer = Pointer::root().join("roadmap_unreadable");
+    let pointer = Pointer::root().join(RoadmapUnreadable::MEMBER);
     Error::new(codes::ROADMAP_UNREADABLE, message, pointer, reason).with_location(
         crate::Source::File {
             file: ProjectPath::new(file),

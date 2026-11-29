@@ -947,6 +947,37 @@ fn an_unreadable_roadmap_file_gives_a_warning_and_the_links_resolve_against_the_
     assert!(!warning.message().contains(SET_ONLY), "{warning:?}");
 }
 
+#[test]
+fn a_line_of_an_unreadable_roadmap_file_without_the_fault_syntax_is_refused() {
+    // SPEC-0001 R28 (#229, decided by the maintainer on 2026-11-29): only the fault `syntax`
+    // has a line; with another fault the line is refused as a command input, `conflict` at the
+    // line, without `fix` or `expected`, since no value written there is accepted.
+    for fault in ["link", "not_a_file", "read"] {
+        let input = json!({"documents": [], "roadmap_unreadable": {"fault": fault, "line": 2}});
+        let errors = crate::artifacts::input::rules(&input);
+        assert_eq!(
+            found(&errors),
+            coded(
+                crate::COMMAND_INPUT,
+                "/roadmap_unreadable/line",
+                Reason::Conflict
+            ),
+            "{fault}"
+        );
+        assert_eq!(errors[0].fix(), None);
+        assert_eq!(errors[0].expected(), None);
+        assert!(errors[0].message().contains(fault), "{:?}", errors[0]);
+    }
+    for given in [
+        json!({"fault": "syntax", "line": 2}),
+        json!({"fault": "link"}),
+        json!({"fault": "read", "line": null}),
+    ] {
+        let input = json!({"documents": [], "roadmap_unreadable": given});
+        assert_eq!(crate::artifacts::input::rules(&input), [], "{given}");
+    }
+}
+
 /// What the warning `roadmap_unreadable` says when no milestones are given beside it.
 const SET_ONLY: &str = "resolve against the artifacts of the set only";
 

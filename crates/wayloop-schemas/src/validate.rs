@@ -180,8 +180,8 @@ pub struct RoadmapUnreadable {
     /// Why the file was not read. Named `fault`, not `reason`, so that `reason` keeps the one
     /// vocabulary of the reasons of an error (ADR 0009 C3).
     pub fault: RoadmapFault,
-    /// Line of the fault, counted from 1, with the fault `syntax`. Absent when no line
-    /// applies.
+    /// Line of the fault, counted from 1, with the fault `syntax` only: beside another fault it
+    /// is refused with the reason `conflict` (SPEC-0001 R28). Absent when no line applies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<Line>,
     /// What the parser or the platform reported, for a person. Absent when there is nothing
@@ -189,6 +189,16 @@ pub struct RoadmapUnreadable {
     /// `...`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+}
+
+impl RoadmapUnreadable {
+    /// The name of the member of the input of `validate` that holds it, which is also the
+    /// pointer of its warning.
+    pub const MEMBER: &str = "roadmap_unreadable";
+    /// The name of its member `fault`.
+    pub const FAULT: &str = "fault";
+    /// The name of its member `line`.
+    pub const LINE: &str = "line";
 }
 
 /// A document in the normalised form of its type, a JSON object checked by the schema of its
@@ -420,7 +430,9 @@ pub struct ValidateData {
 
 #[cfg(test)]
 mod tests {
-    use super::{ArtifactFolder, DocumentEntry, EntryFormat, ValidateData, ValidateInput};
+    use super::{
+        ArtifactFolder, DocumentEntry, EntryFormat, RoadmapUnreadable, ValidateData, ValidateInput,
+    };
     use crate::contract::rules::QUOTED_CHARS;
     use crate::contract::{Direction, schema_for};
     use serde_json::json;
@@ -443,8 +455,18 @@ mod tests {
         // The warning quotes the message within the one bound of a quote; the description
         // states it, and this test keeps the two equal.
         let schema = schema_for::<ValidateInput>(Direction::Input).unwrap();
+        assert!(
+            schema["properties"]
+                .get(RoadmapUnreadable::MEMBER)
+                .is_some()
+        );
         let unreadable = &schema["$defs"]["RoadmapUnreadable"];
-        assert_eq!(unreadable["required"], json!(["fault"]));
+        assert_eq!(unreadable["required"], json!([RoadmapUnreadable::FAULT]));
+        assert!(
+            unreadable["properties"]
+                .get(RoadmapUnreadable::LINE)
+                .is_some()
+        );
         let described = unreadable["properties"]["message"]["description"]
             .as_str()
             .unwrap();
