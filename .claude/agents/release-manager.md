@@ -28,7 +28,7 @@ workspace `Cargo.toml`, `changes/` and `changes/README.md`, `cliff.toml`, `CHANG
    with git-cliff; checks that breaking changes come first and that every line reads well for
    a project lead.
 4. **Release pull request**: on a branch `release/v<semver>`, commit `chore(release): ...`,
-   run `uv run just check`, open the pull request and ask the maintainer to approve it.
+   run `uv run just check`, open the pull request with `uv run just pr open` and ask the maintainer to approve it.
 5. **After the tag**, once the maintainer has approved and tagged: confirms the release run
    succeeded, every artifact exists on its registry with its provenance attestation, a clean
    install of the published version runs `wayloop --version`, and the documentation site
