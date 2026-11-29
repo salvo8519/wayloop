@@ -7,7 +7,6 @@
 | Owner | @salvo8519 |
 | Related | #12, #48, #50, #51, #52, #58, #161, #162, #309, #316; ADR 0002, ADR 0003, ADR 0006, ADR 0007, ADR 0008, ADR 0009, ADR 0010, ADR 0013, ADR 0028, ADR 0029, ADR 0030; SPEC-0001, SPEC-0002, SPEC-0004, SPEC-0005, SPEC-0006, SPEC-0007, SPEC-0008, SPEC-0009, SPEC-0010, SPEC-0020, SPEC-0021 |
 | Commit scope | ledger |
-| History | Reopened on 2026-11-25 for the counter-review; approved by the maintainer on 2026-11-28 after six counter-review checks (#351), by the merge of this change (Q14). Amended on 2026-11-29 for verifiable checklists and rulings in the issue cycle (#376): R64, R65, AC73, AC74, the kinds of the checklist and of SPEC-0002 #376; reviewed by the critic on 2026-11-29, its findings 3, 7 and 17 applied the same day with the answers of the maintainer to SPEC-0002 Q39 to Q54; amended on 2026-11-29 by the second critic pass of SPEC-0002: R12 (the late hand-over after a release with `held`), R44 (the branch and the checklist in the resume pack), R65 and the kinds `issue_base_moved` and `pull_request_checks_requested` |
 
 ## Problem
 Agent sessions end, crash and hand over to each other, often in parallel worktrees of one
@@ -46,7 +45,9 @@ maintainer must be able to audit every decision taken by agents, with its reason
 - As an agent of any vendor, I want to start from the hand-over of the previous session, whoever wrote it, so that work continues without loss.
 - As a maintainer who loses a machine, I want the summaries on the issues to carry the memory of the project, so that a new clone resumes from them.
 
-## Requirements (EARS)
+## Reading this specification
+
+History: Reopened on 2026-11-25 for the counter-review; approved by the maintainer on 2026-11-28 after six counter-review checks (#351), by the merge of this change (Q14). Amended on 2026-11-29 for verifiable checklists and rulings in the issue cycle (#376): R64, R65, AC73, AC74, the kinds of the checklist and of SPEC-0002 #376; reviewed by the critic on 2026-11-29, its findings 3, 7 and 17 applied the same day with the answers of the maintainer to SPEC-0002 Q39 to Q54; amended on 2026-11-29 by the second critic pass of SPEC-0002: R12 (the late hand-over after a release with `held`), R44 (the branch and the checklist in the resume pack), R65 and the kinds `issue_base_moved` and `pull_request_checks_requested`
 Requirement numbers are identities, not an order: requirements added after the first draft
 take the next free number (SPEC-0001 R20), whatever section they belong to. R14 to R17 and AC7
 to AC9 were merged on `main` by #309 and keep their numbers; the requirements and criteria of
@@ -65,6 +66,7 @@ are new, R5 gains its producer in the issue cycle, and the catalogue gains eight
 "(#376, decided by the maintainer on 2026-11-29)"; a rule that waits for a question of SPEC-0002
 cites its question.
 
+## Requirements (EARS)
 - **R1**: THE ENGINE SHALL append every event to the ledger as one JSON Lines line and never rewrite, reorder or delete an acknowledged line; the only exceptions are the repair of a torn tail by the writer (R20), which removes no acknowledged line, and the recovery of R34.
 - **R2**: THE ENGINE SHALL store in every event, as `prev_hash`, the `hash` of the previous event of the ledger, and in the genesis event 64 zero digits.
 - **R3**: WHEN the ledger is replayed from the genesis event, THE ENGINE SHALL produce a state and a projection byte-identical to those the writer obtained by folding each event as it appended it, on every supported platform.
