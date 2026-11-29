@@ -5,7 +5,7 @@
 | Status | Draft |
 | Milestone | M1 · Engine core |
 | Owner | @salvo8519 |
-| Related | #370, #369, #347, #376, #395; ADR 0002, 0003, 0006, 0008, 0009, 0012, 0029, 0030, 0032; SPEC-0001, SPEC-0002, SPEC-0003, SPEC-0004, SPEC-0005, SPEC-0006, SPEC-0007, SPEC-0021 |
+| Related | #370, #369, #347, #376, #389, #395; ADR 0002, 0003, 0006, 0008, 0009, 0012, 0029, 0030, 0032; SPEC-0001, SPEC-0002, SPEC-0003, SPEC-0004, SPEC-0005, SPEC-0006, SPEC-0007, SPEC-0021 |
 | Commit scope | state |
 
 ## Problem
@@ -78,14 +78,16 @@ work built on it, and leaves the ledger as the true record of both the change an
 Requirements R1 to R8 cover targets, triggers and the rollback index; R9 to R23 the rollback
 cycle; R24 to R26 dependent work; R27 to R30 the engine trigger; R31 to R36 limits, state, steps
 and audit; R37 the enabling of the profiles; R38 the wait for the checks of the default branch
-before a merge, and R39 its deadline. Rows K1 to K24 of section Rollback cycle are the
+before a merge, and R39 its deadline; R40 the deadline of the wait for the checks of a revert pull
+request. Rows K1 to K24 of section Rollback cycle are the
 transitions; a requirement and a row that state the same rule cite each other. Every decision
 taken on this specification is recorded at its place with its date and origin; the questions
 answered are kept in section Decisions; the questions still open are in section Open questions.
 A rollback held by a person is "stopped", never "paused": "paused" names only the pause of the
 whole loop (SPEC-0002 R77) (#370, decided by the maintainer on 2026-11-29).
 Markers S, N and B name the points of the first counter-review; "second counter-review, finding
-<n>" names the points of the second. D1 to D3 written alone name the decisions of section
+<n>" names the points of the second; "second critic pass, <id>" names the points of the critic's
+second pass on this draft (#374). D1 to D5 written alone name the decisions of section
 Decisions; a decision of ADR 0032 is always written with its record, as ADR 0032 D3.
 
 ## Requirements (EARS)
@@ -221,7 +223,10 @@ Decisions; a decision of ADR 0032 is always written with its record, as ADR 0032
   dispatch and `cancel`, #370, decided by the maintainer on 2026-11-29, in line with SPEC-0002
   R75 as amended by #376). A rollback has no session, so the entry of `cancelled_dispatches` is
   removed only by the acknowledgement of the runtime that R75 names, the `executor_call_recorded`
-  caused by that dispatch (SPEC-0006; Q21). A pull request that the closed dispatch opened before
+  caused by that dispatch: THE RUNTIME SHALL record for every `revert` dispatch an executor call
+  record with zero tokens, since the step runs no model and charges no budget (R10); R75 applies
+  as it is and no event kind is added (SPEC-0006; Q21, #370, decided by the maintainer on
+  2026-11-29). A pull request that the closed dispatch opened before
   it stopped is observed on its revert branch and closed under R22 and K19.
   WHEN an approver sends `unblock_requested` naming a rollback, THE ENGINE SHALL remove the hold of
   the reason it names, or, when it names none, every hold of the rollback that a person may remove
@@ -325,7 +330,13 @@ Decisions; a decision of ADR 0032 is always written with its record, as ADR 0032
   gate, and move it to `pull_request`, so that no merge is proposed for it while it is held; in
   `open`, report the readiness code `dependency_rolled_back`; and list in `rollback_decided` the
   dependent tasks already `done`, which it does not roll back. Only direct entries of `depends_on`
-  are read (Q4 and B6, decided by the maintainer on 2026-11-28).
+  are read (Q4 and B6, decided by the maintainer on 2026-11-28). A dependent that the input
+  leaves checked out with no open dispatch and no pull request releases its checkout and its lane
+  under SPEC-0002 R88, as for any held issue: the events of R88 for each such dependent, in issue
+  number order, follow every `issue_blocked` of the input and are the last events of the input
+  (K1, K2); a dependent with an open dispatch is released by R88 in the input that closes it, and
+  one with a pull request keeps its lane (#370, decided by the maintainer on 2026-11-29; second
+  critic pass, B1).
 - **R25**: THE ENGINE SHALL remove a hold `dependency_rolled_back` of an issue, and stop reporting
   the readiness code for it, only when an approver sends `unblock_requested` naming that reason
   for the issue, which also acknowledges every rolled-back task the issue depends on at that
@@ -449,7 +460,7 @@ Decisions; a decision of ADR 0032 is always written with its record, as ADR 0032
   named check at that commit unless a run of it at that commit is queued or in progress (SPEC-0006,
   SPEC-0005), as for the re-run of R28. The requests are bounded: for a check at a head, at most
   one with each of the causes `head_changed` and `run_cancelled`, and one with `check_added` for
-  each `policy_set` that adds the check, and the one request with `timed_out` of R39. A requested
+  each `policy_set` that adds the check, and the one request with `timed_out` of each wait of R39. A requested
   run that is cancelled again gets no further request with the cause `run_cancelled`: the stop
   reason stays, the approvers are notified (SPEC-0007), and the deadline of R39 bounds the wait
   (third counter-review, finding 2; the deadline, #370, decided by the maintainer on 2026-11-29).
@@ -462,10 +473,18 @@ Decisions; a decision of ADR 0032 is always written with its record, as ADR 0032
   not prevented.
 - **R39**: WHILE `default_branch_settled` does not hold, THE ENGINE SHALL keep the wait of the
   default branch, `default_branch_wait` (section State): its start `since`, the `recorded_at` of
-  the event after which the condition stopped holding, set anew by each event that changes
-  `default_branch_head`, and the deadlines passed, 0 at the start; it SHALL clear the wait when
-  the condition holds again. WHEN `due_events(state, now)` (SPEC-0002 section Time) finds `now`
-  at least `since` plus `limits.default_branch_checks_minutes` minutes and no deadline passed,
+  the event after which the condition stopped holding, and the deadlines passed, 0 at the start;
+  each event that changes `default_branch_head`, and each `run_started` (SPEC-0002 R46), starts
+  the wait anew: `since` becomes its `recorded_at` and the deadlines passed return to 0, so that
+  each run, also one started after `default_branch_checks_overdue` ended the previous one, gets
+  one request and one closure (#370, decided by the maintainer on 2026-11-29; second critic pass,
+  B3); it SHALL clear the wait when the condition holds again. The deadlines of this wait are the
+  deadline rule of the wait for the checks of a pull request, SPEC-0002 R38 as amended by #389,
+  applied to the default branch with the same limit, `limits.checks_wait_minutes`, and the same
+  form of wait, `{since, deadlines}`: one rule and one limit for every wait for checks (#370,
+  decided by the maintainer on 2026-11-29; second critic pass, B2). WHEN `due_events(state, now)`
+  (SPEC-0002 section Time) finds `now` at least `since` plus `limits.checks_wait_minutes` minutes
+  and no deadline passed,
   THE ENGINE SHALL return `default_branch_checks_requested` with the cause `timed_out`: one naming
   `default_branch_head` and the required checks without a kept run at it, when there is one, then
   one for each suspected commit other than the head, by commit in code point order, naming it and
@@ -480,9 +499,21 @@ Decisions; a decision of ADR 0032 is always written with its record, as ADR 0032
   deadline is never a completed run: after the second, the stop reason
   `default_branch_checks_pending` stays, `default_branch_settled` changes only as section Named
   conditions says, and no merge is unblocked by default; a person re-runs the check on the
-  tracker or merges by hand, which moves the head and starts a new wait (#370, decided by the
-  maintainer on 2026-11-29: the loop runs to its end and no wait is unbounded; the default and the
-  minimum of the limit, Q20).
+  tracker or merges by hand, which moves the head and starts a new wait, and a new run starts the
+  wait anew (#370, decided by the maintainer on 2026-11-29: the loop runs to its end and no wait
+  is unbounded; the default and the minimum of the limit, Q20).
+- **R40**: WHILE a rollback is in `awaiting_checks` without a hold, THE ENGINE SHALL keep the wait
+  for the checks of its recorded revert pull request at the recorded revert head, `checks_wait` of
+  the rollback (section State), and SHALL apply to it the deadline rule of the wait for the checks
+  of a pull request, SPEC-0002 R38 as amended by #389, with the rollback as subject, the recorded
+  revert pull request and head in place of those of an issue, and the limit
+  `limits.checks_wait_minutes`; this specification restates no part of that rule. `since` is the
+  `recorded_at` of the event after which the rollback entered that condition (K4, or the
+  resumption of R19), and a `run_started` starts the wait anew, as for the wait of R39; the wait
+  is cleared when the rollback leaves the condition: by R14, by a hold, or at its end (R20, R21).
+  A deadline is never a completed check: the rollback moves only by K9, K10 or K11 (#370, decided
+  by the maintainer on 2026-11-29: the wait for the checks of a pull request gets the deadline
+  rule of R39, one rule and one limit; second critic pass, B2).
 
 ## Acceptance criteria
 - **AC1** (R1): Given an approver request of kind `not_a_kind`, of kind `merge` naming a pull request that no `pull_request_merged` records, and of kind `merge` naming a pull request recorded as opened and then closed, when each is decided, then they record only `input_ignored` with `rollback_target_invalid` and `merge` in `expected`, `rollback_target_unknown` and `rollback_target_unknown`, and the state is otherwise unchanged (S2). Verification: TDD.
@@ -505,7 +536,7 @@ Decisions; a decision of ADR 0032 is always written with its record, as ADR 0032
 - **AC18** (R20): Given a rollback in `merge` with an approved gate at H1, when `pull_request_merged` of its revert pull request at H1 is observed, then `pull_request_merged`, `rollback_completed` with the outcome `merged` and the merge commit, `reconciliation_required` with `rolled_back` for task T1 and `coverage_stale` for each covered unit citing a changed path are recorded in that order and the rollback is `completed`; given the merge observed while the rollback is in `awaiting_checks`, or of a pull request of an earlier revert branch of the rollback, then `gate_bypassed` and `reconciliation_required` with `merged_without_approval` are recorded as well; given a rollback completed with `empty`, then `rollback_completed` with `empty` and `reconciliation_required` with `rolled_back` are recorded; in every case no row of SPEC-0002 P13 is applied. Verification: TDD.
 - **AC19** (R21, R25): Given a rollback in `merge` that held issue 14 with `dependency_rolled_back`, when its revert pull request is closed without merge, then the merge gate is withdrawn with `pull_request_closed`, `rollback_abandoned` is recorded with `pull_request_closed`, the hold of issue 14 is removed and `issue_unblocked` is recorded for it; given an answer `abandon` while the revert pull request is open, then the rollback is `abandoned` and `close_pull_request` is proposed for that pull request; given a rejection of the merge gate, then `rollback_abandoned` with `merge_rejected`; given the outcome `unsupported`, then `rollback_abandoned` with `revert_unsupported`; given `rollback_abandon_requested` from an approver for a rollback held with `stopped_by_person`, then `rollback_abandoned` with `abandoned_by_person` and its holds cleared. Verification: TDD.
 - **AC20** (R23): Given a rollback in `awaiting_checks` on the branch `revert-57-wayloop-2`, when a `pull_request_review_submitted` of its pull request is observed, then that event is recorded and nothing else changes; given a `pull_request_opened` on `revert-57-wayloop-1`, then the pull request is added to `open_pull_requests` and `close_pull_request` is proposed for it; given a `pull_request_checks_completed` with the branch `revert-57-wayloop-2` and a pull request number not yet in `revert_pull_requests`, then K10 selects it by its branch; given an observation on the branch `revert-57-wayloop-9`, recorded by no `step_started`, then no row K is selected; given the rollback `abandoned`, when a pull request of `revert-57-wayloop-2` merges, then SPEC-0002 P13 is applied and `reconciliation_required` with `merged_after_end` is recorded, and a `pull_request_review_submitted` records `input_ignored` with `no_effect`. Verification: TDD.
-- **AC21** (R24): Given task T1 of issue 12 `done`, task T2 of issue 14 at `build`, task T5 of issue 16 at `merge` with an approved merge gate, task T6 of issue 17 at `merge` with a waived merge gate, task T3 of issue 15 `open`, all depending on T1, and task T4 `done` depending on T1, when the rollback of the merge of issue 12 is decided, then issue 12 and T1 stay `done`; issue 14 is held with `dependency_rolled_back`; the gate of issue 16 is withdrawn with `dependency_rolled_back` and issues 16 and 17 are at `pull_request`, held, with no `merge` action; issue 15 is not ready with `dependency_rolled_back`; and `rollback_decided` lists T4 among the dependents already done. Verification: TDD.
+- **AC21** (R24): Given task T1 of issue 12 `done`, task T2 of issue 14 at `build`, task T5 of issue 16 at `merge` with an approved merge gate, task T6 of issue 17 at `merge` with a waived merge gate, task T3 of issue 15 `open`, all depending on T1, and task T4 `done` depending on T1, when the rollback of the merge of issue 12 is decided, then issue 12 and T1 stay `done`; issue 14 is held with `dependency_rolled_back`; the gate of issue 16 is withdrawn with `dependency_rolled_back` and issues 16 and 17 are at `pull_request`, held, with no `merge` action; issue 15 is not ready with `dependency_rolled_back`; and `rollback_decided` lists T4 among the dependents already done. Given also issue 19 at `build` and issue 18 at `claim`, both depending on T1 and checked out with no open dispatch and no pull request, and issue 14 checked out with its dispatch open, then `checkout_released` with the reason `held` and the task transition `implementing` to `approved` (SPEC-0002 R88) is recorded for issue 18 and then for issue 19, after every `issue_blocked` of the input and as its last events, their lanes are free and their holds remain; issue 14 keeps its checkout until the input that closes its dispatch, and issues 16 and 17 keep their lanes; given the same dependents and the rollback decided by K2 at a run that also reports the check `docs` failed after `rust`, then the events of R88 follow the events of `docs` and are the last of the input (#370, decided by the maintainer on 2026-11-29; second critic pass, B1). Verification: TDD.
 - **AC22** (R25): Given issue 16 at `pull_request`, held with `dependency_rolled_back`, with green checks at its verified head and every item of its checklist confirmed, when an approver sends `unblock_requested` naming that reason, then the hold is removed and the row I16 or I17 of SPEC-0002 is applied: the `command` items of the phase `review` are confirmed, the issue moves to `merge` and its gate is opened or waived; given instead a `development` item not confirmed, then I54 applies, the issue is held with `reconciliation_required` and the code `checklist_unconfirmed`, and no merge gate is opened or waived; given issue 14 held, when a `plan_observed` shows its task without T1 in `depends_on`, then the hold is removed; given an `unblock_requested` from a handle that is not an approver, then `input_ignored` with `actor_not_authorised` and the hold remains; given issue 15 `open` and acknowledged, then the readiness code is no longer reported. Verification: TDD.
 - **AC23** (R26): Given a rollback started by the engine and completed for task T1 under the profile `delegated`, when a `roadmap_change` gate is opened for a proposal that adds task T7 depending on T1, then `gate_opened` carries `person_gate` true and no `gate_waived` is recorded; when the gate is withdrawn and a new proposal naming T1 is returned, then the new gate is a person gate too; when an approver resolves it, then the next gate naming T1 follows the profile; given a rollback started by a person, then no pin is set. Verification: TDD.
 - **AC24** (R27, R28, R29): Given the required check `rust` with a kept run `success` at C0, and C1, with first parent C0, the merge commit of the closing pull request of issue 12, when a run at C1 with the run attempt A1 = `9001.1` reports `rust` `failure`, then `default_branch_checks_completed` and `reconciliation_required` with `regression_suspected` are recorded and no rollback; when a run at C1 with the run attempt A2 = `9001.2` reports `failure`, then `default_branch_checks_completed` and `rollback_decided` with the trigger `post_merge_check`, the check `rust`, C1 and A1, A2 are recorded with the engine as actor, in each of the profiles `supervised`, `critical` and `delegated`; given instead a run at C1 with A2 `success`, then the suspicion is cleared and nothing else is recorded; given the run of A2 delivered again, then nothing is recorded; given instead a run at C1 with A2 `cancelled`, then the suspicion is cleared, `reconciliation_required` with `regression_unconfirmed` is recorded and no rollback (Q19). Verification: TDD.
@@ -517,10 +548,11 @@ Decisions; a decision of ADR 0032 is always written with its record, as ADR 0032
 - **AC30** (R34): Given any sequence of random inputs in which no recorded approver acts, when decided and applied, then no `rollback_decided` has a person as actor, no rollback question is resolved by `question_answered`, and every rollback started is started by the engine trigger of R29. Verification: property test.
 - **AC31** (R36): Given a rollback, when executor failures and `retry` answers are generated without bound, then the revert attempts never exceed `limits.attempts` and the retries of one attempt never exceed `limits.executor_retries`. Verification: property test.
 - **AC32** (R37): Given `ENABLED_AUTONOMY_PROFILES` listing only `supervised`, when a policy with the profile `delegated` is given, then it is refused with `policy_waiver_not_allowed`; given the release readiness check and a roadmap in which a task that cites SPEC-0023 is open, when an engine whose constant lists `delegated` is checked for release, then readiness fails naming the open task; given every task that cites SPEC-0023 `done`, then it passes. Verification: TDD and inspection in release readiness.
-- **AC33** (R6, R7, R18, R20, R21, R26, R29, R38): Given the explorer of the issue cycle of SPEC-0002 AC86 extended with rollbacks, the default branch and its checks, when every reachable state is explored, then: no rollback targets the merge of a revert pull request of a rollback; at most one rollback of a target is not `abandoned`; the engine starts at most one rollback of a target over the whole run; progress: from every reached state with a rollback that is not `completed` or `abandoned`, some sequence of inputs of the modelled actors, using neither K14, K22 nor the answer `abandon`, changes its `rollback_state` or removes one of its holds; R38 is modelled, with the head of the default branch, its check runs (completed, cancelled and never completed), the requests of R38 and the deadlines of R39 as due events, so that a merge withheld by R38 is not a stuck state only when such a sequence exists, and every wait records at most one request with `timed_out` and one `default_branch_checks_overdue` (third counter-review, finding 5; the deadlines, #370, decided by the maintainer on 2026-11-29); no merge of an issue is proposed while it holds `dependency_rolled_back`; and no chain of more than one rollback by the engine exists without a person: a task planned by a `roadmap_change` that names a task rolled back by the engine is the target of an engine rollback only when a recorded approver resolved that gate. Verification: property test (model exploration).
+- **AC33** (R6, R7, R18, R20, R21, R26, R29, R38, R40): Given the explorer of the issue cycle of SPEC-0002 AC86 extended with rollbacks, the default branch and its checks, when every reachable state is explored, then: no rollback targets the merge of a revert pull request of a rollback; at most one rollback of a target is not `abandoned`; the engine starts at most one rollback of a target over the whole run; progress: from every reached state with a rollback that is not `completed` or `abandoned`, some sequence of inputs of the modelled actors, using neither K14, K22 nor the answer `abandon`, changes its `rollback_state` or removes one of its holds; R38 is modelled, with the head of the default branch, its check runs (completed, cancelled and never completed), the requests of R38, the deadlines of R39 and R40 as due events and `run_started`, so that a merge withheld by R38 is not a stuck state only when such a sequence exists, every wait records at most one request with `timed_out` and one `default_branch_checks_overdue`, and every run started while a wait lasts gets its own request and closure (third counter-review, finding 5; the deadlines, #370, decided by the maintainer on 2026-11-29; the wait of a revert pull request and `run_started`, second critic pass, B2 and B3); no merge of an issue is proposed while it holds `dependency_rolled_back`; and no chain of more than one rollback by the engine exists without a person: a task planned by a `roadmap_change` that names a task rolled back by the engine is the target of an engine rollback only when a recorded approver resolved that gate. Verification: property test (model exploration).
 - **AC34** (R38, R27): Given the required checks `docs` and `rust`, an issue at `merge` with an approved gate and a rollback in `merge` with a waived gate, and a merge of commit C2 into the default branch after runs of both checks at C1, when the merge is decided, then `default_branch_checks_requested` names C2, `docs` and `rust` with the cause `head_changed`, no `merge` action is proposed and `stops` holds `default_branch_checks_pending` naming C2 for the issue and the rollback; given then a run at C2 with `docs` `success` and `rust` `cancelled`, then the same, and `default_branch_checks_requested` names C2 and `rust` with the cause `run_cancelled`; given a second run at C2 with `rust` `cancelled`, then no request is recorded and the stop remains; given a run at C2 with `rust` `failure`, then both `merge` actions are proposed; given then late re-runs of `rust` at C1 and at C0, then the run at C2 stays kept and both `merge` actions are still proposed; given a `policy_set` that adds the required check `lint`, then `default_branch_checks_requested` names C2 and `lint` with the cause `check_added` and the merges are withheld until a run of `lint` at C2; given a policy with no required check, then they are proposed at once; given a ledger with no merge or push recorded, then `default_branch_settled` holds and the first merge is proposed; given a `default_branch_pushed` of C3, then they are withheld again until both checks complete at C3; given `rust` suspected at C3 (R28), then they are withheld with the stop reason naming C3 until the confirming run concludes. Verification: TDD.
-- **AC35** (R39, R38): Given `limits.default_branch_checks_minutes` 60, the required checks `docs` and `rust`, an issue at `merge` with an approved gate, and a merge of C2 into the default branch recorded at T, after which a run at C2 reports `docs` `success` and no run of `rust` completes, when `due_events` is called at T plus 59 minutes, then it returns nothing; at T plus 60 minutes, then it returns `default_branch_checks_requested` naming C2 and `rust` with the cause `timed_out`, and once recorded, a call at T plus 61 minutes returns nothing; at T plus 120 minutes, then it returns `reconciliation_required` with `default_branch_checks_overdue` naming C2 and `rust`, `next_steps` proposes no `merge` and `stops` holds `default_branch_checks_pending` naming C2; a call at T plus 500 minutes returns nothing; when a run at C2 then reports `rust` `success`, then the `merge` is proposed and the wait is cleared; given instead a `default_branch_pushed` of C3 recorded at T plus 90 minutes, then the wait starts again at that event and the next deadline falls at T plus 150 minutes; given `rust` suspected at C1 other than the head C2, with its confirming run in progress at the first deadline, then `due_events` returns two requests with `timed_out`, the first naming C2 and `rust`, the second naming C1 and `rust`; given a configuration with `limits.default_branch_checks_minutes` 0, then `wayloop init` refuses it with `limit_range`; given none, then the default is recorded in the first `limits_set` and listed in `meta.defaults_applied` (#370, decided by the maintainer on 2026-11-29). Verification: TDD.
-- **AC36** (R18, R33, K17): Given a rollback R1 in `reverting` with its `revert` dispatch D1 open, when an approver sends `stop_requested` naming R1, then `rollback_blocked` with `stopped_by_person` is recorded, D1 is closed and kept in `cancelled_dispatches` of R1, `next_steps` proposes `cancel` naming D1 and no other action of R1, and after the `executor_call_recorded` caused by D1 `cancel` is no longer proposed; when an approver sends `unblock_requested`, then `revert` is proposed and its dispatch records the branch with the next ordinal; given a pull request opened on the branch of D1 before the stop, then it is added to `open_pull_requests` and `close_pull_request` is proposed for it after the rollback resumes; given the loop paused (SPEC-0002 R77) with a rollback in `reverting` without a hold and a rollback in `merge` with a waived gate, when `next_steps` is computed, then no `revert`, `merge` or `close_pull_request` of a rollback is proposed and `stops` holds `loop_paused`, while a `cancel` of a rollback is still proposed; given a confirmed failure of R29 while the loop is paused, then `rollback_decided` is recorded and no action of it is proposed until `loop_resumed` (#370, decided by the maintainer on 2026-11-29). Verification: TDD.
+- **AC35** (R39, R38): Given `limits.checks_wait_minutes` 60, the required checks `docs` and `rust`, an issue at `merge` with an approved gate, and a merge of C2 into the default branch recorded at T, after which a run at C2 reports `docs` `success` and no run of `rust` completes, when `due_events` is called at T plus 59 minutes, then it returns nothing; at T plus 60 minutes, then it returns `default_branch_checks_requested` naming C2 and `rust` with the cause `timed_out`, and once recorded, a call at T plus 61 minutes returns nothing; at T plus 120 minutes, then it returns `reconciliation_required` with `default_branch_checks_overdue` naming C2 and `rust`, `next_steps` proposes no `merge` and `stops` holds `default_branch_checks_pending` naming C2; a call at T plus 500 minutes returns nothing; given then a `run_started` recorded at T plus 300 minutes with `rust` still awaited at C2, then the wait starts again at that event: `due_events` returns nothing at T plus 359 minutes, the request with `timed_out` naming C2 and `rust` at T plus 360 minutes and `default_branch_checks_overdue` at T plus 420 minutes (second critic pass, B3); when a run at C2 then reports `rust` `success`, then the `merge` is proposed and the wait is cleared; given instead a `default_branch_pushed` of C3 recorded at T plus 90 minutes, then the wait starts again at that event and the next deadline falls at T plus 150 minutes; given `rust` suspected at C1 other than the head C2, with its confirming run in progress at the first deadline, then `due_events` returns two requests with `timed_out`, the first naming C2 and `rust`, the second naming C1 and `rust`; given a configuration with `limits.checks_wait_minutes` 0, then `wayloop init` refuses it with `limit_range`; given none, then the default is recorded in the first `limits_set` and listed in `meta.defaults_applied` (#370, decided by the maintainer on 2026-11-29). Verification: TDD.
+- **AC36** (R18, R33, K17): Given a rollback R1 in `reverting` with its `revert` dispatch D1 open, when an approver sends `stop_requested` naming R1, then `rollback_blocked` with `stopped_by_person` is recorded, D1 is closed and kept in `cancelled_dispatches` of R1, `next_steps` proposes `cancel` naming D1 and no other action of R1, and after the `executor_call_recorded` caused by D1, a call record with zero tokens that charges no budget, `cancel` is no longer proposed (Q21); when an approver sends `unblock_requested`, then `revert` is proposed and its dispatch records the branch with the next ordinal; given a pull request opened on the branch of D1 before the stop, then it is added to `open_pull_requests` and `close_pull_request` is proposed for it after the rollback resumes; given the loop paused (SPEC-0002 R77) with a rollback in `reverting` without a hold and a rollback in `merge` with a waived gate, when `next_steps` is computed, then no `revert`, `merge` or `close_pull_request` of a rollback is proposed and `stops` holds `loop_paused`, while a `cancel` of a rollback is still proposed; given a confirmed failure of R29 while the loop is paused, then `rollback_decided` is recorded and no action of it is proposed until `loop_resumed` (#370, decided by the maintainer on 2026-11-29). Verification: TDD.
+- **AC37** (R40): Given `limits.checks_wait_minutes` 60, the required check `rust` and a rollback that enters `awaiting_checks` at T with its revert pull request 58 at H1, when no run of `rust` at H1 completes, then `due_events` returns nothing at T plus 59 minutes and returns at T plus 60 and at T plus 120 minutes the events that SPEC-0002 R38, as amended by #389, returns at the two deadlines of the wait for the checks of a pull request, each naming the rollback, pull request 58 and H1; the rollback stays in `awaiting_checks` and `stops` holds `awaiting_checks` naming it; given instead a `stop_requested` at T plus 30 minutes and an `unblock_requested` at T plus 200 minutes, then no deadline is returned while it is held and the wait starts again at the `unblock_requested`; given a `run_started` while the wait lasts, then the wait starts again at it; given a run at H1 with `rust` `success` and pure paths, then the rollback moves to `merge` and the wait is cleared (#370, decided by the maintainer on 2026-11-29; second critic pass, B2). Verification: TDD.
 ## Model
 
 ### Targets
@@ -563,8 +595,8 @@ dispatch (R19). The current revert branch is the branch of the latest
 
 | # | From | Input (class) | Guard | Actor | To | Recorded |
 | --- | --- | --- | --- | --- | --- | --- |
-| K1 | (none) | `rollback_requested` (observation) | In this order: actor is an approver (`actor_not_authorised`); kind `merge` (`rollback_target_invalid`); the pull request merged into the default branch (`rollback_target_unknown`); not in `revert_pull_requests` (`rollback_of_rollback`); no rollback of the target that is not `abandoned` (`rollback_exists`) | Person | `reverting` | `rollback_decided`; for each dependent at `merge`, by issue number, `gate_withdrawn` (`dependency_rolled_back`) for a pending or approved merge gate; `issue_blocked` (`dependency_rolled_back`) for each dependent from `claim` to `merge`, by issue number (R24) |
-| K2 | (none) | `default_branch_checks_completed` (observation) | Selector: R29 decides a rollback | Engine | `reverting` | `default_branch_checks_completed`, the events of R28 and R30 for checks before it in code point order, then the events of K1 with the trigger `post_merge_check`, then the events of the remaining checks (S1) |
+| K1 | (none) | `rollback_requested` (observation) | In this order: actor is an approver (`actor_not_authorised`); kind `merge` (`rollback_target_invalid`); the pull request merged into the default branch (`rollback_target_unknown`); not in `revert_pull_requests` (`rollback_of_rollback`); no rollback of the target that is not `abandoned` (`rollback_exists`) | Person | `reverting` | `rollback_decided`; for each dependent at `merge`, by issue number, `gate_withdrawn` (`dependency_rolled_back`) for a pending or approved merge gate; `issue_blocked` (`dependency_rolled_back`) for each dependent from `claim` to `merge`, by issue number; then, as the last events of the input, the release of SPEC-0002 R88 for each dependent it applies to, by issue number (R24; second critic pass, B1) |
+| K2 | (none) | `default_branch_checks_completed` (observation) | Selector: R29 decides a rollback | Engine | `reverting` | `default_branch_checks_completed`, the events of R28 and R30 for checks before it in code point order, then the events of K1 with the trigger `post_merge_check` other than the release of SPEC-0002 R88, then the events of the remaining checks, then, as the last events of the input, the release of SPEC-0002 R88 for each dependent it applies to, by issue number (S1; the release, second critic pass, B1) |
 | K3 | Any rollback | `project_step_requested` (command), step `revert` | Rollback in `reverting` (`project_step_not_applicable`); no hold (`rollback_on_hold`); no open dispatch (`dispatch_open`) | Engine | Same, dispatch open, ordinal plus one | `step_started` (step `revert`, subject the rollback, `branch`) |
 | K4 | `reverting`, dispatch open | `revert_result` (result), outcome `prepared` | Result valid against its schema (`result_schema`) | Engine | `awaiting_checks` (a held rollback has no open dispatch, R19); then, from what `seen` holds at that head, in this order: changed paths not pure, hold `revert_not_pure` (R13); a required check failed, hold `revert_checks_failed` (R15); `revert_mergeable`, `merge` (R14) | `step_completed` (`prepared`, `head_sha`); then the events of the hold or of R16 |
 | K5 | `reverting`, dispatch open | `revert_result`, outcome `conflict` | As K4 | Engine | Same, dispatch closed, hold `revert_conflict` | `step_completed` (`conflict`), `gate_opened` (question `rollback_blocked`) or `gate_waived` (R18), `rollback_blocked` |
@@ -651,13 +683,17 @@ stays published (Q13, decided by the maintainer on 2026-11-28). Withdrawing it i
 security-sensitive, irreversible action of a person (ADR 0032 D3), outside this specification.
 
 `limits.attempts` and `limits.executor_retries` also bound the revert attempts and the executor
-retries of a rollback (R36), which the rows of those keys in SPEC-0002 state. This specification
-adds one limit, a row of the table Limits and budgets of SPEC-0002, and no other configuration
-key (#370, decided by the maintainer on 2026-11-29):
+retries of a rollback (R36), which the rows of those keys in SPEC-0002 state. One limit bounds
+every wait for checks: the wait of SPEC-0002 R38, as amended by #389, for the checks of a pull
+request; the wait of R39 for the checks of the default branch; and the wait of R40 for the checks
+of a revert pull request (#370, decided by the maintainer on 2026-11-29: one rule, one limit;
+second critic pass, B2). It is one row of the table Limits and budgets of SPEC-0002, held there
+once; this specification adds that row when #389 has not added it, and no other configuration key
+(#370, decided by the maintainer on 2026-11-29):
 
 | Limit | Key (ADR 0010) | Default | Minimum | Counts | On reaching it |
 | --- | --- | --- | --- | --- | --- |
-| Wait for the checks of the default branch | `limits.default_branch_checks_minutes` | 60 minutes (Q20) | 1 (Q20) | Minutes since the start of the wait of R39, `default_branch_wait.since` | At the limit, one request of the runs with the cause `timed_out`; at twice the limit, `reconciliation_required` with `default_branch_checks_overdue`, the stop kept and the run ended with its report (R39) |
+| Wait for checks | `limits.checks_wait_minutes` | 60 minutes (Q20) | 1 (Q20) | Minutes since the start of a wait for checks, its `since`: of an issue (SPEC-0002 R38), of the default branch (`default_branch_wait`, R39) or of a rollback (`checks_wait`, R40) | At the limit, one request of the checks still awaited; at twice the limit, `reconciliation_required`, the stop kept and the run ended with its report; for the default branch, the request has the cause `timed_out` and the code is `default_branch_checks_overdue` (SPEC-0002 R38, R39, R40) |
 
 It follows the rules of every limit of SPEC-0002: an integer of at least its minimum, refused
 with `limit_range` below it, its default written by `genesis` and listed in
@@ -683,7 +719,9 @@ Known limits, stated:
 - **A wait for the checks of the default branch ends the run, not the wait.** After the second
   deadline of R39 the merges of the loop stay withheld until a run completes at the head or a
   person moves the head; the engine never unblocks a merge by default (#370, decided by the
-  maintainer on 2026-11-29).
+  maintainer on 2026-11-29). The next run starts the wait anew, with its own request and closure
+  (R39; second critic pass, B3). The same holds for a revert pull request in `awaiting_checks`
+  (R40).
 
 ### State
 
@@ -691,7 +729,7 @@ The state of SPEC-0002 gains:
 
 | Field | Meaning |
 | --- | --- |
-| `rollbacks` | For each `RollbackRef`: `target` (pull request number), `trigger`, `rollback_state`, `dispatch`, `branches` (every revert branch recorded in its `step_started`, in order; the last is the current one), `pull_request` (`{number, head_sha}` of the recorded revert pull request, absent before `prepared` and after `retry`), `merge_gate` (the merge gate or waiver of R16 for the recorded revert pull request, cleared with it), `target_paths`, `seen` (for the heads of the current revert branch: changed paths and check conclusions, and the latest head of the recorded revert pull request observed by a `pull_request_synchronized`, cleared at each new dispatch), `open_pull_requests` (pull requests of its revert branches observed or reported open and not yet observed closed or merged), `holds` (the set of section Holds of a rollback, each `{reason, gate}`), `revert_attempts` (from 1), `retries`, `cancelled_dispatches` (the dispatches of the rollback that an input other than their own result closed, K17 and the ends of R20 and R21, while SPEC-0002 R75 proposes `cancel` for them; an entry is removed by `apply` at the `executor_call_recorded` caused by that dispatch) |
+| `rollbacks` | For each `RollbackRef`: `target` (pull request number), `trigger`, `rollback_state`, `dispatch`, `branches` (every revert branch recorded in its `step_started`, in order; the last is the current one), `pull_request` (`{number, head_sha}` of the recorded revert pull request, absent before `prepared` and after `retry`), `merge_gate` (the merge gate or waiver of R16 for the recorded revert pull request, cleared with it), `target_paths`, `seen` (for the heads of the current revert branch: changed paths and check conclusions, and the latest head of the recorded revert pull request observed by a `pull_request_synchronized`, cleared at each new dispatch), `open_pull_requests` (pull requests of its revert branches observed or reported open and not yet observed closed or merged), `holds` (the set of section Holds of a rollback, each `{reason, gate}`), `revert_attempts` (from 1), `retries`, `checks_wait` (absent unless the rollback is in `awaiting_checks` without a hold; otherwise `{since, deadlines}`, the one form of a wait for checks, R40), `cancelled_dispatches` (the dispatches of the rollback that an input other than their own result closed, K17 and the ends of R20 and R21, while SPEC-0002 R75 proposes `cancel` for them; an entry is removed by `apply` at the `executor_call_recorded` caused by that dispatch) |
 | `merges` | The rollback index (R8): for each merge into the default branch, by pull request number and by merge commit: the hash of its `pull_request_merged`, `number`, `branch`, `merge_commit`, `issue` and `task` when it closed a planned issue, `last_ordinal` (the last ordinal of R10 used for it, 0 when none) and `rollbacks` (every rollback of it, in order) |
 | `revert_pull_requests` | For each pull request reported by a `prepared` `revert_result` or opened on a revert branch: its rollback |
 | `revert_branches` | For each revert branch recorded in a `step_started`: its rollback |
@@ -699,7 +737,7 @@ The state of SPEC-0002 gains:
 | `default_branch_head` | Absent until the first `pull_request_merged` into the default branch or `default_branch_pushed` (SPEC-0002 P13) is recorded; then the commit of the latest of them (R38) |
 | `default_branch_checks` | For each required check: `runs` (the last two `{commit, parent, conclusion}`, the run at `default_branch_head` never replaced by a run at another commit) and `suspect` (absent or `{commit, run_attempt}`) (R27) |
 | `default_branch_requests` | The causes `head_changed`, `check_added`, `run_cancelled` and `timed_out` of the `default_branch_checks_requested` recorded for each required check at `default_branch_head`; cleared when the head changes (R38, R39) |
-| `default_branch_wait` | Absent while `default_branch_settled` holds; otherwise `{since, deadlines}`: `since` the `recorded_at` of the event after which the condition stopped holding, or of the latest event that changed `default_branch_head` since then; `deadlines` the deadlines of R39 recorded for this wait, 0, 1 or 2 (R39) |
+| `default_branch_wait` | Absent while `default_branch_settled` holds; otherwise `{since, deadlines}`, the one form of a wait for checks: `since` the `recorded_at` of the event after which the condition stopped holding, or of the latest event since then that changed `default_branch_head` or was a `run_started`; `deadlines` the deadlines of R39 recorded since `since`, 0, 1 or 2, returned to 0 by each event that sets `since` (R39; `run_started`, second critic pass, B3) |
 
 `last_ordinal` is advanced by each `step_started` of a rollback in the entry of its merge. The
 maps `merges`, `rollbacks`, `revert_pull_requests` and `revert_branches` grow with the merges and
@@ -772,7 +810,7 @@ Reconciliation codes added to the table Reconciliation codes of SPEC-0002:
 | `regression_not_reverted` | R29, R30 | A required check failed at a merge commit after passing at its first parent, and the engine may not roll that merge back; `detail` holds the first condition of `rollback_eligible` that fails, a value of the closed enum `rollback_ineligibility`: `not_a_merge`, `not_planned_issue`, `revert_pull_request` or `rollback_decided` (R29, R30) |
 | `regression_unconfirmed` | R29 | A failure suspected at a merge commit was neither confirmed nor cleared, because the confirming run was cancelled; no rollback is decided (Q19) |
 | `regression_unattributed` | R30 | A required check failed at a commit of the default branch, and no run at its first parent is kept |
-| `default_branch_checks_overdue` | R39 | The required checks of the default branch did not complete within twice `limits.default_branch_checks_minutes`, after one request with `timed_out`; the merges of the loop stay withheld and the run ends with its report |
+| `default_branch_checks_overdue` | R39 | The required checks of the default branch did not complete within twice `limits.checks_wait_minutes`, after one request with `timed_out`; the merges of the loop stay withheld and the run ends with its report |
 
 `merged_after_end` (SPEC-0002 P13, I36) is also recorded by K20 for a pull request of a revert
 branch of a terminal rollback. `reconciliation_required.subject` accepts a pull request number or
@@ -810,25 +848,33 @@ a commit for these codes.
   rollback (R18).
 - New enums `rollback_state` and `rollback_ineligibility` and value type `RollbackRef` in
   `wayloop-schemas`; the core functions `decide`, `apply`, `next_steps` of SPEC-0002 gain the rows
-  K1 to K24, and `due_events` the deadlines of R39; no new function.
+  K1 to K24, and `due_events` the deadlines of R39 and R40; no new function.
 - `wayloop status` and `wayloop next` (SPEC-0004) report rollbacks, their state, holds and actions,
   and the merges of the rollback index with their pull request numbers; additive output members.
 - Error codes of section Errors, as constants of `Code`. New.
-- Configuration: one limit, `limits.default_branch_checks_minutes` (R39, section Limits), a new
-  member of the limits recorded by `limits_set`, in a new version of that released contract
-  (SPEC-0003 R61); no other key. D1 removed the rollback window and its key (#370, decided by the
+- Configuration: one limit, `limits.checks_wait_minutes` (R39, R40, section Limits), shared with
+  SPEC-0002 R38 as amended by #389, a new member of the limits recorded by `limits_set`, in a new
+  version of that released contract (SPEC-0003 R61); no other key. D1 removed the rollback window and its key (#370, decided by the
   maintainer on 2026-11-29).
 
 ## Dependencies
 - ADR 0032 D7, as amended on 2026-11-28 (#370): rollback is a required capability; version 1 is
   the rollback of a merge; the profiles `critical` and `delegated` are enabled only under R37.
 - SPEC-0002, amendments made in the pull request that approves this specification:
-  - R39 of SPEC-0002: the action `merge` of an issue is proposed only while the issue has no hold (B6, decided
-    by the maintainer on 2026-11-28) and `default_branch_settled` holds, and otherwise the stop
-    reason `default_branch_checks_pending` is reported (R38; Q17, #370, decided by the maintainer
-    on 2026-11-29; Q19). Today R39 requires the approved or waived merge gate and
-    `required_checks_green` only; these two conditions are added to it (third counter-review,
-    findings 14 and 15).
+  - R39 of SPEC-0002: as amended by #376, it already requires the approved or waived merge gate,
+    `required_checks_green` and no hold on the issue (B6 of this specification, decided by the
+    maintainer on 2026-11-28); the one condition added is `default_branch_settled`, and otherwise
+    the stop reason `default_branch_checks_pending` is reported (R38; Q17, #370, decided by the
+    maintainer on 2026-11-29; Q19) (third counter-review, findings 14 and 15; second critic pass,
+    nit 5).
+  - R38 of SPEC-0002, as amended by #389: the deadline rule of the wait for the checks of a pull
+    request (the stop reason `awaiting_checks`), with the limit `limits.checks_wait_minutes`, which
+    R40 applies to a revert pull request and R39 to the default branch; that rule also starts the
+    wait anew at each `run_started`, as R39 does (#370, decided by the maintainer on 2026-11-29;
+    second critic pass, B2 and B3).
+  - R88, as amended by #376: it releases the checkout of a dependent held by R24 in the input of K1
+    or K2, as the last events of that input (second critic pass, B1); this specification adds no
+    rule to it.
   - G5: a merge gate is withdrawn from `pending`, or from `resolved` with `approved`, with the
     reason `dependency_rolled_back` (R24).
   - Section Named conditions: `merge_bypassed`, cited by R34, I18 and I24 in place of their own
@@ -841,9 +887,10 @@ a commit for these codes.
     rollback.
   - R54: the rows K1 to K24 join the constant transition table; P13 is selected after K13 and
     applied by K20; the explorer of AC86 is extended for AC33.
-  - Section Limits and budgets: the row `limits.default_branch_checks_minutes` (R39); section
-    Ready work and lanes, Order: `due_events` returns the events of R39 after those of the
-    sessions; item 0: the `cancel` of a rollback after those of issues (R33).
+  - Section Limits and budgets: the row `limits.checks_wait_minutes`, one row for every wait for
+    checks (SPEC-0002 R38, R39, R40); section Ready work and lanes, Order: `due_events` returns the
+    events of R39, then those of R40 by `RollbackRef` in code point order, after those of the
+    sessions and those of SPEC-0002 R38 for issues; item 0: the `cancel` of a rollback after those of issues (R33).
   - R75, R77 and R42, as amended by #376: R75 applies to the dispatches of a rollback (R18,
     `cancelled_dispatches` of a rollback), and the pause of the loop stops the actions of
     rollbacks other than `cancel` (R33); this specification adds no rule to R77 and R42
@@ -872,7 +919,8 @@ a commit for these codes.
   `default_branch_checks_requested` (R38), with the cause `timed_out` also over a run queued or in
   progress (R39), the end of the run with its report at `default_branch_checks_overdue` (R39,
   #395), the acknowledgement of a cancelled `revert` dispatch by its `executor_call_recorded`
-  (R18, Q21), the action `close_pull_request` (R22); and an obligation on the action `merge`: the runtime merges every
+  (R18, Q21), which the runtime records for every `revert` dispatch with zero tokens, the
+  action `close_pull_request` (R22); and an obligation on the action `merge`: the runtime merges every
   pull request with squash, one commit per pull request, for issues and rollbacks alike, so that
   every merge made by the loop is revertible by one commit and its merge commit has the default
   branch as its first parent (D3, #370, decided by the maintainer on 2026-11-28).
@@ -887,8 +935,9 @@ a commit for these codes.
 ## Decisions
 Questions answered by the maintainer on 2026-11-28 and 2026-11-29 (#370), each with the option
 taken, two questions of the third counter-review first decided by the orchestrator by the
-maintainer's criterion and confirmed by the maintainer on 2026-11-29 (Q18, Q19), and the
-decisions of 2026-11-29 on the deadline of the wait and the alignment with #376 (D4, D5); the
+maintainer's criterion and confirmed by the maintainer on 2026-11-29 (Q18, Q19), the decisions
+of 2026-11-29 on the deadline of the wait and the alignment with #376 (D4, D5), and Q21 of the
+second critic pass, decided by the maintainer on 2026-11-29 as the critic recommended; the
 questions on the rollback of statuses, plan changes and configurations (Q6 to Q9 of the first
 draft) left with the targets they concerned, and Q16 of the second draft (the values of a rollback
 window) left with the window (D1).
@@ -907,12 +956,18 @@ window) left with the window (D1).
   person made outside the loop (R11, section Dependencies) (#370, decided by the maintainer on
   2026-11-28).
 - [x] **D4. Is the wait for the checks of the default branch bounded?** Yes: the loop runs to its
-  end and no wait is unbounded. A limit `limits.default_branch_checks_minutes`, with a default and
+  end and no wait is unbounded. A limit `limits.checks_wait_minutes`, with a default and
   a declared minimum, read by `due_events`; at the first deadline one more request of the runs
   with the cause `timed_out`; at the second the stop stays, the merge is never unblocked by
   default, `default_branch_checks_overdue` is recorded and the run ends with its report
   (SPEC-0006, #395) (R38, R39, section Limits, AC35) (#370, decided by the maintainer on
-  2026-11-29; the values, Q20).
+  2026-11-29; the values, Q20). The wait for the checks of a pull request, of an issue at
+  `pull_request` and of a rollback in `awaiting_checks`, gets the same deadline rule and the same
+  limit, held once by SPEC-0002 R38 as amended by #389 and applied to a revert pull request by
+  R40: one rule, one limit, so that no wait for checks of the loop is without a deadline; and each
+  `run_started` starts a wait anew, so that a run started after an overdue wait gets its own
+  request and closure (R39, R40, AC35, AC37) (#370, decided by the maintainer on 2026-11-29;
+  second critic pass, B2 and B3).
 - [x] **D5. How does a rollback follow the checklists and stops of #376?** A stop of a rollback
   closes its open `revert` dispatch under SPEC-0002 R75 and proposes `cancel` (R18, K17); R25
   applies the row I16 or I17 of SPEC-0002, or I54, so that the checklist constraint of R70
@@ -934,18 +989,14 @@ window) left with the window (D1).
 - [x] **Q17. Should the engine propose no merge while the head of the default branch has no completed run of the required checks?** (a) No restriction, as written: the engine merges as soon as an issue or a rollback allows it. (b) The engine proposes no action `merge`, of an issue or a rollback, while a required check of the recorded policy has no completed run (`success`, `failure` or `timed_out`; `cancelled` does not count) at the head of the default branch, and reports the stop reason `default_branch_checks_pending`; a merge done by a person outside the loop is not prevented. (c) As (b), as an option of the policy that the project switches on. Trade-off: (b) makes every merge of the loop land on a head whose checks completed, so that R28 finds a kept run at its first parent and the engine trigger attributes the failure instead of recording `regression_unattributed`; and since no newer merge starts a run while one is pending, runs are no longer cancelled by the next merge. The cost is speed: merges of the loop are serialised on the duration of the checks of the default branch, and a run that never completes stops every merge until a person acts. (a) keeps the loop fast and leaves attribution to chance under frequent merges (section Limits). (c) adds a configuration key and a direction to decide. Decided: (b), as recommended: R38, `default_branch_settled`, the stop reason `default_branch_checks_pending` and the amendment of SPEC-0002 R39 (#370, decided by the maintainer on 2026-11-29).
 - [x] **Q18. What hold does a waived question `rollback_blocked` leave?** The hold `stopped_by_policy`, as SPEC-0002 R62 and Q25 for a waived `repeated_failure`: one name and one form for a waived stop across the system; the reason whose question was waived is the `cause` in `rollback_blocked`; an approver removes the hold with `unblock_requested`, with the effect of the answer `retry`; and a rollback holds at most one hold with a question gate, never together with `stopped_by_policy` (R18, section Rollback cycle, invariants) (the critic's Q16 of the third counter-review; #370, decided by the maintainer on 2026-11-29).
 - [x] **Q19. May the loop merge while a confirming re-run is pending?** No: while a required check has a suspected commit, `default_branch_settled` does not hold and R38 withholds every merge of the loop, so that a regression is never left unconfirmed under later merges; a confirming run that is cancelled ends the suspicion with `regression_unconfirmed`, so that the wait always ends (R29, R38) (the critic's Q17 of the third counter-review; #370, decided by the maintainer on 2026-11-29). Since D4, the wait is also bounded by the deadlines of R39.
+- [x] **Q21. How does the runtime acknowledge a cancelled `revert` dispatch?** SPEC-0002 R75 removes an entry of `cancelled_dispatches` at the `executor_call_recorded` caused by the dispatch or at the `session_ended` of its session; a rollback has no session, and the step `revert` runs no model (R10). Decided: the runtime records for every `revert` dispatch an executor call record with zero tokens, which charges no budget and, for a cancelled dispatch, is the acknowledgement that R75 names; R75 is reused as it is and no event kind is added (R18, AC36, section Dependencies, SPEC-0006) (the critic's recommendation, second critic pass; #370, decided by the maintainer on 2026-11-29).
 
 ## Open questions
-- [ ] **Q20. What are the default and the minimum of `limits.default_branch_checks_minutes`?**
+- [ ] **Q20. What are the default and the minimum of `limits.checks_wait_minutes`?**
   D4 decides a limit with a default and a declared minimum, not their values. Proposed: default
   60 minutes, the order of a full run of the required checks with a margin; minimum 1, as
   `limits.lease_minutes`. A lower default ends runs sooner on a slow CI; a higher one leaves the
-  merges withheld longer before a person is told. Written in R39, section Limits and AC35 as
-  proposed until the maintainer answers.
-- [ ] **Q21. How does the runtime acknowledge a cancelled `revert` dispatch?** SPEC-0002 R75
-  removes an entry of `cancelled_dispatches` at the `executor_call_recorded` caused by the
-  dispatch or at the `session_ended` of its session. A rollback has no session, and the step
-  `revert` runs no model (R10). Proposed: the runtime records for each `revert` dispatch an
-  executor call record with no provider tokens, which charges no budget and acknowledges the
-  cancellation (SPEC-0006). The alternative, an acknowledgement event of its own, adds an event
-  kind. Without one of them, `cancel` of a rollback would be proposed without end.
+  merges withheld longer before a person is told. Since B2 of the second critic pass the limit
+  also bounds the wait for the checks of a pull request (SPEC-0002 R38 as amended by #389, R40),
+  so the values hold for both. Written in R39, section Limits, AC35 and AC37 as proposed until
+  the maintainer answers.
