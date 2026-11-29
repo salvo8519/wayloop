@@ -236,23 +236,27 @@ two writable copies of one item would drift. `wayloop init` creates the folders 
 `plan/council/` and `plan/items/`. The local cache of the tracker is never a source of truth
 (ADR 0002).
 
-Milestones of the roadmap file. A project that keeps its plan in the file
-`roadmap/roadmap.yaml`, as this repository does, plans its milestones there, one place where
-milestones live, so `wayloop validate` reads them too (#229, decided by the maintainer on
-2026-11-29). The identifier of each is the first word of the `title` of an entry of its list
-`milestones`, kept when it has the form of a milestone identifier, as the header row
-`Milestone` of a living specification is read (`M0 · Foundations` gives `M0`); any other member,
-entry or title gives none, since the file is checked by the tools that write it, not by
-`validate`. The identifiers reach the engine in the member `milestones` of the input of
-`validate`, an additive member of version 1, which no release holds, so the existing contract
-case `maximal` gains it (#229, decided by the maintainer on 2026-11-29). A link to one of them resolves when no artifact of the set carries it; a milestone
-artifact of the set is found first, so its status still counts, and a milestone of the file,
-which has no status of the model, is never superseded. Without the file, or reached through a
-link, `milestones` is not given and links to milestones resolve against the set only. A file
-beyond the bound of a stored file, not UTF-8 or that does not parse stops the command as an
-input that cannot be read (exit code 3, reason `state`), with the line of its fault on standard
-error, since the links to milestones cannot be resolved without it (#229, chosen in the pull
-request and submitted to the maintainer).
+Milestones of the roadmap file. A project that keeps its plan in the file `roadmap/roadmap.yaml`, as
+this repository does, plans its milestones there, one place where milestones live, so `wayloop
+validate` reads them too (#229, decided by the maintainer on 2026-11-29). The identifier of each is
+the first word of the `title` of an entry of its list `milestones`, kept when it has the form of a
+milestone identifier, as the header row `Milestone` of a living specification is read (`M0 ·
+Foundations` gives `M0`); any other member, entry or title gives none, since the file is checked by
+the tools that write it, not by `validate`. The identifiers reach the engine in the member
+`milestones` of the input of `validate`, in the order of the file, an additive member of version 1,
+which no release holds, so the existing contract cases `maximal` and `null-is-absent` gain it (#229,
+decided by the maintainer on 2026-11-29). A link to one of them resolves when no artifact of the set
+carries it; a milestone artifact of the set is found first, so its status still counts, and a
+milestone of the file, which has no status of the model, is never superseded. When the file does not
+exist, is not a regular file or is reached through a symbolic link, in itself or in a folder above
+it, `milestones` is not given and links to milestones resolve against the set only. The file is read
+alone, not counted in the 32 MiB of the set. A file larger than 1 MiB, not UTF-8, not valid YAML,
+empty, holding several YAML documents, whose root is not a mapping or whose document would take more
+than 8 MiB of counted bytes stops the command as an input that cannot be read (exit code 3, reason
+`state`), with the line of its fault on standard error, since the links to milestones cannot be
+resolved without it (#229, chosen in the pull request; the maintainer decided on 2026-11-29 that
+such a file gives a warning instead and `validate` runs without `milestones`, which waits for a
+warning channel of the contract).
 
 ### Statuses and transitions
 
@@ -508,7 +512,7 @@ Verification words, matched without regard to case in the text after `Verificati
 the first full stop, in the order they appear; other words of that text are ignored. A text
 with no mapped word is refused with the reason `enum` and the words below in `expected`. The
 words `model exploration` and `manual` are read by the same rule as the others (#229, decided
-by the maintainer on 2026-11-29).
+by the maintainer on 2026-11-29). A negation is not read: `not manual` gives `manual` (#229).
 
 | Markdown word | Enum value |
 | --- | --- |

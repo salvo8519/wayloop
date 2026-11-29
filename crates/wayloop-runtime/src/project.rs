@@ -32,11 +32,12 @@
 //!   listed and within the same bound, and passes their paths to the core, which keeps the
 //!   numbers of the ADRs; with no such folder, `adrs` stays absent and the core does not check
 //!   the citations of ADRs.
-//! - [`milestones`] reads the roadmap file that the core names, with the bounds of a stored
-//!   file, and passes its document to the core, which keeps the identifiers of its milestones
-//!   (#229); with no such regular file, reached without a link, `milestones` stays absent. A
-//!   roadmap file that is too large, is not UTF-8 or does not parse is an error of the
-//!   environment, with the line of its fault: the links to milestones need it.
+//! - [`milestones`] reads the roadmap file that the core names, alone and within the bounds of
+//!   one file and one document, and passes its document to the core, which keeps the
+//!   identifiers of its milestones (#229); with no such regular file, reached without a link,
+//!   `milestones` stays absent. A roadmap file that is too large, is not UTF-8, is not valid
+//!   YAML, is empty, holds several documents or has a root that is not a mapping is an error
+//!   of the environment, with the line of its fault: the links to milestones need it.
 //!
 //! The entries carry the path of their file as their origin, so every error of the core gives
 //! the file and the line of the faulty value in `source` (R12).
@@ -162,7 +163,7 @@ pub fn discover(root: &Path) -> Result<Discovery, LoadError> {
     for location in &LOCATIONS {
         let folder = location.folder();
         // A folder reached through a link is not a location of the project.
-        if is_real_folder(root, folder.path())? {
+        if is_real(root, folder.path(), fs::Metadata::is_dir)? {
             folders.push(folder);
             list(
                 root,
@@ -217,48 +218,30 @@ pub fn project_input(root: &Path, files: Vec<StoredFile>) -> Result<ValidateInpu
 /// The identifiers of the milestones of the roadmap file of the project at `root`, which the
 /// core reads from its document ([`locations::roadmap_milestones`]; #229, decided by the
 /// maintainer on 2026-11-29); `None` when [`ROADMAP_FILE`] does not exist, is not a regular
-/// file or is reached through a link, in itself or in a folder above it. It is read with the
-/// bounds of a stored file: at most [`MAX_FILE_BYTES`], parsed into at most
-/// [`MAX_DOCUMENT_BYTES`] counted bytes.
+/// file or is reached through a link, in itself or in a folder above it. It is read alone, not
+/// counted in the bound of the set: at most [`MAX_FILE_BYTES`], parsed into at most
+/// [`MAX_DOCUMENT_BYTES`] counted bytes, as one YAML document whose root is a mapping.
 ///
 /// # Errors
 ///
 /// [`LoadError::Read`] when the file, or a folder above it, exists but cannot be read, and,
 /// with the kind [`io::ErrorKind::InvalidData`] and the line of the fault in the message, when
-/// the file is beyond its bound, is not UTF-8 or does not parse.
+/// the file is beyond its bound, is not UTF-8, is not valid YAML, is empty, holds several
+/// documents or has a root that is not a mapping.
 pub fn milestones(root: &Path) -> Result<Option<Vec<MilestoneId>>, LoadError> {
-    let folder = ROADMAP_FILE.rsplit_once('/').map(|(folder, _)| folder);
-    if let Some(folder) = folder
-        && !is_real_folder(root, folder)?
-    {
+    if !is_real(root, ROADMAP_FILE, fs::Metadata::is_file)? {
         return Ok(None);
     }
     let path = root.join(ROADMAP_FILE);
-    match fs::symlink_metadata(&path) {
-        // The metadata of a link is that of the link, which is not a regular file.
-        Ok(meta) if meta.is_file() => {}
-        Ok(_) => return Ok(None),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(ReadError::new(&path, error).into()),
-    }
-    let mut budget = Budget::new(MAX_PROJECT_BYTES);
-    let content = read(&path, &budget).map_err(|e| ReadError::new(&path, e))?;
-    let file = StoredFile {
-        path: ProjectPath::new(ROADMAP_FILE),
-        stored: Stored::Yaml,
-    };
-    let entry = budget.entry(file, content);
-    match (entry.document, entry.error) {
-        (Some(document), _) => Ok(Some(locations::roadmap_milestones(&document.0))),
-        (None, error) => {
-            let message = error.map_or_else(
-                || "the roadmap file gave no document".to_owned(),
-                |e| format!("line {}: {}", e.line.get(), e.message),
-            );
-            let error = io::Error::new(io::ErrorKind::InvalidData, message);
-            Err(ReadError::new(&path, error).into())
-        }
-    }
+    let content =
+        read(&path, &Budget::new(MAX_FILE_BYTES)).map_err(|e| ReadError::new(&path, e))?;
+    let parsed = text(content)
+        .and_then(|text| yaml::parse(&text, MAX_DOCUMENT_BYTES))
+        .map_err(|fault| {
+            let message = format!("line {}: {}", fault.line.get(), fault.message);
+            ReadError::new(&path, io::Error::new(io::ErrorKind::InvalidData, message))
+        })?;
+    Ok(Some(locations::roadmap_milestones(&parsed.document)))
 }
 
 /// The numbers of the ADRs of the project at `root`, which the core reads from the names of
@@ -273,7 +256,7 @@ pub fn milestones(root: &Path) -> Result<Option<Vec<MilestoneId>>, LoadError> {
 /// [`LoadError::Refused`] when it holds more than [`MAX_FILES`](locations::MAX_FILES) ADRs,
 /// of which at most [`MAX_LISTED`] are listed.
 pub fn adrs(root: &Path) -> Result<Option<Vec<AdrNumber>>, LoadError> {
-    if !is_real_folder(root, ADR_FOLDER)? {
+    if !is_real(root, ADR_FOLDER, fs::Metadata::is_dir)? {
         return Ok(None);
     }
     let mut found = Vec::new();
@@ -290,19 +273,26 @@ fn refused_set(refused: Refused) -> LoadError {
     }
 }
 
-/// Whether `folder`, a path below `root` with `/` separators, is a folder reached without a
-/// link: every segment exists, is a folder and is not a symbolic link. A file, a link or a
-/// special file where a folder is expected makes it absent.
-fn is_real_folder(root: &Path, folder: &str) -> Result<bool, ReadError> {
-    let mut path = root.to_path_buf();
-    for segment in folder.split('/') {
-        path.push(segment);
-        match fs::symlink_metadata(&path) {
-            // The metadata of a link is that of the link, which is not a folder.
-            Ok(meta) if !meta.is_dir() => return Ok(false),
+/// Whether `path`, below `root` with `/` separators, is reached without a link and is what
+/// `is` accepts: every segment exists and is not a symbolic link, every segment but the last
+/// is a folder, and `is` accepts the last, for example [`fs::Metadata::is_dir`] for a folder
+/// or [`fs::Metadata::is_file`] for a regular file. Anything else in its place makes it absent.
+fn is_real(root: &Path, path: &str, is: fn(&fs::Metadata) -> bool) -> Result<bool, ReadError> {
+    let mut at = root.to_path_buf();
+    let mut segments = path.split('/').peekable();
+    while let Some(segment) = segments.next() {
+        at.push(segment);
+        let expected = if segments.peek().is_some() {
+            fs::Metadata::is_dir
+        } else {
+            is
+        };
+        match fs::symlink_metadata(&at) {
+            // The metadata of a link is that of the link, which is neither a folder nor a file.
+            Ok(meta) if !expected(&meta) => return Ok(false),
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(ReadError::new(&path, error)),
+            Err(error) => return Err(ReadError::new(&at, error)),
         }
     }
     Ok(true)

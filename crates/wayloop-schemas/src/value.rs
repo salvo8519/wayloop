@@ -78,8 +78,9 @@ pub fn positive(value: &Value, max: Option<u64>) -> Option<NonZeroU64> {
 /// ```
 ///
 /// The type derives `Debug`, `Clone`, `PartialEq`, `Eq`, `PartialOrd`, `Ord` and `Hash`, and gets
-/// `new()`, `as_str()`, `Display`, `Serialize` and `Deserialize` as its string, and an inlined
-/// `JsonSchema`: a string in the format, whose description is the doc comment.
+/// `new()`, `as_str()`, `into_string()`, `Display`, `Serialize` and `Deserialize` as its
+/// string, and an inlined `JsonSchema`: a string in the format, whose description is the doc
+/// comment.
 #[macro_export]
 macro_rules! formatted_text {
     (
@@ -101,6 +102,12 @@ macro_rules! formatted_text {
             #[must_use]
             pub fn as_str(&self) -> &str {
                 &self.0
+            }
+
+            /// The text as written, moved out of the value.
+            #[must_use]
+            pub fn into_string(self) -> ::std::string::String {
+                self.0
             }
         }
 
@@ -877,6 +884,7 @@ mod tests {
         assert_eq!(read.to_string(), "BRIEF-0001");
         assert_eq!(serde_json::to_value(&read).unwrap(), json!("BRIEF-0001"));
         assert_eq!(ProjectPath::new("a/b").as_str(), "a/b");
+        assert_eq!(read.into_string(), "BRIEF-0001");
         assert!(serde_json::from_value::<BriefId>(json!(1)).is_err());
     }
 

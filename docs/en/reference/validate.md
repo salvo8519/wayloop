@@ -67,14 +67,19 @@ a file or is reached through a symbolic link, `adrs` is not given and the check
 usage error.
 
 Discovered or named, the command also gives in `milestones` the identifiers of the milestones
-listed in the roadmap file `roadmap/roadmap.yaml`, where a project such as this repository
-keeps its plan: the first word of the `title` of each entry of its list `milestones`, when it
-has the form of a milestone identifier, so `M0 · Foundations` gives `M0`, as the header row
-`Milestone` of a living specification is read. Any other member, entry or title gives none.
-When the file does not exist, is not a regular file or is reached through a symbolic link,
-`milestones` is not given. The file is read with the bounds of a stored file; one that is
-larger, is not UTF-8 or does not parse is an input that cannot be read (exit code 3, reason
-`state`), with the line of its fault on standard error.
+listed in the roadmap file `roadmap/roadmap.yaml`, where a project such as this repository keeps
+its plan: the first word of the `title` of each entry of its list `milestones`, when it has the
+form of a milestone identifier, so `M0 · Foundations` gives `M0`, as the header row `Milestone`
+of a living specification is read. They are given in the order of the file. Any other member,
+entry or title gives none. When the file does not exist, is not a regular file or is reached
+through a symbolic link, in itself or in the folder `roadmap`, `milestones` is not given. The
+file is read alone: it is not counted in the 32 MiB of counted bytes of the set. It is an input
+that cannot be read (exit code 3, reason `state`), with the line of its fault on standard error,
+when it is larger than 1 MiB, is not UTF-8, is empty, holds more than one YAML document, holds a
+document that is not a mapping, or breaks any other rule of the YAML files below: it does not
+parse, gives a key twice in one mapping, holds a number JSON cannot hold or a tag outside the
+core schema, nests values deeper than 64 levels, or would take more than 8 MiB of counted bytes
+once parsed.
 
 YAML files are read with the YAML 1.2 core schema: `no`, `on`, `yes` and dates such as
 `2026-11-17` are strings, and a quoted value is always a string. A file is refused, as an
@@ -365,7 +370,8 @@ empty gives an empty value, which the schema refuses when the member needs one.
 
 The verification words are matched without regard to case in the text after `Verification:`
 up to the first full stop, in the order they appear; other words are ignored, so
-`property test for production, TDD for validation` gives `[property, tdd]`:
+`property test for production, TDD for validation` gives `[property, tdd]`. A negation is not
+read: `not manual` gives `manual`.
 
 | Word | Value |
 | --- | --- |

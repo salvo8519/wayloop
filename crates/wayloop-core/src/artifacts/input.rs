@@ -27,7 +27,7 @@ use wayloop_schemas::validate::{
     ArtifactFolder, BaseStatus, DocumentEntry, EntryFormat, InputKind, Origin, Policy,
     ValidateInput,
 };
-use wayloop_schemas::value::{IssueNumber, Line, MilestoneNumber, ProjectPath};
+use wayloop_schemas::value::{IssueNumber, Line, MilestoneId, MilestoneNumber, ProjectPath};
 
 use crate::command::COMMAND_INPUT;
 use crate::envelope::without_nulls;
@@ -151,8 +151,8 @@ pub(crate) fn read(input: &Value) -> Result<Input, Box<Error>> {
     let milestones = typed
         .milestones
         .unwrap_or_default()
-        .iter()
-        .map(|id| id.as_str().to_owned())
+        .into_iter()
+        .map(MilestoneId::into_string)
         .collect();
     Ok(Input {
         documents,

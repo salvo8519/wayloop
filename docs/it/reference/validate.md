@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: e3673f5cb0f1
+source_hash: e0b96538cb5b
 ---
 # wayloop validate
 
@@ -74,16 +74,21 @@ Che i file siano trovati o indicati, il comando dà anche in `milestones` gli id
 delle milestone elencate nel file della roadmap `roadmap/roadmap.yaml`, dove un progetto come
 questo repository tiene il suo piano: la prima parola del `title` di ogni voce della sua lista
 `milestones`, quando ha la forma di un identificativo di milestone, così `M0 · Foundations` dà
-`M0`, come si legge la riga di intestazione `Milestone` di una specifica vivente. Ogni altro
-membro, voce o titolo non ne dà alcuno. Quando il file non esiste, non è un file regolare o è
-raggiunto attraverso un link simbolico, `milestones` non è dato. Il file è letto con i limiti di
-un file salvato; uno più grande, non UTF-8 o che non si analizza è un input che non può essere
-letto (codice di uscita 3, motivo `state`), con la riga del suo difetto sullo standard error.
+`M0`, come si legge la riga di intestazione `Milestone` di una specifica vivente. Sono dati
+nell'ordine del file. Ogni altro membro, voce o titolo non ne dà alcuno. Quando il file non
+esiste, non è un file regolare o è raggiunto attraverso un link simbolico, in sé o nella
+cartella `roadmap`, `milestones` non è dato. Il file è letto da solo: non è contato nei 32 MiB
+di byte contati dell'insieme. È un input che non può essere letto (codice di uscita 3, motivo
+`state`), con la riga del suo difetto sullo standard error, quando supera 1 MiB, non è UTF-8, è
+vuoto, contiene più di un documento YAML, contiene un documento che non è una mappa, o viola
+un'altra regola dei file YAML qui sotto: non è YAML valido, dà una chiave due volte nella stessa
+mappa, contiene un numero che JSON non può contenere o un tag fuori dallo schema core, annida
+valori oltre 64 livelli, o occuperebbe più di 8 MiB di byte contati una volta analizzato.
 
 I file YAML sono letti con lo schema core di YAML 1.2: `no`, `on`, `yes` e le date come
 `2026-11-17` sono stringhe, e un valore tra virgolette è sempre una stringa. Un file è
 rifiutato, come voce `unreadable` con la riga del difetto (codice `artifact_schema`, motivo
-`syntax`), quando non si analizza, dà una chiave due volte nella stessa mappa, contiene più di
+`syntax`), quando non è YAML valido, dà una chiave due volte nella stessa mappa, contiene più di
 un documento o un documento che non è una mappa, contiene un numero che JSON non può contenere
 (`.inf`, `.nan`, `1e400`) o un tag fuori dallo schema core, non è UTF-8, supera 1 MiB, annida
 valori oltre 64 livelli, o occuperebbe più di 8 MiB di byte contati una volta analizzato. I
@@ -101,7 +106,7 @@ branch, un tag o un commit, oppure, senza, di `origin/HEAD`, il branch predefini
 `origin`. Sono elencati nelle stesse posizioni e letti con gli stessi limiti dei file del
 progetto; un file la cui dimensione, come git la elenca, supera il suo limite o i byte rimasti
 dell'insieme non viene letto. L'identificativo e lo stato di ognuno sono letti come li legge
-`validate`; un file non letto, che non si analizza o che non dà un identificativo o uno stato
+`validate`; un file non letto, che non è YAML valido o che non dà un identificativo o uno stato
 del modello degli artefatti non dà nessuno stato. Quando più file del commit danno lo stesso
 identificativo, lo si tiene solo se danno tutti lo stesso stato, altrimenti resta fuori da
 `base`. Git viene eseguito nella radice del progetto senza le variabili che lo indirizzano a un
@@ -382,7 +387,8 @@ vuota dà un valore vuoto, che lo schema rifiuta quando il membro ne richiede un
 
 Le parole di verifica sono riconosciute senza distinguere maiuscole e minuscole nel testo dopo
 `Verification:` fino al primo punto, nell'ordine in cui compaiono; le altre parole sono
-ignorate, quindi `property test for production, TDD for validation` dà `[property, tdd]`:
+ignorate, quindi `property test for production, TDD for validation` dà `[property, tdd]`. Una
+negazione non è letta: `not manual` dà `manual`.
 
 | Parola | Valore |
 | --- | --- |

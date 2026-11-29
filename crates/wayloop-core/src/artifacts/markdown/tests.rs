@@ -253,6 +253,19 @@ fn every_verification_word_maps_to_its_value_in_the_order_written() {
 }
 
 #[test]
+fn a_negation_of_a_verification_word_is_not_read() {
+    // #229: the words are matched as they are written; the words around them are ignored, so
+    // `not manual` gives `manual`.
+    let text = example_with("Verification: TDD.", "Verification: not manual.");
+    let (document, errors) = normalised(&text);
+    assert_eq!(errors, []);
+    assert_eq!(
+        document["acceptance_criteria"][0]["verification"],
+        json!(["manual"])
+    );
+}
+
+#[test]
 fn every_verification_value_has_a_word() {
     for value in Verification::ALL {
         assert!(

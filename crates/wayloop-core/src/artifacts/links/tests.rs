@@ -10,7 +10,7 @@ use wayloop_schemas::examples::{
 
 use crate::artifacts::tests::{
     at, entry, found, linked, project, read, read_input, stored, the_only_error, titled, validate,
-    validated, with,
+    validated, validated_beside, with,
 };
 use crate::artifacts::{Validation, checks, codes};
 use crate::{Code, Error, Reason};
@@ -849,10 +849,8 @@ fn a_requirement_listed_twice_is_read_as_its_first_entry() {
 /// The [`project`] with `extra` after it, validated with the milestones of the roadmap file
 /// `milestones` (#229).
 fn validated_with_roadmap(extra: Vec<Value>, milestones: &[&str]) -> Validation {
-    let documents: Vec<Value> = project().into_iter().chain(extra).map(entry).collect();
-    validate(&read_input(
-        json!({"documents": documents, "milestones": milestones}),
-    ))
+    let beside = json!({"milestones": milestones});
+    validated_beside(extra, beside.as_object().cloned().unwrap_or_default())
 }
 
 #[test]
@@ -909,17 +907,13 @@ fn a_milestone_artifact_of_the_set_is_found_before_the_roadmap_file() {
     let validation = validate(&read_input(
         json!({"documents": entries, "milestones": ["M1", "M2"]}),
     ));
-    let reasons: Vec<(Code, String, Reason)> = found(&validation.errors);
-    assert!(!reasons.is_empty());
-    assert!(
-        reasons
-            .iter()
-            .all(|(code, _, reason)| *code == codes::LINK_SUPERSEDED && *reason == Reason::State),
-        "{reasons:?}"
-    );
-    // `superseded_by` of the milestone names M2, which only the roadmap file holds: resolved.
-    assert!(
-        !reasons.iter().any(|(_, at, _)| at == "/superseded_by/0"),
-        "{reasons:?}"
-    );
+    // The four artifacts that link M1 (the living specification, the epic, the story and the
+    // task) each get `link_superseded`, with M2 as the fix; `superseded_by` of the milestone
+    // names M2, which only the roadmap file holds, and resolves.
+    let superseded = coded(codes::LINK_SUPERSEDED, "/milestone", Reason::State);
+    let four: Vec<_> = superseded.iter().cycle().take(4).cloned().collect();
+    assert_eq!(found(&validation.errors), four);
+    for error in &validation.errors {
+        assert_eq!(error.fix(), Some(&json!("M2")), "{error:?}");
+    }
 }

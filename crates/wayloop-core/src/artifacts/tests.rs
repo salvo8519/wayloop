@@ -145,8 +145,17 @@ pub(super) fn read_input(input: Value) -> Input {
 /// The [`project`] with `extra` after it, validated; `extra` starts at the index
 /// `project().len()`.
 pub(super) fn validated(extra: Vec<Value>) -> super::Validation {
+    validated_beside(extra, Map::new())
+}
+
+/// As [`validated`], with the members `beside` the documents in the input.
+pub(super) fn validated_beside(
+    extra: Vec<Value>,
+    mut beside: Map<String, Value>,
+) -> super::Validation {
     let entries = project().into_iter().chain(extra).map(entry).collect();
-    validate(&read(entries))
+    beside.insert("documents".to_owned(), Value::Array(entries));
+    validate(&read_input(Value::Object(beside)))
 }
 
 /// The only error of `validation`, which has no failure and no warning.

@@ -1232,7 +1232,8 @@ fn the_milestones_of_the_roadmap_file_are_read_for_the_links() {
             (ROADMAP_FILE, roadmap.as_bytes()),
         ],
     );
-    let read = Some(vec!["M0".to_owned(), "M7".to_owned()]);
+    // In the order of the file.
+    let read = Some(vec!["M7".to_owned(), "M0".to_owned()]);
     assert_eq!(milestone_ids(milestones(project.root()).unwrap()), read);
     assert_eq!(milestone_ids(project.input().milestones), read);
     // Named files are checked against the milestones of the project too.
@@ -1264,21 +1265,34 @@ fn a_project_without_the_roadmap_file_gives_no_milestones() {
 #[test]
 fn a_roadmap_file_reached_through_a_link_is_not_read() {
     use std::os::unix::fs::symlink;
-    let outside = Project::new("roadmap-outside", &[("roadmap.yaml", b"milestones: []\n")]);
+    let outside = Project::new(
+        "roadmap-outside",
+        &[("roadmap/roadmap.yaml", b"milestones:\n  - title: M7\n")],
+    );
+    // The file itself is a link.
     let project = Project::new("roadmap-link", &[]);
     fs::create_dir_all(project.root().join("roadmap")).unwrap();
     symlink(
-        outside.root().join("roadmap.yaml"),
+        outside.root().join(ROADMAP_FILE),
         project.root().join(ROADMAP_FILE),
     )
     .unwrap();
     assert_eq!(milestones(project.root()).unwrap(), None);
+    // The folder above it is a link.
+    let folder = Project::new("roadmap-folder-link", &[]);
+    symlink(
+        outside.root().join("roadmap"),
+        folder.root().join("roadmap"),
+    )
+    .unwrap();
+    assert_eq!(milestones(folder.root()).unwrap(), None);
 }
 
 #[test]
 fn a_roadmap_file_that_cannot_be_read_stops_the_command_with_its_line() {
-    // A roadmap file that does not parse, is not UTF-8 or is beyond the bound of a file is an
-    // input the command cannot read (exit code 3), named on standard error with the line of
+    // A roadmap file that does not parse, is not UTF-8, is beyond the bound of a file, is
+    // empty, holds a root that is not a mapping or several documents is an input the command
+    // cannot read (exit code 3), named on standard error with the line of
     // its fault: the links to milestones cannot be resolved without it.
     let oversized = vec![b'#'; MAX_FILE_BYTES + 1];
     for (name, content, line) in [
@@ -1289,6 +1303,13 @@ fn a_roadmap_file_that_cannot_be_read_stops_the_command_with_its_line() {
             "line 2",
         ),
         ("roadmap-oversized", oversized.as_slice(), "line 1"),
+        ("roadmap-empty", b"".as_slice(), "line 1"),
+        ("roadmap-list", b"\n- title: M0\n".as_slice(), "line 2"),
+        (
+            "roadmap-two-documents",
+            b"milestones: []\n---\nmilestones: []\n".as_slice(),
+            "line 2",
+        ),
     ] {
         let project = Project::new(name, &[(ROADMAP_FILE, content)]);
         let Err(LoadError::Read(error)) = milestones(project.root()) else {

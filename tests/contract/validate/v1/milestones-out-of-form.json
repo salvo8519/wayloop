@@ -1,0 +1,60 @@
+{
+  "description": "A milestone identifier out of its form in `milestones` (a leading zero) is refused by the schema of the command input at its pointer, with the reason `syntax` of a format and its one spelling, `M1`, as the fix; no check of the documents runs (#229).",
+  "covers": [
+    "SPEC-0001 R3"
+  ],
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "kind": "brief",
+          "schema_version": 1,
+          "id": "BRIEF-0001",
+          "title": "Freelancers record their working time from the terminal",
+          "status": "approved",
+          "origin": "light_requirements",
+          "owner": "@example-owner",
+          "problem": "Freelancers lose billable hours because recording time breaks their flow.",
+          "goals": [
+            "Record a time entry with one command",
+            "Export the entries of a month for an invoice"
+          ],
+          "users": [
+            "Freelance developers"
+          ],
+          "scope_in": [
+            "Time entries and monthly export"
+          ],
+          "scope_out": [
+            "Invoicing"
+          ],
+          "constraints": [
+            "Works offline"
+          ]
+        }
+      }
+    ],
+    "milestones": [
+      "M01"
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/error/code": "command_input",
+      "/error/pointer": "/milestones/0",
+      "/error/reason": "syntax",
+      "/error/fix": "M1",
+      "/meta/input_hash": "5edb2220f735fc497ff59551a2ef2fa64411b55bc2bba9a73e9d4b54a8c49250"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

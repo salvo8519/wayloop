@@ -41,7 +41,8 @@
     ],
     "base": null,
     "policy": null,
-    "adrs": null
+    "adrs": null,
+    "milestones": null
   },
   "expect": {
     "exit_code": 0,

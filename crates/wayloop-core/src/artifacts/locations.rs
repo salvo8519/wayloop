@@ -389,29 +389,23 @@ const ROADMAP_TITLE: &str = "title";
 /// runtime parsed it, for `milestones` of the input of `validate` (#229, decided by the
 /// maintainer on 2026-11-29): the first word of the `title` of each entry of its list
 /// `milestones`, kept when it is a milestone identifier, as the header row `Milestone` of a
-/// living specification is read (`M0 · Foundations` gives `M0`). Once each, in the order of
-/// their numbers. Any other member, entry or title is not a milestone of the roadmap and gives
-/// none: the file is checked by the tools that write it, not by `validate`. The list is
-/// bounded by the bytes of one document, so it is not bounded again.
+/// living specification is read (`M0 · Foundations` gives `M0`), in the order of the file;
+/// their order and a repeated identifier have no meaning, as in the input. Any other member,
+/// entry or title is not a milestone of the roadmap and gives none: the file is checked by the
+/// tools that write it, not by `validate`. The list is bounded by the bytes of one document,
+/// so it is not bounded again.
 #[must_use]
 pub fn roadmap_milestones(roadmap: &Map<String, Value>) -> Vec<MilestoneId> {
-    let titles = roadmap
+    roadmap
         .get(ROADMAP_MILESTONES)
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
-        .filter_map(|milestone| milestone.get(ROADMAP_TITLE)?.as_str());
-    let mut numbered: Vec<(u64, &str)> = titles
+        .filter_map(|milestone| milestone.get(ROADMAP_TITLE)?.as_str())
         .map(markdown::first_word)
         .filter(|id| format::accepts(Format::MilestoneId, id))
-        .filter_map(|id| Some((id.strip_prefix('M')?.parse().ok()?, id)))
-        .collect();
-    numbered.sort_unstable();
-    numbered.dedup();
-    numbered
-        .into_iter()
-        .map(|(_, id)| MilestoneId::new(id))
+        .map(MilestoneId::new)
         .collect()
 }
 
@@ -753,7 +747,8 @@ mod tests {
             .into_iter()
             .map(|id| id.as_str().to_owned())
             .collect();
-        assert_eq!(read, ["M0", "M2", "M3", "M12"]);
+        // In the order of the file, a repeated identifier kept: neither has a meaning.
+        assert_eq!(read, ["M12", "M0", "M2", "M0", "M3"]);
         // A roadmap with no list of milestones plans none.
         for empty in [
             json!({}),
