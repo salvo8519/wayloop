@@ -3,14 +3,16 @@
 //! are contract cases in `tests/contract/validate/v1/`.
 
 use serde_json::{Value, json};
-use wayloop_schemas::NotDoneReason;
 use wayloop_schemas::examples::{
     change, council_report, epic, gate, handover, milestone, specification, story, task,
 };
+use wayloop_schemas::value::ProjectPath;
+use wayloop_schemas::{NotDoneReason, Source};
 
+use crate::artifacts::locations::{QUOTED_CHARS, ROADMAP_FILE};
 use crate::artifacts::tests::{
     at, entry, found, linked, project, read, read_input, stored, the_only_error, titled, validate,
-    validated, with,
+    validated, validated_beside, with,
 };
 use crate::artifacts::{Validation, checks, codes};
 use crate::{Code, Error, Reason};
@@ -844,4 +846,192 @@ fn a_requirement_listed_twice_is_read_as_its_first_entry() {
         found(&validation.errors),
         coded(codes::PART_INVALID, "/requirements/4/id", Reason::Duplicate)
     );
+}
+
+/// The [`project`] with `extra` after it, validated with the milestones of the roadmap file
+/// `milestones` (#229).
+fn validated_with_roadmap(extra: Vec<Value>, milestones: &[&str]) -> Validation {
+    let beside = json!({"milestones": milestones});
+    validated_beside(extra, beside.as_object().cloned().unwrap_or_default())
+}
+
+#[test]
+fn a_milestone_planned_in_the_roadmap_file_resolves_a_link_no_artifact_carries() {
+    // #229, decided by the maintainer on 2026-11-29: the milestones of `roadmap/roadmap.yaml`
+    // are targets of links, as the milestone artifacts of the set are.
+    // Without the roadmap, the link is missing.
+    let missing = validated(vec![with(specification_in("M7"), "id", json!("SPEC-0007"))]);
+    assert_eq!(
+        found(&missing.errors),
+        coded(codes::LINK_MISSING, "/milestone", Reason::Missing)
+    );
+    // With it, the milestone is found; another milestone is not.
+    let spec = with(specification_in("M7"), "id", json!("SPEC-0007"));
+    let resolved = validated_with_roadmap(vec![spec.clone()], &["M0", "M7"]);
+    assert_eq!(resolved.errors, []);
+    let other = validated_with_roadmap(vec![spec], &["M6"]);
+    assert_eq!(
+        found(&other.errors),
+        coded(codes::LINK_MISSING, "/milestone", Reason::Missing)
+    );
+    // A story too: its link resolves, and its milestone, which differs from that of its epic
+    // (M1), is still refused by the hierarchy (R15).
+    let story = story_with("STORY-0002", "milestone", json!("M7"));
+    let hierarchy = validated_with_roadmap(vec![story], &["M7"]);
+    assert_eq!(
+        found(&hierarchy.errors),
+        coded(codes::HIERARCHY_MISMATCH, "/milestone", Reason::Conflict)
+    );
+}
+
+#[test]
+fn an_unreadable_roadmap_file_gives_a_warning_and_the_links_resolve_against_the_set() {
+    // #229, decided by the maintainer on 2026-11-29: the runtime reports a roadmap file it did
+    // not read, and gives no milestones; the core warns once, at the member, with the file and
+    // the line of the fault, and the link to a milestone only the file would hold is missing.
+    let roadmap = Some(ProjectPath::new(ROADMAP_FILE));
+    for (unreadable, reason, line) in [
+        (
+            json!({"fault": "syntax", "line": 2, "message": "did not find expected node content"}),
+            Reason::Syntax,
+            Some(2),
+        ),
+        (json!({"fault": "link"}), Reason::State, None),
+        (json!({"fault": "not_a_file"}), Reason::State, None),
+        (
+            json!({"fault": "read", "message": "Permission denied (os error 13)"}),
+            Reason::State,
+            None,
+        ),
+    ] {
+        let spec = with(specification_in("M7"), "id", json!("SPEC-0007"));
+        let beside = json!({"roadmap_unreadable": unreadable});
+        let validation = validated_beside(vec![spec], beside.as_object().cloned().unwrap());
+        assert_eq!(validation.failures, []);
+        assert_eq!(
+            found(&validation.errors),
+            coded(codes::LINK_MISSING, "/milestone", Reason::Missing),
+            "{unreadable}"
+        );
+        assert_eq!(
+            found(&validation.warnings),
+            coded(codes::ROADMAP_UNREADABLE, "/roadmap_unreadable", reason),
+            "{unreadable}"
+        );
+        let warning = &validation.warnings[0];
+        assert_eq!(warning.document(), None);
+        assert_eq!(warning.fix(), None);
+        assert_eq!(warning.expected(), None);
+        let Some(Source::File { file, line: at }) = warning.location() else {
+            panic!("{warning:?}");
+        };
+        assert_eq!(Some(file.clone()), roadmap);
+        assert_eq!(at.map(|l| l.get().get()), line);
+        // The message names the file and carries what the parser or the platform said.
+        assert!(warning.message().contains(ROADMAP_FILE), "{warning:?}");
+        if let Some(said) = unreadable["message"].as_str() {
+            assert!(warning.message().contains(said), "{warning:?}");
+        }
+        // Without milestones, links to them resolve against the set only, and the message
+        // says so.
+        assert!(warning.message().contains(SET_ONLY), "{warning:?}");
+    }
+    // Milestones given beside the member still resolve: each member keeps its meaning, and
+    // the runtime never gives both. The message then does not claim the set alone resolves
+    // them (SPEC-0001 R28).
+    let spec = with(specification_in("M7"), "id", json!("SPEC-0007"));
+    let beside = json!({"milestones": ["M7"], "roadmap_unreadable": {"fault": "link"}});
+    let both = validated_beside(vec![spec], beside.as_object().cloned().unwrap());
+    let warning = only_warning(&both);
+    assert_eq!(warning.code().clone(), codes::ROADMAP_UNREADABLE);
+    assert!(!warning.message().contains(SET_ONLY), "{warning:?}");
+}
+
+#[test]
+fn a_line_of_an_unreadable_roadmap_file_without_the_fault_syntax_is_refused() {
+    // SPEC-0001 R28 (#229, decided by the maintainer on 2026-11-29): only the fault `syntax`
+    // has a line; with another fault the line is refused as a command input, `conflict` at the
+    // line, without `fix` or `expected`, since no value written there is accepted.
+    for fault in ["link", "not_a_file", "read"] {
+        let input = json!({"documents": [], "roadmap_unreadable": {"fault": fault, "line": 2}});
+        let errors = crate::artifacts::input::rules(&input);
+        assert_eq!(
+            found(&errors),
+            coded(
+                crate::COMMAND_INPUT,
+                "/roadmap_unreadable/line",
+                Reason::Conflict
+            ),
+            "{fault}"
+        );
+        assert_eq!(errors[0].fix(), None);
+        assert_eq!(errors[0].expected(), None);
+        assert!(errors[0].message().contains(fault), "{:?}", errors[0]);
+    }
+    for given in [
+        json!({"fault": "syntax", "line": 2}),
+        json!({"fault": "link"}),
+        json!({"fault": "read", "line": null}),
+    ] {
+        let input = json!({"documents": [], "roadmap_unreadable": given});
+        assert_eq!(crate::artifacts::input::rules(&input), [], "{given}");
+    }
+}
+
+/// What the warning `roadmap_unreadable` says when no milestones are given beside it.
+const SET_ONLY: &str = "resolve against the artifacts of the set only";
+
+#[test]
+fn the_message_of_an_unreadable_roadmap_file_is_quoted_within_its_bound() {
+    // A message of the input is text of the caller: the warning carries it cut to
+    // `QUOTED_CHARS` characters, counted as characters, then `...`, as every quote of user
+    // text (SPEC-0001 R28).
+    let exact = "\u{e9}".repeat(QUOTED_CHARS);
+    for (given, carried) in [
+        (exact.clone(), exact.clone()),
+        (format!("{exact}x"), format!("{exact}...")),
+    ] {
+        let beside = json!({"roadmap_unreadable": {"fault": "read", "message": given}});
+        let validation = validated_beside(vec![], beside.as_object().cloned().unwrap());
+        let warning = only_warning(&validation);
+        let message = warning.message();
+        assert!(message.contains(&format!(": {carried}.")), "{message}");
+        assert!(!message.contains(&format!("{exact}x")), "{message}");
+    }
+}
+
+/// The living specification of the examples whose milestone is `milestone`.
+fn specification_in(milestone: &str) -> Value {
+    with(specification(), "milestone", json!(milestone))
+}
+
+#[test]
+fn a_milestone_artifact_of_the_set_is_found_before_the_roadmap_file() {
+    // #229: the roadmap file adds targets, it never hides the status of an artifact. M1,
+    // superseded by M2 of the roadmap, is still superseded for the links to it.
+    let superseded = with(milestone(), "status", json!("superseded"));
+    let superseded = with(superseded, "superseded_by", json!(["M2"]));
+    let entries: Vec<Value> = project()
+        .into_iter()
+        .map(|d| {
+            if d["id"] == "M1" {
+                superseded.clone()
+            } else {
+                d
+            }
+        })
+        .map(entry)
+        .collect();
+    let validation = validate(&read_input(
+        json!({"documents": entries, "milestones": ["M1", "M2"]}),
+    ));
+    // The four artifacts that link M1 (the living specification, the epic, the story and the
+    // task) each get `link_superseded`, with M2 as the fix; `superseded_by` of the milestone
+    // names M2, which only the roadmap file holds, and resolves.
+    let superseded = coded(codes::LINK_SUPERSEDED, "/milestone", Reason::State);
+    let four: Vec<_> = superseded.iter().cycle().take(4).cloned().collect();
+    assert_eq!(found(&validation.errors), four);
+    for error in &validation.errors {
+        assert_eq!(error.fix(), Some(&json!("M2")), "{error:?}");
+    }
 }

@@ -29,8 +29,8 @@ From a plan to work that agents can take: stories, specifications and tasks must
 - **R6**: THE ENGINE SHALL keep status consistent in both directions between files and tracker.
 
 ## Acceptance criteria
-- **AC1**: Given a plan generated twice, when synced, then no duplicate issue exists. Verification: end-to-end.
-- **AC2**: Given a task scored 8 with threshold 6, when planned, then it is expanded into subtasks. Verification: TDD.
+- **AC1** (R4): Given a plan generated twice, when synced, then no duplicate issue exists. Verification: end-to-end.
+- **AC2** (R3): Given a task scored 8 with threshold 6, when planned, then it is expanded into subtasks. Verification: TDD.
 
 ## Interfaces
 - wayloop plan roadmap | stories | tasks; wayloop issues generate [--dry-run].

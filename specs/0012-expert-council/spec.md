@@ -27,10 +27,11 @@ A new idea needs several points of view before it becomes a plan. A single conte
 - **R4**: THE ENGINE SHALL produce a report with decisions, rejected alternatives, dissent, risks and open questions.
 - **R5**: THE ENGINE SHALL leave unresolved conflicts to the maintainer.
 - **R6**: THE ENGINE SHALL support a one-mind mode in a single context and an independent mode with one executor per role.
+- **R7**: WHERE the one-mind mode is configured, THE ENGINE SHALL run the council within the budget of its phase (#229, decided by the maintainer on 2026-11-29).
 
 ## Acceptance criteria
-- **AC1**: Given two roles with opposite recommendations, when the report is produced, then the dissent is recorded and the question reaches the gate. Verification: TDD.
-- **AC2**: Given the one-mind mode, when run on the reference brief, then the cost stays within the budget of the phase. Verification: benchmark.
+- **AC1** (R4, R5): Given two roles with opposite recommendations, when the report is produced, then the dissent is recorded and the question reaches the gate. Verification: TDD.
+- **AC2** (R7): Given the one-mind mode, when run on the reference brief, then the cost stays within the budget of the phase. Verification: benchmark.
 
 ## Interfaces
 - wayloop council run [--mode one-mind|independent]; roles in .agents/agents/.

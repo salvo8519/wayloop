@@ -30,9 +30,9 @@ The plan lives in GitHub issues (ADR 0002). The engine must read and write it re
 - **R7**: THE ENGINE SHALL expose one adapter interface so that GitLab can be added without changing the core.
 
 ## Acceptance criteria
-- **AC1**: Given a recorded GitHub API session, when the cache is rebuilt, then it equals the incremental cache. Verification: contract test.
-- **AC2**: Given an issue edited by a person between read and write, when the engine writes, then the write is refused and re-proposed. Verification: TDD.
-- **AC3**: Given an invalid structured block, when synced, then a question is posted and nothing else changes. Verification: end-to-end.
+- **AC1** (R4): Given a recorded GitHub API session, when the cache is rebuilt, then it equals the incremental cache. Verification: contract test.
+- **AC2** (R5): Given an issue edited by a person between read and write, when the engine writes, then the write is refused and re-proposed. Verification: TDD.
+- **AC3** (R3): Given an invalid structured block, when synced, then a question is posted and nothing else changes. Verification: end-to-end.
 
 ## Interfaces
 - Adapter trait in the runtime crate; wayloop issues sync with dry run.

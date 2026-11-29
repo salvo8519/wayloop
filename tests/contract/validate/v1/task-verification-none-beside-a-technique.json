@@ -401,7 +401,9 @@
         "property",
         "contract",
         "benchmark",
-        "judge"
+        "judge",
+        "model_exploration",
+        "manual"
       ],
       "/meta/input_hash": "288e02e543e9f58a3af173410ec3f2d9711c3e3bb5f65ae8afb7bfcac54dca83"
     },

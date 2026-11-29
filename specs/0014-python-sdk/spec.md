@@ -26,8 +26,8 @@ Teams automate in Python and run notebooks. They need the engine as a library, w
 - **R4**: THE SDK SHALL publish wheels for the supported platforms and Python versions.
 
 ## Acceptance criteria
-- **AC1**: Given the contract tests of the CLI, when run through the SDK, then they all pass. Verification: contract test.
-- **AC2**: Given a clean environment on each platform, when installed from PyPI, then the smoke test passes. Verification: end-to-end.
+- **AC1** (R1): Given the contract tests of the CLI, when run through the SDK, then they all pass. Verification: contract test.
+- **AC2** (R4): Given a clean environment on each platform, when installed from PyPI, then the smoke test passes. Verification: end-to-end.
 
 ## Interfaces
 - Package wayloop on PyPI.

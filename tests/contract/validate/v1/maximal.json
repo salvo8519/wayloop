@@ -1,5 +1,5 @@
 {
-  "description": "Every member of the input given: two briefs read from files with their lines, the statuses of the default branch, the policy, the ADR numbers and the folders of the locations found.",
+  "description": "Every member of the input given: two briefs read from files with their lines, the statuses of the default branch, the policy, the ADR numbers, the folders of the locations found, the milestones of the roadmap file and the report of a roadmap file not read, which gives the only warning (both added to version 1, never released: #229, decided by the maintainer on 2026-11-29).",
   "covers": [
     "SPEC-0001 R1",
     "SPEC-0001 R12"
@@ -109,7 +109,15 @@
     "language": "en",
     "locations": [
       "plan_briefs"
-    ]
+    ],
+    "milestones": [
+      "M1"
+    ],
+    "roadmap_unreadable": {
+      "fault": "syntax",
+      "line": 3,
+      "message": "did not find expected node content"
+    }
   },
   "expect": {
     "exit_code": 0,
@@ -125,14 +133,20 @@
       },
       "/data/documents/1/id": "BRIEF-0002",
       "/data/documents/1/status": "draft",
-      "/meta/input_hash": "aa10d45af50e8760e3b77a5398fa56392744e162d8d1a57ec116ed35f6d8dea1"
+      "/diagnostics/warnings/0/code": "roadmap_unreadable",
+      "/diagnostics/warnings/0/pointer": "/roadmap_unreadable",
+      "/diagnostics/warnings/0/source": {
+        "file": "roadmap/roadmap.yaml",
+        "line": 3
+      },
+      "/meta/input_hash": "794efa22a8a5bbcc7677060792aceebacc6c0275ad0b8c0e070589f88c9322c1"
     },
     "absent": [
       "/error"
     ],
     "lengths": {
       "/data/documents": 2,
-      "/diagnostics/warnings": 0
+      "/diagnostics/warnings": 1
     }
   }
 }

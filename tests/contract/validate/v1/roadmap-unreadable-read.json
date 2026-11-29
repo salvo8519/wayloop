@@ -1,0 +1,37 @@
+{
+  "description": "The platform did not let the roadmap file be read: it is reported in roadmap_unreadable with the fault read and what the platform said, and the result succeeds with the one warning roadmap_unreadable, reason state, whose source is the file without a line and whose message carries what the platform said (#229, decided by the maintainer on 2026-11-29).",
+  "covers": [
+    "SPEC-0001 R28"
+  ],
+  "input": {
+    "documents": [],
+    "roadmap_unreadable": {
+      "fault": "read",
+      "message": "Permission denied (os error 13)"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/diagnostics/warnings/0/code": "roadmap_unreadable",
+      "/diagnostics/warnings/0/pointer": "/roadmap_unreadable",
+      "/diagnostics/warnings/0/reason": "state",
+      "/diagnostics/warnings/0/source": {
+        "file": "roadmap/roadmap.yaml"
+      },
+      "/meta/input_hash": "9ba55ea125ee2f17a744f0aac1265b2723e6fc43e2f068e2510cc48904c7ac31"
+    },
+    "absent": [
+      "/error",
+      "/diagnostics/errors",
+      "/diagnostics/warnings/0/fix",
+      "/diagnostics/warnings/0/source/line"
+    ],
+    "lengths": {
+      "/data/documents": 0,
+      "/diagnostics/warnings": 1
+    }
+  }
+}

@@ -34,7 +34,8 @@ specs/
 3. **Every requirement has at least one acceptance criterion**, and every acceptance criterion
    becomes a test, written before the code where it pays.
 4. **Every task names its verification technique**: TDD, BDD scenario, end-to-end, property,
-   contract test, or none for documentation and tooling.
+   contract test, benchmark, judge, model exploration, manual, or none for documentation and
+   tooling (the words of SPEC-0001, Markdown form).
 5. **Pull request titles and bodies cite the specification**:
    `feat(ledger): chain events by hash [SPEC-0002 R3]`.
 6. Changing an `Approved` specification requires a pull request that edits it first.

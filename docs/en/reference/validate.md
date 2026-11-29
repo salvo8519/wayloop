@@ -66,6 +66,27 @@ a file or is reached through a symbolic link, `adrs` is not given and the check
 `adr_citations` is not done. A folder with more than 10,000 files of ADRs is refused as a
 usage error.
 
+Discovered or named, the command also gives in `milestones` the identifiers of the milestones
+listed in the roadmap file `roadmap/roadmap.yaml`, where a project such as this repository keeps
+its plan: the first word of the `title` of each entry of its list `milestones`, when it has the
+form of a milestone identifier, so `M0 · Foundations` gives `M0`, as the header row `Milestone`
+of a living specification is read. They are given in the order of the file. Any other member,
+entry or title gives none. When the file does not exist, nor the folder `roadmap`, `milestones`
+is not given. The file is read alone: it is not counted in the 32 MiB of counted bytes of the
+set. A roadmap file that exists but is not read never stops the command and is never ignored:
+the command gives no `milestones` and gives `roadmap_unreadable` instead, which the engine
+reports as the warning `roadmap_unreadable`. Its fault is `syntax`, with the line of the fault,
+when the file is larger than 1 MiB, is not UTF-8, is empty, holds more than one YAML document,
+holds a document that is not a mapping, or breaks any other rule of the YAML files below: it
+does not parse, gives a key twice in one mapping, holds a number JSON cannot hold or a tag
+outside the core schema, nests values deeper than 64 levels, or would take more than 8 MiB of
+counted bytes once parsed. It is `link` when the file, or the folder `roadmap`, is a symbolic
+link, which is not followed; `not_a_file` when something else is in their place, such as a
+folder named `roadmap.yaml` or a file named `roadmap`; and `read` when the platform does not let
+the file be read, for example for lack of permission. With no `milestones`, the links to
+milestones then resolve against the set only. The warning quotes what the parser or the
+platform reported, at most 80 characters of it.
+
 YAML files are read with the YAML 1.2 core schema: `no`, `on`, `yes` and dates such as
 `2026-11-17` are strings, and a quoted value is always a string. A file is refused, as an
 `unreadable` entry with the line of the fault (code `artifact_schema`, reason `syntax`), when it
@@ -223,7 +244,10 @@ until the tracker is read, so a link to it is missing.
 | Every type | `superseded_by` |
 
 - A link to an identifier that no artifact of the set carries is `link_missing`, reason
-  `missing`, at the member of the link.
+  `missing`, at the member of the link, unless the identifier is among `milestones`: a
+  milestone of the roadmap file is a target too. A milestone of the set is found first, so its
+  status still counts; a milestone of the roadmap file has no status of the model, so it is
+  never superseded.
 - A link to a superseded artifact is `link_superseded`, reason `state`. Its replacements are the
   identifiers of its `superseded_by`. With exactly one, that identifier is in `fix`, applicable
   as is, for example `"SPEC-0001"`, and `expected` lists it alone. With several, neither `fix`
@@ -352,7 +376,8 @@ empty gives an empty value, which the schema refuses when the member needs one.
 
 The verification words are matched without regard to case in the text after `Verification:`
 up to the first full stop, in the order they appear; other words are ignored, so
-`property test for production, TDD for validation` gives `[property, tdd]`:
+`property test for production, TDD for validation` gives `[property, tdd]`. A negation is not
+read: `not manual` gives `manual`.
 
 | Word | Value |
 | --- | --- |
@@ -363,6 +388,8 @@ up to the first full stop, in the order they appear; other words are ignored, so
 | `contract`, `contract test` | `contract` |
 | `benchmark` | `benchmark` |
 | `judge` | `judge` |
+| `model exploration` | `model_exploration` |
+| `manual` | `manual` |
 | `none` | `none` |
 
 Four faults have no member in the document model and are refused by the normalisation, with
@@ -579,6 +606,8 @@ absent member. The input schema is closed: a member it does not list is refused.
 | `base` | list of `{id, status}` | no | Statuses on the default branch of the artifacts of the set, for the check `statuses`; one entry per identifier: an identifier given a second time is refused as a command input (`command_input`, `duplicate` at its `id`, the `id` of the first entry and then its own in `pointers`), since the engine does not choose between two statuses. An entry that names no artifact of the set is not read. Absent: the check is not done. The command line reads it from git (see Usage) |
 | `policy` | object `{types, scopes, areas}`: at most 32 types, 256 scopes and 256 areas, each a name of the policy, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters (format `policy-name`) | no | The subset of the project policy the model reads. The checks `title_format` and `branch_name` read its `types`, the check `commit_header` its `types` and `scopes`, the check `areas` its `areas`. Absent: the default policy applies, the policy of the Wayloop repository, and `meta.defaults_applied` lists it when the set holds an epic, a task, a pull request or a commit, whose checks read it. A policy with more names, or with a name out of its form or longer than 32 characters, is refused as a command input (`command_input`), at the list or at the name, and no check of the documents runs |
 | `adrs` | list of integers from 1 | no | Numbers of the ADRs of the project, for the check `adr_citations`. Absent: citations are not checked, and the check is not done. The command line fills it from the file names of `docs/en/project/adr/` when that folder exists |
+| `milestones` | list of milestone identifiers, such as `M0` | no | Identifiers of the milestones listed in the roadmap file, for the check `links`: a link to one of them resolves when no artifact of the set carries it. Their order and a repeated identifier have no meaning. Absent: links to milestones resolve against the set only. The command line fills it from `roadmap/roadmap.yaml` when that file exists and is read |
+| `roadmap_unreadable` | object `{fault, line, message}` | no | The roadmap file exists but was not read, and why: `fault` is `syntax` (the file is not one YAML document whose root is a mapping, within its bounds), `link` (the file, or a folder above it, is a symbolic link), `not_a_file` (something else is in their place) or `read` (the platform did not let it be read); `line`, an integer from 1, is the line of the fault, given with the fault `syntax` only and absent when no line applies: beside another fault it is refused as a command input (`command_input`, `conflict` at `/roadmap_unreadable/line`, without `fix`); `message` is what the parser or the platform reported, for a person, which the warning quotes, at most 80 characters of it. It gives the warning `roadmap_unreadable`. Milestones given beside it still resolve; the command line never gives both. Absent: nothing to report |
 | `locations` | list of `plan_briefs`, `plan_council`, `plan_items`, `specs`, for the folders `plan/briefs`, `plan/council`, `plan/items` and `specs` | no | The folders of the locations that exist in the project, when the documents were discovered there; their order and a repeated folder have no meaning, they are not compared with the `file` origins of the documents, and `[]` means none, which gives the warning `artifact_location_missing`. Absent: the documents were named or sent directly, and the check `artifact_locations` is not done |
 | `language` | BCP 47 tag, for example `it` or `en-GB` | no | The language of the project. No check of this version reads it, so no default is applied or reported when it is absent; a check that needs it lists the default in `meta.defaults_applied` |
 
@@ -732,7 +761,8 @@ of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carr
 Warnings are listed in `diagnostics.warnings`, in the shape of an error; the result is not
 refused for them and the exit code does not change. They come in a fixed order: the warnings
 `identifier_location` in the order of the documents, then `link_broken_terminal`, then
-`adr_citation_missing`, each in the order of the documents, then `artifact_location_missing`.
+`adr_citation_missing`, each in the order of the documents, then `artifact_location_missing`,
+then `roadmap_unreadable`.
 
 | Code | Reason | Pointer | Meaning |
 | --- | --- | --- | --- |
@@ -740,6 +770,7 @@ refused for them and the exit code does not change. They come in a fixed order: 
 | `link_broken_terminal` | `missing`, `state` | The member of the link | A link of an artifact that is done or superseded, or of a hand-over record, is broken, as `link_missing` or `link_superseded` would say for another artifact, with the same `expected`, `fix` and `related` |
 | `adr_citation_missing` | `missing` | `/related/<i>` | A living specification cites an ADR whose number is not in `adrs` |
 | `artifact_location_missing` | `missing` | `/locations` | No folder of a location exists in the project where the documents were discovered, for example because the command ran in a subfolder of the project |
+| `roadmap_unreadable` | `syntax`, `state` | `/roadmap_unreadable` | The roadmap file exists but was not read: `syntax` for the fault `syntax`, `state` for `link`, `not_a_file` and `read`. `source` is the file `roadmap/roadmap.yaml` with the line of the fault when one is given; there is no `fix`, since no value written at the member makes the file readable. The message quotes the `message` of the input, at most 80 characters of it. Links to milestones resolve against the set only, unless `milestones` is given, so a link to a milestone only the file would hold gets `link_missing` |
 
 An unknown member gets the closest member, when one is close, in `fix`: for example `problem`
 for `problema`.

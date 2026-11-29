@@ -41,21 +41,21 @@ Agents and people drive the engine through commands. Every command must speak th
 - **R18**: WHEN a command is refused or fails, THE ENGINE SHALL put the error report in the top-level field `error` of the envelope and leave `data` out; a result that succeeded has `data` and no `error` (ADR 0009 C1, amended on 2026-11-20).
 
 ## Acceptance criteria
-- **AC1**: Given each command, when run with an input holding three independent errors, then errors lists all three, each with pointer, reason, expected and fix. Verification: contract test.
-- **AC2**: Given a golden input with each field changed or left out in turn, when validated, then every pointer names a field the client can act on. Verification: property test.
-- **AC3**: Given a schema snapshot, when an output field is renamed without a version bump, then CI fails. Verification: contract test.
-- **AC4**: Given an output larger than the budget, when returned, then it is truncated with a warning and a way to page. Verification: TDD.
-- **AC5**: Given a dry run of init, when executed, then no file changes and the planned changes are listed. Verification: end-to-end.
-- **AC6**: Given a ledger fixture, when wayloop cost runs, then totals equal the sum of the events in the range. Verification: TDD.
-- **AC7**: Given the same input with keys in different orders, when hashed on two platforms, then `input_hash` is identical. Verification: property test.
-- **AC8**: Given a project key in the user file, when the configuration is read, then it is refused with the pointer and the fix. Verification: TDD.
-- **AC9**: Given a value set by an environment variable, when `wayloop config show` runs, then the value and the source environment are reported. Verification: TDD.
-- **AC10**: Given every golden contract case, when run through the entry point and through the command line, then the two envelopes are identical in canonical JSON (R14, R15). Verification: contract test.
-- **AC11**: Given an envelope that holds the clock time of the call, a host name or an absolute path, when checked by the contract runner, then the check fails with the pointer of the value; given the same command run at two clock times on the same revision, whose envelope holds the `recorded_at` of a ledger event, then the two envelopes are identical and the check passes (R15). Verification: contract test.
-- **AC12**: Given a refused input, when sent through every channel, then each native error form carries the same envelope (R16). Verification: contract test.
-- **AC13**: Given an adapter that drops one output field, when the channel reconciler runs, then it fails naming the channel and the pointer of the field (R17). Verification: contract test.
-- **AC14**: Given the same input in the function-calling format of each supported provider, when translated, then every translation gives the same `input_hash` (R14, R15). Verification: contract test.
-- **AC15**: Given an input with one unknown field and one missing field, when validated, then the envelope has `error` with both errors in `errors`, no `data`, and exit code 1 (R2, R18). Verification: contract test.
+- **AC1** (R2): Given each command, when run with an input holding three independent errors, then errors lists all three, each with pointer, reason, expected and fix. Verification: contract test.
+- **AC2** (R2): Given a golden input with each field changed or left out in turn, when validated, then every pointer names a field the client can act on. Verification: property test.
+- **AC3** (R4): Given a schema snapshot, when an output field is renamed without a version bump, then CI fails. Verification: contract test.
+- **AC4** (R6): Given an output larger than the budget, when returned, then it is truncated with a warning and a way to page. Verification: TDD.
+- **AC5** (R8): Given a dry run of init, when executed, then no file changes and the planned changes are listed. Verification: end-to-end.
+- **AC6** (R10): Given a ledger fixture, when wayloop cost runs, then totals equal the sum of the events in the range. Verification: TDD.
+- **AC7** (R11): Given the same input with keys in different orders, when hashed on two platforms, then `input_hash` is identical. Verification: property test.
+- **AC8** (R7): Given a project key in the user file, when the configuration is read, then it is refused with the pointer and the fix. Verification: TDD.
+- **AC9** (R7, R13): Given a value set by an environment variable, when `wayloop config show` runs, then the value and the source environment are reported. Verification: TDD.
+- **AC10** (R14, R15): Given every golden contract case, when run through the entry point and through the command line, then the two envelopes are identical in canonical JSON. Verification: contract test.
+- **AC11** (R15): Given an envelope that holds the clock time of the call, a host name or an absolute path, when checked by the contract runner, then the check fails with the pointer of the value; given the same command run at two clock times on the same revision, whose envelope holds the `recorded_at` of a ledger event, then the two envelopes are identical and the check passes. Verification: contract test.
+- **AC12** (R16): Given a refused input, when sent through every channel, then each native error form carries the same envelope. Verification: contract test.
+- **AC13** (R17): Given an adapter that drops one output field, when the channel reconciler runs, then it fails naming the channel and the pointer of the field. Verification: contract test.
+- **AC14** (R14, R15): Given the same input in the function-calling format of each supported provider, when translated, then every translation gives the same `input_hash`. Verification: contract test.
+- **AC15** (R2, R18): Given an input with one unknown field and one missing field, when validated, then the envelope has `error` with both errors in `errors`, no `data`, and exit code 1. Verification: contract test.
 
 ## Errors
 

@@ -5,8 +5,9 @@
 //! with the code `command_input`, a member of an entry that belongs to another format
 //! (`conflict`), an `origin` with no member (`missing`) or more than one (`conflict`), `lines`
 //! without a file origin (`requires`, or `conflict` with another origin), an `unreadable` entry
-//! without a file origin (the same reasons: only a file can fail to parse), and an identifier
-//! given a second time in `base` (`duplicate`, #6). The keys and the lines of `lines` are rules
+//! without a file origin (the same reasons: only a file can fail to parse), an identifier
+//! given a second time in `base` (`duplicate`, #6), and a `line` of `roadmap_unreadable` beside
+//! a fault other than `syntax` (`conflict`, SPEC-0001 R28). The keys and the lines of `lines` are rules
 //! of the schema (#307).
 //!
 //! The schema and these rules are two stages: the rules run only on an input the schema
@@ -25,9 +26,9 @@ use serde_json::{Map, Value};
 use wayloop_schemas::contract::rules::ID;
 use wayloop_schemas::validate::{
     ArtifactFolder, BaseStatus, DocumentEntry, EntryFormat, InputKind, Origin, Policy,
-    ValidateInput,
+    RoadmapFault, RoadmapUnreadable, ValidateInput,
 };
-use wayloop_schemas::value::{IssueNumber, Line, MilestoneNumber, ProjectPath};
+use wayloop_schemas::value::{IssueNumber, Line, MilestoneId, MilestoneNumber, ProjectPath};
 
 use crate::command::COMMAND_INPUT;
 use crate::envelope::without_nulls;
@@ -46,6 +47,11 @@ pub(crate) struct Input {
     pub(crate) policy: Option<Policy>,
     /// The numbers of the ADRs of the project, when they are given.
     pub(crate) adrs: Option<BTreeSet<u64>>,
+    /// The identifiers of the milestones of the roadmap file, once each; empty when they are
+    /// not given, since links to milestones then resolve against the set only (#229).
+    pub(crate) milestones: BTreeSet<String>,
+    /// Why the roadmap file was not read, when the caller reports it (#229).
+    pub(crate) roadmap_unreadable: Option<RoadmapUnreadable>,
 }
 
 /// Where a document was read: the one member of its origin.
@@ -98,7 +104,38 @@ pub(crate) fn rules(input: &Value) -> Vec<Error> {
         }
     }
     base_rules(input, &mut errors);
+    roadmap_rules(input, &mut errors);
     errors
+}
+
+/// The rule of `roadmap_unreadable` the schema cannot state: only the fault `syntax` has a
+/// line (SPEC-0001 R28; #229, decided by the maintainer on 2026-11-29). A `line` beside another
+/// fault is refused with the reason `conflict` at the line, without `fix`, since no value
+/// written there is accepted (ADR 0009 C3).
+fn roadmap_rules(input: &Value, errors: &mut Vec<Error>) {
+    let Some(unreadable) = input
+        .get(RoadmapUnreadable::MEMBER)
+        .and_then(Value::as_object)
+    else {
+        return;
+    };
+    let fault = unreadable
+        .get(RoadmapUnreadable::FAULT)
+        .and_then(Value::as_str);
+    let given = unreadable
+        .get(RoadmapUnreadable::LINE)
+        .is_some_and(|line| !line.is_null());
+    let Some(fault) = fault.filter(|f| given && *f != RoadmapFault::Syntax.id()) else {
+        return;
+    };
+    let message = format!(
+        "A line is given only with the fault `{}`, not with `{fault}`; remove the line.",
+        RoadmapFault::Syntax.id()
+    );
+    let at = Pointer::root()
+        .join(RoadmapUnreadable::MEMBER)
+        .join(RoadmapUnreadable::LINE);
+    errors.push(Error::new(COMMAND_INPUT, message, at, Reason::Conflict));
 }
 
 /// The rule of `base` the schema cannot state: one status per artifact. Each entry whose `id`
@@ -145,12 +182,20 @@ pub(crate) fn read(input: &Value) -> Result<Input, Box<Error>> {
     let adrs = typed
         .adrs
         .map(|numbers| numbers.into_iter().map(|n| n.get().get()).collect());
+    let milestones = typed
+        .milestones
+        .unwrap_or_default()
+        .into_iter()
+        .map(MilestoneId::into_string)
+        .collect();
     Ok(Input {
         documents,
         base: typed.base,
         locations: typed.locations,
         policy: typed.policy,
         adrs,
+        milestones,
+        roadmap_unreadable: typed.roadmap_unreadable,
     })
 }
 

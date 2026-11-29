@@ -35,10 +35,10 @@ Specifications written once stop governing the code. The current behaviour must 
 - **R12**: THE ENGINE SHALL report the coverage of a specification as the list of its units with their state, their evidence and the commit it was produced on, never as a single figure alone.
 
 ## Acceptance criteria
-- **AC1**: Given a delta that modifies a missing requirement, when validated, then it fails with the requirement id. Verification: TDD.
-- **AC2**: Given a closed change, when archived, then the living specification contains the merged requirements. Verification: TDD.
-- **AC3**: Given a plan task without a requirement, when analysed, then it is reported. Verification: TDD.
-- **AC4**: Given a criterion with technique judge, when verified, then score and reasons are recorded. Verification: TDD.
+- **AC1** (R2): Given a delta that modifies a missing requirement, when validated, then it fails with the requirement id. Verification: TDD.
+- **AC2** (R3): Given a closed change, when archived, then the living specification contains the merged requirements. Verification: TDD.
+- **AC3** (R4): Given a plan task without a requirement, when analysed, then it is reported. Verification: TDD.
+- **AC4** (R8): Given a criterion with technique judge, when verified, then score and reasons are recorded. Verification: TDD.
 - **AC5** (R9): Given a criterion with a passing test and no `covered` unit, when the change is analysed, then the criterion is reported as not met. Verification: TDD.
 - **AC6** (R10): Given a `needs_validation` verdict, when processed, then one question is opened with the missing fact and the issue waits at the gate. Verification: TDD.
 - **AC7** (R11): Given a second convergence run with no code change, when run, then no verifier is dispatched. Verification: TDD.

@@ -164,7 +164,7 @@
       "type": "string"
     },
     "Verification": {
-      "description": "A verification technique of a task or of an acceptance criterion (SPEC-0009 R7).\n\n- `tdd`: Test-driven development: a test written before the code.\n- `bdd`: Behaviour-driven development: a scenario in the language of the user.\n- `end_to_end`: A test of the whole system, through its interface.\n- `property`: A property test over generated inputs.\n- `contract`: A contract test against a published schema or case.\n- `benchmark`: A measurement against a stated threshold.\n- `judge`: A judgement against a rubric, which is then required (SPEC-0009 R8).\n- `none`: Verified by no technique, stated on purpose.",
+      "description": "A verification technique of a task or of an acceptance criterion (SPEC-0009 R7).\n\n- `tdd`: Test-driven development: a test written before the code.\n- `bdd`: Behaviour-driven development: a scenario in the language of the user.\n- `end_to_end`: A test of the whole system, through its interface.\n- `property`: A property test over generated inputs.\n- `contract`: A contract test against a published schema or case.\n- `benchmark`: A measurement against a stated threshold.\n- `judge`: A judgement against a rubric, which is then required (SPEC-0009 R8).\n- `model_exploration`: An exploration of the reachable states of a model of the system, each checked against stated properties (#229).\n- `manual`: A check made by a person, by hand (#229).\n- `none`: Verified by no technique, stated on purpose.",
       "enum": [
         "tdd",
         "bdd",
@@ -173,6 +173,8 @@
         "contract",
         "benchmark",
         "judge",
+        "model_exploration",
+        "manual",
         "none"
       ],
       "type": "string"

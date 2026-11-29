@@ -247,6 +247,39 @@
       ],
       "type": "object"
     },
+    "RoadmapFault": {
+      "description": "Why the roadmap file of the project was not read (#229, decided by the maintainer on 2026-11-29).\n\n- `syntax`: The file is not one YAML document whose root is a mapping, within the bounds of one file and one document: larger than its bound, not UTF-8, not valid YAML, empty, several documents, another root, or a document beyond its bound. `line` gives where.\n- `link`: The file, or a folder above it, is a symbolic link, which is not followed.\n- `not_a_file`: Something else is in its place: a folder or a special file for the file, a file for a folder above it.\n- `read`: The platform did not let the file, or a folder above it, be read, for example for lack of permission.",
+      "enum": [
+        "syntax",
+        "link",
+        "not_a_file",
+        "read"
+      ],
+      "type": "string"
+    },
+    "RoadmapUnreadable": {
+      "additionalProperties": false,
+      "description": "The roadmap file of the project exists but was not read, and why (#229, decided by the maintainer on 2026-11-29).",
+      "properties": {
+        "fault": {
+          "$ref": "#/$defs/RoadmapFault",
+          "description": "Why the file was not read. Named `fault`, not `reason`, so that `reason` keeps the one vocabulary of the reasons of an error (ADR 0009 C3)."
+        },
+        "line": {
+          "description": "Line of the fault, counted from 1, with the fault `syntax` only: beside another fault it is refused with the reason `conflict` (SPEC-0001 R28). Absent when no line applies.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "message": {
+          "description": "What the parser or the platform reported, for a person. Absent when there is nothing more to say than the fault. The warning quotes at most its first 80 characters, then `...`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fault"
+      ],
+      "type": "object"
+    },
     "Status": {
       "description": "Status of an artifact (SPEC-0001 R5), as any type allows it.\n\n- `draft`: Written, not approved.\n- `approved`: Approved by a person.\n- `surveyed`: A specification written by the survey of an existing project, not approved.\n- `implementing`: Work on it has started.\n- `done`: Delivered; terminal.\n- `superseded`: Replaced by other artifacts; terminal.",
       "enum": [
@@ -300,9 +333,22 @@
       },
       "type": "array"
     },
+    "milestones": {
+      "description": "Identifiers of the milestones listed in the roadmap file of the project, for the check `links`: a link to one of them resolves, as a link to a milestone of the set does; a milestone of the set is found first (SPEC-0001, Where artifacts live; #229). Their order and a repeated identifier have no meaning. Absent: links to milestones resolve against the milestones of the set only.",
+      "items": {
+        "description": "Identifier of a milestone: `M` and a number from 0 without a leading zero, for example `M0` or `M12`; it records the order of creation, not of delivery.",
+        "format": "milestone-id",
+        "type": "string"
+      },
+      "type": "array"
+    },
     "policy": {
       "$ref": "#/$defs/Policy",
       "description": "The subset of the project policy. Absent: the default policy applies."
+    },
+    "roadmap_unreadable": {
+      "$ref": "#/$defs/RoadmapUnreadable",
+      "description": "The roadmap file of the project exists but was not read, and why, for the warning `roadmap_unreadable` (SPEC-0001 R28; #229, decided by the maintainer on 2026-11-29); the command line then gives no `milestones`. Milestones given beside it still resolve. Absent: nothing to report, the file was read or does not exist."
     }
   },
   "required": [

@@ -12,6 +12,10 @@
 //! numbers: the runtime lists the files of [`ADR_FOLDER`] and passes their paths to
 //! [`adr_numbers`], which keeps the numbers of the files named as ADRs.
 //!
+//! The milestones planned in the roadmap file are not artifacts either, but links to them
+//! resolve: the runtime parses [`ROADMAP_FILE`] and passes its document to
+//! [`roadmap_milestones`], which keeps their identifiers (#229).
+//!
 //! A listing is bounded: the runtime keeps at most [`MAX_LISTED`] paths that [`is_stored`] or
 //! [`is_adr`] accepts, and stops there, so a folder of any size takes bounded memory.
 //!
@@ -29,6 +33,9 @@
 //! - [`MAX_PROJECT_BYTES`]: the counted bytes of every file read and every document built for
 //!   one set; a file beyond it is not loaded.
 //!
+//! - [`QUOTED_CHARS`]: the characters of a key, a value or a message of the input that a
+//!   message quotes, through [`quoted`].
+//!
 //! A file refused for a bound becomes an `unreadable` entry of the input, never an abort, so
 //! the envelope is always written. Counted bytes estimate the memory of the loaded input; the
 //! test `crates/wayloop-runtime/tests/memory.rs` checks on Linux that the resident memory a
@@ -37,10 +44,12 @@
 use core::fmt;
 use core::num::NonZeroU64;
 
+use serde_json::{Map, Value};
 use wayloop_schemas::Format;
 use wayloop_schemas::validate::ArtifactFolder;
-use wayloop_schemas::value::{AdrNumber, ProjectPath};
+use wayloop_schemas::value::{AdrNumber, MilestoneId, ProjectPath};
 
+use super::markdown;
 use crate::schema::format;
 
 /// Most files one set may hold (10,000), discovered or named; a larger set is refused.
@@ -71,6 +80,19 @@ pub const MAX_PROJECT_BYTES: usize = 32 << 20;
 
 // The set holds at least one file of the largest size and its document.
 const _: () = assert!(MAX_PROJECT_BYTES >= MAX_FILE_BYTES + MAX_DOCUMENT_BYTES);
+
+pub use wayloop_schemas::contract::rules::QUOTED_CHARS;
+
+/// `text`, written by a user or reported by a parser or the platform, as a message quotes it:
+/// at most [`QUOTED_CHARS`] characters, then `...` when it is longer. The scan stops at the
+/// bound, so a text of any size costs the bound.
+#[must_use]
+pub fn quoted(text: &str) -> String {
+    match text.char_indices().nth(QUOTED_CHARS) {
+        Some((end, _)) => format!("{}...", text.get(..end).unwrap_or_default()),
+        None => text.to_owned(),
+    }
+}
 
 /// How a stored file is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -368,6 +390,41 @@ fn adr_number(path: &str) -> Option<AdrNumber> {
     Some(AdrNumber::new(number))
 }
 
+/// The roadmap file of the project, relative to its root with `/` separators: the plan of
+/// milestones, epics and tasks kept as a file (#229, decided by the maintainer on 2026-11-29).
+/// Fixed: the file of this repository, as [`ADR_FOLDER`]. When it does not exist, is not a
+/// regular file or is reached through a link, `milestones` is not given.
+pub const ROADMAP_FILE: &str = "roadmap/roadmap.yaml";
+
+/// The member of the roadmap file that lists its milestones, and the member of each that
+/// holds its title.
+const ROADMAP_MILESTONES: &str = "milestones";
+const ROADMAP_TITLE: &str = "title";
+
+/// The identifiers of the milestones of `roadmap`, the document of [`ROADMAP_FILE`] as the
+/// runtime parsed it, for `milestones` of the input of `validate` (#229, decided by the
+/// maintainer on 2026-11-29): the first word of the `title` of each entry of its list
+/// `milestones`, kept when it is a milestone identifier, as the header row `Milestone` of a
+/// living specification is read (`M0 · Foundations` gives `M0`), in the order of the file;
+/// their order and a repeated identifier have no meaning, as in the input. Any other member,
+/// entry or title is not a milestone of the roadmap and gives none: the file is checked by the
+/// tools that write it, not by `validate`. The list is bounded by the bytes of one document,
+/// so it is not bounded again.
+#[must_use]
+pub fn roadmap_milestones(roadmap: &Map<String, Value>) -> Vec<MilestoneId> {
+    roadmap
+        .get(ROADMAP_MILESTONES)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|milestone| milestone.get(ROADMAP_TITLE)?.as_str())
+        .map(markdown::first_word)
+        .filter(|id| format::accepts(Format::MilestoneId, id))
+        .map(MilestoneId::new)
+        .collect()
+}
+
 /// Why a path, or a set of paths, is not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
@@ -449,9 +506,11 @@ pub fn given<S: AsRef<str>>(
 mod tests {
     use super::{
         ADR_FOLDER, LOCATIONS, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_NESTING,
-        MAX_PROJECT_BYTES, Refused, Stored, StoredFile, VALUE_COST_BYTES, adr_numbers, discovered,
-        given, is_adr, is_stored, named_identifier, stored_by_extension,
+        MAX_PROJECT_BYTES, QUOTED_CHARS, Refused, Stored, StoredFile, VALUE_COST_BYTES,
+        adr_numbers, discovered, given, is_adr, is_stored, named_identifier, quoted,
+        roadmap_milestones, stored_by_extension,
     };
+    use serde_json::json;
     use wayloop_schemas::value::ProjectPath;
 
     fn file(path: &str, stored: Stored) -> StoredFile {
@@ -459,6 +518,16 @@ mod tests {
             path: ProjectPath::new(path),
             stored,
         }
+    }
+
+    #[test]
+    fn a_long_text_is_quoted_cut_on_a_character() {
+        assert_eq!(QUOTED_CHARS, 80);
+        let exact = "\u{e9}".repeat(QUOTED_CHARS);
+        assert_eq!(quoted(&exact), exact);
+        let longer = format!("{exact}x");
+        assert_eq!(quoted(&longer), format!("{exact}..."));
+        assert_eq!(quoted(""), "");
     }
 
     #[test]
@@ -679,6 +748,42 @@ mod tests {
             .collect();
         assert_eq!(read, [2, 14, 10_000]);
         assert_eq!(adr_numbers(Vec::new()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn the_milestones_of_the_roadmap_file_are_the_first_words_of_their_titles() {
+        // #229, decided by the maintainer on 2026-11-29: a milestone of `roadmap/roadmap.yaml`
+        // is planned under `milestones`, and its identifier is the first word of its title,
+        // as in the header row `Milestone` of a living specification (`M0 · Foundations`).
+        let roadmap = json!({
+            "labels": [{"name": "M9 · not a milestone"}],
+            "milestones": [
+                {"title": "M12 · Later", "epics": []},
+                {"title": "M0 · Foundations"},
+                {"title": "M2"},
+                {"title": "M0 · Again"},
+                {"title": "M01 · Leading zero"},
+                {"title": "Foundations"},
+                {"title": " M3 · Indented"},
+                {"title": 4},
+                {"name": "M5 · No title"},
+                "M6 · Not an object",
+            ],
+        });
+        let read: Vec<String> = roadmap_milestones(roadmap.as_object().unwrap())
+            .into_iter()
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        // In the order of the file, a repeated identifier kept: neither has a meaning.
+        assert_eq!(read, ["M12", "M0", "M2", "M0", "M3"]);
+        // A roadmap with no list of milestones plans none.
+        for empty in [
+            json!({}),
+            json!({"milestones": "M1"}),
+            json!({"milestones": []}),
+        ] {
+            assert_eq!(roadmap_milestones(empty.as_object().unwrap()), []);
+        }
     }
 
     #[test]

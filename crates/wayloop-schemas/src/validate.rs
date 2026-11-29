@@ -18,8 +18,8 @@ use crate::artifact::ArtifactKind;
 use crate::contract::rules;
 use crate::error::document_index;
 use crate::value::{
-    AdrNumber, IssueNumber, LanguageTag, Line, MilestoneNumber, PolicyName, ProjectPath, ToolName,
-    free_object_schema,
+    AdrNumber, IssueNumber, LanguageTag, Line, MilestoneId, MilestoneNumber, PolicyName,
+    ProjectPath, ToolName, free_object_schema,
 };
 use crate::{Check, Pointer};
 
@@ -152,6 +152,53 @@ pub struct ParseError {
     pub line: Line,
     /// Message of the parser, for a person.
     pub message: String,
+}
+
+crate::contract_enum! {
+    /// Why the roadmap file of the project was not read (#229, decided by the maintainer on
+    /// 2026-11-29).
+    pub enum RoadmapFault {
+        /// The file is not one YAML document whose root is a mapping, within the bounds of one
+        /// file and one document: larger than its bound, not UTF-8, not valid YAML, empty,
+        /// several documents, another root, or a document beyond its bound. `line` gives where.
+        Syntax = "syntax",
+        /// The file, or a folder above it, is a symbolic link, which is not followed.
+        Link = "link",
+        /// Something else is in its place: a folder or a special file for the file, a file for
+        /// a folder above it.
+        NotAFile = "not_a_file",
+        /// The platform did not let the file, or a folder above it, be read, for example for
+        /// lack of permission.
+        Read = "read",
+    }
+}
+
+/// The roadmap file of the project exists but was not read, and why (#229, decided by the
+/// maintainer on 2026-11-29).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RoadmapUnreadable {
+    /// Why the file was not read. Named `fault`, not `reason`, so that `reason` keeps the one
+    /// vocabulary of the reasons of an error (ADR 0009 C3).
+    pub fault: RoadmapFault,
+    /// Line of the fault, counted from 1, with the fault `syntax` only: beside another fault it
+    /// is refused with the reason `conflict` (SPEC-0001 R28). Absent when no line applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<Line>,
+    /// What the parser or the platform reported, for a person. Absent when there is nothing
+    /// more to say than the fault. The warning quotes at most its first 80 characters, then
+    /// `...`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl RoadmapUnreadable {
+    /// The name of the member of the input of `validate` that holds it, which is also the
+    /// pointer of its warning.
+    pub const MEMBER: &str = "roadmap_unreadable";
+    /// The name of its member `fault`.
+    pub const FAULT: &str = "fault";
+    /// The name of its member `line`.
+    pub const LINE: &str = "line";
 }
 
 /// A document in the normalised form of its type, a JSON object checked by the schema of its
@@ -291,6 +338,19 @@ pub struct ValidateInput {
     /// the check is listed in `diagnostics.not_done` with the reason `input_absent`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adrs: Option<Vec<AdrNumber>>,
+    /// Identifiers of the milestones listed in the roadmap file of the project, for the check
+    /// `links`: a link to one of them resolves, as a link to a milestone of the set does; a
+    /// milestone of the set is found first (SPEC-0001, Where artifacts live; #229). Their order
+    /// and a repeated identifier have no meaning. Absent: links to milestones resolve against
+    /// the milestones of the set only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestones: Option<Vec<MilestoneId>>,
+    /// The roadmap file of the project exists but was not read, and why, for the warning
+    /// `roadmap_unreadable` (SPEC-0001 R28; #229, decided by the maintainer on 2026-11-29); the
+    /// command line then gives no `milestones`. Milestones given beside it still resolve.
+    /// Absent: nothing to report, the file was read or does not exist.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roadmap_unreadable: Option<RoadmapUnreadable>,
     /// Language of the project: the language of the prose of a document without its own
     /// `language`. When it is absent and a check needs it, the default is listed in
     /// `meta.defaults_applied`; no check of this version reads it.
@@ -370,7 +430,10 @@ pub struct ValidateData {
 
 #[cfg(test)]
 mod tests {
-    use super::{ArtifactFolder, DocumentEntry, EntryFormat, ValidateData, ValidateInput};
+    use super::{
+        ArtifactFolder, DocumentEntry, EntryFormat, RoadmapUnreadable, ValidateData, ValidateInput,
+    };
+    use crate::contract::rules::QUOTED_CHARS;
     use crate::contract::{Direction, schema_for};
     use serde_json::json;
 
@@ -385,6 +448,30 @@ mod tests {
             let line = format!("- `{}`: The folder `{}`:", folder.id(), folder.path());
             assert!(description.contains(&line), "{line} in {description}");
         }
+    }
+
+    #[test]
+    fn the_message_of_an_unreadable_roadmap_states_the_bound_of_a_quote() {
+        // The warning quotes the message within the one bound of a quote; the description
+        // states it, and this test keeps the two equal.
+        let schema = schema_for::<ValidateInput>(Direction::Input).unwrap();
+        assert!(
+            schema["properties"]
+                .get(RoadmapUnreadable::MEMBER)
+                .is_some()
+        );
+        let unreadable = &schema["$defs"]["RoadmapUnreadable"];
+        assert_eq!(unreadable["required"], json!([RoadmapUnreadable::FAULT]));
+        assert!(
+            unreadable["properties"]
+                .get(RoadmapUnreadable::LINE)
+                .is_some()
+        );
+        let described = unreadable["properties"]["message"]["description"]
+            .as_str()
+            .unwrap();
+        let bound = format!("at most its first {QUOTED_CHARS} characters");
+        assert!(described.contains(&bound), "{described}");
     }
 
     #[test]
