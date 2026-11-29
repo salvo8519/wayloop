@@ -136,7 +136,7 @@ const SECTIONS: [(&str, Section, &str); 7] = [
 
 /// The words of a verification text and the value each gives, in the order of SPEC-0001; a
 /// word of two words matches both, in order. Matched without regard to case.
-pub(crate) const VERIFICATION_WORDS: [(&str, Verification); 11] = [
+pub(crate) const VERIFICATION_WORDS: [(&str, Verification); 13] = [
     ("TDD", Verification::Tdd),
     ("BDD", Verification::Bdd),
     ("BDD scenario", Verification::Bdd),
@@ -147,6 +147,8 @@ pub(crate) const VERIFICATION_WORDS: [(&str, Verification); 11] = [
     ("contract test", Verification::Contract),
     ("benchmark", Verification::Benchmark),
     ("judge", Verification::Judge),
+    ("model exploration", Verification::ModelExploration),
+    ("manual", Verification::Manual),
     ("none", Verification::None),
 ];
 

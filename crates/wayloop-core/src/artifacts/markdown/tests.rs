@@ -5,6 +5,7 @@
 use core::num::NonZeroU64;
 
 use serde_json::{Value, json};
+use wayloop_schemas::artifact::Verification;
 use wayloop_schemas::examples;
 use wayloop_schemas::value::{Line, ProjectPath};
 
@@ -207,7 +208,7 @@ fn header_rows_are_split_at_commas_and_semicolons() {
 
 #[test]
 fn verification_text_with_no_mapped_word_is_refused_with_enum() {
-    let text = example_with("Verification: TDD.", "Verification: manual review.");
+    let text = example_with("Verification: TDD.", "Verification: reading the log.");
     let errors = validated(&text);
     assert_eq!(
         found(&errors),
@@ -229,7 +230,8 @@ fn verification_text_with_no_mapped_word_is_refused_with_enum() {
 fn every_verification_word_maps_to_its_value_in_the_order_written() {
     let text = example_with(
         "Verification: TDD.",
-        "Verification: none, judge, benchmark, contract test, Property, END-TO-END, BDD scenario, tdd.",
+        "Verification: none, manual review, Model exploration, judge, benchmark, contract test, \
+         Property, END-TO-END, BDD scenario, tdd.",
     );
     let (document, errors) = normalised(&text);
     assert_eq!(errors, []);
@@ -237,6 +239,8 @@ fn every_verification_word_maps_to_its_value_in_the_order_written() {
         document["acceptance_criteria"][0]["verification"],
         json!([
             "none",
+            "manual",
+            "model_exploration",
             "judge",
             "benchmark",
             "contract",
@@ -246,6 +250,16 @@ fn every_verification_word_maps_to_its_value_in_the_order_written() {
             "tdd"
         ])
     );
+}
+
+#[test]
+fn every_verification_value_has_a_word() {
+    for value in Verification::ALL {
+        assert!(
+            VERIFICATION_WORDS.iter().any(|(_, v)| *v == value),
+            "{value:?}"
+        );
+    }
 }
 
 #[test]

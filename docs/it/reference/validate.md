@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 30660985628c
+source_hash: e3673f5cb0f1
 ---
 # wayloop validate
 
@@ -393,6 +393,8 @@ ignorate, quindi `property test for production, TDD for validation` dà `[proper
 | `contract`, `contract test` | `contract` |
 | `benchmark` | `benchmark` |
 | `judge` | `judge` |
+| `model exploration` | `model_exploration` |
+| `manual` | `manual` |
 | `none` | `none` |
 
 Quattro difetti non hanno un membro nel modello di documento e sono rifiutati dalla

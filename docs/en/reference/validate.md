@@ -376,6 +376,8 @@ up to the first full stop, in the order they appear; other words are ignored, so
 | `contract`, `contract test` | `contract` |
 | `benchmark` | `benchmark` |
 | `judge` | `judge` |
+| `model exploration` | `model_exploration` |
+| `manual` | `manual` |
 | `none` | `none` |
 
 Four faults have no member in the document model and are refused by the normalisation, with

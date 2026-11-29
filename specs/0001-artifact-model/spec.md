@@ -466,7 +466,7 @@ One per capability (ADR 0014). The Markdown layout is the template in
 | `stories` | list of `STORY` identifiers | no | Stories covered, by identifier |
 | `user_stories` | list of strings | no | Stories written as prose, before or without a story artifact |
 | `requirements` | list of objects `{id, name, text, status}`, at least 1 | yes | EARS requirements; `id` is `R<k>`; `name` optional, changed by a rename (ADR 0008); `status` is `active` or `removed`; absent means `active`, which is not a default and gives no entry in `meta.defaults_applied` (decided by the maintainer on 2026-11-24) |
-| `acceptance_criteria` | list of objects `{id, requirements, text, verification, rubric}`, at least 1 | yes | `id` is `AC<k>`; `requirements` lists at least one `R<k>` of an active requirement; `verification` is a list of at least one of `tdd`, `bdd`, `end_to_end`, `property`, `contract`, `benchmark`, `judge`, `none`, where `none` is never given beside a technique (decided by the maintainer on 2026-11-25), and the order of the values and a repeated value carry no meaning; `rubric` is a string, required when `verification` contains `judge` (SPEC-0009 R8) |
+| `acceptance_criteria` | list of objects `{id, requirements, text, verification, rubric}`, at least 1 | yes | `id` is `AC<k>`; `requirements` lists at least one `R<k>` of an active requirement; `verification` is a list of at least one of `tdd`, `bdd`, `end_to_end`, `property`, `contract`, `benchmark`, `judge`, `model_exploration`, `manual`, `none` (`model_exploration` and `manual`, #229, decided by the maintainer on 2026-11-29), where `none` is never given beside a technique (decided by the maintainer on 2026-11-25), and the order of the values and a repeated value carry no meaning; `rubric` is a string, required when `verification` contains `judge` (SPEC-0009 R8) |
 | `interfaces` | list of strings | no | Commands, schemas and events, with versions |
 | `open_questions` | list of objects `{id, text, resolved}` | no | `id` is `Q<k>`, optional; `resolved` is a boolean |
 | `extra_sections` | list of objects `{heading, text}` | no | Sections outside the template, kept as prose and not validated; `heading` required and not empty, `text` optional, absent when the section has no content (decided by the maintainer on 2026-11-24) |
@@ -506,7 +506,9 @@ whose section is missing is then reported with the reason `missing`.
 
 Verification words, matched without regard to case in the text after `Verification:` up to
 the first full stop, in the order they appear; other words of that text are ignored. A text
-with no mapped word is refused with the reason `enum` and the words below in `expected`.
+with no mapped word is refused with the reason `enum` and the words below in `expected`. The
+words `model exploration` and `manual` are read by the same rule as the others (#229, decided
+by the maintainer on 2026-11-29).
 
 | Markdown word | Enum value |
 | --- | --- |
@@ -517,6 +519,8 @@ with no mapped word is refused with the reason `enum` and the words below in `ex
 | `contract`, `contract test` | `contract` |
 | `benchmark` | `benchmark` |
 | `judge` | `judge` |
+| `model exploration` | `model_exploration` |
+| `manual` | `manual` |
 | `none` | `none` |
 
 Cases the tables above leave open (decided by the maintainer on 2026-11-25). Each refusal below

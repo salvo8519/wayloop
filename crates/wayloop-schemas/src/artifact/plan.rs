@@ -77,6 +77,11 @@ crate::contract_enum! {
         Benchmark = "benchmark",
         /// A judgement against a rubric, which is then required (SPEC-0009 R8).
         Judge = "judge",
+        /// An exploration of the reachable states of a model of the system, each checked
+        /// against stated properties (#229).
+        ModelExploration = "model_exploration",
+        /// A check made by a person, by hand (#229).
+        Manual = "manual",
         /// Verified by no technique, stated on purpose.
         None = "none",
     }
