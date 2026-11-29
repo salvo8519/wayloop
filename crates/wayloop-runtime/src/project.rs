@@ -57,6 +57,8 @@ use crate::refusal::fault;
 use crate::yaml;
 
 mod base;
+// Only the test support runs git from outside this module, so the re-export follows its gate.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use base::without_local_git;
 pub use base::{BaseError, base};
 
