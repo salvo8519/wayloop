@@ -25,8 +25,8 @@ Node and front-end teams need the engine without Rust or Python, and a one-line 
 - **R3**: THE PACKAGE SHALL run with npx without a build step on the supported platforms.
 
 ## Acceptance criteria
-- **AC1**: Given the contract tests, when run through the SDK, then they pass. Verification: contract test.
-- **AC2**: Given a clean machine, when npx wayloop --version runs, then it prints the version as JSON. Verification: end-to-end.
+- **AC1** (R1): Given the contract tests, when run through the SDK, then they pass. Verification: contract test.
+- **AC2** (R3): Given a clean machine, when npx wayloop --version runs, then it prints the version as JSON. Verification: end-to-end.
 
 ## Interfaces
 - Package wayloop on npm, with platform-specific optional dependencies.

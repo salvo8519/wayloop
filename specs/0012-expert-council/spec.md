@@ -29,7 +29,7 @@ A new idea needs several points of view before it becomes a plan. A single conte
 - **R6**: THE ENGINE SHALL support a one-mind mode in a single context and an independent mode with one executor per role.
 
 ## Acceptance criteria
-- **AC1**: Given two roles with opposite recommendations, when the report is produced, then the dissent is recorded and the question reaches the gate. Verification: TDD.
+- **AC1** (R4, R5): Given two roles with opposite recommendations, when the report is produced, then the dissent is recorded and the question reaches the gate. Verification: TDD.
 - **AC2**: Given the one-mind mode, when run on the reference brief, then the cost stays within the budget of the phase. Verification: benchmark.
 
 ## Interfaces

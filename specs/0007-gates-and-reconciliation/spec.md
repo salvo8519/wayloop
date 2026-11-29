@@ -33,12 +33,12 @@ People decide at the gates, and the plan must follow reality. Questions must rea
 - **R10**: WHEN `gate_waived` is recorded with the mark `critical` (SPEC-0002 R63), THE ENGINE SHALL notify the recorded approvers on the tracker and on every configured channel, with the gate class, the subject, the profile and the policy revision; the notification is information and never stops the loop or any subject (#372, ADR 0032 D4, decided by the maintainer on 2026-11-28); it is delivered no later than the pull request that widens the constant of SPEC-0002 R65 (#372, B9, decided by the maintainer on 2026-11-28).
 
 ## Acceptance criteria
-- **AC1**: Given a question answered by a person without permission, when processed, then it is ignored and the reason recorded. Verification: TDD.
-- **AC2**: Given a merged pull request that leaves a story incomplete, when reconciled, then a proposal adds the missing task. Verification: end-to-end.
-- **AC3**: Given ten bot events in one minute, when processed, then one grouped proposal is created. Verification: TDD.
-- **AC4**: Given a merge that adds two shortcuts, when reconciled, then one proposal lists both with file and line. Verification: TDD.
-- **AC5**: Given two sessions recording the same learning for a directory, when reconciled, then one proposal adds it to the instruction files of that directory for every supported agent. Verification: TDD.
-- **AC6**: Given a question opened in an unattended run, when processed, then one notice reaches each configured channel. Verification: TDD.
+- **AC1** (R2): Given a question answered by a person without permission, when processed, then it is ignored and the reason recorded. Verification: TDD.
+- **AC2** (R3): Given a merged pull request that leaves a story incomplete, when reconciled, then a proposal adds the missing task. Verification: end-to-end.
+- **AC3** (R6): Given ten bot events in one minute, when processed, then one grouped proposal is created. Verification: TDD.
+- **AC4** (R7): Given a merge that adds two shortcuts, when reconciled, then one proposal lists both with file and line. Verification: TDD.
+- **AC5** (R8): Given two sessions recording the same learning for a directory, when reconciled, then one proposal adds it to the instruction files of that directory for every supported agent. Verification: TDD.
+- **AC6** (R9): Given a question opened in an unattended run, when processed, then one notice reaches each configured channel. Verification: TDD.
 - **AC7** (R10): Given a `gate_waived` of `merge` of the tier `contract` under the profile `delegated`, with `critical` true, when processed, then one notice naming the issue, the gate class, the profile and the policy revision reaches the tracker and each configured channel, and the next steps of the engine are unchanged; given a `gate_waived` with `critical` false, then no notice of R10 is sent. Verification: TDD.
 - **AC8** (R4): Given a proposed roadmap change whose `roadmap_change` gate the recorded policy waives, when it is processed, then the change is applied with `gate_waived` recorded and no `approval_recorded`; given a policy that keeps that gate, a reconciliation opened by a request of a person who is not a recorded approver, or a sprint whose waived changes reached `limits.waived_roadmap_changes`, then the change waits for an approval. Verification: TDD.
 

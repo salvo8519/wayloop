@@ -40,14 +40,14 @@ The engine never calls a model itself (ADR 0011). It must drive existing coding 
 - **R17**: WHERE the user has a Claude subscription, THE ENGINE SHALL default to the in-session mode and document how headless, SDK and API executors are billed.
 
 ## Acceptance criteria
-- **AC1**: Given a fake executor, when the issue cycle runs, then every step receives a brief within budget. Verification: TDD.
-- **AC2**: Given an invalid result, when returned, then an error event is recorded and the state is unchanged. Verification: TDD.
+- **AC1** (R2): Given a fake executor, when the issue cycle runs, then every step receives a brief within budget. Verification: TDD.
+- **AC2** (R3): Given an invalid result, when returned, then an error event is recorded and the state is unchanged. Verification: TDD.
 - **AC3**: Given Claude Code and Codex installed, when a demo issue runs, then both complete a step. Verification: end-to-end.
-- **AC4**: Given a test output with three failures in ten thousand lines, when reduced, then the result names the three failures and the path of the original. Verification: property test.
-- **AC5**: Given two briefs for the same role, when built, then their prefixes are byte-identical. Verification: TDD.
-- **AC6**: Given an override for an issue, when a step runs, then the executor receives the overridden model and effort and the ledger records it. Verification: TDD.
-- **AC7**: Given one configured vendor, when a review starts, then it runs in a separate executor instance with a fresh context. Verification: TDD.
-- **AC8**: Given a structured rate-limit event in an unattended run, when processed, then the run waits until the reset and resumes the same step. Verification: TDD.
+- **AC4** (R8): Given a test output with three failures in ten thousand lines, when reduced, then the result names the three failures and the path of the original. Verification: property test.
+- **AC5** (R10): Given two briefs for the same role, when built, then their prefixes are byte-identical. Verification: TDD.
+- **AC6** (R9): Given an override for an issue, when a step runs, then the executor receives the overridden model and effort and the ledger records it. Verification: TDD.
+- **AC7** (R14): Given one configured vendor, when a review starts, then it runs in a separate executor instance with a fresh context. Verification: TDD.
+- **AC8** (R16): Given a structured rate-limit event in an unattended run, when processed, then the run waits until the reset and resumes the same step. Verification: TDD.
 
 ## Interfaces
 - Executor trait; configuration executors.<role>.

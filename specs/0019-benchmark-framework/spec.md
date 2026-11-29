@@ -27,7 +27,7 @@ A claim of lower cost and higher quality must be measured, reproducible and publ
 - **R5**: THE BENCHMARK SHALL measure each phase separately, so that cost is attributed.
 
 ## Acceptance criteria
-- **AC1**: Given the published harness, when rerun on the same corpus, then results fall within the reported spread. Verification: end-to-end.
+- **AC1** (R2, R4): Given the published harness, when rerun on the same corpus, then results fall within the reported spread. Verification: end-to-end.
 
 ## Interfaces
 - benchmarks/ folder; results page on the site.

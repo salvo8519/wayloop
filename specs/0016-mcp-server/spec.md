@@ -31,9 +31,9 @@ Any compatible agent should use the engine without a dedicated plugin, with tool
 - **R9**: THE SERVER SHALL pass the protocol conformance checks of the MCP inspector.
 
 ## Acceptance criteria
-- **AC1**: Given the MCP Inspector in strict mode, when run against the server over stdio and HTTP, then it reports no error and no warning. Verification: contract test.
-- **AC2**: Given every example and every copy with one field set to null, when validated by the tool schema and the command schema, then both agree. Verification: property test.
-- **AC3**: Given read-only mode, when a writing tool is called, then it does not exist. Verification: TDD.
+- **AC1** (R9): Given the MCP Inspector in strict mode, when run against the server over stdio and HTTP, then it reports no error and no warning. Verification: contract test.
+- **AC2** (R1, R2): Given every example and every copy with one field set to null, when validated by the tool schema and the command schema, then both agree. Verification: property test.
+- **AC3** (R8): Given read-only mode, when a writing tool is called, then it does not exist. Verification: TDD.
 
 ## Interfaces
 - wayloop mcp [--read-only] [--compact] [--areas a,b] [--http]; installation guides per client; ADR 0024.

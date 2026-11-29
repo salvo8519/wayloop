@@ -32,7 +32,7 @@ On an existing codebase agents waste tokens rediscovering the structure and inve
 ## Acceptance criteria
 - **AC1**: Given the same repository twice, when mapped, then the maps are identical. Verification: property test.
 - **AC2**: Given a repository of 100,000 lines, when indexed, then the first index completes within the performance budget of SPEC-0020. Verification: end-to-end.
-- **AC3**: Given one changed file, when re-indexed, then only that file is processed. Verification: TDD.
+- **AC3** (R5): Given one changed file, when re-indexed, then only that file is processed. Verification: TDD.
 
 ## Interfaces
 - wayloop survey scan | map | index; wayloop find.

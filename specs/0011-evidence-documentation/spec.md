@@ -29,8 +29,8 @@ Generated documentation is useful only if every claim can be checked. Unverifiab
 - **R6**: THE ENGINE SHALL never overwrite existing documentation; additions are marked.
 
 ## Acceptance criteria
-- **AC1**: Given a document with a citation to a deleted line, when checked, then publication fails with the citation. Verification: TDD.
-- **AC2**: Given an existing README, when the survey runs, then the README is unchanged. Verification: end-to-end.
+- **AC1** (R3): Given a document with a citation to a deleted line, when checked, then publication fails with the citation. Verification: TDD.
+- **AC2** (R6): Given an existing README, when the survey runs, then the README is unchanged. Verification: end-to-end.
 
 ## Interfaces
 - wayloop survey document | gaps.

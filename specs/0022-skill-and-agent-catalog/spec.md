@@ -46,11 +46,11 @@ standard (ADR 0027) but are not shipped.
 - **R6**: EVERY SKILL AND AGENT SHALL pass `check_agents.py` and come with a behavioural case.
 
 ## Acceptance criteria
-- **AC1**: Given each engine step, when the catalog is checked, then the step names a skill and
+- **AC1** (R3): Given each engine step, when the catalog is checked, then the step names a skill and
   a role that exist. Verification: contract test.
-- **AC2**: Given a skill report missing the not-done section, when validated, then it is
+- **AC2** (R4): Given a skill report missing the not-done section, when validated, then it is
   refused. Verification: TDD.
-- **AC3**: Given each behavioural case, when run with the fake executor, then the expected
+- **AC3** (R6): Given each behavioural case, when run with the fake executor, then the expected
   result is produced. Verification: end-to-end.
 
 ## Interfaces

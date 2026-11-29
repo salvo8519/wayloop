@@ -99,20 +99,16 @@ members of the contract that those rules read. Rollback (#370).
   2026-11-28; the trailer and the default paths, #372, decided by the maintainer on 2026-11-29).
 
 ## Acceptance criteria
-- **AC1**: Given a change to engine sources without a fragment and without the waiver, when
+- **AC1** (R4, R5): Given a change to engine sources without a fragment and without the waiver, when
   checked, then the release note rule fails with pointer and fix. Verification: TDD.
-- **AC2**: Given the waiver label, when checked, then the rule passes and a waiver event is
+- **AC2** (R2, R7): Given the waiver label, when checked, then the rule passes and a waiver event is
   recorded. Verification: TDD.
-- **AC3**: Given a label added to the registry, when generation runs, then every derived file
+- **AC3** (R6): Given a label added to the registry, when generation runs, then every derived file
   changes and a hand-edited derived file is refused. Verification: TDD.
-- **AC4**: Given the fixtures of the process scripts of this repository, when the engine checks
+- **AC4** (R4): Given the fixtures of the process scripts of this repository, when the engine checks
   them, then it reports the same problems. Verification: contract test.
-- **AC5**: Given three waivers of one rule in a month above a threshold of two, when
+- **AC5** (R8): Given three waivers of one rule in a month above a threshold of two, when
   reconciled, then one proposal reaches the maintainer. Verification: TDD.
-The acceptance criteria AC6 to AC8 run with the constant of SPEC-0002 R65 that enables the
-three profiles; while it enables only `supervised`, a profile other than `supervised` is refused
-with `policy_waiver_not_allowed` (SPEC-0002 AC52).
-
 - **AC6** (R11): Given a policy with `autonomy_profile` `critical`, `kept_gates` holding
   `{kind: question, categories: [decision]}` and `security_sensitive_paths` holding
   `.github/workflows/` and `wayloop.toml`, when it is validated, then it passes and its
@@ -133,6 +129,12 @@ with `policy_waiver_not_allowed` (SPEC-0002 AC52).
   `.github/workflows/ci.yml`, then the merge gate is opened; given a change of `docs/index.md`
   only, then the merge is waived; given the same change with a waiver of a rule given by an
   agent account, or by a commit trailer, then the merge gate is opened. Verification: TDD.
+
+## Conditions of the acceptance criteria
+
+The acceptance criteria AC6 to AC8 run with the constant of SPEC-0002 R65 that enables the
+three profiles; while it enables only `supervised`, a profile other than `supervised` is refused
+with `policy_waiver_not_allowed` (SPEC-0002 AC52).
 
 ## Interfaces
 - `wayloop check [--online] [--pr <n>]`; `wayloop policy generate`; schema of `[policy]`;

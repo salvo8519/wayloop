@@ -27,7 +27,7 @@ One version must reach crates.io, PyPI, npm and the plugin marketplaces at the s
 - **R5**: THE PIPELINE SHALL install each published package on Linux, macOS and Windows and run a smoke test.
 
 ## Acceptance criteria
-- **AC1**: Given a release candidate tag, when the pipeline runs on a test index, then every channel receives the same version. Verification: end-to-end.
+- **AC1** (R1, R3): Given a release candidate tag, when the pipeline runs on a test index, then every channel receives the same version. Verification: end-to-end.
 
 ## Interfaces
 - Workflow release.yml; scripts/release.py ready <version>.
