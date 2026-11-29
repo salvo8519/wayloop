@@ -149,6 +149,7 @@ milestones:
           - { issue: 197, title: "Documentation and release skills: translate, release, onboarding, retrospective, learnings, debt", status: done }
           - { issue: 198, title: "Skills for the work this repository repeats: add a command, contract cases, new skill or agent", status: done }
           - { issue: 199, title: "Process hooks: protect contracts, session briefing, hand-over reminder", status: done }
+          - { issue: 388, title: "One command checks a pull request before it is opened", status: open }
 
   - title: "M1 · Engine core"
     gate: "The engine replays a ledger to the same state on every platform and drives the issue cycle in a dry run on local fixtures."
@@ -167,6 +168,7 @@ milestones:
           - { issue: 369, title: "Configurable autonomy profiles of the loop", status: done }
           - { issue: 370, title: "Rollback of the work of an agent", status: open }
           - { issue: 372, title: "Specifications follow the configurable autonomy profiles", spec: "0002", status: done }
+          - { issue: 390, title: "The runtime library builds without its test-support feature and with no warning", status: open }
       - title: "State machine"
         issue: 21
         labels: ["area:core"]
@@ -180,7 +182,12 @@ milestones:
           - { issue: 357, title: "Transition table of the slice as data", spec: "0002", status: open }
           - { issue: 358, title: "Guard predicates, selectors and the model of the state machine", spec: "0002", status: open }
           - { issue: 359, title: "Explorer of event sequences of the state machine", spec: "0002", status: open }
+          - { issue: 376, title: "Verifiable checklists of the issue cycle", spec: "0002", status: open }
           - { issue: 377, title: "Gate issue records a waiver", spec: "0001", status: open }
+          - { issue: 379, title: "Merge action carries the expected head", spec: "0002", status: open }
+          - { issue: 380, title: "Due events for awaiting checks and notices of holds", spec: "0002", status: open }
+          - { issue: 381, title: "Discard of a failed attempt as a core action with cumulative notes", spec: "0002", status: open }
+          - { issue: 382, title: "Retry limits of the project steps", spec: "0002", status: open }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]
@@ -194,6 +201,7 @@ milestones:
           - { issue: 274, title: "Fill the engine fields of a submitted hand-over", spec: "0001", status: open }
           - { issue: 355, title: "Contracts of the ledger: value types, event header, found and Source", spec: "0003", status: done }
           - { issue: 356, title: "Contracts of the ledger: payloads of the event kinds of the slice", spec: "0003", status: done }
+          - { issue: 383, title: "Learnings field of the hand-over", spec: "0001", status: open }
       - title: "Command-line interface"
         issue: 23
         labels: ["area:cli"]
@@ -225,6 +233,7 @@ milestones:
           - { issue: 65, title: "Write with structured block and optimistic concurrency", spec: "0005", status: open }
           - { issue: 272, title: "Replace a plan item file by its tracker item", spec: "0001", status: open }
           - { issue: 339, title: "Check the issue of a hand-over against the tracker", spec: "0001", status: open }
+          - { issue: 385, title: "Same external identifier from webhook and polling", spec: "0005", status: open }
       - title: "Loop runtime"
         issue: 26
         labels: ["area:runtime"]
@@ -237,6 +246,7 @@ milestones:
           - { issue: 178, title: "Failed attempts discarded with a note the next attempt starts from", spec: "0006", status: open }
           - { issue: 243, title: "Parallel sub-agents in the session from a batch of ready work", spec: "0006", status: open }
           - { issue: 244, title: "The loop continues at every stop until the engine reports a stop reason", spec: "0006", status: open }
+          - { issue: 378, title: "Confinement of the executor as a precondition of the autonomy profiles", spec: "0006", status: open }
       - title: "Executors"
         issue: 27
         labels: ["area:runtime"]
@@ -251,6 +261,8 @@ milestones:
           - { issue: 173, title: "Review by a different agent, of another vendor when one is available", spec: "0008", status: open }
           - { issue: 176, title: "Usage limits handled by executors, in-session mode first for subscription users", spec: "0008", status: open }
           - { issue: 245, title: "Provider batch interfaces for non-interactive steps", spec: "0008", status: open }
+          - { issue: 384, title: "Event of a verified review finding", spec: "0008", status: open }
+          - { issue: 386, title: "Event of a rate-limit wait", spec: "0008", status: open }
       - title: "Gates and reconciliation"
         issue: 28
         labels: ["area:core"]
