@@ -63,7 +63,7 @@ maintainer in merge order.
      cargo updates and ruff updates (pinned to a minor range), which wait for review. A bot
      title follows the header rules like any other (D3 of #267); a bot cannot shorten its own
      title, so when it is over the limit, drop its ` from <old version>` part (the body keeps
-     it) with `gh pr edit <n> --title "<header>"` (the gate of `just pr` checks the pull requests
+     it) with `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f title="<header>"` (the gate of `just pr` checks the pull requests
      of this session, not those of a bot) and let the checks run again.
    - Pull requests that change `crates/`, `schemas/` or an SDK: ask the maintainer to confirm,
      with the summary of the change and its review; merge only after the confirmation.
