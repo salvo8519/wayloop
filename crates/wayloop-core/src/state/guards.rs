@@ -1,0 +1,421 @@
+//! The guards of the transition table and the named rules of SPEC-0002 (R55, plan rule 4): every
+//! guard is one named predicate with exactly one code of the table Errors, and every code of
+//! that table with the severity `refusal` or `recorded` is produced by a guard or by a rule named
+//! here. A selector chooses a row and has no code ([`selectors`](super::selectors)).
+//!
+//! The predicates, on the views of an issue and of an input, come with task T15; this module
+//! names each guard, its code, and the named condition it reads when it reads one.
+
+use wayloop_schemas::state::GateKind;
+use wayloop_schemas::{
+    CHECKLIST_CONFIRMATION_MISSING, CHECKLIST_ITEM_INVALID, CHECKLIST_ITEMS_UNCHECKED,
+    CHECKS_INCOMPLETE, CONTEXT_NOT_FRESH, ENTRY_CHECKLIST_INCOMPLETE, HEAD_UNCHANGED,
+    QUESTION_BELOW_THRESHOLD, QUESTION_LIMIT, RESULT_HEAD_MISMATCH, VERIFY_CHECKS_EMPTY,
+};
+
+use super::codes;
+use super::conditions::ConditionId;
+use super::named;
+use crate::Code;
+use crate::artifacts::codes::{HANDOVER_INPUT, TRANSITION_REFUSED};
+
+named! {
+    /// A guard of a row of the transition table: a named predicate with one code (R55).
+    pub enum GuardId {
+        /// The result answers the open dispatch of its issue (R21).
+        DispatchCurrent = "dispatch_current",
+        /// The kind and the outcome of the result are accepted by the step of its dispatch (R18).
+        ResultKindAccepted = "result_kind_accepted",
+        /// The context the result names is its dispatch (R84).
+        ContextFresh = "context_fresh",
+        /// Every item of the checklist part of the result is one that section Checklists admits
+        /// (R68, R71).
+        ChecklistItemsAdmitted = "checklist_items_admitted",
+        /// For a result of a dispatch of `review`, every item of `items_due` of its dispatch is
+        /// answered (R70).
+        ItemsDueAnswered = "items_due_answered",
+        /// The result is valid against the schema of its step (R23).
+        ResultSchemaValid = "result_schema_valid",
+        /// The session of the claim is open (I1, I2).
+        SessionOpen = "session_open",
+        /// Ready (R19): the issue is not in a terminal state.
+        NotTerminal = "not_terminal",
+        /// Ready (R19): the issue does not wait for a person or the tracker.
+        NotAwaitingExternal = "not_awaiting_external",
+        /// Ready (R19): the task is `approved` or `implementing`.
+        TaskApproved = "task_approved",
+        /// Ready (R19): the epic and the milestone are `approved` or `implementing`.
+        PlanApproved = "plan_approved",
+        /// Ready (R19): every cited specification is `approved`, `implementing` or `done`.
+        SpecificationsApproved = "specifications_approved",
+        /// Ready (R19): every task in `depends_on` is `done`.
+        DependenciesDone = "dependencies_done",
+        /// No hold (R19, I3).
+        NoHold = "no_hold",
+        /// Ready (R19): no checkout.
+        NoCheckout = "no_checkout",
+        /// Ready (R19): no other issue occupies the lane of the issue, nor its awaited lane.
+        LaneFree = "lane_free",
+        /// Ready (R19): the issue is in exactly one lane, its area an area of the policy.
+        InOneLane = "in_one_lane",
+        /// Ready (R19, R73): the entry checklist of the task is complete.
+        EntryChecklistComplete = "entry_checklist_complete",
+        /// Ready (R19, R74): no budget scope of the issue is exhausted.
+        IssueBudgetAvailable = "issue_budget_available",
+        /// The sender holds the checkout of the issue (I3).
+        SenderHoldsCheckout = "sender_holds_checkout",
+        /// The step requested is the current state of the issue (I3).
+        StepIsCurrent = "step_is_current",
+        /// No dispatch of the issue is open (I3).
+        NoOpenDispatch = "no_open_dispatch",
+        /// For `counter_review`, its verifier is no agent that ran `reanalysis` of the issue
+        /// (R81).
+        CounterReviewerIndependent = "counter_reviewer_independent",
+        /// For `review`, the lens is the next lens R49 requires.
+        LensExpected = "lens_expected",
+        /// For `review`, the verifier ran no other executor step of the issue and is not the
+        /// verifier of an earlier lens of the step (R49).
+        ReviewerIndependent = "reviewer_independent",
+        /// For `review`, the head of `changed_paths` equals `verified_head` (I3).
+        PathsAtVerifiedHead = "paths_at_verified_head",
+        /// No budget scope of the issue is exhausted, except for a dispatch of `review` covered
+        /// by the verification reserve (R29).
+        StepBudgetAvailable = "step_budget_available",
+        /// The result of `claim` reports the branch and worktree names of the checkout (I5).
+        CheckoutNamesMatch = "checkout_names_match",
+        /// Every item of the cycle phase that the step leaves is checked (R69), the phase read
+        /// from the map of the cycle phases.
+        PhaseItemsChecked = "phase_items_checked",
+        /// Every objection is ruled (R24, I7).
+        ObjectionsRuled = "objections_ruled",
+        /// The checklist names every cited requirement (R24, I8).
+        CitedRequirementsListed = "cited_requirements_listed",
+        /// `stale_head(h)` does not hold for the head `h` the result verified (I10).
+        VerifiedHeadNotStale = "verified_head_not_stale",
+        /// While `head_pending` is true, the head the result verified is not the recorded head
+        /// (I10, Q23).
+        VerifiedHeadNotPending = "verified_head_not_pending",
+        /// The result reports every check of `verify_checks` and every item that `verify`
+        /// confirms (R78, I10).
+        ChecksReported = "checks_reported",
+        /// One vote of the lens per coverage unit (R24, I13).
+        VotePerUnit = "vote_per_unit",
+        /// The evidence of each verdict is produced on the head it judges (SPEC-0003 R17).
+        VerdictCommitCurrent = "verdict_commit_current",
+        /// The evidence of each verdict is produced on a clean working tree (SPEC-0003 R17).
+        VerdictTreeClean = "verdict_tree_clean",
+        /// The actor or the reviewer is a recorded approver (R14).
+        ActorIsApprover = "actor_is_approver",
+        /// `new_head` holds for the head observed (R37).
+        NewHead = "new_head",
+        /// The question is valid: context, options with cost, recommendation (SPEC-0007 R1).
+        QuestionValid = "question_valid",
+        /// For `decision` and `methodology_choice`, `redo_turns` is at least
+        /// `limits.question_min_redo_turns` (R83).
+        QuestionAboveThreshold = "question_above_threshold",
+        /// For `decision` and `methodology_choice`, `agent_questions` is below
+        /// `limits.questions_per_issue` (R83).
+        QuestionWithinLimit = "question_within_limit",
+        /// The transition of SPEC-0001 is allowed (I34).
+        TransitionAllowed = "transition_allowed",
+        /// Unless `moved_after_verify` holds, the head the result of `pull_request` names equals
+        /// `verified_head` (I44).
+        ResultHeadIsVerified = "result_head_is_verified",
+        /// Each refuted item was checked by another agent and, when confirmed, the result is of a
+        /// dispatch of `review` (R71, I52).
+        RefutationAdmitted = "refutation_admitted",
+        /// The sender is the holder of the session (S2 to S4).
+        SenderHoldsSession = "sender_holds_session",
+        /// The session holds a checkout (S2, S4).
+        SessionHoldsCheckout = "session_holds_checkout",
+        /// The session holds no checkout, since a session that holds one ends only with a
+        /// hand-over (S3).
+        SessionHoldsNoCheckout = "session_holds_no_checkout",
+        /// The hand-over is valid (SPEC-0001 R22).
+        HandoverValid = "handover_valid",
+        /// The hand-over is within its budget (SPEC-0003 R12).
+        HandoverWithinBudget = "handover_within_budget",
+        /// The late hand-over is allowed: the lease of the session ended or its checkout of the
+        /// issue was released with `held`, no other session has claimed the issue since, and no
+        /// hand-over of the issue is recorded since (S5).
+        LateHandoverAllowed = "late_handover_allowed",
+        /// The answer to a question `repeated_failure` or `lane_overlap` is one of its options
+        /// (G4).
+        OptionKnown = "option_known",
+        /// Subject guard (R15): the subject is valid.
+        SubjectValid = "subject_valid",
+        /// Subject guard (R15): every question of the council report is answered.
+        QuestionsAnswered = "questions_answered",
+        /// Subject guard (R15): the content carried matches the proposal of the gate.
+        ProposalMatches = "proposal_matches",
+        /// Subject guard (R15): the change applies to the current plan.
+        ChangeApplies = "change_applies",
+        /// Subject guard (R15): `required_checks_green` holds.
+        ChecksGreen = "checks_green",
+        /// Subject guard (R15): the proposal still differs from the recorded configuration.
+        ConfigurationChanged = "configuration_changed",
+    }
+}
+
+impl GuardId {
+    /// The one code of the guard, a code of the table Errors (R55).
+    #[must_use]
+    pub fn code(self) -> Code {
+        match self {
+            Self::DispatchCurrent => codes::DISPATCH_STALE,
+            Self::ResultKindAccepted => codes::RESULT_KIND_MISMATCH,
+            Self::ContextFresh => CONTEXT_NOT_FRESH,
+            Self::ChecklistItemsAdmitted | Self::RefutationAdmitted => CHECKLIST_ITEM_INVALID,
+            Self::ItemsDueAnswered => CHECKLIST_CONFIRMATION_MISSING,
+            Self::ResultSchemaValid => codes::RESULT_SCHEMA,
+            Self::SessionOpen => codes::SESSION_NOT_OPEN,
+            Self::NotTerminal => codes::TRANSITION_NOT_ALLOWED,
+            Self::NotAwaitingExternal => codes::AWAITING_EXTERNAL,
+            Self::TaskApproved => codes::TASK_NOT_APPROVED,
+            Self::PlanApproved => codes::PLAN_NOT_APPROVED,
+            Self::SpecificationsApproved => codes::SPECIFICATION_NOT_APPROVED,
+            Self::DependenciesDone => codes::DEPENDENCY_NOT_DONE,
+            Self::NoHold => codes::ISSUE_ON_HOLD,
+            Self::NoCheckout => codes::CHECKOUT_HELD,
+            Self::LaneFree => codes::LANE_BUSY.code().clone(),
+            Self::InOneLane => codes::NOT_IN_LANE,
+            Self::EntryChecklistComplete => ENTRY_CHECKLIST_INCOMPLETE,
+            Self::IssueBudgetAvailable | Self::StepBudgetAvailable => codes::BUDGET_EXHAUSTED,
+            Self::SenderHoldsCheckout
+            | Self::SenderHoldsSession
+            | Self::SessionHoldsCheckout
+            | Self::LateHandoverAllowed => codes::CHECKOUT_NOT_HELD,
+            Self::StepIsCurrent => codes::STEP_MISMATCH,
+            Self::NoOpenDispatch => codes::DISPATCH_OPEN.code().clone(),
+            Self::CounterReviewerIndependent | Self::ReviewerIndependent => {
+                codes::VERIFIER_NOT_INDEPENDENT
+            }
+            Self::LensExpected => codes::LENS_NOT_EXPECTED,
+            Self::PathsAtVerifiedHead => codes::HEAD_NOT_OBSERVED,
+            Self::CheckoutNamesMatch => codes::CHECKOUT_MISMATCH,
+            Self::PhaseItemsChecked => CHECKLIST_ITEMS_UNCHECKED,
+            Self::ObjectionsRuled => codes::OBJECTION_UNRULED,
+            Self::CitedRequirementsListed => codes::CHECKLIST_INCOMPLETE,
+            Self::VerifiedHeadNotStale
+            | Self::VerifiedHeadNotPending
+            | Self::ResultHeadIsVerified => RESULT_HEAD_MISMATCH.code().clone(),
+            Self::ChecksReported => CHECKS_INCOMPLETE,
+            Self::VotePerUnit => codes::VOTE_MISSING,
+            Self::VerdictCommitCurrent => codes::VERDICT_COMMIT_STALE,
+            Self::VerdictTreeClean => codes::VERDICT_TREE_DIRTY,
+            Self::ActorIsApprover => codes::ACTOR_NOT_AUTHORISED,
+            Self::NewHead => HEAD_UNCHANGED,
+            Self::QuestionValid => codes::QUESTION_INVALID,
+            Self::QuestionAboveThreshold => QUESTION_BELOW_THRESHOLD.code().clone(),
+            Self::QuestionWithinLimit => QUESTION_LIMIT.code().clone(),
+            Self::TransitionAllowed => TRANSITION_REFUSED,
+            Self::SessionHoldsNoCheckout | Self::HandoverValid => HANDOVER_INPUT,
+            Self::HandoverWithinBudget => codes::HANDOVER_BUDGET,
+            Self::OptionKnown => codes::OPTION_UNKNOWN,
+            Self::SubjectValid => codes::SUBJECT_INVALID,
+            Self::QuestionsAnswered => codes::QUESTION_UNANSWERED,
+            Self::ProposalMatches => codes::PROPOSAL_HASH_MISMATCH,
+            Self::ChangeApplies => codes::PLAN_CHANGED,
+            Self::ChecksGreen => codes::CHECKS_NOT_GREEN,
+            Self::ConfigurationChanged => codes::CONFIGURATION_UNCHANGED,
+        }
+    }
+
+    /// The named condition the guard reads, when it reads one (section Named conditions).
+    #[must_use]
+    pub const fn condition(self) -> Option<ConditionId> {
+        match self {
+            Self::NewHead => Some(ConditionId::NewHead),
+            Self::VerifiedHeadNotStale => Some(ConditionId::StaleHead),
+            Self::ResultHeadIsVerified => Some(ConditionId::MovedAfterVerify),
+            Self::ChecksGreen => Some(ConditionId::RequiredChecksGreen),
+            Self::DispatchCurrent
+            | Self::ResultKindAccepted
+            | Self::ContextFresh
+            | Self::ChecklistItemsAdmitted
+            | Self::ItemsDueAnswered
+            | Self::ResultSchemaValid
+            | Self::SessionOpen
+            | Self::NotTerminal
+            | Self::NotAwaitingExternal
+            | Self::TaskApproved
+            | Self::PlanApproved
+            | Self::SpecificationsApproved
+            | Self::DependenciesDone
+            | Self::NoHold
+            | Self::NoCheckout
+            | Self::LaneFree
+            | Self::InOneLane
+            | Self::EntryChecklistComplete
+            | Self::IssueBudgetAvailable
+            | Self::SenderHoldsCheckout
+            | Self::StepIsCurrent
+            | Self::NoOpenDispatch
+            | Self::CounterReviewerIndependent
+            | Self::LensExpected
+            | Self::ReviewerIndependent
+            | Self::PathsAtVerifiedHead
+            | Self::StepBudgetAvailable
+            | Self::CheckoutNamesMatch
+            | Self::PhaseItemsChecked
+            | Self::ObjectionsRuled
+            | Self::CitedRequirementsListed
+            | Self::VerifiedHeadNotPending
+            | Self::ChecksReported
+            | Self::VotePerUnit
+            | Self::VerdictCommitCurrent
+            | Self::VerdictTreeClean
+            | Self::ActorIsApprover
+            | Self::QuestionValid
+            | Self::QuestionAboveThreshold
+            | Self::QuestionWithinLimit
+            | Self::TransitionAllowed
+            | Self::RefutationAdmitted
+            | Self::SenderHoldsSession
+            | Self::SessionHoldsCheckout
+            | Self::SessionHoldsNoCheckout
+            | Self::HandoverValid
+            | Self::HandoverWithinBudget
+            | Self::LateHandoverAllowed
+            | Self::OptionKnown
+            | Self::SubjectValid
+            | Self::QuestionsAnswered
+            | Self::ProposalMatches
+            | Self::ChangeApplies
+            | Self::ConfigurationChanged => None,
+        }
+    }
+}
+
+/// The guards of readiness (R19), in the order of the table of section Ready work and lanes:
+/// the guard "ready" of I1 and I2.
+pub const READY: &[GuardId] = &[
+    GuardId::NotTerminal,
+    GuardId::NotAwaitingExternal,
+    GuardId::TaskApproved,
+    GuardId::PlanApproved,
+    GuardId::SpecificationsApproved,
+    GuardId::DependenciesDone,
+    GuardId::NoHold,
+    GuardId::NoCheckout,
+    GuardId::LaneFree,
+    GuardId::InOneLane,
+    GuardId::EntryChecklistComplete,
+    GuardId::IssueBudgetAvailable,
+];
+
+/// The subject guards checked on approval, by gate kind: the column of the table Approval states
+/// (R15), which G2 evaluates for the kind of its gate and G7 reads as its selector. A question
+/// is resolved by an answer, not an approval: its guard is that of G4.
+#[must_use]
+pub const fn subject_guards(kind: GateKind) -> &'static [GuardId] {
+    match kind {
+        GateKind::Brief | GateKind::Specification => &[GuardId::SubjectValid],
+        GateKind::CouncilReport => &[GuardId::QuestionsAnswered],
+        GateKind::Roadmap => &[GuardId::SubjectValid, GuardId::ProposalMatches],
+        GateKind::RoadmapChange => &[GuardId::ChangeApplies, GuardId::ProposalMatches],
+        GateKind::Merge => &[GuardId::ChecksGreen],
+        GateKind::Configuration => &[GuardId::ConfigurationChanged],
+        GateKind::Question => &[GuardId::OptionKnown],
+    }
+}
+
+named! {
+    /// A named rule of SPEC-0002 that produces a code of the table Errors outside the guards of
+    /// the rows (R55): a check of the input class, of the configuration or of the revision, the
+    /// refusal of a pair absent from the table, or a code that a row records as its effect.
+    pub enum RuleId {
+        /// The class of the input and its fields (R4).
+        InputClass = "input_class",
+        /// A configuration without an approver (R45, R53).
+        ApproversEmpty = "approvers_empty",
+        /// A list of approvers with a repeated handle (R44, R53).
+        ApproverDuplicate = "approver_duplicate",
+        /// A limit below its minimum (R53).
+        LimitRange = "limit_range",
+        /// A pair of source state and input kind absent from the table (R18).
+        PairAbsent = "pair_absent",
+        /// A policy whose areas overlap (R19, section Ready work and lanes).
+        AreaPathsOverlap = "area_paths_overlap",
+        /// A policy that skips a step other than `counter_review` (R52).
+        SkipNotAllowed = "skip_not_allowed",
+        /// A policy with a profile or waiver that R65 does not enable (R52, R65).
+        WaiverNotAllowed = "waiver_not_allowed",
+        /// A policy that removes a protection of the floor (R52, R61).
+        FloorNotWaivable = "floor_not_waivable",
+        /// A policy whose two lists of overrides name one class (R52).
+        OverrideConflict = "override_conflict",
+        /// A policy that keeps a lower tier of `merge` while it waives a higher one (R52).
+        MergeGatesUnordered = "merge_gates_unordered",
+        /// A policy without `verify_checks` (R78, R52, R53).
+        VerifyChecksEmpty = "verify_checks_empty",
+        /// A configuration without a budget it requires (R53).
+        BudgetMissing = "budget_missing",
+        /// A project name absent or not a slug (R53, section Names of a checkout).
+        ProjectNameInvalid = "project_name_invalid",
+        /// A project step that no rule applies to (P3).
+        ProjectStepNotApplicable = "project_step_not_applicable",
+        /// A reconciliation outside every milestone while no sprint is active (P12).
+        NoActiveSprint = "no_active_sprint",
+        /// A check run or a review at a stale head, recorded by I23 (R37).
+        HeadStale = "head_stale",
+        /// An observation that changes nothing (section Input classes, I45).
+        NoEffect = "no_effect",
+        /// A command at a revision other than the current one (R41).
+        RevisionStale = "revision_stale",
+    }
+}
+
+impl RuleId {
+    /// The one code of the rule.
+    #[must_use]
+    pub fn code(self) -> Code {
+        match self {
+            Self::InputClass => codes::INPUT_CLASS,
+            Self::ApproversEmpty => codes::APPROVERS_EMPTY,
+            Self::ApproverDuplicate => codes::APPROVER_DUPLICATE,
+            Self::LimitRange => codes::LIMIT_RANGE.code().clone(),
+            Self::PairAbsent => codes::TRANSITION_NOT_ALLOWED,
+            Self::AreaPathsOverlap => codes::AREA_PATHS_OVERLAP,
+            Self::SkipNotAllowed => codes::POLICY_SKIP_NOT_ALLOWED,
+            Self::WaiverNotAllowed => codes::POLICY_WAIVER_NOT_ALLOWED,
+            Self::FloorNotWaivable => codes::POLICY_FLOOR_NOT_WAIVABLE,
+            Self::OverrideConflict => codes::POLICY_OVERRIDE_CONFLICT,
+            Self::MergeGatesUnordered => codes::POLICY_MERGE_GATES_UNORDERED,
+            Self::VerifyChecksEmpty => VERIFY_CHECKS_EMPTY,
+            Self::BudgetMissing => codes::BUDGET_MISSING,
+            Self::ProjectNameInvalid => codes::PROJECT_NAME_INVALID,
+            Self::ProjectStepNotApplicable => codes::PROJECT_STEP_NOT_APPLICABLE,
+            Self::NoActiveSprint => codes::NO_ACTIVE_SPRINT,
+            Self::HeadStale => codes::HEAD_STALE,
+            Self::NoEffect => codes::NO_EFFECT,
+            Self::RevisionStale => codes::REVISION_STALE,
+        }
+    }
+
+    /// The named condition the rule reads, when it reads one.
+    #[must_use]
+    pub const fn condition(self) -> Option<ConditionId> {
+        match self {
+            Self::HeadStale => Some(ConditionId::StaleHead),
+            Self::InputClass
+            | Self::ApproversEmpty
+            | Self::ApproverDuplicate
+            | Self::LimitRange
+            | Self::PairAbsent
+            | Self::AreaPathsOverlap
+            | Self::SkipNotAllowed
+            | Self::WaiverNotAllowed
+            | Self::FloorNotWaivable
+            | Self::OverrideConflict
+            | Self::MergeGatesUnordered
+            | Self::VerifyChecksEmpty
+            | Self::BudgetMissing
+            | Self::ProjectNameInvalid
+            | Self::ProjectStepNotApplicable
+            | Self::NoActiveSprint
+            | Self::NoEffect
+            | Self::RevisionStale => None,
+        }
+    }
+}
