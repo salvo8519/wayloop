@@ -218,14 +218,15 @@ jobs:
         if: steps.diff.outputs.changed == 'true'
       - name: cargo mutants on the changed lines (just mutants)
         if: steps.diff.outputs.changed == 'true'
-        # A large diff gives more mutants than the budget allows (about 35 seconds each on a
-        # GitHub runner, measured on PR #425: 31 mutants took 17 minutes; PR #420 reached the
-        # timeout). With 25, a slice and the first build fit the 20 minutes of the job. Above
-        # LIMIT, one slice of about LIMIT mutants runs, chosen from the head commit: the same
-        # commit always tests the same slice, the next commit another;
-        # the weekly slices of maintenance.yml cover the whole set (ADR 0033 C1, C2).
+        # A large diff gives more mutants than the budget allows: each mutant builds and runs the
+        # tests of both pure crates, about 45 seconds on a GitHub runner (the unit tests of
+        # wayloop-core alone take about 23; PR #425, #429). With 15, a slice and the first build
+        # fit the 20 minutes of the job. Above LIMIT, one slice of about LIMIT mutants runs,
+        # chosen from the head commit: the same commit always tests the same slice, the next
+        # commit another; the weekly slices of maintenance.yml cover the whole set (ADR 0033 C1,
+        # C2).
         env:
-          LIMIT: 25
+          LIMIT: 15
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           count=$(uv run just mutants --list --in-diff pr.diff | grep -c . || true)

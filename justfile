@@ -135,10 +135,13 @@ coverage-floor floor=pure_coverage_floor:
 # Arguments pass to cargo-mutants: `--in-diff <file>` on a pull request, `--shard k/n` weekly.
 # Every mutant runs the tests of every pure crate: the contract cases of wayloop-schemas live in
 # wayloop-core/tests, and by default cargo-mutants runs only the tests of the mutated package.
+# The baseline that sets the test timeout runs only the mutated package (about 2 seconds for
+# wayloop-schemas) while a mutant runs the unit tests of wayloop-core too (about 23 seconds on
+# 2026-11-30): a minimum of 60 seconds keeps a caught mutant from being reported as a timeout (#429).
 [positional-arguments]
 mutants *args:
     mkdir -p target/mutants
-    cargo mutants $(printf -- '--package %s ' {{pure_crates}}) $(printf -- '--test-package %s ' {{pure_crates}}) --no-shuffle --output target/mutants "$@"
+    cargo mutants $(printf -- '--package %s ' {{pure_crates}}) $(printf -- '--test-package %s ' {{pure_crates}}) --no-shuffle --minimum-test-timeout 60 --output target/mutants "$@"
 
 # Format everything.
 fmt:

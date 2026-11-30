@@ -375,7 +375,7 @@ Problems are fixed where they appear, without the maintainer watching for them:
   component); `just coverage 100` tries a floor.
 - **Mutation testing**: a pull request that changes `wayloop-core` or `wayloop-schemas` tests
   the mutants of its own changed lines (CI job "Mutation testing of the changed lines",
-  `just mutants --in-diff <file>` locally); above 25 mutants it tests one slice of about 25,
+  `just mutants --in-diff <file>` locally); above 15 mutants it tests one slice of about 15,
   chosen from the head commit, so the job stays within its timeout. The whole set is tested in weekly slices: the
   maintenance workflow runs four new slices in parallel, chosen by the weeks counted from a
   fixed Monday (not the ISO week, which restarts in January), so the cost of a week stays fixed
@@ -419,7 +419,7 @@ the table.
 | House style, translations and Rust | `ci.yml` `checks`, required | 20 minutes | Pull request, push to `main` | Style, stale translations, Python lint and types, process scripts, roadmap and conventions, ADR and navigation coverage, plans in public pages, documentation impact, release fragment, schema snapshots and their history, duplicated code, I/O in the pure crates, Rust format, lints, tests, API documentation, artifacts of the repository (`wayloop validate`), coverage floor | With the code (whole workspace build, tests, clippy, jscpd); about 2.5 minutes on 2026-11-30 |
 | Quality · workflows, pins, unused dependencies | `ci.yml` `workflows`, required | 10 minutes | Pull request, push to `main` | Unsafe workflows (zizmor), workflow syntax (actionlint), unpinned actions, unused Rust dependencies (cargo-machete) | With the workflows and the crates; not measured |
 | Dependencies · licenses, bans, advisories | `ci.yml` `deny`, required | 10 minutes | Pull request, push to `main` | Licences outside the allow-list, banned crates, known advisories (cargo-deny) | With the dependency graph; not measured |
-| Mutation testing of the changed lines | `ci.yml` `mutants`, not required | 20 minutes | Pull request that changes a pure crate | Changes in the logic of the core that no test notices | With the change, capped: above 25 mutants one slice chosen from the head commit |
+| Mutation testing of the changed lines | `ci.yml` `mutants`, not required | 20 minutes | Pull request that changes a pure crate | Changes in the logic of the core that no test notices | With the change, capped: above 15 mutants one slice chosen from the head commit |
 | Minimum supported Rust version | `ci.yml` `msrv`, not required | 15 minutes | Pull request, push to `main` | A crate that no longer builds with `rust-version` | With the code (`cargo check`); not measured |
 | Build both sites (strict) | `docs.yml` `build`, required | 10 minutes | Pull request, push to `main` | Broken documentation build; stale translations (the same `i18n.py check` as the main gate, the first item of the next review) | With the pages; not measured |
 | Title, branch and linked issue | `pr.yml` `conventions`, required | 5 minutes | Pull request events | Names and links outside the conventions | Constant |
