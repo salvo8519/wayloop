@@ -22,7 +22,7 @@ use schemars::Schema;
 use serde_json::{Map, Value};
 
 use crate::Format;
-use crate::number::{integer, is_safe};
+use crate::number::{integer, is_counter, is_safe, is_sequence};
 
 #[doc(hidden)]
 pub mod __private {
@@ -563,6 +563,22 @@ crate::formatted_text! {
     pub struct ProjectPath = Format::ProjectPath;
 }
 
+impl ProjectPath {
+    /// Whether `text` is a path of the project in its one spelling: segments joined by `/`,
+    /// none empty, `.` or `..`; no `\` and no drive letter (`C:`) at the start: the check of the
+    /// formats `project-path`, `common-dir-path` and `path-prefix` in the core, kept beside the
+    /// type so that the rule has one source (ADR 0030).
+    #[must_use]
+    pub fn accepts(text: &str) -> bool {
+        let drive = matches!(text.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+        !drive
+            && !text.contains('\\')
+            && text
+                .split('/')
+                .all(|segment| !matches!(segment, "" | "." | ".."))
+    }
+}
+
 crate::formatted_text! {
     /// Path of a file relative to the git common directory, where the ledger, its segments and
     /// its quarantine are stored, in one spelling: segments joined by `/`, none empty, `.` or
@@ -631,6 +647,48 @@ crate::formatted_text! {
     /// five or more without a leading zero), `R` and a number from 1, `AC` and a number from 1,
     /// for example `0009/R6/AC3` (SPEC-0003, Coverage and verification).
     pub struct CoverageUnit = Format::CoverageUnit;
+}
+
+impl CoverageUnit {
+    /// Whether `text` is a coverage unit, `<spec>/R<k>/AC<k>`: a requirement of a specification
+    /// ([`RequirementRef`]), then `/AC` and a number from 1. The check of the format
+    /// `coverage-unit` in the core, kept beside the type so that the rule has one source
+    /// (ADR 0030).
+    #[must_use]
+    pub fn accepts(text: &str) -> bool {
+        text.rsplit_once('/')
+            .is_some_and(|(requirement, criterion)| {
+                is_requirement(requirement) && criterion.strip_prefix("AC").is_some_and(is_counter)
+            })
+    }
+}
+
+/// Whether `text` is a requirement of a specification, `<spec>/R<k>`: the sequence of the
+/// specification (four digits, or five or more without a leading zero), `/R` and a number from
+/// 1 (SPEC-0003, Coverage and verification).
+fn is_requirement(text: &str) -> bool {
+    text.split_once('/').is_some_and(|(spec, requirement)| {
+        is_sequence(spec) && requirement.strip_prefix('R').is_some_and(is_counter)
+    })
+}
+
+crate::formatted_text! {
+    /// A requirement that an item of a checklist meets: a whole requirement of a specification,
+    /// `<spec>/R<k>`, or one of its acceptance criteria, `<spec>/R<k>/AC<k>`, a coverage unit;
+    /// the sequence of the specification (four digits, or five or more without a leading zero)
+    /// and numbers from 1, for example `0002/R70` or `0002/R70/AC3` (SPEC-0002, table Evidence
+    /// kinds; #393, decided by the maintainer on 2026-11-30).
+    pub struct RequirementRef = Format::RequirementRef;
+}
+
+impl RequirementRef {
+    /// Whether `text` is a requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`: the
+    /// check of the format `requirement-ref` in the core, which reuses the check of
+    /// `coverage-unit` ([`CoverageUnit::accepts`]).
+    #[must_use]
+    pub fn accepts(text: &str) -> bool {
+        is_requirement(text) || CoverageUnit::accepts(text)
+    }
 }
 
 crate::formatted_text! {
@@ -839,8 +897,8 @@ non_empty_text! {
 
 non_empty_text! {
     /// The identifier of the scope of a budget, as the plan writes it: the brief for `council`
-    /// and `planning`, the sprint for `sprint`, the milestone for `milestone`, for example
-    /// `BRIEF-0001`, `S03` or `M1`; of at least one character.
+    /// and `planning`, the sprint for `sprint`, the milestone for `milestone`, the task for
+    /// `issue`, for example `BRIEF-0001`, `S03`, `M1` or `TASK-0012`; of at least one character.
     pub struct ScopeId;
 }
 

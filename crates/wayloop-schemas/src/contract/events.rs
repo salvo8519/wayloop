@@ -8,12 +8,15 @@
 use core::num::NonZeroU32;
 
 use super::{Area, Contract, ContractFile, Direction, Part, Registered, reread, schema_for};
+use crate::event::checklist::{
+    ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemRefuted, ChecklistItemsDefined,
+};
 use crate::event::kinds::{
     CheckoutAcquired, CheckoutReleased, CoveragePlanned, CoverageVerdict, ExecutorCallRecorded,
     HandoverRecorded, LeaseRenewed, LedgerCreated, MinEngineVersionRaised,
     PullRequestChecksCompleted, PullRequestClosed, PullRequestMerged, PullRequestOpened,
     PullRequestReopened, PullRequestReviewSubmitted, PullRequestSynchronized, ResultRejected,
-    SessionEnded, SessionStarted, TornTailDiscarded,
+    RulingRecorded, SessionEnded, SessionStarted, TornTailDiscarded,
 };
 use crate::event::machine::{
     ApprovalRecorded, ArtifactStatusChanged, AttemptFailed, BranchChangesObserved, BudgetExhausted,
@@ -73,12 +76,16 @@ macro_rules! event_contracts {
 }
 
 event_contracts! {
-    "approval_recorded" => ApprovalRecorded,
+    "approval_recorded" => ApprovalRecorded checked,
     "artifact_status_changed" => ArtifactStatusChanged checked,
     "attempt_failed" => AttemptFailed checked,
     "branch_changes_observed" => BranchChangesObserved checked,
     "budget_exhausted" => BudgetExhausted checked,
     "budget_restored" => BudgetRestored checked,
+    "checklist_item_checked" => ChecklistItemChecked checked,
+    "checklist_item_confirmed" => ChecklistItemConfirmed checked,
+    "checklist_item_refuted" => ChecklistItemRefuted checked,
+    "checklist_items_defined" => ChecklistItemsDefined checked,
     "checkout_acquired" => CheckoutAcquired,
     "checkout_released" => CheckoutReleased checked,
     "coverage_planned" => CoveragePlanned,
@@ -110,6 +117,7 @@ event_contracts! {
     "question_answered" => QuestionAnswered,
     "reconciliation_required" => ReconciliationRequired checked,
     "result_rejected" => ResultRejected checked,
+    "ruling_recorded" => RulingRecorded checked,
     "session_ended" => SessionEnded checked,
     "session_started" => SessionStarted,
     "step_completed" => StepCompleted checked,

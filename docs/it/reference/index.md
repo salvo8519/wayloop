@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 4fe4c8fa78f3
+source_hash: f572ebe8a16e
 ---
 # Riferimento
 
@@ -79,7 +79,8 @@ nella cartella di ciascun contratto.
 Lo schema di un evento è la sua intestazione, comune a ogni tipo, con il payload del suo tipo e
 le costanti `kind` e `schema_version` del suo contratto. I tipi registrati sono
 `approval_recorded`, `artifact_status_changed`, `attempt_failed`, `branch_changes_observed`,
-`budget_exhausted`, `budget_restored`, `checkout_acquired`, `checkout_released`,
+`budget_exhausted`, `budget_restored`, `checklist_item_checked`, `checklist_item_confirmed`,
+`checklist_item_refuted`, `checklist_items_defined`, `checkout_acquired`, `checkout_released`,
 `coverage_planned`, `coverage_verdict`, `executor_call_recorded`, `gate_bypassed`,
 `gate_opened`, `gate_resolved`, `gate_waived`, `gate_withdrawn`, `handover_recorded`,
 `input_ignored`, `issue_blocked`, `issue_done`, `issue_unblocked`, `lease_renewed`,
@@ -87,11 +88,22 @@ le costanti `kind` e `schema_version` del suo contratto. I tipi registrati sono
 `pull_request_checks_completed`, `pull_request_closed`, `pull_request_merged`,
 `pull_request_opened`, `pull_request_reopened`, `pull_request_review_submitted`,
 `pull_request_synchronized`, `question_answered`, `reconciliation_required`, `result_rejected`,
-`session_ended`, `session_started`, `step_completed`, `step_failed`, `step_retried`,
-`step_started` e `torn_tail_discarded`. Un tipo non registrato non viene letto. Ogni modifica di
-una versione rilasciata di un contratto di evento è una nuova versione, anche quando è additiva,
-perché un motore precedente rifiuta un membro che non conosce. I codici di errore portati dagli
-eventi sono in [Codici di errore degli eventi del ledger](errors.md).
+`ruling_recorded`, `session_ended`, `session_started`, `step_completed`, `step_failed`,
+`step_retried`, `step_started` e `torn_tail_discarded`. Un tipo non registrato non viene letto.
+Ogni modifica di una versione rilasciata di un contratto di evento è una nuova versione, anche
+quando è additiva, perché un motore precedente rifiuta un membro che non conosce. I codici di
+errore portati dagli eventi sono in [Codici di errore degli eventi del ledger](errors.md).
+
+L'identificativo di una voce di una checklist è nel formato con nome `item-id`, `C` e un numero
+da 1 a 4294967295 senza zeri iniziali, e gli elenchi di identificativi sono ordinati per quel
+numero, `C9` prima di `C10`. Una voce è `{id, phase, kind}` con l'unico membro target del suo
+tipo di prova: `check` per `command`, il nome di un check come lo nomina la policy; `path`
+per `file`, un percorso del progetto; `test` per `test`, `{file, name}`; `requirement` per
+`requirement`, un requisito `<spec>/R<k>` o un criterio di accettazione `<spec>/R<k>/AC<k>`, nel
+formato con nome `requirement-ref`. Una scelta tra membri è scritta come un discriminante e il
+membro che esso nomina, e gli altri membri sono rifiutati: la prova di una spunta nomina la
+sua `form` (`head_sha`, `red_commit` o `citations`), e un'approvazione nomina ciò che approva,
+`approves` (`gate` o `status_change`).
 
 Una versione, una volta rilasciata, cambia solo in modo additivo: un nuovo membro facoltativo
 di input, un nuovo membro di output, un nuovo valore di `enum`. Ogni altra modifica è una nuova

@@ -103,6 +103,13 @@ crate::closed_enum! {
         /// The subject of a gate or of a reconciliation: an `artifact-id`, or the word
         /// `configuration`, the configuration of a run.
         SubjectId = "subject-id",
+        /// The identifier of an item of the checklist of an issue, `C` and a number from 1
+        /// without a leading zero, assigned by the engine (SPEC-0002, Checklists; #393).
+        ItemId = "item-id",
+        /// A requirement that an item of a checklist meets: `<spec>/R<k>`, a whole requirement,
+        /// or `<spec>/R<k>/AC<k>`, one of its acceptance criteria, a `coverage-unit` (SPEC-0002,
+        /// table Evidence kinds; #393).
+        RequirementRef = "requirement-ref",
     }
 }
 
@@ -220,6 +227,8 @@ mod tests {
             Format::ProjectName => 33,
             Format::ArtifactId => 34,
             Format::SubjectId => 35,
+            Format::ItemId => 36,
+            Format::RequirementRef => 37,
         }
     }
 
@@ -275,6 +284,8 @@ mod tests {
                 "project-name",
                 "artifact-id",
                 "subject-id",
+                "item-id",
+                "requirement-ref",
             ]
         );
         for unknown in ["email", "uint32", "", "Date"] {

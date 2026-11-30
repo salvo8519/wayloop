@@ -5,7 +5,7 @@
     "1": {
       "file": "events/approval_recorded/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "2e4aeb061d0a9aa7cff381572a47062c8d4dca840880e1968a393a7b92a2b0c9"
+      "sha256": "c0c346c882dc772b349e18ecd250ac6088c6289b8c1e11e174b3cc4d796e3705"
     }
   }
 }

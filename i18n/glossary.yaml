@@ -30,6 +30,11 @@ terms:
   greenfield: progetto nuovo (greenfield)
   survey: rilievo
   evidence: prova
+  checklist: checklist
+  item: voce
+  checked: spuntata
+  confirmed: confermata
+  refuted: confutata
   token budget: budget di token
   engine: motore
   adapter: adattatore

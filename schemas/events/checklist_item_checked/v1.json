@@ -1,0 +1,326 @@
+{
+  "$defs": {
+    "Actor": {
+      "additionalProperties": false,
+      "description": "Who caused an event: its kind and its identifier (SPEC-0003, Common fields).",
+      "properties": {
+        "id": {
+          "description": "The identifier of the actor, as its kind spells it: the holder of an agent session, the name of the engine or of the tracker, or, for a person, the tracker handle, `@` and the user name in lower case, the one spelling of a person (#356, decided by the maintainer on 2026-11-28); an actor of kind `person` with another spelling is refused.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ActorKind",
+          "description": "What kind of actor caused the event."
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ActorKind": {
+      "description": "What kind of actor caused an event (SPEC-0003, Common fields).\n\n- `engine`: The engine, for its own decisions.\n- `agent`: The agent that holds the session, for its validated input.\n- `person`: A person, by the tracker handle that acted.\n- `tracker`: The tracker, for an observation.",
+      "enum": [
+        "engine",
+        "agent",
+        "person",
+        "tracker"
+      ],
+      "type": "string"
+    },
+    "AgentIdentity": {
+      "additionalProperties": false,
+      "description": "The agent of an executor step, its executor and its holder (SPEC-0002 R49, R71, R81): the verifier of a dispatch, or the agent that checked, confirmed or refuted an item.",
+      "properties": {
+        "executor": {
+          "description": "The executor of the agent.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "holder": {
+          "description": "The holder of the agent.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "executor",
+        "holder"
+      ],
+      "type": "object"
+    },
+    "CheckEvidence": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "head_sha"
+              }
+            },
+            "required": [
+              "form"
+            ]
+          },
+          "then": {
+            "required": [
+              "head_sha"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "red_commit"
+              }
+            },
+            "required": [
+              "form"
+            ]
+          },
+          "then": {
+            "required": [
+              "red_commit"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "citations"
+              }
+            },
+            "required": [
+              "form"
+            ]
+          },
+          "then": {
+            "required": [
+              "citations"
+            ]
+          }
+        }
+      ],
+      "description": "The evidence given when an item is checked: its form and the one member of that form (SPEC-0003, Payloads, `checklist_item_checked`). The schema requires the member of the form; the type refuses every other member with the reason `conflict`, a rule the subset cannot state.",
+      "properties": {
+        "citations": {
+          "description": "For the form `citations`, the lines that meet the requirement, at least one, as a vote cites them, each with its `end_line` not before its `line`; required for that form, absent otherwise.",
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "form": {
+          "$ref": "#/$defs/EvidenceForm",
+          "description": "The form of the evidence, which names the member that holds it: `head_sha` for a `command` or a `file` item, `red_commit` for a `test` item, `citations` for a `requirement` item."
+        },
+        "head_sha": {
+          "description": "For the form `head_sha`, the head the item was checked at; required for that form, absent otherwise.",
+          "format": "commit-sha",
+          "maxLength": 64,
+          "minLength": 40,
+          "type": "string"
+        },
+        "red_commit": {
+          "description": "For the form `red_commit`, a commit of the branch at which the test exists and fails, before the code it tests; required for that form, absent otherwise.",
+          "format": "commit-sha",
+          "maxLength": 64,
+          "minLength": 40,
+          "type": "string"
+        }
+      },
+      "required": [
+        "form"
+      ],
+      "type": "object"
+    },
+    "ChecklistItemChecked": {
+      "additionalProperties": false,
+      "description": "`checklist_item_checked`: one item checked with its evidence (SPEC-0003 R64; SPEC-0002 R69; #376).",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/AgentIdentity",
+          "description": "The agent of that step, for a derived `requirement` item of the phase `review` the agent of the latest dispatch of `build`; absent only when the engine checks a derived `command` item of the phase `review`."
+        },
+        "evidence": {
+          "$ref": "#/$defs/CheckEvidence",
+          "description": "The evidence, in the form of the kind of the item: `head_sha` for `command` and `file`, `red_commit` for `test`, `citations` for `requirement`."
+        },
+        "item": {
+          "description": "The item checked, `C<k>`.",
+          "format": "item-id",
+          "type": "string"
+        },
+        "step": {
+          "$ref": "#/$defs/IssueStep",
+          "description": "The step that checked it; `build` for a derived `requirement` item of the phase `review`."
+        }
+      },
+      "required": [
+        "item",
+        "step",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "Citation": {
+      "additionalProperties": false,
+      "description": "A range of lines of a file that a vote cites as evidence.",
+      "properties": {
+        "end_line": {
+          "description": "The last line cited, from 1, not before `line`.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "file": {
+          "description": "The file, relative to the root of the project.",
+          "format": "project-path",
+          "type": "string"
+        },
+        "line": {
+          "description": "The first line cited, from 1.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "role": {
+          "$ref": "#/$defs/CitationRole",
+          "description": "Whether the lines are code or a test."
+        }
+      },
+      "required": [
+        "role",
+        "file",
+        "line",
+        "end_line"
+      ],
+      "type": "object"
+    },
+    "CitationRole": {
+      "description": "What a citation of evidence points at, `role`. It serialises as its identifier.\n\n- `code`: Code that implements the unit.\n- `test`: A test of the unit.",
+      "enum": [
+        "code",
+        "test"
+      ],
+      "type": "string"
+    },
+    "EvidenceForm": {
+      "description": "The form of the evidence of a check, `form`, which names the one member of the evidence that holds it (SPEC-0002, table Evidence kinds; SPEC-0003, Payloads, `checklist_item_checked`; ADR 0009 C4; #393, decided by the maintainer on 2026-11-30). It serialises as its identifier.\n\n- `head_sha`: The head the item was checked at, in `head_sha`: the evidence of a `command` or a `file` item.\n- `red_commit`: A commit of the branch at which the test exists and fails, before the code it tests, in `red_commit`: the evidence of a `test` item.\n- `citations`: The lines that meet the requirement, in `citations`: the evidence of a `requirement` item.",
+      "enum": [
+        "head_sha",
+        "red_commit",
+        "citations"
+      ],
+      "type": "string"
+    },
+    "IssueStep": {
+      "description": "Step of the issue cycle, in order. The identifier of a step is its spelling in the contract: in the ledger, in hand-overs and in the JSON output of every channel, a `snake_case` value as every enum value of the contract (ADR 0009 C4, SPEC-0001), with one spelling everywhere. Other spellings, such as the kebab-case labels of a tracker, are produced by the adapters from it; the core never spells them.\n\n- `claim`: First checkout in progress: branch and worktree being prepared.\n- `reanalysis`: The issue, story, specification and code are read again.\n- `counter_review`: A second agent looks for gaps; every objection ends in a ruling or a question.\n- `checklist`: The checklist is generated from the specification and published.\n- `build`: Tests where they pay, then the code.\n- `verify`: Deterministic checks decide.\n- `review`: Verifiers by risk tier, one dispatch per lens, none of them the implementer or the counter-reviewer (R8, R11, R49).\n- `pull_request`: The pull request is opened or updated, then its required checks run.\n- `merge`: Approval state: the merge gate is pending, approved or waived; the merge is awaited.",
+      "enum": [
+        "claim",
+        "reanalysis",
+        "counter_review",
+        "checklist",
+        "build",
+        "verify",
+        "review",
+        "pull_request",
+        "merge"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://salvo8519.github.io/wayloop/schemas/events/checklist_item_checked/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An event of the ledger: the common fields of every kind and the fields of its kind in `payload` (SPEC-0003, Common fields). At most one of `input_hash`, `dispatch` and `external_id` is given: `input_hash` for an event caused by a command, `dispatch` for one caused by a result, `external_id` for one caused by an observation.",
+  "properties": {
+    "actor": {
+      "$ref": "#/$defs/Actor",
+      "description": "Who caused the event."
+    },
+    "dispatch": {
+      "description": "The hash of the `step_started` event that the result which caused the event answers, 64 lower-case hexadecimal digits (SPEC-0002 R21). At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "external_id": {
+      "description": "The identity of the observed fact that caused the event, used to ignore duplicates (SPEC-0003 R30). At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+    },
+    "hash": {
+      "description": "Hash of this event, 64 lower-case hexadecimal digits (SPEC-0003 R58).",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "input_hash": {
+      "description": "`meta.input_hash` of the command that caused the event, 64 lower-case hexadecimal digits; the idempotency key of SPEC-0003 R52. At most one of `input_hash`, `dispatch` and `external_id` is given.",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "issue": {
+      "description": "Tracker number of the issue concerned, from 1; absent for an event of no issue.",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "kind": {
+      "const": "checklist_item_checked",
+      "description": "Kind of the event, a `snake_case` identifier of the event catalogue of SPEC-0003; selects the payload schema."
+    },
+    "payload": {
+      "$ref": "#/$defs/ChecklistItemChecked",
+      "description": "Fields of the kind; `{}` for a kind without fields."
+    },
+    "prev_hash": {
+      "description": "Hash of the previous event, 64 lower-case hexadecimal digits; 64 zeros for the genesis event (SPEC-0003 R2).",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "recorded_at": {
+      "description": "When the writer recorded the event: a time in UTC in whole seconds, `YYYY-MM-DDTHH:MM:SSZ` (SPEC-0003 R27).",
+      "format": "timestamp",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "Version of the schema of this kind, from 1 (SPEC-0003 R8, R22).",
+      "type": "integer"
+    },
+    "seq": {
+      "description": "Position in the ledger, from 0 (SPEC-0003 R60).",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "session": {
+      "description": "Session in which the event occurred; absent for an event of no session.",
+      "format": "session-id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "seq",
+    "kind",
+    "schema_version",
+    "recorded_at",
+    "actor",
+    "payload",
+    "prev_hash",
+    "hash"
+  ],
+  "title": "Event_ChecklistItemChecked",
+  "type": "object"
+}

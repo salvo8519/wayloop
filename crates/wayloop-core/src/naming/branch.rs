@@ -18,14 +18,14 @@
 
 use unicode_normalization::UnicodeNormalization as _;
 use unicode_normalization::char::is_combining_mark;
-use wayloop_schemas::number::is_safe;
+use wayloop_schemas::number::{all_digits, is_counter, is_safe};
 use wayloop_schemas::value::{IssueNumber, PolicyName};
 
 use super::Names;
 use super::commit::REVERT;
 use super::titles::key;
 use crate::artifacts::codes;
-use crate::schema::format::{all_digits, hyphenated_words_fix, is_counter, is_hyphenated_words};
+use crate::schema::format::{hyphenated_words_fix, is_hyphenated_words};
 use crate::{Error, Pointer, Reason};
 
 /// The most words of the slug of a branch.

@@ -39,6 +39,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "issue": {
+          "description": "The budget of one issue, in provider tokens: the executor calls of the issue (R74; #376).",
+          "minimum": 0,
+          "type": "integer"
+        },
         "milestone": {
           "description": "The budget of one milestone, in provider tokens.",
           "minimum": 0,
@@ -59,7 +64,8 @@
         "council",
         "planning",
         "sprint",
-        "milestone"
+        "milestone",
+        "issue"
       ],
       "type": "object"
     },
@@ -105,6 +111,11 @@
           "minimum": 1,
           "type": "integer"
         },
+        "checks_wait_minutes": {
+          "description": "The length of a wait for checks, in minutes, from 1: at the limit one request of the checks still awaited, at twice the limit a reconciliation (R38; #376; SPEC-0023).",
+          "minimum": 1,
+          "type": "integer"
+        },
         "executor_retries": {
           "description": "The most retries of an executor step, from 0.",
           "minimum": 0,
@@ -113,6 +124,16 @@
         "lease_minutes": {
           "description": "The length of the lease of a session, in minutes, from 1.",
           "minimum": 1,
+          "type": "integer"
+        },
+        "question_min_redo_turns": {
+          "description": "The fewest `redo_turns` of a question of the categories `decision` and `methodology_choice`, in turns from 0; a question below it is rejected with `question_below_threshold`, and 0 lets every such question through (R83; #376).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "questions_per_issue": {
+          "description": "The most questions of the categories `decision` and `methodology_choice` recorded for an issue, a count of questions from 0; a further one is rejected with `question_limit`, and 0 lets an agent ask none of them (R83; #376).",
+          "minimum": 0,
           "type": "integer"
         },
         "same_failure": {
@@ -137,7 +158,10 @@
         "same_failure",
         "executor_retries",
         "lease_minutes",
-        "waived_roadmap_changes"
+        "waived_roadmap_changes",
+        "questions_per_issue",
+        "question_min_redo_turns",
+        "checks_wait_minutes"
       ],
       "type": "object"
     },

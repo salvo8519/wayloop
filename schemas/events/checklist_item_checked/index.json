@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "events/checklist_item_checked/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "76b31e6a03f86964b9eb5a6566f995e2b98be91aa7ad1d864982b1ca51080314"
+    }
+  }
+}

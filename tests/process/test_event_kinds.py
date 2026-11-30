@@ -1,6 +1,7 @@
 """The kinds of event registered by 0.1.0 (plan of SPEC-0002, Event kinds registered by 0.1.0;
-SPEC-0003 R22): the contracts under `schemas/events/` are exactly the kinds the plan lists, read
-from the plan, independently of the registry of `wayloop-schemas` that generated them; and the
+SPEC-0003 R22, R65): the contracts under `schemas/events/` are exactly the kinds the plan lists
+up to task T2d, read from the plan, independently of the registry of `wayloop-schemas` that
+generated them; the kinds of SPEC-0002 R91 and R38 come with the tasks that build them; and the
 input names that `input_ignored` records are the inputs of the table Inputs of SPEC-0002."""
 
 from __future__ import annotations
@@ -24,25 +25,50 @@ PULL_REQUEST_KINDS = (
 )
 
 
-def planned_kinds() -> set[str]:
-    """Every `snake_case` name in backticks of the first paragraph of the section, with the
-    seven pull request kinds that the paragraph names by their prefix."""
+# The marker of the count of the kinds that the contracts hold after task T2d (#393).
+AFTER_T2D = "the contracts hold 49 kinds after T2d"
+
+# The kinds that enter the contracts with the engine version that builds their requirement, each
+# with the task that adds it (SPEC-0003 R65; #393, decided by the maintainer on 2026-11-30). The
+# task that adds a kind moves it from here to the count of the plan.
+LATER_KINDS = {"issue_base_moved": "T7b", "pull_request_checks_requested": "T8"}
+
+
+def kinds_paragraph() -> str:
+    """The first paragraph of the section, with its lines joined by spaces."""
     section = PLAN.read_text(encoding="utf-8").split("### Event kinds registered by 0.1.0")[1]
-    paragraph = section.strip().split("\n\n")[0]
+    return " ".join(section.strip().split("\n\n")[0].split())
+
+
+def planned_kinds() -> set[str]:
+    """Every `snake_case` name in backticks of the first paragraph of the section, up to the
+    count of the kinds after task T2d, with the seven pull request kinds that the paragraph names
+    by their prefix: the 44 kinds of the slice and the five that T2d adds (#376), 49 kinds."""
+    paragraph = kinds_paragraph()
     assert "the seven pull request kinds" in paragraph
     assert ": 44 kinds." in paragraph
-    # The kinds that later tasks add (T2d, #376) follow the count; they are registered when
-    # their task is done, so the published contracts are the kinds before the count.
-    registered = paragraph.split(": 44 kinds.")[0]
+    assert AFTER_T2D in paragraph
+    # The kinds after the count are added later or are outside the slice.
+    registered = paragraph.split(AFTER_T2D)[0]
     kinds = set(re.findall(r"`([a-z_]+)`", registered))
     return kinds | {f"pull_request_{kind}" for kind in PULL_REQUEST_KINDS}
 
 
-def test_the_event_contracts_are_the_44_kinds_of_the_plan() -> None:
+def test_the_event_contracts_are_the_49_kinds_of_the_plan() -> None:
     planned = planned_kinds()
-    assert len(planned) == 44
+    assert len(planned) == 49
     published = {folder.name for folder in EVENTS.iterdir() if folder.is_dir()}
     assert published == planned
+
+
+def test_the_kinds_of_r91_and_r38_come_with_the_tasks_that_build_them() -> None:
+    # The plan names each later kind after the count of T2d, with the task that adds it, and no
+    # contract publishes it before that task.
+    later = kinds_paragraph().split(AFTER_T2D)[1]
+    for kind, task in LATER_KINDS.items():
+        assert re.search(rf"`{kind}` with [^.]*? in task {task}\b", later), kind
+        assert not (EVENTS / kind).exists(), kind
+    assert "min_engine_version_raised" in later
 
 
 def test_each_event_contract_holds_its_kind_and_version_as_constants() -> None:
@@ -65,13 +91,8 @@ def specified_inputs() -> list[str]:
     return names
 
 
-# Inputs of the table that a task not yet done adds to the contract, with that task: the
-# contract follows the specification when the task is done, and the entry is removed then.
-PENDING_INPUTS = {"counter_review_report": "T2d (#376)"}
-
-
 def test_the_input_names_of_input_ignored_are_the_inputs_of_the_specification() -> None:
-    inputs = [name for name in specified_inputs() if name not in PENDING_INPUTS]
-    assert len(inputs) == len(set(inputs)) == 34
+    inputs = specified_inputs()
+    assert len(inputs) == len(set(inputs)) == 35
     schema = json.loads((EVENTS / "input_ignored" / "v1.json").read_text(encoding="utf-8"))
     assert schema["$defs"]["InputName"]["enum"] == inputs

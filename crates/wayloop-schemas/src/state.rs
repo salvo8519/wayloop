@@ -192,9 +192,7 @@ crate::contract_enum! {
 crate::contract_enum! {
     /// The fixed resolution of a waived question, `waived_resolution` (SPEC-0002 R62, table
     /// Resolution of a waived question), recorded in `gate_waived`, the one of the category of
-    /// the question (table Questions). The resolution `rebuild` of the category `lane_overlap`
-    /// (R85) arrives with the contract of #376 (task T2d), together with that category. It
-    /// serialises as its identifier.
+    /// the question (table Questions). It serialises as its identifier.
     pub enum WaivedResolution {
         /// The recommendation of the question reaches the next brief; for `decision`,
         /// `methodology_choice`, `broken_plan` and `outside_worktree`.
@@ -207,6 +205,9 @@ crate::contract_enum! {
         /// No answer: an issue that the block names is held with `awaiting_valid_block`; for
         /// `invalid_tracker_block`.
         NoAnswer = "no_answer",
+        /// As the answer `rebuild`: the attempt fails with the source `lane_overlap` and the
+        /// issue returns to `build`; for `lane_overlap` (R85; #376).
+        Rebuild = "rebuild",
     }
 }
 
@@ -232,6 +233,10 @@ crate::contract_enum! {
         NeedsValidation = "needs_validation",
         /// A structured block of the tracker does not validate (SPEC-0005 R3).
         InvalidTrackerBlock = "invalid_tracker_block",
+        /// The engine saw changed paths of the issue overlap another active lane at paths not
+        /// accepted for the issue (R85; #376); answered `proceed`, `rebuild` or, while the issue
+        /// has no pull request, `wait`.
+        LaneOverlap = "lane_overlap",
     }
 }
 
@@ -251,8 +256,65 @@ impl QuestionCategory {
             Self::RepeatedFailure => Some(WaivedResolution::Stop),
             Self::NeedsValidation => Some(WaivedResolution::Uncovered),
             Self::InvalidTrackerBlock => Some(WaivedResolution::NoAnswer),
+            Self::LaneOverlap => Some(WaivedResolution::Rebuild),
             Self::IrreversibleAction | Self::SecuritySensitiveAction => None,
         }
+    }
+
+    /// Whether a question of the category declares `redo_turns`, the turns a wrong choice would
+    /// cost to redo, which the threshold and the limit of R83 read: `decision` and
+    /// `methodology_choice`, and no other category (SPEC-0002 R83, table Questions; #376).
+    #[must_use]
+    pub const fn takes_redo_turns(self) -> bool {
+        match self {
+            Self::Decision | Self::MethodologyChoice => true,
+            Self::IrreversibleAction
+            | Self::SecuritySensitiveAction
+            | Self::OutsideWorktree
+            | Self::BrokenPlan
+            | Self::RepeatedFailure
+            | Self::NeedsValidation
+            | Self::InvalidTrackerBlock
+            | Self::LaneOverlap => false,
+        }
+    }
+}
+
+crate::contract_enum! {
+    /// A phase of the issue cycle that holds the items of a checklist, `cycle_phase` (SPEC-0002,
+    /// Checklists, R68; #376): a view of the issue states, not a state, in the order of the
+    /// cycle. It is not the `phase` of the project. It serialises as its identifier.
+    pub enum CyclePhase {
+        /// The state `reanalysis`; its items are checked by the result of `reanalysis`.
+        Exploration = "exploration",
+        /// The states `counter_review` and `checklist`; their items are checked by the results
+        /// of those steps.
+        AnalysisAndPlanning = "analysis_and_planning",
+        /// The states `build` and `verify`; their items are checked by the result of `build`.
+        Development = "development",
+        /// The states `review`, `pull_request` and `merge`; their items are derived by the
+        /// engine.
+        Review = "review",
+    }
+}
+
+crate::contract_enum! {
+    /// The kind of the evidence an item of a checklist requires, `evidence_kind` (SPEC-0002,
+    /// Checklists, table Evidence kinds; #376). It serialises as its identifier.
+    pub enum EvidenceKind {
+        /// A check of `verify_checks` passes, or for the phase `review` a check of
+        /// `required_checks`; checked with the head it was checked at, confirmed by the engine.
+        Command = "command",
+        /// A path of the project is present; checked with the head it was checked at, confirmed
+        /// by the engine. It proves the presence of the path only, never its content.
+        File = "file",
+        /// A test, by its file and its name, was written first: checked with `red_commit`, a
+        /// commit of the branch at which it exists and fails, confirmed by the engine.
+        Test = "test",
+        /// A requirement `<spec>/R<k>` or a coverage unit cited by the task is met: checked with
+        /// citations, confirmed by a verifier of `review`, or for the phase `review` by the
+        /// engine at the tally.
+        Requirement = "requirement",
     }
 }
 
@@ -384,6 +446,20 @@ crate::contract_enum! {
         IssueInTwoLanes = "issue_in_two_lanes",
         /// Any other observation without a fact transition (R32, I36).
         ObservationInconsistent = "observation_inconsistent",
+        /// A head of the branch of the issue changes the status of an artifact by a person
+        /// transition that no approval and no waiver of the ledger allows (I53, R79; #376).
+        StatusChangeUnapproved = "status_change_unapproved",
+        /// The required checks of the issue are green at `verified_head` while an item of its
+        /// checklist is neither confirmed nor dropped (I54, R70; #376).
+        ChecklistUnconfirmed = "checklist_unconfirmed",
+        /// A pull request was recorded for an issue that is not checked out while another issue
+        /// occupies its lane; the issue yields the lane, and the code names the issue that
+        /// occupies it (R89; #376).
+        LaneOccupied = "lane_occupied",
+        /// The required checks of the pull request of the issue did not complete within twice
+        /// `limits.checks_wait_minutes`, after one `pull_request_checks_requested`; no hold is
+        /// added (R38; #376).
+        PullRequestChecksOverdue = "pull_request_checks_overdue",
     }
 }
 
@@ -403,6 +479,9 @@ crate::contract_enum! {
         Reconcile = "reconcile",
         /// Claim a ready issue.
         Claim = "claim",
+        /// Cancel a dispatch that an input other than its own result closed, until the runtime
+        /// acknowledges it (R75; #376).
+        Cancel = "cancel",
     }
 }
 
@@ -475,6 +554,12 @@ crate::closed_enum! {
         NoActiveSprint = "no_active_sprint",
         /// The ledger is broken or regressed; no action is proposed (R42).
         LedgerBroken = "ledger_broken",
+        /// An approver paused the whole loop (R77; #376).
+        LoopPaused = "loop_paused",
+        /// No identity that the runtime can dispatch is admissible as the verifier of
+        /// `counter_review` or `review` of the issue; it names the issue and the step (R86;
+        /// #376).
+        IndependentAgentUnavailable = "independent_agent_unavailable",
     }
 }
 
@@ -670,9 +755,9 @@ composed_enum!(Step, STEP_COUNT, step_doc!());
 #[cfg(test)]
 mod tests {
     use super::{
-        ActionKind, AutonomyProfile, GateKind, GateState, HeldStop, HoldReason, Integrity,
-        IssueState, OwnStopReason, Phase, ProjectStep, QuestionCategory, ReconciliationCode,
-        Resolution, RiskTier, Step, StopReason, WaivedResolution,
+        ActionKind, AutonomyProfile, CyclePhase, EvidenceKind, GateKind, GateState, HeldStop,
+        HoldReason, Integrity, IssueState, OwnStopReason, Phase, ProjectStep, QuestionCategory,
+        ReconciliationCode, Resolution, RiskTier, Step, StopReason, WaivedResolution,
     };
     use crate::IssueStep;
     use schemars::JsonSchema;
@@ -796,6 +881,7 @@ mod tests {
                 "repeated_failure",
                 "needs_validation",
                 "invalid_tracker_block",
+                "lane_overlap",
             ]
         );
         assert_eq!(
@@ -824,6 +910,10 @@ mod tests {
                 "pull_request_unlinked",
                 "issue_in_two_lanes",
                 "observation_inconsistent",
+                "status_change_unapproved",
+                "checklist_unconfirmed",
+                "lane_occupied",
+                "pull_request_checks_overdue",
             ]
         );
         assert_eq!(
@@ -835,6 +925,7 @@ mod tests {
                 "generate_plan",
                 "reconcile",
                 "claim",
+                "cancel",
             ]
         );
         // In rising order of risk.
@@ -860,8 +951,44 @@ mod tests {
         // SPEC-0002 R62, table Resolution of a waived question.
         assert_eq!(
             ids(&WaivedResolution::ALL),
-            ["recommendation_taken", "stop", "uncovered", "no_answer"]
+            [
+                "recommendation_taken",
+                "stop",
+                "uncovered",
+                "no_answer",
+                "rebuild"
+            ]
         );
+    }
+
+    #[test]
+    fn the_cycle_phases_and_the_evidence_kinds_are_those_of_the_checklists() {
+        // SPEC-0002, Checklists: the cycle phases in the order of the cycle, and the evidence
+        // kinds of the table Evidence kinds (#376).
+        assert_eq!(
+            ids(&CyclePhase::ALL),
+            [
+                "exploration",
+                "analysis_and_planning",
+                "development",
+                "review"
+            ]
+        );
+        assert_eq!(
+            ids(&EvidenceKind::ALL),
+            ["command", "file", "test", "requirement"]
+        );
+    }
+
+    #[test]
+    fn redo_turns_belong_to_the_questions_of_decision_and_methodology_choice() {
+        // SPEC-0002 R83, table Questions: `redo_turns` is a member of those two categories only.
+        let asked: Vec<&str> = QuestionCategory::ALL
+            .into_iter()
+            .filter(|c| c.takes_redo_turns())
+            .map(QuestionCategory::id)
+            .collect();
+        assert_eq!(asked, ["decision", "methodology_choice"]);
     }
 
     #[test]
@@ -891,6 +1018,7 @@ mod tests {
             ("repeated_failure", Some("stop")),
             ("needs_validation", Some("uncovered")),
             ("invalid_tracker_block", Some("no_answer")),
+            ("lane_overlap", Some("rebuild")),
         ];
         let table: Vec<(&str, Option<&str>)> = QuestionCategory::ALL
             .into_iter()
@@ -985,6 +1113,8 @@ mod tests {
                 "awaiting_checks",
                 "no_active_sprint",
                 "ledger_broken",
+                "loop_paused",
+                "independent_agent_unavailable",
             ]
         );
     }

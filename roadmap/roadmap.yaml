@@ -97,6 +97,7 @@ milestones:
           - { issue: 417, title: "Dependabot pull requests pass the naming check", status: done }
           - { issue: 421, title: "Mutation testing of a pull request samples a large diff", status: done }
           - { issue: 427, title: "Mutation slices of a pull request fit the job timeout", status: done }
+          - { issue: 429, title: "Mutation testing reports a caught mutant as caught, not as a timeout", status: open }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
@@ -197,10 +198,11 @@ milestones:
           - { issue: 380, title: "Due events for awaiting checks and notices of holds", spec: "0002", status: open }
           - { issue: 381, title: "Discard of a failed attempt as a core action with cumulative notes", spec: "0002", status: open }
           - { issue: 382, title: "Retry limits of the project steps", spec: "0002", status: open }
-          - { issue: 393, title: "Contracts of verifiable checklists", spec: "0002", status: open }
+          - { issue: 393, title: "Contracts of verifiable checklists", spec: "0002", status: done }
           - { issue: 395, title: "The run ends with a report when nothing is ready", spec: "0006", status: open }
           - { issue: 396, title: "Partial removal of holds is recorded", spec: "0002", status: open }
           - { issue: 415, title: "Contracts of the autonomy profiles", spec: "0002", status: done }
+          - { issue: 426, title: "Remaining contract parts of verifiable checklists", spec: "0002", status: open }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]

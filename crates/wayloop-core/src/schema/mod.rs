@@ -78,12 +78,14 @@
 //! | `requirement-id`, `criterion-id`, `decision-id`, `question-id` | `R`, `AC`, `D` or `Q` then a number from 1 without a leading zero | prefix in upper case, leading zeros removed |
 //! | `json-pointer` | An RFC 6901 pointer: empty, or reference tokens each after `/`, in which `~` is followed by `0` or `1` | none |
 //! | `commit-sha` | The full name of a git commit: 40 or 64 lower-case hexadecimal digits | none |
-//! | `coverage-unit` | `<spec>/R<k>/AC<k>`: the sequence of a specification (four digits, or five or more without a leading zero), then `R` and `AC` each with a number from 1 without a leading zero | none |
+//! | `coverage-unit` | `<spec>/R<k>/AC<k>`: the sequence of a specification (four digits, or five or more without a leading zero), then `R` and `AC` each with a number from 1 without a leading zero | as for `requirement-ref`, kept only when it has the three parts (#393) |
 //! | `currency` | An ISO 4217 code: three upper-case ASCII letters | none |
 //! | `uuid` | A UUID in lower-case hexadecimal digits, in groups of 8, 4, 4, 4 and 12 joined by hyphens | none |
 //! | `project-name` | The name of a project, the slug of its worktrees, in the form of `capability` | as for `capability` |
 //! | `artifact-id` | An identifier of any kind of artifact: a `brief-id`, `council-id`, `gate-id`, `milestone-id`, `epic-id`, `story-id`, `spec-id`, `change-id`, `task-id` or `handover-id` | the first fix of those formats |
 //! | `subject-id` | An `artifact-id`, or the word `configuration` | as for `artifact-id` |
+//! | `item-id` | `C` then a number from 1 to 4294967295 (the greatest `u32`) without a leading zero: the identifier of an item of a checklist, read as `ItemId::accepts` of `wayloop-schemas` reads it (#393) | `C` in upper case, separator and leading zeros removed; none beyond the bound |
+//! | `requirement-ref` | `<spec>/R<k>`, a whole requirement, or `<spec>/R<k>/AC<k>`, one of its acceptance criteria in the form of `coverage-unit`: what an item of a checklist meets (#393) | the sequence padded to four digits without `SPEC-`, `R` and `AC` in upper case, leading zeros removed |
 //! | `semantic-version` | A version of Semantic Versioning 2.0.0: `MAJOR.MINOR.PATCH`, each `0` or without a leading zero, then optionally `-` and dot-separated pre-release identifiers of ASCII letters, digits and hyphens (a numeric one without a leading zero), then optionally `+` and dot-separated build identifiers of the same characters | none |
 //!
 //! # Order of the errors

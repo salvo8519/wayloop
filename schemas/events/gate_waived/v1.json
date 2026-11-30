@@ -189,6 +189,28 @@
     },
     "Question": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "category": {
+                "enum": [
+                  "decision",
+                  "methodology_choice"
+                ]
+              }
+            },
+            "required": [
+              "category"
+            ]
+          },
+          "then": {
+            "required": [
+              "redo_turns"
+            ]
+          }
+        }
+      ],
       "description": "A question that a gate of kind `question` asks.",
       "properties": {
         "category": {
@@ -209,6 +231,11 @@
           "minLength": 1,
           "type": "string"
         },
+        "redo_turns": {
+          "description": "The turns that a wrong choice would cost to redo, an integer from 0; required for the categories `decision` and `methodology_choice`, absent otherwise (R83; #376). It is not the `cost_if_wrong` of a ruling, which is a text.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "text": {
           "description": "The question, with its context.",
           "minLength": 1,
@@ -223,7 +250,7 @@
       "type": "object"
     },
     "QuestionCategory": {
-      "description": "The category of a question, `question_category` (SPEC-0002, Questions). It serialises as its identifier.\n\n- `decision`: A decision the agent cannot take alone; the answer reaches the next brief.\n- `irreversible_action`: An action that cannot be undone.\n- `security_sensitive_action`: An action that touches security.\n- `outside_worktree`: Work outside the worktree of the issue.\n- `broken_plan`: The plan cannot be followed as written.\n- `methodology_choice`: A choice of methodology.\n- `repeated_failure`: The engine saw the same failure repeat (R27); answered `retry` or `stop`.\n- `needs_validation`: The engine needs a fact validated by a person (R49, I38, I46).\n- `invalid_tracker_block`: A structured block of the tracker does not validate (SPEC-0005 R3).",
+      "description": "The category of a question, `question_category` (SPEC-0002, Questions). It serialises as its identifier.\n\n- `decision`: A decision the agent cannot take alone; the answer reaches the next brief.\n- `irreversible_action`: An action that cannot be undone.\n- `security_sensitive_action`: An action that touches security.\n- `outside_worktree`: Work outside the worktree of the issue.\n- `broken_plan`: The plan cannot be followed as written.\n- `methodology_choice`: A choice of methodology.\n- `repeated_failure`: The engine saw the same failure repeat (R27); answered `retry` or `stop`.\n- `needs_validation`: The engine needs a fact validated by a person (R49, I38, I46).\n- `invalid_tracker_block`: A structured block of the tracker does not validate (SPEC-0005 R3).\n- `lane_overlap`: The engine saw changed paths of the issue overlap another active lane at paths not accepted for the issue (R85; #376); answered `proceed`, `rebuild` or, while the issue has no pull request, `wait`.",
       "enum": [
         "decision",
         "irreversible_action",
@@ -233,7 +260,8 @@
         "methodology_choice",
         "repeated_failure",
         "needs_validation",
-        "invalid_tracker_block"
+        "invalid_tracker_block",
+        "lane_overlap"
       ],
       "type": "string"
     },
@@ -270,12 +298,13 @@
       "type": "object"
     },
     "WaivedResolution": {
-      "description": "The fixed resolution of a waived question, `waived_resolution` (SPEC-0002 R62, table Resolution of a waived question), recorded in `gate_waived`, the one of the category of the question (table Questions). The resolution `rebuild` of the category `lane_overlap` (R85) arrives with the contract of #376 (task T2d), together with that category. It serialises as its identifier.\n\n- `recommendation_taken`: The recommendation of the question reaches the next brief; for `decision`, `methodology_choice`, `broken_plan` and `outside_worktree`.\n- `stop`: The issue is held with `stopped_by_policy`; for `repeated_failure`.\n- `uncovered`: The tally is read as `uncovered` and the issue returns to `build`; for `needs_validation` raised by a tally (I38).\n- `no_answer`: No answer: an issue that the block names is held with `awaiting_valid_block`; for `invalid_tracker_block`.",
+      "description": "The fixed resolution of a waived question, `waived_resolution` (SPEC-0002 R62, table Resolution of a waived question), recorded in `gate_waived`, the one of the category of the question (table Questions). It serialises as its identifier.\n\n- `recommendation_taken`: The recommendation of the question reaches the next brief; for `decision`, `methodology_choice`, `broken_plan` and `outside_worktree`.\n- `stop`: The issue is held with `stopped_by_policy`; for `repeated_failure`.\n- `uncovered`: The tally is read as `uncovered` and the issue returns to `build`; for `needs_validation` raised by a tally (I38).\n- `no_answer`: No answer: an issue that the block names is held with `awaiting_valid_block`; for `invalid_tracker_block`.\n- `rebuild`: As the answer `rebuild`: the attempt fails with the source `lane_overlap` and the issue returns to `build`; for `lane_overlap` (R85; #376).",
       "enum": [
         "recommendation_taken",
         "stop",
         "uncovered",
-        "no_answer"
+        "no_answer",
+        "rebuild"
       ],
       "type": "string"
     }

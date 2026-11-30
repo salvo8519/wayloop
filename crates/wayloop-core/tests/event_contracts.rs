@@ -1,7 +1,7 @@
 //! The contracts of the kinds of event of the slice (plan of SPEC-0002, Event kinds registered
-//! by 0.1.0; SPEC-0003, Payloads and Contracts of the ledger; tasks T2b and T2c):
+//! by 0.1.0; SPEC-0003, Payloads and Contracts of the ledger; tasks T2b, T2c and T2d):
 //!
-//! - 44 kinds are registered, none of the catalogue outside the slice; that they are the kinds
+//! - 49 kinds are registered, none of the catalogue outside the slice; that they are the kinds
 //!   the plan lists is checked against `plan.md` by `tests/process/test_event_kinds.py`, since a
 //!   test of the core reads no file;
 //! - an event of every kind, with every member its payload can carry, is accepted by the
@@ -17,6 +17,13 @@
 //!   table of R62 and its mark `critical` from the table Profiles, the `waiver` of
 //!   `artifact_status_changed` never beside `by`, the holds of a waived question without a
 //!   gate, and `limits.waived_roadmap_changes` from 0, also alone in a configuration gate;
+//! - the members of verifiable checklists and of the pattern audit (#376; task T2d): the
+//!   checklist kinds and `ruling_recorded`, `verify_checks` never empty, the new limits and the
+//!   budget of an issue, `redo_turns` of the questions of `decision` and `methodology_choice`,
+//!   the status changes of a head, the acceptance of a status change without a gate, the items
+//!   due of `review` and the verifier of `counter_review`, never a member `context`, the
+//!   identifiers of items in the format `item-id` and their targets in one member of the item
+//!   per evidence kind, a requirement in the format `requirement-ref` (#393), and the rules of SPEC-0003 R64 across the checklist events of an issue (AC73);
 //! - every member a payload requires is reported `missing` when left out;
 //! - each rule that the subset cannot state is refused by the type with the reason `conflict`
 //!   (ADR 0030 G1, as amended on 2026-11-28), one case per rule. The first clause of AC46, on
@@ -27,13 +34,23 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use wayloop_core::ledger::checklist::Checklist;
 use wayloop_core::schema::{Schema, contract_schema};
 use wayloop_core::{Code, Error, Pointer, Reason};
 use wayloop_schemas::contract::{Area, CONTRACTS, Contract, EVENTS, PULL_REQUEST_RESULT, Part};
+use wayloop_schemas::event::checklist::{
+    ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemRefuted, ChecklistItemsDefined,
+    ItemId,
+};
 use wayloop_schemas::event::kinds::{CheckConclusion, ReleaseReason};
 use wayloop_schemas::event::refusal_reason;
+use wayloop_schemas::event::values::{Questions, RedoTurns};
 use wayloop_schemas::hash::CommitSha;
-use wayloop_schemas::{HEAD_UNCHANGED, RESULT_HEAD_MISMATCH};
+use wayloop_schemas::{
+    CHECKLIST_CONFIRMATION_MISSING, CHECKLIST_ITEM_INVALID, CHECKLIST_ITEMS_UNCHECKED,
+    CHECKS_INCOMPLETE, CONTEXT_NOT_FRESH, ENTRY_CHECKLIST_INCOMPLETE, HEAD_UNCHANGED,
+    QUESTION_BELOW_THRESHOLD, QUESTION_LIMIT, RESULT_HEAD_MISMATCH, VERIFY_CHECKS_EMPTY,
+};
 
 const ZEROS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 const HASH: &str = "abababababababababababababababababababababababababababababababab";
@@ -42,6 +59,7 @@ const HEAD: &str = "3f1c2a9b7d4e5f60718293a4b5c6d7e8f9012345";
 const PREVIOUS_HEAD: &str = "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3";
 const MERGE: &str = "c0ffee1234567890abcdef1234567890abcdef12";
 const WAIVER: &str = "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
+const RED: &str = "1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6";
 
 /// A payload of every kind, with every member its type can carry; the conditional members
 /// given where their condition holds.
@@ -49,9 +67,12 @@ fn payloads() -> Vec<(&'static str, Value)> {
     let file = json!({"file": format!("wayloop/blobs/{HASH}"), "sha256": HASH});
     let limits = json!({
         "turns_per_issue": 20, "attempts": 3, "same_failure": 2, "executor_retries": 0,
-        "lease_minutes": 120, "waived_roadmap_changes": 0
+        "lease_minutes": 120, "waived_roadmap_changes": 0, "questions_per_issue": 3,
+        "question_min_redo_turns": 3, "checks_wait_minutes": 60
     });
-    let budgets = json!({"council": 1, "planning": 500_000, "sprint": 3_000_000, "milestone": 0});
+    let budgets = json!({
+        "council": 1, "planning": 500_000, "sprint": 3_000_000, "milestone": 0, "issue": 400_000
+    });
     let ledger_budgets =
         json!({"handover": 1200, "session": 1500, "issue": 2000, "milestone": 4000});
     let areas = json!([{"name": "core", "paths": ["crates/wayloop-core/**"], "tier": "contract"}]);
@@ -60,7 +81,14 @@ fn payloads() -> Vec<(&'static str, Value)> {
     vec![
         (
             "approval_recorded",
-            json!({"gate": GATE, "decision": "approve", "by": "@example-owner", "proposal_sha256": HASH}),
+            json!({"approves": "gate", "gate": GATE, "decision": "approve", "by": "@example-owner", "proposal_sha256": HASH}),
+        ),
+        (
+            "approval_recorded",
+            json!({
+                "approves": "status_change", "decision": "approve", "by": "@example-owner",
+                "status_change": {"artifact": "SPEC-0009", "from": "draft", "to": "approved"}
+            }),
         ),
         (
             "artifact_status_changed",
@@ -74,25 +102,63 @@ fn payloads() -> Vec<(&'static str, Value)> {
             "attempt_failed",
             json!({
                 "attempt": 2, "source": "verification", "failing_checks": ["clippy", "unit"],
+                "failing_items": ["C3", "C10"],
                 "note": {"tried": "A cache.", "failed": "unit", "first_error": "assertion failed", "next": "Drop the cache."}
             }),
         ),
         (
             "attempt_failed",
             json!({
-                "attempt": 3, "source": "review", "failing_checks": [],
+                "attempt": 3, "source": "review", "failing_checks": [], "failing_items": [],
                 "uncovered_units": ["0009/R10/AC1", "0009/R6/AC3"],
                 "note": {"tried": "A cache.", "failed": "review", "first_error": "uncovered", "next": "Test AC3."}
+            }),
+        ),
+        (
+            "attempt_failed",
+            json!({
+                "attempt": 4, "source": "pull_request_checks", "failing_checks": ["rust"],
+                "failing_items": ["C6"],
+                "note": {"tried": "A cache.", "failed": "rust", "first_error": "timeout", "next": "Retry."}
+            }),
+        ),
+        (
+            "attempt_failed",
+            json!({
+                "attempt": 1, "source": "checklist", "failing_checks": [], "failing_items": [],
+                "note": {"tried": "A cache.", "failed": "C4 refuted", "first_error": "no test", "next": "Add it."}
+            }),
+        ),
+        (
+            "attempt_failed",
+            json!({
+                "attempt": 1, "source": "lane_overlap", "failing_checks": [], "failing_items": [],
+                "note": {"tried": "A cache.", "failed": "lane", "first_error": "crates/b/x.rs", "next": "Rebuild."}
             }),
         ),
         (
             "branch_changes_observed",
             json!({
                 "branch": "feat/12-record-time-entry", "head_sha": HEAD, "part": 1, "parts": 2,
-                "paths": ["crates/a.rs", "docs/b.md", "perch\u{e9}.md"]
+                "paths": ["crates/a.rs", "docs/b.md", "perch\u{e9}.md"], "status_changes": []
+            }),
+        ),
+        (
+            "branch_changes_observed",
+            json!({
+                "branch": "feat/12-record-time-entry", "head_sha": HEAD, "part": 2, "parts": 2,
+                "paths": ["specs/0009-x/spec.md"],
+                "status_changes": [
+                    {"artifact": "SPEC-0009", "from": "draft", "to": "approved"},
+                    {"artifact": "TASK-0001", "from": "approved", "to": "done"}
+                ]
             }),
         ),
         ("budget_exhausted", budget),
+        (
+            "budget_exhausted",
+            json!({"scope": {"kind": "issue", "id": "TASK-0001"}, "budget": 10, "provider_tokens": 10}),
+        ),
         (
             "budget_restored",
             json!({"scope": {"kind": "sprint", "id": "S03"}, "budget": 20, "provider_tokens": 12}),
@@ -108,6 +174,53 @@ fn payloads() -> Vec<(&'static str, Value)> {
         (
             "checkout_released",
             json!({"holder": "agent-lane-1", "reason": "lease_expired", "lease_ended_at": "2027-01-15T11:00:05Z"}),
+        ),
+        (
+            "checkout_released",
+            json!({"holder": "agent-lane-1", "reason": "held"}),
+        ),
+        (
+            "checklist_item_checked",
+            json!({"item": "C2", "step": "build", "by": {"executor": "claude_code", "holder": "agent-lane-1"}, "evidence": {"form": "red_commit", "red_commit": RED}}),
+        ),
+        (
+            "checklist_item_checked",
+            json!({"item": "C3", "step": "build", "by": {"executor": "claude_code", "holder": "agent-lane-1"}, "evidence": {"form": "head_sha", "head_sha": HEAD}}),
+        ),
+        (
+            "checklist_item_checked",
+            json!({
+                "item": "C1", "step": "reanalysis", "by": {"executor": "claude_code", "holder": "agent-lane-1"},
+                "evidence": {"form": "citations", "citations": [{"role": "code", "file": "src/a.rs", "line": 4, "end_line": 9}]}
+            }),
+        ),
+        (
+            "checklist_item_checked",
+            json!({"item": "C6", "step": "pull_request", "evidence": {"form": "head_sha", "head_sha": HEAD}}),
+        ),
+        (
+            "checklist_item_confirmed",
+            json!({"item": "C3", "source": "engine", "head_sha": HEAD}),
+        ),
+        (
+            "checklist_item_confirmed",
+            json!({"item": "C1", "source": "agent", "by": {"executor": "codex", "holder": "agent-lane-2"}}),
+        ),
+        (
+            "checklist_item_refuted",
+            json!({"item": "C1", "by": {"executor": "codex", "holder": "agent-lane-2"}, "reason": "The cited lines do not record an entry."}),
+        ),
+        (
+            "checklist_items_defined",
+            json!({
+                "items": [
+                    {"id": "C9", "phase": "development", "kind": "test", "test": {"file": "tests/record.rs", "name": "records_a_time_entry"}},
+                    {"id": "C10", "phase": "development", "kind": "command", "check": "rust"},
+                    {"id": "C11", "phase": "development", "kind": "file", "path": "crates/a.rs"},
+                    {"id": "C12", "phase": "exploration", "kind": "requirement", "requirement": "0009/R6"},
+                    {"id": "C13", "phase": "review", "kind": "requirement", "requirement": "0009/R6/AC3"}
+                ]
+            }),
         ),
         (
             "coverage_planned",
@@ -161,7 +274,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
                     "waived_gates": [{"kind": "merge", "tiers": ["small"]}],
                     "kept_gates": [{"kind": "question", "categories": ["decision", "repeated_failure"]}],
                     "security_sensitive_paths": [".github/", "scripts/", "wayloop.toml"],
-                    "required_checks": ["rust"]
+                    "required_checks": ["rust"], "verify_checks": ["docs", "rust"]
                 }
             }),
         ),
@@ -172,7 +285,17 @@ fn payloads() -> Vec<(&'static str, Value)> {
                 "question": {
                     "category": "decision", "text": "Which cache?",
                     "options": ["Memory, no cost.", "Disk, one migration."],
-                    "recommendation": "Memory, no cost."
+                    "recommendation": "Memory, no cost.", "redo_turns": 4
+                }
+            }),
+        ),
+        (
+            "gate_opened",
+            json!({
+                "kind": "question",
+                "question": {
+                    "category": "lane_overlap", "text": "crates/b/x.rs is in lane B.",
+                    "options": ["proceed", "rebuild", "wait"]
                 }
             }),
         ),
@@ -207,11 +330,23 @@ fn payloads() -> Vec<(&'static str, Value)> {
             json!({
                 "kind": "question",
                 "question": {
-                    "category": "decision", "text": "Which cache?",
+                    "category": "methodology_choice", "text": "Which cache?",
                     "options": ["Memory, no cost.", "Disk, one migration."],
-                    "recommendation": "Memory, no cost."
+                    "recommendation": "Memory, no cost.", "redo_turns": 0
                 },
                 "resolution": "recommendation_taken", "profile": "delegated", "critical": true,
+                "policy_revision": HASH, "policy_approved_by": "@example-owner"
+            }),
+        ),
+        (
+            "gate_waived",
+            json!({
+                "kind": "question",
+                "question": {
+                    "category": "lane_overlap", "text": "crates/b/x.rs is in lane B.",
+                    "options": ["proceed", "rebuild", "wait"]
+                },
+                "resolution": "rebuild", "profile": "delegated", "critical": true,
                 "policy_revision": HASH, "policy_approved_by": "@example-owner"
             }),
         ),
@@ -289,7 +424,8 @@ fn payloads() -> Vec<(&'static str, Value)> {
                     {"kind": "question", "categories": ["needs_validation", "repeated_failure"]}
                 ],
                 "security_sensitive_paths": [".github/", "wayloop.toml"],
-                "required_checks": ["docs", "rust"], "approved_by": "@example-owner", "gate": GATE
+                "required_checks": ["docs", "rust"], "verify_checks": ["clippy", "unit"],
+                "approved_by": "@example-owner", "gate": GATE
             }),
         ),
         (
@@ -335,6 +471,13 @@ fn payloads() -> Vec<(&'static str, Value)> {
             json!({"subject": "TASK-0001", "code": "status_conflict", "detail": "The tracker shows done."}),
         ),
         (
+            "ruling_recorded",
+            json!({
+                "decision": "Keep the cache in memory.", "reason": "One process reads it.",
+                "cost_if_wrong": "One migration, about two turns.", "question": GATE
+            }),
+        ),
+        (
             "result_rejected",
             json!({
                 "step": "reanalysis",
@@ -370,6 +513,14 @@ fn payloads() -> Vec<(&'static str, Value)> {
             json!({
                 "step": "review", "executor": "claude_code", "turn": true,
                 "attempt": 1, "lens": "presence",
+                "verifier": {"executor": "codex", "holder": "agent-lane-2"},
+                "items_due": ["C1", "C12"]
+            }),
+        ),
+        (
+            "step_started",
+            json!({
+                "step": "counter_review", "executor": "codex", "turn": true, "attempt": 1,
                 "verifier": {"executor": "codex", "holder": "agent-lane-2"}
             }),
         ),
@@ -452,12 +603,26 @@ fn holds_null(value: &Value) -> bool {
 }
 
 #[test]
-fn the_registered_kinds_are_the_44_kinds_of_the_plan() {
+fn the_registered_kinds_are_the_49_kinds_of_the_plan() {
     let registered: BTreeSet<String> = EVENTS.iter().map(|c| c.name.to_owned()).collect();
-    assert_eq!(registered.len(), 44);
+    assert_eq!(registered.len(), 49);
+    // SPEC-0003 R65, AC74: 0.1.0 registers `ruling_recorded` and the four checklist kinds, so
+    // that no ledger needs `min_engine_version_raised` for them.
+    for kind in [
+        "ruling_recorded",
+        "checklist_items_defined",
+        "checklist_item_checked",
+        "checklist_item_confirmed",
+        "checklist_item_refuted",
+    ] {
+        assert!(registered.contains(kind), "{kind}");
+    }
     // A kind of the catalogue outside the slice is not registered.
     for outside in [
-        "ruling_recorded",
+        "subject_stopped",
+        "loop_paused",
+        "loop_resumed",
+        "counter_review_recorded",
         "summary_recorded",
         "snapshot_taken",
         "run_started",
@@ -499,7 +664,7 @@ fn every_payload_of_the_slice_is_accepted_and_reads_back_into_its_type() {
         assert!(!holds_null(&again), "{kind}");
         // The schema holds the kind and the version of the contract as constants.
         let mut other = document.clone();
-        other["kind"] = json!("ruling_recorded");
+        other["kind"] = json!("loop_paused");
         other["schema_version"] = json!(2);
         assert_eq!(
             found(&errors(&contract, &other)),
@@ -571,7 +736,7 @@ fn ac46_checks_out_of_order_or_repeated_are_refused() {
         let document = checks_event(refused);
         assert_eq!(errors(&contract, &document), []);
         let message = read(&document).unwrap_err().to_string();
-        assert!(message.contains("sorted by code point"), "{message}");
+        assert!(message.contains("sorted by its key"), "{message}");
     }
     // Code point order: an upper-case letter sorts before a lower-case one.
     let code_points = checks_event(json!([
@@ -603,6 +768,7 @@ fn checkout_released_has_no_reason_awaiting_merge() {
             "merged",
             "pull_request_closed",
             "lease_expired",
+            "held",
             "superseded"
         ]
     );
@@ -718,6 +884,23 @@ fn the_steps_that_name_a_head_require_it() {
     assert_eq!(errors(&contract, &build), []);
 }
 
+/// Each payload of `cases` is refused with `requires` at each of its members, in order: the
+/// members its condition requires and it leaves out.
+fn assert_required_with_their_condition<const N: usize>(cases: [(&str, Value, Vec<&str>); N]) {
+    for (kind, payload, members) in cases {
+        let document = event(kind, payload);
+        let expected: Vec<(String, Reason)> = members
+            .iter()
+            .map(|m| (format!("/payload/{m}"), Reason::Requires))
+            .collect();
+        assert_eq!(
+            found(&errors(&contract(kind), &document)),
+            expected,
+            "{kind}: {document}"
+        );
+    }
+}
+
 #[test]
 fn the_conditional_members_of_the_payloads_are_required_with_their_condition() {
     let cases = [
@@ -741,7 +924,7 @@ fn the_conditional_members_of_the_payloads_are_required_with_their_condition() {
         (
             "step_started",
             json!({"step": "review", "turn": true, "attempt": 1}),
-            vec!["lens", "verifier"],
+            vec!["lens", "items_due", "verifier"],
         ),
         (
             "step_started",
@@ -759,18 +942,7 @@ fn the_conditional_members_of_the_payloads_are_required_with_their_condition() {
             vec!["output_withheld"],
         ),
     ];
-    for (kind, payload, members) in cases {
-        let document = event(kind, payload);
-        let expected: Vec<(String, Reason)> = members
-            .iter()
-            .map(|m| (format!("/payload/{m}"), Reason::Requires))
-            .collect();
-        assert_eq!(
-            found(&errors(&contract(kind), &document)),
-            expected,
-            "{kind}: {document}"
-        );
-    }
+    assert_required_with_their_condition(cases);
     // The flag `late` of a hand-over is only ever `true`.
     let late = event(
         "handover_recorded",
@@ -807,8 +979,13 @@ fn the_conditional_members_of_the_payloads_are_required_with_their_condition() {
     let none = event(
         "limits_set",
         json!({
-            "approvers": [], "limits": {"turns_per_issue": 1, "attempts": 1, "same_failure": 1, "executor_retries": 0, "lease_minutes": 1, "waived_roadmap_changes": 0},
-            "budgets": {"council": 1, "planning": 1, "sprint": 1, "milestone": 1},
+            "approvers": [],
+            "limits": {
+                "turns_per_issue": 1, "attempts": 1, "same_failure": 1, "executor_retries": 0,
+                "lease_minutes": 1, "waived_roadmap_changes": 0, "questions_per_issue": 0,
+                "question_min_redo_turns": 0, "checks_wait_minutes": 1
+            },
+            "budgets": {"council": 1, "planning": 1, "sprint": 1, "milestone": 1, "issue": 1},
             "ledger_budgets": {"handover": 1, "session": 1, "issue": 1, "milestone": 1},
             "approved_by": "@example-owner"
         }),
@@ -817,6 +994,68 @@ fn the_conditional_members_of_the_payloads_are_required_with_their_condition() {
         found(&errors(&contract("limits_set"), &none)),
         [("/payload/approvers".to_owned(), Reason::Length)]
     );
+}
+
+#[test]
+fn the_members_of_the_pattern_audit_are_required_with_their_condition() {
+    // SPEC-0002, Events, as amended by #376 (task T2d): the verifier of `counter_review`, the
+    // `redo_turns` of `decision` and `methodology_choice`, the member that an approval approves,
+    // the member of the form of an evidence, and the agent or the head of a confirmation.
+    let cases = [
+        (
+            "step_started",
+            json!({"step": "counter_review", "turn": true, "attempt": 1}),
+            vec!["verifier"],
+        ),
+        (
+            "gate_opened",
+            json!({"kind": "question", "question": {"category": "decision", "text": "Which?", "options": []}}),
+            vec!["question/redo_turns"],
+        ),
+        (
+            "gate_opened",
+            json!({"kind": "question", "question": {"category": "methodology_choice", "text": "Which?", "options": []}}),
+            vec!["question/redo_turns"],
+        ),
+        // ADR 0009 C4: a choice is a discriminant and the member it names (#393, decided by
+        // the maintainer on 2026-11-30).
+        (
+            "approval_recorded",
+            json!({"approves": "status_change", "decision": "approve", "by": "@example-owner"}),
+            vec!["status_change"],
+        ),
+        (
+            "approval_recorded",
+            json!({"approves": "gate", "decision": "approve", "by": "@example-owner"}),
+            vec!["gate"],
+        ),
+        (
+            "checklist_item_checked",
+            json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {"form": "head_sha"}}),
+            vec!["evidence/head_sha"],
+        ),
+        (
+            "checklist_item_checked",
+            json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {"form": "red_commit"}}),
+            vec!["evidence/red_commit"],
+        ),
+        (
+            "checklist_item_checked",
+            json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {"form": "citations"}}),
+            vec!["evidence/citations"],
+        ),
+        (
+            "checklist_item_confirmed",
+            json!({"item": "C1", "source": "agent"}),
+            vec!["by"],
+        ),
+        (
+            "checklist_item_confirmed",
+            json!({"item": "C1", "source": "engine"}),
+            vec!["head_sha"],
+        ),
+    ];
+    assert_required_with_their_condition(cases);
 }
 
 #[test]
@@ -957,7 +1196,7 @@ fn machine_rule_cases() -> Vec<RuleCase> {
         ),
         (
             "branch_changes_observed",
-            json!({"branch": "feat/12-x", "head_sha": HEAD, "part": 3, "parts": 2, "paths": []}),
+            json!({"branch": "feat/12-x", "head_sha": HEAD, "part": 3, "parts": 2, "paths": [], "status_changes": []}),
             true,
         ),
     ]
@@ -965,7 +1204,8 @@ fn machine_rule_cases() -> Vec<RuleCase> {
 
 /// One case per rule of the subject, the question and the configuration of a gate.
 fn gate_rule_cases() -> Vec<RuleCase> {
-    let question = json!({"category": "decision", "text": "Which?", "options": ["A."]});
+    let question =
+        json!({"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A."]});
     vec![
         (
             "gate_opened",
@@ -1000,7 +1240,7 @@ fn gate_rule_cases() -> Vec<RuleCase> {
         ),
         (
             "gate_opened",
-            json!({"kind": "question", "question": {"category": "decision", "text": "Which?", "options": ["A."], "recommendation": "B."}}),
+            json!({"kind": "question", "question": {"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A."], "recommendation": "B."}}),
             true,
         ),
         (
@@ -1038,7 +1278,7 @@ fn policy_with(list: &str, entry: Value) -> Value {
         "policy_revision": HASH, "project_name": "wayloop", "areas": [], "path_tiers": [],
         "skips": [], "autonomy_profile": "supervised", "waived_gates": [], "kept_gates": [],
         "security_sensitive_paths": ["wayloop.toml"], "required_checks": [],
-        "approved_by": "@example-owner"
+        "verify_checks": ["rust"], "approved_by": "@example-owner"
     });
     payload[list] = Value::Array(vec![entry]);
     payload
@@ -1061,7 +1301,7 @@ fn waived(kind: &str, extra: Value) -> Value {
 
 /// One case per rule of the members of the autonomy profiles (ADR 0032; #372, task T2c).
 fn autonomy_rule_cases() -> Vec<RuleCase> {
-    let question = json!({"category": "decision", "text": "Which?", "options": ["A."], "recommendation": "A."});
+    let question = json!({"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A."], "recommendation": "A."});
     let file = json!({"file": format!("wayloop/blobs/{HASH}"), "sha256": HASH});
     vec![
         // `categories` is given only for the kind `question`, in both lists of overrides and in
@@ -1139,12 +1379,13 @@ fn autonomy_rule_cases() -> Vec<RuleCase> {
 /// type reads from the tables of `wayloop-schemas` (R62, R63; #415, decided by the maintainer on
 /// 2026-11-30).
 fn waived_rule_cases() -> Vec<RuleCase> {
-    let question = json!({"category": "decision", "text": "Which?", "options": ["A."], "recommendation": "A."});
+    let question = json!({"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A."], "recommendation": "A."});
     let repeated =
         json!({"category": "repeated_failure", "text": "Retry?", "options": ["retry", "stop"]});
     let floor = json!({"category": "security_sensitive_action", "text": "Rotate?", "options": ["A."], "recommendation": "A."});
-    let unrecommended = json!({"category": "decision", "text": "Which?", "options": ["A.", "B."]});
-    let misrecommended = json!({"category": "decision", "text": "Which?", "options": ["A."], "recommendation": "B."});
+    let unrecommended =
+        json!({"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A.", "B."]});
+    let misrecommended = json!({"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A."], "recommendation": "B."});
     vec![
         // The resolution is the one of the category of the question (R62).
         (
@@ -1240,7 +1481,7 @@ fn step_rule_cases() -> Vec<RuleCase> {
         ),
         (
             "attempt_failed",
-            json!({"attempt": 1, "source": "verification", "failing_checks": ["unit"], "uncovered_units": ["0009/R6/AC3"], "note": note}),
+            json!({"attempt": 1, "source": "verification", "failing_checks": ["unit"], "failing_items": [], "uncovered_units": ["0009/R6/AC3"], "note": note}),
             true,
         ),
         (
@@ -1302,6 +1543,8 @@ fn each_rule_the_subset_cannot_state_is_refused_by_the_type_with_conflict() {
         .chain(autonomy_rule_cases())
         .chain(waived_rule_cases())
         .chain(step_rule_cases())
+        .chain(checklist_rule_cases())
+        .chain(audit_rule_cases())
         .chain(plan_item_rule_cases());
     for (kind, payload, with_issue) in cases {
         let document = if with_issue {
@@ -1347,7 +1590,7 @@ fn a_review_that_failed_names_at_least_one_uncovered_unit() {
     let note = json!({"tried": "t", "failed": "f", "first_error": "e", "next": "n"});
     let document = event(
         "attempt_failed",
-        json!({"attempt": 1, "source": "review", "failing_checks": [], "uncovered_units": [], "note": note}),
+        json!({"attempt": 1, "source": "review", "failing_checks": [], "failing_items": [], "uncovered_units": [], "note": note}),
     );
     assert_eq!(
         found(&errors(&contract("attempt_failed"), &document)),
@@ -1568,4 +1811,670 @@ fn a_configuration_gate_may_propose_only_the_limit_of_waived_roadmap_changes() {
         (contract.files[0].registered.reread)(&document).unwrap(),
         document
     );
+}
+
+/// The agent of a check, a confirmation or a refutation.
+fn agent(holder: &str) -> Value {
+    json!({"executor": "claude_code", "holder": holder})
+}
+
+/// One case per rule of one checklist event that the subset cannot state (SPEC-0003, Payloads;
+/// #376): the identifiers of a definition in the order the engine assigns them, the target of
+/// the kind of each item, the member of the form of the evidence and no other, a citation in
+/// order, the agent of an agent confirmation only, the head of an engine confirmation only, and
+/// the issue of the header always, for the checklist events and for `ruling_recorded`.
+fn checklist_rule_cases() -> Vec<RuleCase> {
+    let item =
+        |id: &str| json!({"id": id, "phase": "development", "kind": "command", "check": "rust"});
+    let checked = json!({
+        "item": "C1", "step": "build", "by": agent("a"),
+        "evidence": {"form": "head_sha", "head_sha": HEAD}
+    });
+    vec![
+        // Identifiers from the next free one, in order, each once: `C<k>` then `C<k+1>`.
+        (
+            "checklist_items_defined",
+            json!({"items": [item("C2"), item("C1")]}),
+            true,
+        ),
+        (
+            "checklist_items_defined",
+            json!({"items": [item("C1"), item("C3")]}),
+            true,
+        ),
+        (
+            "checklist_items_defined",
+            json!({"items": [item("C1"), item("C1")]}),
+            true,
+        ),
+        // The issue of the header is always given.
+        (
+            "checklist_items_defined",
+            json!({"items": [item("C1")]}),
+            false,
+        ),
+        // Only the target member of the kind of the item is given (#393, decided by the
+        // maintainer on 2026-11-30).
+        (
+            "checklist_items_defined",
+            json!({"items": [{"id": "C1", "phase": "development", "kind": "command", "check": "rust", "path": "a.rs"}]}),
+            true,
+        ),
+        (
+            "checklist_items_defined",
+            json!({"items": [{"id": "C1", "phase": "development", "kind": "file", "path": "a.rs", "requirement": "0002/R70/AC1"}]}),
+            true,
+        ),
+        (
+            "checklist_items_defined",
+            json!({"items": [{"id": "C1", "phase": "development", "kind": "requirement", "requirement": "0002/R70/AC1", "test": {"file": "a.rs", "name": "t"}}]}),
+            true,
+        ),
+        ("checklist_item_checked", checked, false),
+        // The member of the form of the evidence and no other (ADR 0009 C4; #393, decided by
+        // the maintainer on 2026-11-30).
+        (
+            "checklist_item_checked",
+            json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {"form": "head_sha", "head_sha": HEAD, "red_commit": RED}}),
+            true,
+        ),
+        (
+            "checklist_item_checked",
+            json!({
+                "item": "C1", "step": "build", "by": agent("a"),
+                "evidence": {
+                    "form": "red_commit", "red_commit": RED,
+                    "citations": [{"role": "code", "file": "a.rs", "line": 1, "end_line": 1}]
+                }
+            }),
+            true,
+        ),
+        // The last line of a citation is not before its first.
+        (
+            "checklist_item_checked",
+            json!({
+                "item": "C1", "step": "reanalysis", "by": agent("a"),
+                "evidence": {"form": "citations", "citations": [{"role": "code", "file": "a.rs", "line": 9, "end_line": 4}]}
+            }),
+            true,
+        ),
+        // An engine confirmation names no agent, an agent confirmation no head.
+        (
+            "checklist_item_confirmed",
+            json!({"item": "C1", "source": "engine", "head_sha": HEAD, "by": agent("a")}),
+            true,
+        ),
+        (
+            "checklist_item_confirmed",
+            json!({"item": "C1", "source": "agent", "by": agent("a"), "head_sha": HEAD}),
+            true,
+        ),
+        (
+            "checklist_item_refuted",
+            json!({"item": "C1", "by": agent("a"), "reason": "No test."}),
+            false,
+        ),
+        (
+            "ruling_recorded",
+            json!({"decision": "Keep it.", "reason": "One reader.", "cost_if_wrong": "One turn."}),
+            false,
+        ),
+    ]
+}
+
+/// One case per rule of the members of the pattern audit in the payloads of SPEC-0002 (#376).
+fn audit_rule_cases() -> Vec<RuleCase> {
+    let change = json!({"artifact": "SPEC-0009", "from": "draft", "to": "approved"});
+    let note = json!({"tried": "t", "failed": "f", "first_error": "e", "next": "n"});
+    let failed = |source: &str| json!({"attempt": 1, "source": source, "failing_checks": [], "failing_items": ["C1"], "note": note});
+    vec![
+        // `redo_turns` is a member of the questions of `decision` and `methodology_choice` only.
+        (
+            "gate_opened",
+            json!({"kind": "question", "question": {"category": "broken_plan", "text": "Which?", "options": [], "redo_turns": 2}}),
+            true,
+        ),
+        // `approval_recorded` gives the member that `approves` names and not the other, and a
+        // status change is accepted by an approval only.
+        (
+            "approval_recorded",
+            json!({"approves": "status_change", "gate": GATE, "decision": "approve", "by": "@example-owner", "status_change": change}),
+            true,
+        ),
+        (
+            "approval_recorded",
+            json!({"approves": "gate", "gate": GATE, "decision": "approve", "by": "@example-owner", "status_change": change}),
+            true,
+        ),
+        (
+            "approval_recorded",
+            json!({"approves": "status_change", "decision": "reject", "by": "@example-owner", "status_change": change}),
+            true,
+        ),
+        (
+            "approval_recorded",
+            json!({"approves": "status_change", "decision": "approve", "by": "@example-owner", "status_change": change, "proposal_sha256": HASH}),
+            true,
+        ),
+        // A status change changes the status, and only the last part of a head carries them.
+        (
+            "branch_changes_observed",
+            json!({
+                "branch": "feat/12-x", "head_sha": HEAD, "part": 2, "parts": 2, "paths": [],
+                "status_changes": [{"artifact": "SPEC-0009", "from": "draft", "to": "draft"}]
+            }),
+            true,
+        ),
+        (
+            "branch_changes_observed",
+            json!({"branch": "feat/12-x", "head_sha": HEAD, "part": 1, "parts": 2, "paths": [], "status_changes": [change]}),
+            true,
+        ),
+        // The items due only for `review`; the verifier only for `review` and `counter_review`.
+        (
+            "step_started",
+            json!({"step": "build", "turn": true, "attempt": 1, "items_due": []}),
+            true,
+        ),
+        (
+            "step_started",
+            json!({"step": "build", "turn": true, "attempt": 1, "verifier": agent("a")}),
+            true,
+        ),
+        (
+            "step_started",
+            json!({"step": "counter_review", "turn": true, "attempt": 1, "verifier": agent("a"), "lens": "proof"}),
+            true,
+        ),
+        // A failed review names its uncovered units, with the new sources too.
+        (
+            "attempt_failed",
+            json!({"attempt": 1, "source": "checklist", "failing_checks": [], "failing_items": [], "uncovered_units": ["0009/R6/AC3"], "note": note}),
+            true,
+        ),
+        // Only the checks name failing items (#393, decided by the maintainer on 2026-11-30).
+        ("attempt_failed", failed("checklist"), true),
+        ("attempt_failed", failed("lane_overlap"), true),
+        ("attempt_failed", failed("merge_rejected"), true),
+    ]
+}
+
+#[test]
+fn a_definition_holds_at_least_one_item() {
+    // SPEC-0003, Payloads: `items` of `checklist_items_defined` holds at least one item (#393,
+    // decided by the maintainer on 2026-11-30).
+    let document = event("checklist_items_defined", json!({"items": []}));
+    assert_eq!(
+        found(&errors(&contract("checklist_items_defined"), &document)),
+        [("/payload/items".to_owned(), Reason::Length)]
+    );
+}
+
+#[test]
+fn verify_checks_are_never_empty() {
+    // SPEC-0002 R78: `verify_checks`, sorted, each once, at least one.
+    let mut policy = policy_with(
+        "kept_gates",
+        json!({"kind": "merge", "tiers": ["contract"]}),
+    );
+    policy["verify_checks"] = json!([]);
+    assert_eq!(
+        found(&errors(
+            &contract("policy_set"),
+            &event("policy_set", policy.clone())
+        )),
+        [("/payload/verify_checks".to_owned(), Reason::Length)]
+    );
+    policy["verify_checks"] = json!(["rust", "docs"]);
+    let refused = (contract("policy_set").files[0].registered.reread)(&event("policy_set", policy))
+        .unwrap_err();
+    assert_eq!(refusal_reason(&refused.to_string()), Some(Reason::Syntax));
+    // A configuration gate that proposes them proposes at least one.
+    let proposed = event(
+        "gate_opened",
+        json!({"kind": "configuration", "subject": "configuration", "configuration": {"verify_checks": []}}),
+    );
+    assert_eq!(
+        found(&errors(&contract("gate_opened"), &proposed)),
+        [(
+            "/payload/configuration/verify_checks".to_owned(),
+            Reason::Length
+        )]
+    );
+}
+
+#[test]
+fn the_new_limits_have_their_units_and_minimums() {
+    // SPEC-0002, Limits and budgets: questions and the threshold from 0, the wait for checks
+    // from 1 minute. The budget of an issue is in provider tokens, as the other budgets, whose
+    // minimum the engine checks when it records them (R53, `limit_range`).
+    let contract = contract("limits_set");
+    let mut payload = payloads()
+        .into_iter()
+        .find(|(kind, _)| *kind == "limits_set")
+        .unwrap()
+        .1;
+    payload["limits"]["questions_per_issue"] = json!(0);
+    payload["limits"]["question_min_redo_turns"] = json!(0);
+    assert_eq!(errors(&contract, &event("limits_set", payload.clone())), []);
+    payload["limits"]["checks_wait_minutes"] = json!(0);
+    payload["budgets"]["issue"] = json!(-1);
+    assert_eq!(
+        found(&errors(&contract, &event("limits_set", payload))),
+        [
+            ("/payload/budgets/issue".to_owned(), Reason::Range),
+            (
+                "/payload/limits/checks_wait_minutes".to_owned(),
+                Reason::Range
+            )
+        ]
+    );
+}
+
+#[test]
+fn ruling_recorded_keeps_cost_if_wrong_as_text() {
+    // SPEC-0002 R83: `redo_turns` is a member of a question only; the cost of a ruling stays a
+    // text (SPEC-0003 R5).
+    let contract = contract("ruling_recorded");
+    let schema = payload_schema("ruling_recorded");
+    assert_eq!(schema["properties"]["cost_if_wrong"]["type"], "string");
+    assert!(schema["properties"].get("redo_turns").is_none());
+    let document = event(
+        "ruling_recorded",
+        json!({"decision": "Keep it.", "reason": "One reader.", "cost_if_wrong": 2}),
+    );
+    assert_eq!(
+        found(&errors(&contract, &document)),
+        [("/payload/cost_if_wrong".to_owned(), Reason::Type)]
+    );
+    // The ruling of a hand-over names no question; the issue of the header is given.
+    let plain = event(
+        "ruling_recorded",
+        json!({"decision": "Keep it.", "reason": "One reader.", "cost_if_wrong": "One turn."}),
+    );
+    assert_eq!(errors(&contract, &plain), []);
+    let mut no_issue = plain;
+    no_issue.as_object_mut().unwrap().remove("issue");
+    let refused = (contract.files[0].registered.reread)(&no_issue).unwrap_err();
+    assert_eq!(refusal_reason(&refused.to_string()), Some(Reason::Conflict));
+}
+
+#[test]
+fn step_started_names_no_context() {
+    // SPEC-0002 R84, critic finding 4: the context of a dispatch is the hash of its
+    // `step_started`, so no member names it.
+    let document = event(
+        "step_started",
+        json!({"step": "build", "turn": true, "attempt": 1, "context": HASH}),
+    );
+    assert_eq!(
+        found(&errors(&contract("step_started"), &document)),
+        [("/payload/context".to_owned(), Reason::UnknownField)]
+    );
+}
+
+/// A definition of one item `C1` of `development` of the evidence kind `kind`, with the members
+/// `targets`.
+fn item_with(kind: &str, targets: &Value) -> Value {
+    let mut item = targets.clone();
+    item["id"] = json!("C1");
+    item["phase"] = json!("development");
+    item["kind"] = json!(kind);
+    event("checklist_items_defined", json!({"items": [item]}))
+}
+
+/// The one error of `document`, as its pointer, its reason and its fix.
+fn only_error(contract: &Contract, document: &Value) -> (String, Reason, Option<Value>) {
+    let errors = errors(contract, document);
+    let [error] = errors.as_slice() else {
+        panic!("one error expected for {document}: {errors:?}");
+    };
+    (
+        error.pointer().as_str().to_owned(),
+        error.reason(),
+        error.fix().cloned(),
+    )
+}
+
+#[test]
+fn the_target_of_an_item_is_the_member_of_its_kind() {
+    // SPEC-0002, Items; SPEC-0003, Payloads: one member of the item per evidence kind, each with
+    // one meaning and one form: `check` the name of a check as the policy names it, `path` a
+    // project path, `test` the file and the name of a test, `requirement` a requirement or one of
+    // its acceptance criteria. The member of the kind is required by the schema, and every other
+    // is refused by the type (#393, decided by the maintainer on 2026-11-30).
+    let contract = contract("checklist_items_defined");
+    let read = contract.files[0].registered.reread;
+    for (kind, targets) in [
+        ("command", json!({"check": "rust"})),
+        // Any name the policy accepts for a check, whatever its spelling.
+        ("command", json!({"check": "CI / rust (ubuntu)"})),
+        ("command", json!({"check": "lint\\windows"})),
+        ("file", json!({"path": "crates/wayloop-core/src/lib.rs"})),
+        (
+            "test",
+            json!({"test": {"file": "tests/a.rs", "name": "a_case"}}),
+        ),
+        ("requirement", json!({"requirement": "0002/R70"})),
+        ("requirement", json!({"requirement": "0002/R70/AC100"})),
+    ] {
+        let document = item_with(kind, &targets);
+        assert_eq!(errors(&contract, &document), [], "{kind} {targets}");
+        assert_eq!(read(&document).unwrap(), document, "{kind} {targets}");
+    }
+    // The member of the kind is required by the schema.
+    let item = "/payload/items/0";
+    for (kind, member) in [
+        ("command", "check"),
+        ("file", "path"),
+        ("test", "test"),
+        ("requirement", "requirement"),
+    ] {
+        let (at, reason, _) = only_error(&contract, &item_with(kind, &json!({})));
+        assert_eq!(
+            (at, reason),
+            (format!("{item}/{member}"), Reason::Requires),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn each_target_member_is_checked_in_its_form() {
+    // #393, decided by the maintainer on 2026-11-30: each member in its format, with a fix only
+    // when a value that can be written exists; the test is `{file, name}`, closed; no member
+    // `evidence` or `target` remains.
+    let contract = contract("checklist_items_defined");
+    let item = "/payload/items/0";
+    for (kind, targets, pointer, fix) in [
+        (
+            "file",
+            json!({"path": "src\\lib.rs"}),
+            "path",
+            Some(json!("src/lib.rs")),
+        ),
+        ("file", json!({"path": "/etc/passwd"}), "path", None),
+        ("file", json!({"path": "../a.rs"}), "path", None),
+        (
+            "test",
+            json!({"test": {"file": "tests\\a.rs", "name": "t"}}),
+            "test/file",
+            Some(json!("tests/a.rs")),
+        ),
+        (
+            "test",
+            json!({"test": {"file": "/a.rs", "name": "t"}}),
+            "test/file",
+            None,
+        ),
+        (
+            "requirement",
+            json!({"requirement": "0002/r70"}),
+            "requirement",
+            Some(json!("0002/R70")),
+        ),
+        (
+            "requirement",
+            json!({"requirement": "SPEC-0002/R70/ac3"}),
+            "requirement",
+            Some(json!("0002/R70/AC3")),
+        ),
+        (
+            "requirement",
+            json!({"requirement": "0002/R70/AC0"}),
+            "requirement",
+            None,
+        ),
+        (
+            "requirement",
+            json!({"requirement": "crates/a.rs"}),
+            "requirement",
+            None,
+        ),
+    ] {
+        assert_eq!(
+            only_error(&contract, &item_with(kind, &targets)),
+            (format!("{item}/{pointer}"), Reason::Syntax, fix),
+            "{targets}"
+        );
+    }
+    // The test is `{file, name}`, closed.
+    for (targets, pointer, reason) in [
+        (
+            json!({"test": {"file": "tests/a.rs"}}),
+            "test/name",
+            Reason::Missing,
+        ),
+        (
+            json!({"test": {"file": "tests/a.rs", "name": "t", "line": 3}}),
+            "test/line",
+            Reason::UnknownField,
+        ),
+    ] {
+        let (at, found_reason, _) = only_error(&contract, &item_with("test", &targets));
+        assert_eq!(
+            (at, found_reason),
+            (format!("{item}/{pointer}"), reason),
+            "{targets}"
+        );
+    }
+    // No member `evidence` or `target` remains.
+    for member in ["evidence", "target"] {
+        let mut targets = json!({"check": "rust"});
+        targets[member] = json!("rust");
+        let (at, reason, _) = only_error(&contract, &item_with("command", &targets));
+        assert_eq!(
+            (at, reason),
+            (format!("{item}/{member}"), Reason::UnknownField)
+        );
+    }
+}
+
+#[test]
+fn an_item_is_identified_in_the_format_item_id() {
+    // `C` and a number from 1 without a leading zero, in the format `item-id` (#393, decided by
+    // the maintainer on 2026-11-30): the interpreter refuses another form with `syntax`, with a
+    // fix only when an identifier can be written from it, and the type refuses it too.
+    let contract = contract("checklist_items_defined");
+    let read = contract.files[0].registered.reread;
+    let with = |id: &str| {
+        event(
+            "checklist_items_defined",
+            json!({"items": [{"id": id, "phase": "development", "kind": "command", "check": "rust"}]}),
+        )
+    };
+    for id in ["C1", "C9", "C10"] {
+        assert_eq!(errors(&contract, &with(id)), [], "{id}");
+    }
+    for (id, fix) in [
+        ("c1", Some("C1")),
+        ("C01", Some("C1")),
+        ("C-1", Some("C1")),
+        ("C0", None),
+        ("Q1", None),
+        ("C", None),
+        ("C1a", None),
+    ] {
+        assert_eq!(
+            only_error(&contract, &with(id)),
+            (
+                "/payload/items/0/id".to_owned(),
+                Reason::Syntax,
+                fix.map(|f| json!(f))
+            ),
+            "{id}"
+        );
+        let refused = read(&with(id)).expect_err(id);
+        assert_eq!(
+            refusal_reason(&refused.to_string()),
+            Some(Reason::Syntax),
+            "{id}"
+        );
+    }
+    // The lists of identifiers carry the format on each element.
+    let started = self::contract("step_started").files[0];
+    let schema = contract_schema(started.registered, started.direction).unwrap();
+    let due = &schema["$defs"]["StepStarted"]["properties"]["items_due"];
+    assert_eq!(due["items"]["format"], "item-id", "{due}");
+}
+
+#[test]
+fn the_lists_of_items_are_sorted_by_the_number_of_their_identifiers() {
+    // The identifiers are assigned in order from C1 (SPEC-0002 Q39), so `C10` follows `C9`.
+    let read = contract("step_started").files[0].registered.reread;
+    let due = |items: Value| {
+        event(
+            "step_started",
+            json!({
+                "step": "review", "turn": true, "attempt": 1, "lens": "proof",
+                "verifier": agent("b"), "items_due": items
+            }),
+        )
+    };
+    assert!(read(&due(json!(["C9", "C10"]))).is_ok());
+    for (items, reason) in [
+        (json!(["C10", "C9"]), Reason::Syntax),
+        (json!(["C9", "C9"]), Reason::Duplicate),
+    ] {
+        let refused = read(&due(items)).unwrap_err();
+        assert_eq!(refusal_reason(&refused.to_string()), Some(reason));
+    }
+}
+
+/// The payload of `kind`, read from `payload` into its type.
+fn read<T: serde::de::DeserializeOwned>(payload: Value) -> T {
+    serde_json::from_value(payload).unwrap()
+}
+
+/// A definition of the items `ids`, each a `requirement` of `exploration`.
+fn defined(ids: &[&str]) -> ChecklistItemsDefined {
+    let items: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({"id": id, "phase": "exploration", "kind": "requirement", "requirement": "0009/R6"}))
+        .collect();
+    read(json!({"items": items}))
+}
+
+/// A check of `item` with citations, the evidence of a `requirement`.
+fn checked(item: &str) -> ChecklistItemChecked {
+    read(json!({
+        "item": item, "step": "reanalysis", "by": agent("a"),
+        "evidence": {"form": "citations", "citations": [{"role": "code", "file": "src/a.rs", "line": 1, "end_line": 2}]}
+    }))
+}
+
+/// An agent confirmation of `item`.
+fn confirmed(item: &str) -> ChecklistItemConfirmed {
+    read(json!({"item": item, "source": "agent", "by": agent("b")}))
+}
+
+/// A refutation of `item`.
+fn refuted(item: &str) -> ChecklistItemRefuted {
+    read(json!({"item": item, "by": agent("b"), "reason": "The lines do not do it."}))
+}
+
+#[test]
+fn ac73_each_rule_of_r64_refuses_its_case_across_the_events_of_an_issue() {
+    // SPEC-0003 AC73: given C1 (`exploration`, `requirement`) defined for issue 12.
+    let start = || {
+        let mut checklist = Checklist::default();
+        checklist.define(&defined(&["C1"])).unwrap();
+        checklist
+    };
+    // A check of an item not defined.
+    assert!(start().check(&checked("C2")).is_err());
+    // A confirmation before the check.
+    assert!(start().confirm(&confirmed("C1")).is_err());
+    // Evidence of another kind: a red commit for a `requirement`.
+    let red: ChecklistItemChecked = read(
+        json!({"item": "C1", "step": "reanalysis", "by": agent("a"), "evidence": {"form": "red_commit", "red_commit": RED}}),
+    );
+    assert!(start().check(&red).is_err());
+    // A second definition of C1, or C3 while C2 is the next free identifier.
+    assert!(start().define(&defined(&["C1"])).is_err());
+    assert!(start().define(&defined(&["C3"])).is_err());
+    // A definition refused at its second item adds none of its items: C2 stays the next free
+    // identifier (#393, decided by the maintainer on 2026-11-30).
+    let mut half = start();
+    assert!(half.define(&defined(&["C2", "C4"])).is_err());
+    assert_eq!(half, start());
+    assert_eq!(half.next_id(), ItemId::from_number(2));
+    // A refutation of an item neither checked nor confirmed.
+    assert!(start().refute(&refuted("C1")).is_err());
+    // A refutation of an item confirmed in the current pass validates.
+    let mut checklist = start();
+    checklist.check(&checked("C1")).unwrap();
+    checklist.confirm(&confirmed("C1")).unwrap();
+    checklist.refute(&refuted("C1")).unwrap();
+    // An item reopened by `apply` (SPEC-0002 R71) is no longer checked in the current pass.
+    checklist.reopen(ItemId::from_number(1).unwrap());
+    assert!(checklist.confirm(&confirmed("C1")).is_err());
+    assert!(checklist.refute(&refuted("C1")).is_err());
+    checklist.check(&checked("C1")).unwrap();
+    // A return to `verify` without an attempt sets a confirmed item back to checked (SPEC-0002,
+    // Later passes): it is confirmed again, and can still be refuted in between.
+    let one = ItemId::from_number(1).unwrap();
+    let only_checked = checklist.clone();
+    checklist.confirm(&confirmed("C1")).unwrap();
+    assert_ne!(checklist, only_checked);
+    checklist.unconfirm(one);
+    assert_eq!(checklist, only_checked);
+    checklist.refute(&refuted("C1")).unwrap();
+    checklist.confirm(&confirmed("C1")).unwrap();
+    // A dropped item is left as it is by a return.
+    let mut kept = start();
+    kept.drop_item(one);
+    let dropped_before = kept.clone();
+    kept.unconfirm(one);
+    kept.reopen(one);
+    assert_eq!(kept, dropped_before);
+    // An item dropped under SPEC-0002 R87 is never checked, confirmed or refuted again.
+    let mut dropped = start();
+    dropped.drop_item(ItemId::from_number(1).unwrap());
+    assert!(dropped.check(&checked("C1")).is_err());
+    assert!(dropped.confirm(&confirmed("C1")).is_err());
+    assert!(dropped.refute(&refuted("C1")).is_err());
+    // The four kinds in a valid order; the next definition starts at C2.
+    let mut valid = start();
+    valid.define(&defined(&["C2", "C3"])).unwrap();
+    valid.check(&checked("C3")).unwrap();
+    valid.confirm(&confirmed("C3")).unwrap();
+    assert_eq!(valid.next_id(), ItemId::from_number(4));
+    // A command item of the phase `review` is the only item the engine checks without an agent.
+    let unchecked_by: ChecklistItemChecked = read(
+        json!({"item": "C1", "step": "build", "evidence": {"form": "citations", "citations": [{"role": "code", "file": "a.rs", "line": 1, "end_line": 1}]}}),
+    );
+    assert!(start().check(&unchecked_by).is_err());
+}
+
+#[test]
+fn the_codes_of_the_checklist_and_of_the_audit_have_their_found_shapes() {
+    // SPEC-0002, Errors (#376): one constant per code; only the two codes of the questions
+    // carry `found`, an integer.
+    let plain = [
+        (&CHECKLIST_ITEMS_UNCHECKED, "checklist_items_unchecked"),
+        (
+            &CHECKLIST_CONFIRMATION_MISSING,
+            "checklist_confirmation_missing",
+        ),
+        (&CHECKLIST_ITEM_INVALID, "checklist_item_invalid"),
+        (&ENTRY_CHECKLIST_INCOMPLETE, "entry_checklist_incomplete"),
+        (&VERIFY_CHECKS_EMPTY, "verify_checks_empty"),
+        (&CHECKS_INCOMPLETE, "checks_incomplete"),
+        (&CONTEXT_NOT_FRESH, "context_not_fresh"),
+    ];
+    for (code, id) in plain {
+        assert_eq!(code.id(), id);
+    }
+    assert_eq!(
+        QUESTION_BELOW_THRESHOLD.code().id(),
+        "question_below_threshold"
+    );
+    assert_eq!(QUESTION_LIMIT.code().id(), "question_limit");
+    let at = Pointer::parse("/question/redo_turns").unwrap();
+    let below =
+        QUESTION_BELOW_THRESHOLD.error("Below.", at.clone(), Reason::Range, &RedoTurns::new(2));
+    assert_eq!(below.found(), Some(&json!(2)));
+    let limit = QUESTION_LIMIT.error("Limit.", at, Reason::Range, &Questions::new(3));
+    assert_eq!(limit.found(), Some(&json!(3)));
 }

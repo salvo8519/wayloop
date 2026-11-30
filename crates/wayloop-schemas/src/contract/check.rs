@@ -76,7 +76,7 @@ pub(super) fn check(schema: &Value, direction: Direction) -> Result<(), Contract
         Need::Description,
         direction,
     )?;
-    levels(schema, schema, &Pointer::root(), 0, 0)
+    levels(schema, schema, &Pointer::root(), 0, 0, false)
 }
 
 fn refuse(pointer: &Pointer, problem: Problem) -> ContractError {
@@ -360,14 +360,18 @@ fn has_type(kind: &str, value: &Value) -> bool {
 }
 
 /// Refuses objects nested deeper than [`MAX_OBJECT_LEVELS`] below `node`, which is inside
-/// `level` objects, following references into the definitions of `root`. A reference out of
-/// `#/$defs/`, to a missing definition or reaching itself is left to the loader of the core.
+/// `level` objects, following references into the definitions of `root`. `counted` tells that
+/// `node` applies to a value already counted as an object, as an entry of `allOf`, `anyOf` or
+/// `oneOf` applies to the object that holds it: its `properties` are then no new level (#393).
+/// A reference out of `#/$defs/`, to a missing definition or reaching itself is left to the
+/// loader of the core.
 fn levels(
     root: &Value,
     node: &Value,
     pointer: &Pointer,
     level: usize,
     hops: usize,
+    counted: bool,
 ) -> Result<(), ContractError> {
     let Some(schema) = node.as_object() else {
         return Ok(());
@@ -377,13 +381,23 @@ fn levels(
         return match definition(root, node) {
             Some(definition) if hops < MAX_HOPS => {
                 let at = Pointer::root().join("$defs").join(name);
-                levels(root, definition, &at, level, hops.saturating_add(1))
+                levels(
+                    root,
+                    definition,
+                    &at,
+                    level,
+                    hops.saturating_add(1),
+                    counted,
+                )
             }
             _ => Ok(()),
         };
     }
-    let is_object = schema.get("type").and_then(Value::as_str) == Some("object");
-    let level = if is_object {
+    // A schema that declares members checks an object with them, whatever its `type` says: one
+    // without a `type` is a level of objects too (#393).
+    let is_object = schema.get("type").and_then(Value::as_str) == Some("object")
+        || schema.contains_key("properties");
+    let level = if is_object && !counted {
         level.saturating_add(1)
     } else {
         level
@@ -394,20 +408,28 @@ fn levels(
     if let Some(Value::Object(members)) = schema.get("properties") {
         let at = pointer.join("properties");
         for (name, member) in members {
-            levels(root, member, &at.join(name), level, hops)?;
+            levels(root, member, &at.join(name), level, hops, false)?;
         }
     }
     // The values of a map nest like a member: an object there is one level deeper (#307).
     for keyword in ["items", "additionalProperties"] {
         if let Some(sub) = schema.get(keyword) {
-            levels(root, sub, &pointer.join(keyword), level, hops)?;
+            levels(root, sub, &pointer.join(keyword), level, hops, false)?;
         }
     }
+    // An entry of a list of subschemas checks the same value as `schema`.
     for keyword in SUBSCHEMAS {
         if let Some(Value::Array(entries)) = schema.get(keyword) {
             let at = pointer.join(keyword);
             for (i, entry) in entries.iter().enumerate() {
-                levels(root, entry, &at.join_index(i), level, hops)?;
+                levels(
+                    root,
+                    entry,
+                    &at.join_index(i),
+                    level,
+                    hops,
+                    counted || is_object,
+                )?;
             }
         }
     }

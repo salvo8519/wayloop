@@ -5,7 +5,7 @@
     "1": {
       "file": "events/budget_exhausted/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "a310a80f72f249c15ee543230759f653a8eab51cc38c379a77bb0ba7ecfd68d4"
+      "sha256": "27b4a1079fe56fa2af2363484fac3af3d85bbaa4c2465dcda8f7ea9ca4a382ca"
     }
   }
 }

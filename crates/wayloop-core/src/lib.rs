@@ -20,6 +20,8 @@
 //! of RFC 8785 ([`canonical`]), a hand-written SHA-256 ([`sha256`]) and the hash of the input
 //! with the meta of a result ([`envelope`]). The envelope types themselves are contract types
 //! of `wayloop-schemas`, re-exported here; [`Envelope`] is generic over the data of a command.
+//! The folds of the ledger that compare an event with the events before it, the checklist of an
+//! issue first, are in [`ledger`].
 
 // I/O is refused by the compiler: these lints read the clippy.toml of the workspace, and
 // forbid, unlike deny, cannot be lifted by an inner allow. `scripts/check_core_io.py` keeps
@@ -36,6 +38,7 @@ pub mod artifacts;
 pub mod canonical;
 mod command;
 pub mod envelope;
+pub mod ledger;
 mod naming;
 mod policy;
 pub mod schema;

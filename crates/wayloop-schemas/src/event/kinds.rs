@@ -11,10 +11,10 @@ use super::values::{
     ByteCount, ByteLimit, DurationMs, ExecutionMode, FormatVersion, Lens, Micros, ModelTurns,
     Occurrence, SortKey, SortedSet, StoredFile,
 };
-use super::{EventKind, Rules, rule};
-use crate::artifact::Handover;
+use super::{EventKind, Rules, of_an_issue, rule};
+use crate::artifact::{Handover, Ruling};
 use crate::contract::rules;
-use crate::hash::{CommitSha, Sha256};
+use crate::hash::{CommitSha, GateRef, Sha256};
 use crate::state::{Phase, Step};
 use crate::time::Timestamp;
 use crate::tokens::ProviderTokens;
@@ -186,6 +186,9 @@ crate::contract_enum! {
         PullRequestClosed = "pull_request_closed",
         /// The lease of the session ended (R11).
         LeaseExpired = "lease_expired",
+        /// The issue is held, or awaits another lane, with no pull request, and frees its lane
+        /// (SPEC-0002 R88; #376).
+        Held = "held",
         /// The task was superseded.
         Superseded = "superseded",
     }
@@ -240,6 +243,33 @@ pub struct HandoverRecorded {
 /// The rules of `handover_recorded`: `late` is only ever `true`.
 fn handover_recorded_rules(schema: &mut Schema) {
     rules::only_true(schema, "late");
+}
+
+/// `ruling_recorded`: a ruling of the agent, a decision it took, why, and what it costs if it is
+/// wrong (SPEC-0003 R5; SPEC-0002 R80; #376). It is carried by a result of `reanalysis`,
+/// `counter_review`, `checklist`, `build` or of a lens of `review`, or by a hand-over, and is
+/// recorded in the order given, right after the `executor_call_recorded` of the result or the
+/// `handover_recorded` of the hand-over; the header names the issue, always given, and the cause
+/// names the dispatch of the result or the input of the hand-over, never an `external_id`. The
+/// cause is a member of the header, which [`Rules`] does not read, so `decide` in the core keeps
+/// that rule when it writes the event (SPEC-0003, Payloads; #393, decided by the maintainer on
+/// 2026-11-30).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RulingRecorded {
+    /// The ruling, as the hand-over record writes one: its `cost_if_wrong` is a text, never a
+    /// count of turns (SPEC-0002 R83).
+    #[serde(flatten)]
+    pub ruling: Ruling,
+    /// The question gate the ruling answers, by the hash of its `gate_opened` event; absent
+    /// when it answers none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<GateRef>,
+}
+
+impl Rules for RulingRecorded {
+    fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
+        of_an_issue(issue)
+    }
 }
 
 /// `pull_request_opened`: the tracker reports a new pull request (SPEC-0003 R9).
@@ -304,6 +334,8 @@ pub struct CheckRun {
 
 /// The checks of one run are ordered by name.
 impl SortKey for CheckRun {
+    type Key<'a> = &'a str;
+
     fn sort_key(&self) -> &str {
         self.name.as_str()
     }
@@ -614,7 +646,7 @@ pub struct Citation {
 
 impl Citation {
     /// The rule of a citation: its last line is not before its first.
-    fn check(&self) -> Result<(), &'static str> {
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
         rule(
             self.end_line >= self.line,
             "the end_line of a citation is not before its line",

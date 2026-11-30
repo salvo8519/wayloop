@@ -5,7 +5,7 @@
     "1": {
       "file": "events/limits_set/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "8172eb521187dbd13987f856e617031b99639615e10fe5ebc031755f89a34327"
+      "sha256": "749d4119839b58f75bca9bfe37ef4a2ff074e1fe8f98f99512861139424071b6"
     }
   }
 }

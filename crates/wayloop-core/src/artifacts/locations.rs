@@ -50,6 +50,7 @@ use core::num::NonZeroU64;
 
 use serde_json::{Map, Value};
 use wayloop_schemas::Format;
+use wayloop_schemas::number::is_sequence;
 use wayloop_schemas::validate::ArtifactFolder;
 use wayloop_schemas::value::{AdrNumber, MilestoneId, ProjectPath};
 
@@ -415,7 +416,7 @@ pub fn is_adr(path: &str) -> bool {
 fn adr_number(path: &str) -> Option<AdrNumber> {
     let name = path.strip_prefix(ADR_FOLDER)?.strip_prefix('/')?;
     let (number, slug) = numbered_parts(name.strip_suffix(MARKDOWN)?)?;
-    if !format::is_sequence(number) || slug.contains('/') {
+    if !is_sequence(number) || slug.contains('/') {
         return None;
     }
     let number = NonZeroU64::new(number.parse().ok()?)?;
