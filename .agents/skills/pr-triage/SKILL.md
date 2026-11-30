@@ -60,7 +60,11 @@ maintainer in merge order.
    fixes it (the briefing starts with `stop: main is red`).
    - Small pull requests: `gh pr merge <n> --squash --subject "<title> (#<n>)" --delete-branch`.
    - Dependabot pull requests are small: merge them once the required checks are green, except
-     cargo updates and ruff updates (pinned to a minor range), which wait for review.
+     cargo updates and ruff updates (pinned to a minor range), which wait for review. A bot
+     title follows the header rules like any other (D3 of #267); a bot cannot shorten its own
+     title, so when it is over the limit, drop its ` from <old version>` part (the body keeps
+     it) with `gh api -X PATCH repos/{owner}/{repo}/pulls/<n> -f title="<header>"` (the gate of `just pr` checks the pull requests
+     of this session, not those of a bot) and let the checks run again.
    - Pull requests that change `crates/`, `schemas/` or an SDK: ask the maintainer to confirm,
      with the summary of the change and its review; merge only after the confirmation.
    - Stacked pull requests, bottom up: after the lower one is merged, rebase the next branch
