@@ -194,7 +194,7 @@ Prerequisites outside this specification:
   - Depends on: T6, T14, D8, Q1.
   - Size: M. Maintainer (crates, contract change).
 
-- [ ] **T21 [P] Document the artifact model**
+- [x] **T21 [P] Document the artifact model**
   - Covers: documentation of SPEC-0001. Issue: #269.
   - Files: `docs/en/concepts/artifacts.md`, `docs/it/concepts/artifacts.md`, the navigation of the site.
   - Tests first: none.
