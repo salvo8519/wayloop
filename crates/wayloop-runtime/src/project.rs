@@ -16,8 +16,10 @@
 //! - [`project_input`] loads the files: it resolves the root and every file through their
 //!   links and refuses, with [`LoadError::Refused`], a file whose resolved path is not inside
 //!   the resolved root or does not have the extension of its path, so that a link cannot turn
-//!   another file into an artifact. It refuses a path that is not a regular file (a folder, a pipe, a device) as an
-//!   error of the environment before opening it, so that a read never blocks. It reads at most
+//!   another file into an artifact. It opens each file without following a final symbolic
+//!   link on Unix, checks its type on the open handle and refuses one that is not a regular
+//!   file (a folder, a pipe, a device) as an error of the environment before reading a byte,
+//!   so that a read never blocks ([`crate::regular`]). It reads at most
 //!   [`MAX_FILE_BYTES`] of a file and counts at most [`MAX_PROJECT_BYTES`] for the whole set:
 //!   the bytes read and the counted bytes of every document built, an estimate of their
 //!   memory (see [`locations::VALUE_COST_BYTES`]). It builds one entry of `documents` per
@@ -44,13 +46,17 @@
 //! The entries carry the path of their file as their origin, so every error of the core gives
 //! the file and the line of the faulty value in `source` (R12).
 //!
-//! A file is resolved, checked and then opened: a link changed between those steps by another
-//! process is not detected; the project is assumed not to change while it is read.
+//! A file is resolved, checked and then opened. A link put in place of the file itself between
+//! those steps is refused when it is opened on Unix; a folder above it changed by another
+//! process in between is not detected, and neither is a final link on other platforms: the
+//! project is assumed not to change while it is read.
 
 use std::fmt;
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Component, Path, PathBuf};
+
+use crate::regular::FinalLink;
 
 use wayloop_core::artifacts::locations::{
     self, ADR_DEPTH, ADR_FOLDER, LOCATIONS, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_LISTED,
@@ -553,10 +559,12 @@ impl Budget {
 
 /// The content of the regular file at `path`, reading at most one byte beyond the smaller of
 /// [`MAX_FILE_BYTES`] and the bytes left of `budget`, and nothing once `budget` is spent; a path
-/// that is not a regular file is refused before any byte is read
-/// ([`open_regular`](crate::regular::open_regular)).
+/// that is not a regular file is refused before any byte is read, and a path whose last
+/// component is a symbolic link is not followed on Unix
+/// ([`open_regular`](crate::regular::open_regular) with [`FinalLink::Refuse`]): both callers
+/// pass a path of the project already checked to be no link.
 fn read(path: &Path, budget: &Budget) -> io::Result<Content> {
-    let mut file = crate::regular::open_regular(path)?;
+    let mut file = crate::regular::open_regular(path, FinalLink::Refuse)?;
     if let Some(refused) = budget.spent() {
         return Ok(refused);
     }

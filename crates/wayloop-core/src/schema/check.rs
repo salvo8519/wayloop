@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use super::closest::closest;
 use super::format;
 use super::load::{Compiled, Node, Rules, Type, Values};
+use crate::artifacts::locations;
 use crate::{Code, Error, Pointer, Reason};
 
 pub(crate) use wayloop_schemas::number::{SAFE_INTEGER, integer, is_safe};
@@ -238,8 +239,9 @@ impl Checker<'_> {
                     .keys()
                     .map(String::as_str)
                     .filter(|k| !given(k));
-                let mut error =
-                    self.error(format!("Unknown field `{key}`."), &at, Reason::UnknownField);
+                // The key comes from the input: the message quotes it within the bound (#416).
+                let message = format!("Unknown field `{}`.", locations::quoted(key));
+                let mut error = self.error(message, &at, Reason::UnknownField);
                 if let Some(fix) = closest(key, absent) {
                     error = error.with_fix(fix);
                 }

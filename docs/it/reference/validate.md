@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: e12ea622ea9e
+source_hash: 7857a9cc740e
 ---
 # wayloop validate
 
@@ -695,7 +695,11 @@ documenti di un insieme sia gli stati della sua base. Un testo JSON è al massim
 byte e, una volta analizzato, come un input passato come valore (la riga di comando che legge un
 progetto), occupa al massimo 64 MiB di byte contati: il testo di ogni stringa e di ogni chiave e
 128 byte fissi per ogni valore, come si conta un documento di un progetto. I byte sono contati
-mentre il testo viene letto, così la lettura si ferma al limite. I suoi valori sono annidati
+mentre il testo viene letto, così la lettura si ferma al limite. Il puntatore di ogni chiave
+ripetuta che il report elenca, e di un numero oltre l'intervallo di un double, conta verso lo
+stesso limite: 128 byte più i byte del puntatore, come si contano i puntatori delle righe di un
+documento. Il report elenca le prime 100 chiavi ripetute e conta le altre in `errors_omitted`.
+I suoi valori sono annidati
 meno di 128 livelli, con la radice al livello 1 e ogni array o oggetto che ne aggiunge uno. Un
 input oltre uno dei due limiti è rifiutato come input del comando (`command_input`, motivo
 `length`, alla radice) prima di essere controllato. Quando `--command-version` indica una

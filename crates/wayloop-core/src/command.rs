@@ -10,7 +10,9 @@ use serde_json::{Map, Value};
 
 use wayloop_schemas::contract::{Contract, VALIDATE};
 
-use crate::artifacts::locations::{MAX_INPUT_BYTES, MAX_INPUT_NESTING, VALUE_COST_BYTES};
+use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
+
+use crate::artifacts::locations::{MAX_INPUT_BYTES, MAX_INPUT_NESTING, counted_bytes};
 use crate::{Code, DefaultReason, Error, ErrorReport, Pointer, Reason};
 
 /// The input of a command is refused: it is not JSON, repeats a key, or breaks the input
@@ -123,6 +125,12 @@ impl Context {
 /// 2026-11-20). A JSON value cannot hold two equal keys, so a parser that kept one of them
 /// would change the input silently.
 ///
+/// The work stays linear in the size of `text` (#416): the reader keeps the path to the value
+/// it reads as a stack of keys and indices and writes a pointer only for an error; it keeps
+/// the pointers of the first [`REPORT_ERRORS_MAX`] repeated keys and counts the others in
+/// `errors_omitted`, and the bytes of every pointer it keeps count toward the bound, as the
+/// pointers of the lines of a document do ([`counted_bytes`]).
+///
 /// # Errors
 ///
 /// The report of the errors that refuse `text`, in the order found.
@@ -139,44 +147,51 @@ fn parse_within(text: &[u8], limit: usize) -> Result<Value, Box<ErrorReport>> {
         tally: Cell::new(Tally::new(limit)),
         ..State::default()
     };
+    parse_with(text, &state)
+}
+
+/// [`parse_within`] with `state`, which tests read afterwards.
+fn parse_with(text: &[u8], state: &State) -> Result<Value, Box<ErrorReport>> {
     let mut deserializer = serde_json::Deserializer::from_slice(text);
-    let parsed = Seed {
-        at: Pointer::root(),
-        level: 1,
-        state: &state,
-    }
-    .deserialize(&mut deserializer)
-    .and_then(|value| deserializer.end().map(|()| value));
-    // A bound passed while reading stops the reading: its refusal stands alone.
-    if let Some(passed) = state.stop.get() {
-        return Err(Box::new(ErrorReport::single(passed.error())));
-    }
-    match parsed {
+    let parsed = Seed { level: 1, state }
+        .deserialize(&mut deserializer)
+        .and_then(|value| deserializer.end().map(|()| value));
+    let refused = match parsed {
+        // serde_json has no category for it: its message names it, and a test of this module
+        // fails if the message changes.
+        Err(error) if error.to_string().starts_with(OUT_OF_RANGE) => {
+            // The reading stopped inside the number: the path is still the path to it.
+            let message = format!("The number is beyond the range of a double: {error}.");
+            let at = state.kept_pointer();
+            at.map(|at| ErrorReport::single(Error::new(COMMAND_INPUT, message, at, Reason::Range)))
+        }
         Err(error) => {
-            // serde_json has no category for it: its message names it, and a test of this
-            // module fails if the message changes.
-            let error = if error.to_string().starts_with(OUT_OF_RANGE) {
-                let message = format!("The number is beyond the range of a double: {error}.");
-                Error::new(
-                    COMMAND_INPUT,
-                    message,
-                    state.last.into_inner(),
-                    Reason::Range,
-                )
-            } else {
-                let message = format!("The input is not JSON: {error}.");
-                Error::new(COMMAND_INPUT, message, Pointer::root(), Reason::Syntax)
-            };
-            Err(Box::new(ErrorReport::single(error)))
+            let message = format!("The input is not JSON: {error}.");
+            Ok(ErrorReport::single(Error::new(
+                COMMAND_INPUT,
+                message,
+                Pointer::root(),
+                Reason::Syntax,
+            )))
         }
         Ok(value) => {
-            let errors = state.duplicates.into_inner().into_iter().map(|at| {
+            let errors = state.duplicates.take().into_iter().map(|at| {
                 let message = "The key appears more than once in its object.".to_owned();
                 Error::new(COMMAND_INPUT, message, at, Reason::Duplicate)
             });
-            ErrorReport::from_errors(errors).map_or(Ok(value), |report| Err(Box::new(report)))
+            match ErrorReport::from_kept(errors, state.unkept.get()) {
+                None => return Ok(value),
+                Some(report) => Ok(report),
+            }
         }
-    }
+    };
+    // A bound passed while reading, or by the pointer of an error, stops the reading: its
+    // refusal stands alone.
+    let report = match state.stop.get() {
+        Some(bound) => ErrorReport::single(bound.error()),
+        None => refused.unwrap_or_else(|passed| ErrorReport::single(passed.error())),
+    };
+    Err(Box::new(report))
 }
 
 /// The refusal of an input larger than [`MAX_INPUT_BYTES`], counted in `unit`: the code
@@ -199,14 +214,6 @@ fn too_deep() -> Error {
     Error::new(COMMAND_INPUT, message, Pointer::root(), Reason::Length)
 }
 
-/// The counted bytes of `values` values whose text, of strings and keys, takes `text` bytes:
-/// [`VALUE_COST_BYTES`] for each value and the bytes of the text, as a document of a project is
-/// counted. The one rule of the size of an input, for JSON text as it is read and for a value
-/// passed as such (#416).
-const fn counted(values: usize, text: usize) -> usize {
-    values.saturating_mul(VALUE_COST_BYTES).saturating_add(text)
-}
-
 /// The counted bytes of an input so far, against a limit, by default [`MAX_INPUT_BYTES`].
 #[derive(Debug, Clone, Copy)]
 struct Tally {
@@ -226,10 +233,10 @@ impl Tally {
         Self { counted: 0, limit }
     }
 
-    /// Counts `values` values and `text` bytes of their text; [`Passed::Bytes`] once they pass
-    /// the limit.
+    /// Counts `values` values and `text` bytes of their text ([`counted_bytes`]);
+    /// [`Passed::Bytes`] once they pass the limit.
     fn add(&mut self, values: usize, text: usize) -> Result<(), Passed> {
-        self.counted = self.counted.saturating_add(counted(values, text));
+        self.counted = self.counted.saturating_add(counted_bytes(values, text));
         if self.counted > self.limit {
             return Err(Passed::Bytes);
         }
@@ -266,7 +273,7 @@ fn nested(level: usize) -> Result<(), Passed> {
 }
 
 /// The refusal of `value`, an input passed as a JSON value, when it takes more than
-/// [`MAX_INPUT_BYTES`] counted bytes ([`counted`]) or has a value at [`MAX_INPUT_NESTING`]
+/// [`MAX_INPUT_BYTES`] counted bytes ([`counted_bytes`]) or has a value at [`MAX_INPUT_NESTING`]
 /// levels; `None` when it is within both bounds.
 pub(crate) fn beyond_bounds(value: &Value) -> Option<Error> {
     beyond(value, MAX_INPUT_BYTES).err().map(Passed::error)
@@ -309,20 +316,38 @@ fn beyond(value: &Value, limit: usize) -> Result<(), Passed> {
 /// The start of the message of `serde_json` for a number beyond the range of a double.
 const OUT_OF_RANGE: &str = "number out of range";
 
-/// What the parser records on its way: every repeated key, the value it entered last, the
-/// counted bytes of the values read, and the refusal of a bound passed, which stops it.
+/// One step of the path from the root to the value being read.
+#[derive(Debug)]
+enum Token {
+    /// The member of an object with this key.
+    Key(String),
+    /// The element of an array at this index.
+    Index(usize),
+}
+
+/// What the parser records on its way: the path to the value it reads, the pointers of the
+/// first repeated keys and the number of the others, the counted bytes of the values read and
+/// of the pointers kept, and the refusal of a bound passed, which stops it.
 #[derive(Default)]
 struct State {
+    /// The path to the value being read: pushed when a member or an element is entered and
+    /// popped when it is read, so that it holds each key once, whatever the values below it.
+    path: RefCell<Vec<Token>>,
+    /// The pointers of the first [`REPORT_ERRORS_MAX`] repeated keys, in the order found.
     duplicates: RefCell<Vec<Pointer>>,
-    last: RefCell<Pointer>,
+    /// The repeated keys found after them, counted and not kept.
+    unkept: Cell<u64>,
     tally: Cell<Tally>,
     stop: Cell<Option<Passed>>,
+    /// The bytes of every pointer written, for the tests of the work of the reader.
+    #[cfg(test)]
+    written: Cell<usize>,
 }
 
 impl State {
     /// `outcome` of a bound; once it is passed, its refusal is kept and the reading stops with
     /// an error of the parser, which the refusal replaces.
-    fn bound<E: de::Error>(&self, outcome: Result<(), Passed>) -> Result<(), E> {
+    fn bound<T, E: de::Error>(&self, outcome: Result<T, Passed>) -> Result<T, E> {
         outcome.map_err(|passed| {
             self.stop.set(Some(passed));
             E::custom("a bound of the input was passed")
@@ -331,17 +356,61 @@ impl State {
 
     /// Counts `values` values and `text` bytes of their text, as [`Tally::add`].
     fn count<E: de::Error>(&self, values: usize, text: usize) -> Result<(), E> {
+        self.bound(self.add(values, text))
+    }
+
+    /// [`Tally::add`] on the tally of the reading.
+    fn add(&self, values: usize, text: usize) -> Result<(), Passed> {
         let mut tally = self.tally.get();
         let outcome = tally.add(values, text);
         self.tally.set(tally);
-        self.bound(outcome)
+        outcome
+    }
+
+    /// Enters `token`, below the value being read.
+    fn enter(&self, token: Token) {
+        self.path.borrow_mut().push(token);
+    }
+
+    /// Leaves the member or element entered last, giving back its key.
+    fn leave(&self) -> Option<Token> {
+        self.path.borrow_mut().pop()
+    }
+
+    /// The pointer to the value being read, its bytes counted as an entry of the report
+    /// ([`counted_bytes`]); [`Passed::Bytes`] when they pass the bound. It costs its own
+    /// length: the path holds each token once.
+    fn kept_pointer(&self) -> Result<Pointer, Passed> {
+        let mut at = Pointer::root();
+        for token in self.path.borrow().iter() {
+            match token {
+                Token::Key(key) => at.push(key),
+                Token::Index(index) => at.push_index(*index),
+            }
+        }
+        #[cfg(test)]
+        self.written
+            .set(self.written.get().saturating_add(at.as_str().len()));
+        self.add(1, at.as_str().len())?;
+        Ok(at)
+    }
+
+    /// Records the member being read as a repeated key: its pointer while fewer than
+    /// [`REPORT_ERRORS_MAX`] are kept, a count beyond.
+    fn duplicate<E: de::Error>(&self) -> Result<(), E> {
+        if self.duplicates.borrow().len() >= REPORT_ERRORS_MAX {
+            self.unkept.set(self.unkept.get().saturating_add(1));
+            return Ok(());
+        }
+        let at = self.bound(self.kept_pointer())?;
+        self.duplicates.borrow_mut().push(at);
+        Ok(())
     }
 }
 
-/// Builds the value at `at`, at `level` (the root is level 1), recording the pointer of every
-/// repeated key and counting its bytes.
+/// Builds the value at the path of `state`, at `level` (the root is level 1), recording the
+/// pointer of every repeated key and counting its bytes.
 struct Seed<'a> {
-    at: Pointer,
     level: usize,
     state: &'a State,
 }
@@ -353,8 +422,6 @@ impl<'de> DeserializeSeed<'de> for Seed<'_> {
         // The level is checked before the value is entered, so that the bound of the input,
         // not the limit of the parser, refuses it.
         self.state.bound(nested(self.level))?;
-        // A number is a leaf: when it fails to parse, the value entered last is the number.
-        self.state.last.replace(self.at.clone());
         deserializer.deserialize_any(self)
     }
 }
@@ -402,11 +469,14 @@ impl<'de> Visitor<'de> for Seed<'_> {
         let mut items = Vec::new();
         loop {
             let seed = Seed {
-                at: self.at.join_index(items.len()),
                 level: self.level.saturating_add(1),
                 state: self.state,
             };
-            match seq.next_element_seed(seed)? {
+            // On an error the path is left as it is: it leads to the value that failed.
+            self.state.enter(Token::Index(items.len()));
+            let item = seq.next_element_seed(seed)?;
+            self.state.leave();
+            match item {
                 Some(item) => items.push(item),
                 None => return Ok(Value::Array(items)),
             }
@@ -418,16 +488,24 @@ impl<'de> Visitor<'de> for Seed<'_> {
         let mut members = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             self.state.count(0, key.len())?;
-            let at = self.at.join(&key);
-            if members.contains_key(&key) {
-                self.state.duplicates.borrow_mut().push(at.clone());
+            let repeated = members.contains_key(&key);
+            // The key moves into the path and back, never copied.
+            self.state.enter(Token::Key(key));
+            if repeated {
+                self.state.duplicate()?;
             }
             let value = map.next_value_seed(Seed {
-                at,
                 level: self.level.saturating_add(1),
                 state: self.state,
             })?;
-            members.insert(key, value);
+            match self.state.leave() {
+                Some(Token::Key(key)) => members.insert(key, value),
+                // Every value read leaves the path as it found it, so this does not happen; if
+                // it did, the input is refused rather than a member lost.
+                Some(Token::Index(_)) | None => {
+                    return Err(de::Error::custom("the reader lost the key of a member"));
+                }
+            };
         }
         Ok(Value::Object(members))
     }
@@ -437,7 +515,9 @@ impl<'de> Visitor<'de> for Seed<'_> {
 pub(crate) mod tests {
     use super::{COMMAND_INPUT, Command, Context, parse_json};
     use crate::Reason;
+    use crate::artifacts::locations::{MAX_INPUT_BYTES, counted_bytes};
     use serde_json::json;
+    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
 
     fn refused(text: &str) -> Vec<(String, Reason)> {
         parse_json(text.as_bytes())
@@ -484,6 +564,106 @@ pub(crate) mod tests {
         );
     }
 
+    /// `{"<key>": <inner>}`, with a key of `key_bytes` bytes.
+    fn under_long_key(key_bytes: usize, inner: &str) -> Vec<u8> {
+        format!("{{\"{}\": {inner}}}", "k".repeat(key_bytes)).into_bytes()
+    }
+
+    /// The members `"<key>": 0`, `count` times, separated by commas.
+    fn repeated(key: &str, count: usize) -> String {
+        vec![format!("\"{key}\": 0"); count].join(", ")
+    }
+
+    /// The report of `text` and the bytes of the pointers the reader wrote for it.
+    fn read(text: &[u8]) -> (Result<serde_json::Value, Box<crate::ErrorReport>>, usize) {
+        let state = super::State::default();
+        let read = super::parse_with(text, &state);
+        (read, state.written.get())
+    }
+
+    #[test]
+    fn a_long_key_above_many_values_writes_no_pointer() {
+        // #416, security review: a pointer is written only for an error, so a key of 1 MiB
+        // above 16,000 values, or above 4,000 members, costs its bytes once, not once per value.
+        let zeros = format!("[{}]", vec!["0"; 16_000].join(","));
+        let members = format!(
+            "{{{}}}",
+            (0..4_000)
+                .map(|i| format!("\"m{i}\": 0"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        for inner in [zeros, members] {
+            let (value, written) = read(&under_long_key(1 << 20, &inner));
+            assert!(value.is_ok());
+            assert_eq!(written, 0);
+        }
+    }
+
+    #[test]
+    fn repeated_keys_beyond_the_report_are_counted_not_kept() {
+        // #416: of 250 equal keys, 249 repeat the first; the first 100 are listed, the other
+        // 149 counted, and only the pointers listed are written.
+        let text = format!("{{{}}}", repeated("a", 250));
+        let (report, written) = read(text.as_bytes());
+        let report = report.unwrap_err();
+        assert_eq!(report.errors().count(), REPORT_ERRORS_MAX);
+        assert_eq!(report.omitted().get(), 149);
+        assert!(report.errors().all(|e| e.pointer().as_str() == "/a"));
+        assert_eq!(written, REPORT_ERRORS_MAX * "/a".len());
+    }
+
+    #[test]
+    fn the_pointers_of_repeated_keys_count_toward_the_bound_of_an_input() {
+        // #416, decided by the maintainer on 2026-11-30: 4,000 repeated keys below a key of
+        // 1 MiB wrote 4 GB of pointers. Below a key of 64 KiB, the 100 kept pointers fit in
+        // the bound and the others are counted; below a key of 1 MiB, the pointers pass the
+        // bound before 100 are kept, and the input is refused with `length` at the root.
+        let inner = format!("{{{}}}", repeated("a", 4_000));
+        let small = 64 << 10;
+        let (report, written) = read(&under_long_key(small, &inner));
+        let report = report.unwrap_err();
+        assert_eq!(report.errors().count(), REPORT_ERRORS_MAX);
+        assert_eq!(report.omitted().get(), 3_999 - 100);
+        assert_eq!(written, REPORT_ERRORS_MAX * (small + "//a".len()));
+
+        let text = under_long_key(1 << 20, &inner);
+        let (report, written) = read(&text);
+        let report = report.unwrap_err();
+        assert_eq!(report.errors().count(), 1);
+        assert_eq!(
+            (report.first().reason(), report.first().pointer().as_str()),
+            (Reason::Length, "")
+        );
+        // The writing stops at the first pointer beyond the bound.
+        let one = (1 << 20) + "//a".len();
+        assert!(written <= MAX_INPUT_BYTES + one, "{written}");
+        // The entry point writes an envelope with the refusal.
+        let envelope = crate::run_json(Command::Validate, &text, &Context::default());
+        let written = serde_json::to_value(&envelope).unwrap();
+        assert_eq!(written["error"]["code"], "command_input");
+        assert_eq!(written["error"]["reason"], "length");
+        assert_eq!(written["error"]["errors_omitted"], 0);
+        assert_eq!(envelope.exit_code().code(), 1);
+    }
+
+    #[test]
+    fn the_pointer_of_a_number_out_of_range_counts_toward_the_bound() {
+        // #416: one rule of counted bytes for every pointer the reader puts in its report.
+        let text = br#"{"a": [1e400]}"#;
+        assert_eq!(
+            refused(core::str::from_utf8(text).unwrap()),
+            [("/a/0".to_owned(), Reason::Range)]
+        );
+        // The value read so far is the object, the array and the key: the pointer of the number
+        // and its entry pass a bound one byte short of them.
+        let fits = counted_bytes(2, 1) + counted_bytes(1, "/a/0".len());
+        let report = super::parse_within(text, fits - 1).unwrap_err();
+        assert_eq!(report.first().reason(), Reason::Length);
+        let report = super::parse_within(text, fits).unwrap_err();
+        assert_eq!(report.first().reason(), Reason::Range);
+    }
+
     #[test]
     fn text_that_is_not_json_is_refused_with_syntax_at_the_root() {
         for text in ["", "{", r#"{"a": 1} x"#, "[1,]", "\u{feff}{}", "nul"] {
@@ -499,7 +679,6 @@ pub(crate) mod tests {
         use serde::de::value::{BytesDeserializer, Error};
         let state = super::State::default();
         let seed = super::Seed {
-            at: crate::Pointer::root(),
             level: 1,
             state: &state,
         };

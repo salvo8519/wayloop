@@ -538,6 +538,28 @@ fn an_unknown_key_far_from_every_known_key_has_no_fix() {
 }
 
 #[test]
+fn the_message_of_an_unknown_key_quotes_it_within_the_bound() {
+    // #416: a key of 1 MiB is quoted within `QUOTED_CHARS` characters, not copied whole; the
+    // pointer keeps the whole key, since it locates the member.
+    use crate::artifacts::locations::{QUOTED_CHARS, quoted};
+    let key = "z".repeat(1 << 20);
+    let errors = check(&brief(), &with(valid_brief(), &key, json!(1)));
+    let error = only(&errors);
+    assert_eq!(
+        error.message(),
+        format!("Unknown field `{}`.", quoted(&key))
+    );
+    assert!(
+        error.message().len() < QUOTED_CHARS + 40,
+        "{}",
+        error.message().len()
+    );
+    assert_eq!(error.pointer().as_str().len(), key.len() + 1);
+    let short = check(&brief(), &with(valid_brief(), "zzzz", json!(1)));
+    assert_eq!(only(&short).message(), "Unknown field `zzzz`.");
+}
+
+#[test]
 fn the_fix_never_names_a_key_already_present() {
     // `titles` is one edit from `title`, which the document already has.
     let errors = check(&brief(), &with(valid_brief(), "titles", json!("x")));

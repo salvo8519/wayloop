@@ -33,7 +33,9 @@
 //! - [`MAX_PROJECT_BYTES`]: the counted bytes of every file read and every document built for
 //!   one set; a file beyond it is not loaded.
 //! - [`MAX_INPUT_BYTES`]: the bytes of the input of a command, as JSON text and as the value
-//!   it gives or a value passed as such.
+//!   it gives or a value passed as such, with the pointers its reader keeps for a report.
+//!
+//! Counted bytes have one rule for every channel, [`counted_bytes`].
 //! - [`MAX_INPUT_NESTING`]: the depth of the values of the input of a command.
 //!
 //! - [`QUOTED_CHARS`]: the characters of a key, a value or a message of the input that a
@@ -72,6 +74,16 @@ pub const MAX_NESTING: usize = 64;
 /// short keys, the case where it weighs most.
 pub const VALUE_COST_BYTES: usize = 128;
 
+/// The counted bytes of `values` values or entries whose text takes `text` bytes:
+/// [`VALUE_COST_BYTES`] for each and the bytes of the text. The one rule of counted bytes for
+/// every channel: the values, keys and line pointers of a parsed document, the values and keys
+/// of an input, and the pointers an input reader puts in its report (#416, decided by the
+/// maintainer on 2026-11-30).
+#[must_use]
+pub const fn counted_bytes(values: usize, text: usize) -> usize {
+    values.saturating_mul(VALUE_COST_BYTES).saturating_add(text)
+}
+
 /// Most counted bytes one parsed document may take (8 MiB): the text of every scalar and key,
 /// the pointer of every value given a line, [`VALUE_COST_BYTES`] for every value and line,
 /// every value an alias repeats and every copy kept for an anchor.
@@ -86,7 +98,9 @@ const _: () = assert!(MAX_PROJECT_BYTES >= MAX_FILE_BYTES + MAX_DOCUMENT_BYTES);
 
 /// Most bytes of the input of one command (64 MiB): the bytes of the JSON text a channel sends,
 /// or the counted bytes of the JSON value it passes, counted as for [`MAX_DOCUMENT_BYTES`]
-/// (the text of every string and key, and [`VALUE_COST_BYTES`] for every value). Twice
+/// (the text of every string and key, and [`VALUE_COST_BYTES`] for every value); JSON text also
+/// counts the pointer of every error its reader keeps, with [`VALUE_COST_BYTES`] for each, as
+/// a document counts the pointers of its lines ([`counted_bytes`]). Twice
 /// [`MAX_PROJECT_BYTES`], since an input read from a project holds the documents of the set and
 /// the statuses of its base, each read within that bound; a larger input is refused before any
 /// check runs (#416, decided by the maintainer on 2026-11-30).

@@ -134,21 +134,38 @@ impl Pointer {
         let mut text =
             String::with_capacity(self.0.len().saturating_add(token.len()).saturating_add(1));
         text.push_str(&self.0);
-        text.push('/');
-        for c in token.chars() {
-            match c {
-                '~' => text.push_str("~0"),
-                '/' => text.push_str("~1"),
-                other => text.push(other),
-            }
-        }
-        Self(text)
+        let mut joined = Self(text);
+        joined.push(token);
+        joined
     }
 
     /// The pointer to the element `index` of the array at this pointer.
     #[must_use]
     pub fn join_index(&self, index: usize) -> Self {
-        Self(format!("{}/{index}", self.0))
+        let mut joined = self.clone();
+        joined.push_index(index);
+        joined
+    }
+
+    /// Appends `token` as one reference token, as [`Pointer::join`] does, in place: a pointer
+    /// built token by token costs its own length, not the length of every pointer above it.
+    pub fn push(&mut self, token: &str) {
+        self.0.reserve(token.len().saturating_add(1));
+        self.0.push('/');
+        for c in token.chars() {
+            match c {
+                '~' => self.0.push_str("~0"),
+                '/' => self.0.push_str("~1"),
+                other => self.0.push(other),
+            }
+        }
+    }
+
+    /// Appends the element `index`, as [`Pointer::join_index`] does, in place.
+    pub fn push_index(&mut self, index: usize) {
+        use core::fmt::Write as _;
+        // Writing to a `String` cannot fail.
+        let _ = write!(self.0, "/{index}");
     }
 
     /// The pointer as written.
@@ -772,13 +789,24 @@ impl ErrorReport {
     /// bounded whatever the input (#416).
     #[must_use]
     pub fn from_errors(errors: impl IntoIterator<Item = Error>) -> Option<Self> {
+        Self::from_kept(errors, 0)
+    }
+
+    /// The report of `errors`, as [`ErrorReport::from_errors`], from a reader that keeps at
+    /// most [`REPORT_ERRORS_MAX`] errors and counts the `unkept` errors it found after them
+    /// without keeping them, so that its memory stays bounded whatever the input (#416).
+    /// `errors_omitted` counts them with the errors of `errors` beyond the bound. A reader
+    /// keeps errors until it holds [`REPORT_ERRORS_MAX`] of them, so `unkept` is above 0 only
+    /// when `errors` fills the list.
+    #[must_use]
+    pub fn from_kept(errors: impl IntoIterator<Item = Error>, unkept: u64) -> Option<Self> {
         let mut errors = errors.into_iter();
         let first = errors.next()?;
         let rest = errors
             .by_ref()
             .take(REPORT_ERRORS_MAX.saturating_sub(1))
             .collect();
-        let omitted = ErrorCount::new(errors.fold(0_u64, |n, _| n.saturating_add(1)));
+        let omitted = ErrorCount::new(errors.fold(unkept, |n, _| n.saturating_add(1)));
         Some(Self {
             first,
             rest,
@@ -1005,7 +1033,13 @@ mod tests {
         assert_eq!(root.join_index(12).as_str(), "/12");
         // Every pointer built this way is one that parse accepts as written.
         let built = root.join("x~/y").join_index(3).join("");
-        assert_eq!(Pointer::parse(built.as_str()), Some(built));
+        assert_eq!(Pointer::parse(built.as_str()), Some(built.clone()));
+        // Pushing in place writes what joining writes.
+        let mut pushed = Pointer::root();
+        pushed.push("x~/y");
+        pushed.push_index(3);
+        pushed.push("");
+        assert_eq!(pushed, built);
     }
 
     #[test]
@@ -1618,6 +1652,11 @@ mod tests {
             over
         );
         assert!(over.to_string().ends_with("7 more errors are not listed."));
+        // A reader that kept the first errors and counted the others gives the same report.
+        let kept = ErrorReport::from_kept(numbered_errors(REPORT_ERRORS_MAX), 7).unwrap();
+        assert_eq!(kept, over);
+        let both = ErrorReport::from_kept(numbered_errors(REPORT_ERRORS_MAX + 2), 5).unwrap();
+        assert_eq!(both, over);
         // Errors are omitted only from a full list, and a list is never longer than its bound.
         let mut short = written.clone();
         short["errors"].as_array_mut().unwrap().pop();

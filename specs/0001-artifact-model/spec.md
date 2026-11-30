@@ -967,7 +967,13 @@ Bounds of an input and of a report (#416):
   set and the statuses of its base both fit (#416, decided by the maintainer on 2026-11-30). A
   JSON text is at most 64 MiB of bytes and, once parsed, like an input passed as a value, takes
   at most 64 MiB of counted bytes (the text of every string and key and 128 bytes for every
-  value), counted while it is read, so that reading stops at the bound. Its values are nested
+  value), counted while it is read, so that reading stops at the bound. The pointers the reader
+  of JSON text puts in its report, of a repeated key or of a number beyond the range of a
+  double, count toward the same bound, each as an entry of 128 bytes and the bytes of the
+  pointer, as a document counts the pointers of its lines: one definition of counted bytes for
+  every channel (#416, decided by the maintainer on 2026-11-30). The reader writes a pointer
+  only for an error, keeps those of the first 100 repeated keys and counts the others in
+  `errors_omitted`, so its work stays linear in the size of the text. Its values are nested
   less than 128 levels, the root being level 1 and each array or object adding one: twice the
   nesting of a document, the depth at which the JSON parser stops. An input beyond either bound
   is refused with `command_input`, reason `length`, at the root, before any check; a version of

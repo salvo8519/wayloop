@@ -36,7 +36,7 @@ use wayloop_core::{
     run_json, usage_error,
 };
 use wayloop_runtime::project::{self, LoadError};
-use wayloop_runtime::regular::open_regular;
+use wayloop_runtime::regular::{FinalLink, open_regular};
 
 /// The usage line, for a person, on standard error.
 const USAGE_LINE: &str = "Commands: version, steps, \
@@ -217,7 +217,8 @@ fn from_input(
     let read = if path == "-" {
         stdin.take(limit).read_to_end(&mut bytes).map(|_| ())
     } else {
-        open_regular(Path::new(path))
+        // A file a person names may be a link: it is followed.
+        open_regular(Path::new(path), FinalLink::Follow)
             .and_then(|file| file.take(limit).read_to_end(&mut bytes).map(|_| ()))
     };
     if let Err(error) = read {
