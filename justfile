@@ -103,10 +103,16 @@ i18n:
     python scripts/i18n.py check
 
 # Rust: format, lints, tests, API documentation.
-rust: && rustdoc
+rust: && lib-lints rustdoc
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace
+
+# Lints of each library alone, as a release builds it (#390). In `--all-targets`, the development
+# dependency of a crate on its own `test-support` feature enables the feature for the library
+# too, so a warning of the build without it stays hidden. CI runs this recipe.
+lib-lints:
+    cargo clippy --workspace --lib -- -D warnings
 
 # API documentation of the Rust crates; a warning, such as a broken link, fails (CI runs it too).
 rustdoc:
