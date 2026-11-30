@@ -26,6 +26,7 @@ nav = [
   { "Concepts" = [
     "concepts/the-loop.md",
     "concepts/state-in-the-tracker.md",
+    "concepts/artifacts.md",
     "concepts/gates.md",
     "concepts/ledger.md",
     "concepts/brownfield-survey.md",
