@@ -79,6 +79,7 @@ nav = [
       "project/adr/0030-contracts-generated-from-rust-types.md",
       "project/adr/0031-unicode-crates-in-the-core.md",
       "project/adr/0032-configurable-autonomy-profiles.md",
+      "project/adr/0033-budget-of-the-checks.md",
     ] },
   ] },
 ]
