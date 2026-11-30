@@ -122,7 +122,7 @@ use wayloop_schemas::contract::{ContractError, Direction, Registered};
 use crate::{Code, Error, Pointer};
 
 mod check;
-mod closest;
+pub(crate) mod closest;
 pub(crate) mod format;
 mod load;
 

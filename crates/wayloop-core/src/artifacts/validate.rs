@@ -37,6 +37,7 @@ use super::titles::{self, Titled};
 use super::{areas, links, parts, statuses};
 use super::{checks, codes, markdown};
 use crate::command::COMMAND_INPUT;
+use crate::schema::closest::closest;
 use crate::{Check, Error, Pointer, Reason};
 
 /// What validating a set gave.
@@ -503,10 +504,14 @@ fn check_entry(
                 validation.failures.push(no_schema("artifact type", kind));
             } else {
                 let message = format!("The type `{kind}` is not an artifact type.");
-                validation.errors.push(located(
-                    Error::new(codes::ARTIFACT_SCHEMA, message, at, Reason::Enum)
-                        .with_expected(kinds::kinds()),
-                ));
+                let types = kinds::kinds();
+                let mut error = Error::new(codes::ARTIFACT_SCHEMA, message, at, Reason::Enum)
+                    .with_expected(types.iter().copied());
+                // The closest type, as for a misspelt key (#416).
+                if let Some(fix) = closest(kind, types.iter().copied()) {
+                    error = error.with_fix(fix);
+                }
+                validation.errors.push(located(error));
             }
             (summary(Some(document), None, origin), None)
         }

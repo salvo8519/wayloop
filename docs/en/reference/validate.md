@@ -793,7 +793,12 @@ then `roadmap_unreadable`.
 | `roadmap_unreadable` | `syntax`, `state` | `/roadmap_unreadable` | The roadmap file exists but was not read: `syntax` for the fault `syntax`, `state` for `link`, `not_a_file` and `read`. `source` is the file `roadmap/roadmap.yaml` with the line of the fault when one is given; there is no `fix`, since no value written at the member makes the file readable. The message quotes the `message` of the input, at most 80 characters of it. Links to milestones resolve against the set only, unless `milestones` is given, so a link to a milestone only the file would hold gets `link_missing` |
 
 An unknown member gets the closest member, when one is close, in `fix`: for example `problem`
-for `problema`.
+for `problema`. A text that is not one of the values a member accepts (`enum`) gets in the same
+way the closest accepted value, while `expected` lists them all: `approved` for the status
+`approve`, `brief` for the kind `brie`. A value is close when at most a third of its characters
+must be inserted, removed, replaced or swapped with a neighbour to reach it, and a key or a
+value of more than 64 characters gets no fix. An area outside the policy, and a type or a scope
+of a branch or a header, get no such fix: their lists come from the policy of the input.
 
 ## Exit codes
 

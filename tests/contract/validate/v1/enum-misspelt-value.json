@@ -1,0 +1,71 @@
+{
+  "description": "A misspelt status and a misspelt kind are refused with enum, with every accepted value in expected and the closest one in fix, as for a misspelt key.",
+  "covers": [
+    "SPEC-0001 R1",
+    "SPEC-0001 R5"
+  ],
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "kind": "brief",
+          "schema_version": 1,
+          "id": "BRIEF-0001",
+          "title": "Freelancers record their working time from the terminal",
+          "status": "approve",
+          "origin": "light_requirements",
+          "owner": "@example-owner",
+          "problem": "Freelancers lose billable hours because recording time breaks their flow.",
+          "goals": [
+            "Record a time entry with one command",
+            "Export the entries of a month for an invoice"
+          ],
+          "users": [
+            "Freelance developers"
+          ],
+          "scope_in": [
+            "Time entries and monthly export"
+          ],
+          "scope_out": [
+            "Invoicing"
+          ],
+          "constraints": [
+            "Works offline"
+          ]
+        }
+      },
+      {
+        "format": "document",
+        "document": {
+          "kind": "brie",
+          "schema_version": 1,
+          "id": "BRIEF-0009"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/error/code": "artifact_schema",
+      "/error/pointer": "/status",
+      "/error/reason": "enum",
+      "/error/document": 0,
+      "/error/fix": "approved",
+      "/error/errors/1/pointer": "/kind",
+      "/error/errors/1/reason": "enum",
+      "/error/errors/1/document": 1,
+      "/error/errors/1/fix": "brief",
+      "/meta/input_hash": "6babbac9aaa4fe080ab1517555179c243c3d481d069566f03d31fe0ab2a0b0a6"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 2
+    }
+  }
+}

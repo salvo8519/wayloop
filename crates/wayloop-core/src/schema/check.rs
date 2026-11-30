@@ -118,7 +118,8 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `value` is one of the accepted `values`; reports `enum` when it is not.
+    /// Whether `value` is one of the accepted `values`; reports `enum` when it is not, with the
+    /// closest accepted text in `fix` when the value is a text and one is close enough.
     fn accepts_value(&mut self, values: &Values, value: &Value, pointer: &Pointer) -> bool {
         if values.list.iter().any(|accepted| same(accepted, value)) {
             return true;
@@ -128,9 +129,16 @@ impl Checker<'_> {
         } else {
             format!("The value must be one of {}.", quoted(&values.list))
         };
-        let error = self
+        let mut error = self
             .error(message, pointer, Reason::Enum)
             .with_expected(values.list.iter().cloned());
+        // The closest accepted text, as for a misspelt key (#416).
+        if let Value::String(text) = value {
+            let texts = values.list.iter().filter_map(Value::as_str);
+            if let Some(fix) = closest(text, texts) {
+                error = error.with_fix(fix);
+            }
+        }
         self.errors.push(error);
         false
     }

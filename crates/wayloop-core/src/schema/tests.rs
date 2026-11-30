@@ -780,6 +780,29 @@ fn enum_maps_to_enum_with_the_accepted_values_in_expected() {
 }
 
 #[test]
+fn a_misspelt_enum_value_gets_the_closest_value_as_fix() {
+    // #416: as for a misspelt key, the closest accepted value when one is close enough.
+    let fix = |value: Value| {
+        let errors = check(&brief(), &with(valid_brief(), "status", value));
+        only(&errors).fix().cloned()
+    };
+    assert_eq!(fix(json!("approve")), Some(json!("approved")));
+    assert_eq!(fix(json!("Draft")), Some(json!("draft")));
+    assert_eq!(fix(json!("implementing")), None);
+    assert_eq!(fix(json!("")), None);
+    // A value that is not a string gets the type error, never a fix.
+    let schema = json!({"enum": ["one", 1]});
+    assert_eq!(only(&check(&schema, &json!(2))).fix(), None);
+    assert_eq!(
+        only(&check(&schema, &json!("ones"))).fix(),
+        Some(&json!("one"))
+    );
+    // A const is the one accepted value: its fix when the value is close.
+    let errors = check(&brief(), &with(valid_brief(), "kind", json!("brif")));
+    assert_eq!(only(&errors).fix(), Some(&json!("brief")));
+}
+
+#[test]
 fn const_maps_to_enum_with_its_value_in_expected() {
     let errors = check(&brief(), &with(valid_brief(), "kind", json!("story")));
     let error = only(&errors);

@@ -2853,6 +2853,22 @@ fn a_kind_naming_an_input_is_not_an_artifact_type() {
 }
 
 #[test]
+fn a_misspelt_kind_gets_the_closest_type_as_fix() {
+    // #416: as for a misspelt key, the closest type when one is close enough.
+    let fix = |name: &str| {
+        let validation = validate(&read(linked(vec![entry(with(
+            brief(),
+            "kind",
+            json!(name),
+        ))])));
+        validation.errors[0].fix().cloned()
+    };
+    assert_eq!(fix("brie"), Some(json!("brief")));
+    assert_eq!(fix("Task"), Some(json!("task")));
+    assert_eq!(fix("pull_request"), None);
+}
+
+#[test]
 fn a_type_without_its_schema_is_a_failure_of_the_engine() {
     // Every artifact type and input kind is built; a set of types without one is a defect, never
     // a check left out as not built (decided by the maintainer on 2026-11-25).

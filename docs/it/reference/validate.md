@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: c6a050f5b975
+source_hash: 1d67401adacf
 ---
 # wayloop validate
 
@@ -830,7 +830,13 @@ poi `roadmap_unreadable`.
 | `roadmap_unreadable` | `syntax`, `state` | `/roadmap_unreadable` | Il file della roadmap esiste ma non è stato letto: `syntax` per il difetto `syntax`, `state` per `link`, `not_a_file` e `read`. `source` è il file `roadmap/roadmap.yaml` con la riga del difetto quando è data; non c'è `fix`, perché nessun valore scritto nel membro rende il file leggibile. Il messaggio cita il `message` dell'input, al massimo 80 caratteri. I collegamenti alle milestone si risolvono solo sull'insieme, a meno che sia dato `milestones`, quindi un collegamento a una milestone che solo il file conterrebbe riceve `link_missing` |
 
 Un membro sconosciuto riceve in `fix` il membro più vicino, quando ce n'è uno vicino: per
-esempio `problem` per `problema`.
+esempio `problem` per `problema`. Un testo che non è uno dei valori accettati da un membro
+(`enum`) riceve allo stesso modo il valore accettato più vicino, mentre `expected` li elenca
+tutti: `approved` per lo stato `approve`, `brief` per il tipo `brie`. Un valore è vicino quando
+basta inserire, togliere, sostituire o scambiare con un vicino al massimo un terzo dei suoi
+caratteri per raggiungerlo, e una chiave o un valore di più di 64 caratteri non riceve correzione.
+Un'area fuori dalla policy, e un tipo o uno scope di un branch o di un header, non ricevono
+questa correzione: i loro elenchi vengono dalla policy dell'input.
 
 ## Codici di uscita
 
