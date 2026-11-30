@@ -2414,8 +2414,11 @@ fn ac73_each_rule_of_r64_refuses_its_case_across_the_events_of_an_issue() {
     // A return to `verify` without an attempt sets a confirmed item back to checked (SPEC-0002,
     // Later passes): it is confirmed again, and can still be refuted in between.
     let one = ItemId::from_number(1).unwrap();
+    let only_checked = checklist.clone();
     checklist.confirm(&confirmed("C1")).unwrap();
+    assert_ne!(checklist, only_checked);
     checklist.unconfirm(one);
+    assert_eq!(checklist, only_checked);
     checklist.refute(&refuted("C1")).unwrap();
     checklist.confirm(&confirmed("C1")).unwrap();
     // A dropped item is left as it is by a return.
