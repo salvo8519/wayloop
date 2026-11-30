@@ -92,12 +92,15 @@ YAML files are read with the YAML 1.2 core schema: `no`, `on`, `yes` and dates s
 `unreadable` entry with the line of the fault (code `artifact_schema`, reason `syntax`), when it
 does not parse, gives a key twice in one mapping, holds more than one document or a document
 that is not a mapping, holds a number JSON cannot hold (`.inf`, `.nan`, `1e400`) or a tag
-outside the core schema, is not UTF-8, is larger than 1 MiB, nests values deeper than 64
-levels, or would take more than 8 MiB of counted bytes once parsed. Counted bytes are an
+outside the core schema, is not UTF-8, or nests values deeper than 64 levels. A file is also
+refused as an `unreadable` entry, with the reason `length` since its fault is its size, when it
+is larger than 1 MiB or would take more than 8 MiB of counted bytes once parsed. Counted bytes are an
 estimate of memory: the text of the file, the pointers of its lines, a fixed 128 bytes for
 each value and each line, every value its aliases repeat and every copy kept for an anchor. All
 the files of one set may take at most 32 MiB of counted bytes, the bytes read and the
-documents built; a file beyond that is refused the same way. Such a file is not loaded, so an
+documents built; a file beyond that is not loaded either, and every such file of the set gives
+one error together, with the reason `length`, at the first of them, whose message counts them:
+the set is refused once, not once per file. Such a file is not loaded, so an
 alias bomb or a large value repeated by aliases is refused before it is built, and the envelope
 is always printed. A message quotes at most 80 characters of a key or a value.
 
@@ -621,7 +624,7 @@ An entry of `documents`:
 | `document` | object | with `document` | The document |
 | `lines` | object | no; with `document` and a `file` origin only | The line, from 1, of each value of the document, keyed by its RFC 6901 pointer into the document; the schema states both rules: keys in the format `json-pointer`, values integers from 1. A line set to null is not given, as any member (ADR 0009 C2); a validator of plain draft 2020-12 refuses it |
 | `text` | string | with `markdown` | The content of the file |
-| `error` | object `{line, message}` | with `unreadable` | Where the parser stopped, from line 1, and its message |
+| `error` | object `{line, message, bound}` | with `unreadable` | Where the parser stopped, from line 1, and its message; `bound`, optional, is the bound of size the file was not loaded for: `file` (larger than the bound of one file), `document` (its document beyond the counted bytes of one document) or `set` (the files read before it took the counted bytes of the set). With `bound` the error has the reason `length`, and the entries with `set` give one error together, at the first of them; absent: a fault of the text, the reason `syntax` |
 | `input_kind` | `pull_request`, `commit` or `handover_input` | no; with `document` only | The type of an input, which has no `kind` member |
 | `origin` | object, exactly one of `{file}`, `{issue}`, `{milestone}` | no; `{file}` with `unreadable` | Where the document was read; absent for a document sent directly |
 
@@ -748,7 +751,7 @@ of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carr
 | Code | Reasons | Exit code | Meaning |
 | --- | --- | --- | --- |
 | `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | The canonical input is refused: it is larger than 64 MiB (`length`, at the root), is not JSON, repeats a key, holds a number beyond a double, or breaks its schema or a rule of the section Input; or `--command-version` requests a version the engine does not run (`enum`, the known versions in `expected`) |
-| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | A document breaks the schema of its type or of its input (a pull request, a commit); also a document without a `kind`, or with a `kind` outside the list (`enum`, with the types in `expected`), a `schema_version` that is missing, not an integer (reported with every other error against the current version) or beyond plus or minus (2^53 - 1) (`range`), a file that did not parse (`syntax`, at the pointer of the whole document, with its line in `source`), the faults of a living specification in Markdown, among them a section given twice (`duplicate`; see Living specifications in Markdown), a member the `op` of an operation refuses (`unknown_field`), and `none` beside a technique in the `verification` of a task or of an acceptance criterion (`enum`; see Parts) |
+| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | A document breaks the schema of its type or of its input (a pull request, a commit); also a document without a `kind`, or with a `kind` outside the list (`enum`, with the types in `expected`), a `schema_version` that is missing, not an integer (reported with every other error against the current version) or beyond plus or minus (2^53 - 1) (`range`), a file that did not parse (`syntax`, at the pointer of the whole document, with its line in `source`), a file not loaded for a bound of size (`length`, likewise; one error for all the files beyond the bound of the set), the faults of a living specification in Markdown, among them a section given twice (`duplicate`; see Living specifications in Markdown), a member the `op` of an operation refuses (`unknown_field`), and `none` beside a technique in the `verification` of a task or of an acceptance criterion (`enum`; see Parts) |
 | `area_outside_policy` | `enum` | 1 | The `area` of an epic or a task is not an area of the policy, or of the default policy without `policy`; `expected` lists the areas; see Areas of epics and tasks |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | A hand-over input breaks its schema, for example by setting a member that only the engine sets (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | The `schema_version` is not a version of the type or of the input; `expected` lists the known versions |

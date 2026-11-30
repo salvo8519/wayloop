@@ -14,7 +14,7 @@ use wayloop_core::artifacts::locations::{
 use wayloop_core::{Command, Context, run};
 use wayloop_schemas::Code;
 use wayloop_schemas::validate::{
-    ArtifactFolder, EntryFormat, RoadmapFault, RoadmapUnreadable, ValidateInput,
+    ArtifactFolder, EntryFormat, ReadBound, RoadmapFault, RoadmapUnreadable, ValidateInput,
 };
 use wayloop_schemas::value::{AdrNumber, MilestoneId, ProjectPath};
 
@@ -908,6 +908,7 @@ fn an_oversized_file_is_refused_not_loaded() {
         assert!(entry.text.is_none() && entry.document.is_none());
         let error = entry.error.as_ref().unwrap();
         assert_eq!(error.line.get().get(), 1);
+        assert_eq!(error.bound, Some(ReadBound::File));
         assert!(
             error.message.contains(&MAX_FILE_BYTES.to_string()),
             "{}",
@@ -915,14 +916,15 @@ fn an_oversized_file_is_refused_not_loaded() {
         );
     }
     let envelope = project.envelope();
-    let syntax: Vec<&Value> = envelope["error"]["errors"]
+    // A size is a length (#416).
+    let length: Vec<&Value> = envelope["error"]["errors"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|e| e["reason"] == "syntax")
+        .filter(|e| e["reason"] == "length")
         .collect();
-    assert_eq!(syntax.len(), 2, "{envelope}");
-    assert_eq!(syntax[0]["document"], 1);
+    assert_eq!(length.len(), 2, "{envelope}");
+    assert_eq!(length[0]["document"], 1);
 }
 
 #[test]
@@ -985,18 +987,34 @@ fn the_set_is_bounded_by_the_bytes_read_and_built() {
     let bounded = load_within(project.root(), files.clone(), budget).unwrap();
     let formats: Vec<EntryFormat> = bounded.documents.iter().map(|d| d.format).collect();
     assert_eq!(formats, [EntryFormat::Document, EntryFormat::Unreadable]);
-    let message = &bounded.documents[1].error.as_ref().unwrap().message;
+    let error = bounded.documents[1].error.as_ref().unwrap();
+    assert_eq!(error.bound, Some(ReadBound::Set));
+    let message = &error.message;
     assert!(
         message.contains(&budget.to_string()) && message.contains("set"),
         "{message}"
     );
     let short = load_within(project.root(), files.clone(), budget - 1).unwrap();
     assert_eq!(short.documents[0].format, EntryFormat::Unreadable);
+    // The document of the first does not fit in what is left of the set: the bound of the set.
+    let bound = |input: &ValidateInput, i: usize| input.documents[i].error.as_ref().unwrap().bound;
+    assert_eq!(bound(&short, 0), Some(ReadBound::Set));
+    assert_eq!(bound(&short, 1), Some(ReadBound::Set));
     // A file of exactly the bytes left is read; it is its document that does not fit.
     let exact = brief.len();
     let read_only = load_within(project.root(), files, exact).unwrap();
     let message = &read_only.documents[0].error.as_ref().unwrap().message;
     assert!(message.contains("the document would take"), "{message}");
+    // Every file not loaded for the set is one error of the envelope (#416).
+    let input = serde_json::to_value(&short).unwrap();
+    let envelope =
+        serde_json::to_value(run(Command::Validate, &input, &Context::default())).unwrap();
+    assert_eq!(
+        envelope["error"]["errors"].as_array().unwrap().len(),
+        1,
+        "{envelope}"
+    );
+    assert_eq!(envelope["error"]["reason"], "length", "{envelope}");
 }
 
 #[cfg(unix)]
@@ -1023,13 +1041,15 @@ fn a_document_beyond_its_bytes_is_unreadable_and_the_envelope_is_written() {
     );
     let entry = &project.input().documents[0];
     assert_eq!(entry.format, EntryFormat::Unreadable);
-    let message = &entry.error.as_ref().unwrap().message;
+    let error = entry.error.as_ref().unwrap();
+    assert_eq!(error.bound, Some(ReadBound::Document));
     assert!(
-        message.contains(&MAX_DOCUMENT_BYTES.to_string()),
-        "{message}"
+        error.message.contains(&MAX_DOCUMENT_BYTES.to_string()),
+        "{}",
+        error.message
     );
     let envelope = project.envelope();
-    assert_eq!(envelope["error"]["reason"], "syntax", "{envelope}");
+    assert_eq!(envelope["error"]["reason"], "length", "{envelope}");
 }
 
 /// The numbers of `adrs`, as integers.

@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: c24267e036c1
+source_hash: 8798f7d1a3f1
 ---
 # wayloop validate
 
@@ -96,12 +96,16 @@ I file YAML sono letti con lo schema core di YAML 1.2: `no`, `on`, `yes` e le da
 rifiutato, come voce `unreadable` con la riga del difetto (codice `artifact_schema`, motivo
 `syntax`), quando non è YAML valido, dà una chiave due volte nella stessa mappa, contiene più di
 un documento o un documento che non è una mappa, contiene un numero che JSON non può contenere
-(`.inf`, `.nan`, `1e400`) o un tag fuori dallo schema core, non è UTF-8, supera 1 MiB, annida
-valori oltre 64 livelli, o occuperebbe più di 8 MiB di byte contati una volta analizzato. I
+(`.inf`, `.nan`, `1e400`) o un tag fuori dallo schema core, non è UTF-8, o annida valori oltre
+64 livelli. Un file è rifiutato come voce `unreadable` anche con il motivo `length`, poiché il
+suo difetto è la dimensione, quando supera 1 MiB o occuperebbe più di 8 MiB di byte contati una
+volta analizzato. I
 byte contati sono una stima della memoria: il testo del file, i puntatori delle sue righe, 128
 byte fissi per ogni valore e ogni riga, ogni valore ripetuto dai suoi alias e ogni copia tenuta
 per un'ancora. Tutti i file di un insieme possono occupare al massimo 32 MiB di byte contati,
-tra byte letti e documenti costruiti; un file oltre questo limite è rifiutato allo stesso modo.
+tra byte letti e documenti costruiti; anche un file oltre questo limite non viene caricato, e
+tutti i file così dell'insieme danno insieme un solo errore, con il motivo `length`, sul primo di
+essi, il cui messaggio li conta: l'insieme è rifiutato una volta, non una volta per file.
 Un file così non viene caricato, quindi una alias bomb o un valore grande ripetuto dagli alias è
 rifiutato prima di essere costruito, e l'envelope viene sempre stampato. Un messaggio cita al
 massimo 80 caratteri di una chiave o di un valore.
@@ -650,7 +654,7 @@ Una voce di `documents`:
 | `document` | oggetto | con `document` | Il documento |
 | `lines` | oggetto | no; solo con `document` e un'origine `file` | La riga, da 1, di ogni valore del documento, indicizzata dal suo puntatore RFC 6901 nel documento; lo schema dichiara entrambe le regole: chiavi nel formato `json-pointer`, valori interi da 1. Una riga impostata a null non è data, come ogni membro (ADR 0009 C2); un validatore del semplice draft 2020-12 la rifiuta |
 | `text` | stringa | con `markdown` | Il contenuto del file |
-| `error` | oggetto `{line, message}` | con `unreadable` | Dove il parser si è fermato, dalla riga 1, e il suo messaggio |
+| `error` | oggetto `{line, message, bound}` | con `unreadable` | Dove il parser si è fermato, dalla riga 1, e il suo messaggio; `bound`, facoltativo, è il limite di dimensione per cui il file non è stato caricato: `file` (più grande del limite di un file), `document` (il suo documento oltre i byte contati di un documento) o `set` (i file letti prima hanno occupato i byte contati dell'insieme). Con `bound` l'errore ha il motivo `length`, e le voci con `set` danno insieme un solo errore, sulla prima di esse; assente: un difetto del testo, il motivo `syntax` |
 | `input_kind` | `pull_request`, `commit` o `handover_input` | no; solo con `document` | Il tipo di un input, che non ha un membro `kind` |
 | `origin` | oggetto, esattamente uno tra `{file}`, `{issue}`, `{milestone}` | no; `{file}` con `unreadable` | Dove il documento è stato letto; assente per un documento inviato direttamente |
 
@@ -784,7 +788,7 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 | Codice | Motivi | Codice di uscita | Significato |
 | --- | --- | --- | --- |
 | `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | L'input canonico è rifiutato: supera 64 MiB (`length`, alla radice), non è JSON, ripete una chiave, contiene un numero oltre un double, o viola il suo schema o una regola della sezione Input; oppure `--command-version` richiede una versione che il motore non esegue (`enum`, le versioni note in `expected`) |
-| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`) e `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) |
+| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), un file non caricato per un limite di dimensione (`length`, allo stesso modo; un solo errore per tutti i file oltre il limite dell'insieme), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`) e `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) |
 | `area_outside_policy` | `enum` | 1 | L'`area` di un epic o di un task non è un'area della policy, o della policy predefinita senza `policy`; `expected` elenca le aree; vedi Aree di epic e task |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | Un input di passaggio di mano viola il suo schema, per esempio impostando un membro che solo il motore imposta (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | Lo `schema_version` non è una versione del tipo o dell'input; `expected` elenca le versioni note |

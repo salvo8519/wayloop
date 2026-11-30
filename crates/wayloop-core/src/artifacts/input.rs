@@ -25,7 +25,7 @@ use serde::Deserialize as _;
 use serde_json::{Map, Value};
 use wayloop_schemas::contract::rules::ID;
 use wayloop_schemas::validate::{
-    ArtifactFolder, BaseStatus, DocumentEntry, EntryFormat, InputKind, Origin, Policy,
+    ArtifactFolder, BaseStatus, DocumentEntry, EntryFormat, InputKind, Origin, Policy, ReadBound,
     RoadmapFault, RoadmapUnreadable, ValidateInput,
 };
 use wayloop_schemas::value::{IssueNumber, Line, MilestoneId, MilestoneNumber, ProjectPath};
@@ -84,8 +84,13 @@ pub(crate) enum Body {
     },
     /// The text of a living specification, normalised by the core (R12).
     Markdown { text: String },
-    /// A file that did not parse, with the line and the message of the parser.
-    Unreadable { line: Line, message: String },
+    /// A file that did not parse, with the line and the message of the parser, and the bound of
+    /// size it was not loaded for, if any.
+    Unreadable {
+        line: Line,
+        message: String,
+        bound: Option<ReadBound>,
+    },
 }
 
 /// Every error of the rules of `input`, which passed the input schema of the command, that its
@@ -231,6 +236,7 @@ fn entry(entry: DocumentEntry) -> Result<Entry, Box<Error>> {
             Body::Unreadable {
                 line: error.line,
                 message: error.message,
+                bound: error.bound,
             }
         }
     };

@@ -1,0 +1,79 @@
+{
+  "description": "Files not loaded for a bound of size are refused with length; the files beyond the bound of the set give one error, at the first of them, not one per file.",
+  "covers": [
+    "SPEC-0001 R12"
+  ],
+  "input": {
+    "documents": [
+      {
+        "format": "unreadable",
+        "origin": {
+          "file": "plan/briefs/BRIEF-0001.yaml"
+        },
+        "error": {
+          "line": 1,
+          "message": "not loaded",
+          "bound": "set"
+        }
+      },
+      {
+        "format": "unreadable",
+        "origin": {
+          "file": "plan/briefs/BRIEF-0002.yaml"
+        },
+        "error": {
+          "line": 1,
+          "message": "not loaded",
+          "bound": "file"
+        }
+      },
+      {
+        "format": "unreadable",
+        "origin": {
+          "file": "plan/briefs/BRIEF-0003.yaml"
+        },
+        "error": {
+          "line": 1,
+          "message": "not loaded",
+          "bound": "set"
+        }
+      },
+      {
+        "format": "unreadable",
+        "origin": {
+          "file": "plan/briefs/BRIEF-0004.yaml"
+        },
+        "error": {
+          "line": 1,
+          "message": "not loaded",
+          "bound": "set"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/error/code": "artifact_schema",
+      "/error/pointer": "",
+      "/error/reason": "length",
+      "/error/document": 0,
+      "/error/source": {
+        "file": "plan/briefs/BRIEF-0001.yaml",
+        "line": 1
+      },
+      "/error/errors/1/document": 1,
+      "/error/errors/1/reason": "length",
+      "/meta/input_hash": "bc063be5cb4ae8ad5b76abc1fb7c16fb0527ed1b4724910eb42f2485651dd06d"
+    },
+    "absent": [
+      "/data",
+      "/error/errors_omitted"
+    ],
+    "lengths": {
+      "/error/errors": 2
+    }
+  }
+}

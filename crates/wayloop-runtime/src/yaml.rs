@@ -43,10 +43,10 @@ use saphyr_parser::{Event, Parser, ScalarStyle, Tag};
 use serde_json::{Map, Number, Value};
 use wayloop_core::Pointer;
 use wayloop_core::artifacts::locations::{MAX_NESTING, VALUE_COST_BYTES};
-use wayloop_schemas::validate::{Lines, ParseError};
+use wayloop_schemas::validate::{Lines, ParseError, ReadBound};
 use wayloop_schemas::value::Line;
 
-use crate::refusal::{fault, line, quoted};
+use crate::refusal::{beyond_bound, fault, line, quoted};
 
 /// A parsed YAML file: its document, the line of each of its values, and its bytes as counted.
 #[derive(Debug, Clone, PartialEq)]
@@ -191,7 +191,7 @@ impl Builder {
     /// Refuses, at line `at`, more counted bytes than the room.
     fn within_room(&self, at: usize) -> Result<(), ParseError> {
         if self.bytes() > self.room {
-            return Err(fault(
+            return Err(beyond_bound(
                 at,
                 format!(
                     "the document would take more than {} counted bytes, an estimate of its \
@@ -199,6 +199,7 @@ impl Builder {
                      each value and line, and the values its aliases and anchors repeat",
                     self.room
                 ),
+                ReadBound::Document,
             ));
         }
         Ok(())

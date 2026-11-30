@@ -2159,6 +2159,51 @@ fn an_unreadable_entry_is_a_syntax_error_at_the_line_of_the_parser() {
     assert!(error.message().contains("found a tab"));
 }
 
+/// An unreadable entry of the file `n` refused for `bound`.
+fn beyond(n: usize, bound: &str) -> Value {
+    json!({"format": "unreadable", "origin": {"file": format!("plan/briefs/BRIEF-{n:04}.yaml")},
+           "error": {"line": 1, "message": "not loaded", "bound": bound}})
+}
+
+#[test]
+fn a_file_beyond_a_bound_of_its_size_is_refused_with_length() {
+    // #416, item 4: a size is a length, not a syntax.
+    for bound in ["file", "document"] {
+        let validation = validate(&read(linked(vec![beyond(2, bound)])));
+        let [error] = &validation.errors[..] else {
+            panic!("{:?}", validation.errors);
+        };
+        assert_eq!(*error.code(), codes::ARTIFACT_SCHEMA);
+        assert_eq!(error.pointer(), &Pointer::root());
+        assert_eq!(error.reason(), Reason::Length, "{bound}");
+        assert!(error.message().contains("not loaded"), "{bound}");
+    }
+}
+
+#[test]
+fn the_files_beyond_the_bound_of_the_set_are_one_error() {
+    // #416, item 3: once the bytes of the set are taken, the files not loaded give one error, at
+    // the first of them, which counts them all, not one error per file.
+    let validation = validate(&read(linked(vec![
+        entry(brief()),
+        beyond(2, "set"),
+        beyond(3, "file"),
+        beyond(4, "set"),
+        beyond(5, "set"),
+    ])));
+    let found: Vec<(Option<u64>, Reason)> = validation
+        .errors
+        .iter()
+        .map(|e| (e.document(), e.reason()))
+        .collect();
+    assert_eq!(
+        found,
+        [(Some(1), Reason::Length), (Some(2), Reason::Length)]
+    );
+    let message = validation.errors[0].message();
+    assert!(message.contains("3 files"), "{message}");
+}
+
 #[test]
 fn an_unreadable_entry_needs_a_file_origin() {
     // Only a file can fail to parse (review R1).

@@ -152,6 +152,22 @@ pub struct ParseError {
     pub line: Line,
     /// Message of the parser, for a person.
     pub message: String,
+    /// The bound of size the file was not loaded for; absent when the fault is of its text
+    /// (#416).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bound: Option<ReadBound>,
+}
+
+crate::contract_enum! {
+    /// The bound of size of the runtime that a file of the set was not loaded for (#416).
+    pub enum ReadBound {
+        /// The file is larger than the bound of one file.
+        File = "file",
+        /// Its document would take more than the counted bytes of one document.
+        Document = "document",
+        /// The files read before it took the counted bytes of the set, so it was not loaded.
+        Set = "set",
+    }
 }
 
 crate::contract_enum! {

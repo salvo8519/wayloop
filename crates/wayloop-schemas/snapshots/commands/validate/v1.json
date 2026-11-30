@@ -181,6 +181,10 @@
       "additionalProperties": false,
       "description": "What the parser of a file reported when it could not read it.",
       "properties": {
+        "bound": {
+          "$ref": "#/$defs/ReadBound",
+          "description": "The bound of size the file was not loaded for; absent when the fault is of its text (#416)."
+        },
         "line": {
           "description": "Line of the fault, counted from 1.",
           "minimum": 1,
@@ -246,6 +250,15 @@
         "areas"
       ],
       "type": "object"
+    },
+    "ReadBound": {
+      "description": "The bound of size of the runtime that a file of the set was not loaded for (#416).\n\n- `file`: The file is larger than the bound of one file.\n- `document`: Its document would take more than the counted bytes of one document.\n- `set`: The files read before it took the counted bytes of the set, so it was not loaded.",
+      "enum": [
+        "file",
+        "document",
+        "set"
+      ],
+      "type": "string"
     },
     "RoadmapFault": {
       "description": "Why the roadmap file of the project was not read (#229, decided by the maintainer on 2026-11-29).\n\n- `syntax`: The file is not one YAML document whose root is a mapping, within the bounds of one file and one document: larger than its bound, not UTF-8, not valid YAML, empty, several documents, another root, or a document beyond its bound. `line` gives where.\n- `link`: The file, or a folder above it, is a symbolic link, which is not followed.\n- `not_a_file`: Something else is in its place: a folder or a special file for the file, a file for a folder above it.\n- `read`: The platform did not let the file, or a folder above it, be read, for example for lack of permission.",

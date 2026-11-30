@@ -24,8 +24,10 @@
 //!   file, in the order given: a YAML file as a `document` with the line of each value, a
 //!   Markdown file as `markdown` text. A file that is larger than its bound, would exceed the
 //!   bound of the set or of a document, is not UTF-8 or does not parse becomes an `unreadable`
-//!   entry with the line of the fault and a message, which the core reports as a `syntax`
-//!   error of the file (R12); it is never loaded and never aborts the run.
+//!   entry with the line of the fault, a message and the bound of size it passed, if any, which
+//!   the core reports as a `syntax` error of the file, or as a `length` error for a bound of
+//!   size, once for all the files beyond the bound of the set (R12; #416); it is never loaded
+//!   and never aborts the run.
 //! - [`base`] reads the statuses of the stored artifacts at a git reference, by default the
 //!   default branch, for the checks of transitions and initial statuses (SPEC-0001 R13, R19).
 //! - [`adrs`] lists the files of the folder of the ADRs that the core names, as a location is
@@ -55,12 +57,12 @@ use wayloop_core::artifacts::locations::{
     MAX_PROJECT_BYTES, ROADMAP_FILE, Refused, Stored, StoredFile,
 };
 use wayloop_schemas::validate::{
-    ArtifactFolder, DocumentEntry, EntryFormat, FreeDocument, Origin, ParseError, RoadmapFault,
-    RoadmapUnreadable, ValidateInput,
+    ArtifactFolder, DocumentEntry, EntryFormat, FreeDocument, Origin, ParseError, ReadBound,
+    RoadmapFault, RoadmapUnreadable, ValidateInput,
 };
 use wayloop_schemas::value::{AdrNumber, MilestoneId, ProjectPath};
 
-use crate::refusal::fault;
+use crate::refusal::{beyond_bound, fault};
 use crate::yaml;
 
 mod base;
@@ -584,7 +586,14 @@ pub(crate) fn entry(file: StoredFile, content: Content, room: usize) -> (Documen
                 };
                 (entry, parsed.bytes)
             }
-            Err(error) => (unreadable(empty, error), 0),
+            // A document beyond the bytes left of the set, when they are fewer than those of
+            // a document, passed the bound of the set (#416).
+            Err(mut error) => {
+                if error.bound == Some(ReadBound::Document) && room < MAX_DOCUMENT_BYTES {
+                    error.bound = Some(ReadBound::Set);
+                }
+                (unreadable(empty, error), 0)
+            }
         },
     }
 }
@@ -605,14 +614,14 @@ fn text(content: Content) -> Result<String, ParseError> {
         Content::TooLarge => {
             let message =
                 format!("the file is larger than {MAX_FILE_BYTES} bytes and was not loaded");
-            return Err(fault(1, message));
+            return Err(beyond_bound(1, message, ReadBound::File));
         }
         Content::BeyondTheSet(budget) => {
             let message = format!(
                 "the files of the set take more than {budget} counted bytes, an estimate of \
                  their memory; this one was not loaded"
             );
-            return Err(fault(1, message));
+            return Err(beyond_bound(1, message, ReadBound::Set));
         }
     };
     String::from_utf8(bytes).map_err(|e| {
