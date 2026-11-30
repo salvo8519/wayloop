@@ -252,10 +252,12 @@ def test_an_empty_job_list_is_explicit(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not any(call[0] == "api" for call in gh.calls)
 
 
-def test_a_failure_issue_of_main_is_a_bug_opened_by_the_workflows() -> None:
+def test_a_failure_issue_of_main_is_a_report_opened_by_the_workflows() -> None:
     def issue(login: str, label: str) -> dict[str, Any]:
         return {"user": {"login": login}, "labels": [{"name": label}]}
 
     assert failure_issue.reports_red_main(issue("github-actions[bot]", "bug"))
-    assert not failure_issue.reports_red_main(issue("github-actions[bot]", "maintenance"))
+    # ADR 0033 C4: the weekly maintenance stops merges too (it stayed red a week unnoticed).
+    assert failure_issue.reports_red_main(issue("github-actions[bot]", "maintenance"))
+    assert not failure_issue.reports_red_main(issue("github-actions[bot]", "epic"))
     assert not failure_issue.reports_red_main(issue("someone", "bug"))
