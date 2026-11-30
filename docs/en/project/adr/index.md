@@ -37,4 +37,4 @@ consequences. A decision is changed only by a new record that supersedes it.
 | [0030](0030-contracts-generated-from-rust-types.md) | Contracts generated from Rust types, versioned snapshots with a history | Accepted |
 | [0031](0031-unicode-crates-in-the-core.md) | Unicode normalisation and case folding in the core with two unicode-rs crates | Accepted |
 | [0032](0032-configurable-autonomy-profiles.md) | Configurable autonomy: profiles of the loop, with verification and rollback in place of person gates | Accepted |
-| [0033](0033-budget-of-the-checks.md) | Budget of the checks: pull request checks scale with the change, whole-code checks run in slices on a schedule | Proposed |
+| [0033](0033-budget-of-the-checks.md) | Budget of the checks: pull request checks scale with the change, whole-code checks run in slices on a schedule | Accepted |

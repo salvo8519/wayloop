@@ -1,6 +1,6 @@
 # ADR 0033: Budget of the checks: pull request checks scale with the change, whole-code checks run in fixed slices on a schedule
 
-Status: Proposed · 2026-11-30 (milestone M0 · Foundations; decision tracked in #408)
+Status: Accepted · 2026-11-30 (milestone M0 · Foundations; decision tracked in #408)
 
 ## Context
 
@@ -103,6 +103,9 @@ Option (d), decided by the maintainer on 2026-11-30.
 - A failure of a scheduled check opens a failure issue.
 - The session briefing and the merge of the orchestrator stop on any open failure issue, whatever
   its label, until it is fixed. While one is open, only its fix is merged.
+- This holds for the issue of the weekly maintenance too (a new advisory, a surviving mutant):
+  the stop is the price of visibility, chosen over a warning that is easy to ignore (#408,
+  decided by the maintainer on 2026-11-30).
 
 ### C5. Local gate of agents
 
@@ -132,7 +135,7 @@ left out.
 | Area labels | `pr.yml`, required | Pull request events | Missing `area:*` labels, which decide parallel work | Constant |
 | CodeQL (python, actions, rust) | `security.yml`, not required | Pull request, push to `main`, Wednesday | Vulnerable code patterns | With the code; Rust about 4 minutes, the longest pull request job |
 | Dependency review | `security.yml`, required | Pull request | A new dependency with an advisory of moderate severity or above, or a licence outside the allow-list | With the dependency change |
-| Claude review | `claude-review.yml`, not required; timeout 20 minutes | Pull request opened or updated | A second review with the reviewer instructions of the project | With the change; skipped silently while the `ANTHROPIC_API_KEY` secret is not set (0.1 minutes measured on 2026-11-30), so today it checks nothing: the first case for C3 |
+| Claude review | `claude-review.yml`, removed by this decision | Pull request opened or updated | A second review with the reviewer instructions of the project | Skipped silently while the `ANTHROPIC_API_KEY` secret was not set (0.1 minutes measured on 2026-11-30): it checked nothing. First application of C3: removed (#408, decided by the maintainer on 2026-11-30); the reviewer agents of the loop review every substantial change |
 | Claude docs sync | `claude-docs.yml`; timeout 30 minutes | Label `docs-sync` on a pull request | Documentation out of step with the code (it writes the fix, it gates nothing) | With the change; same secret |
 | OpenSSF Scorecard | `security.yml` | Push to `main`, Wednesday | Supply-chain practices of the repository | Constant |
 | Tests with the newest compatible dependencies | `maintenance.yml` | Monday | Breakage by upstream releases before they reach the lock files | With the code |

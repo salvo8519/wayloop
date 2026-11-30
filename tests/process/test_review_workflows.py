@@ -1,4 +1,4 @@
-"""Automated review workflows: guarded, least-privilege, and pointing at files that exist."""
+"""Claude workflows: guarded, least-privilege, and pointing at files that exist."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = {
     name: yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
-    for name in ("claude.yml", "claude-review.yml", "claude-docs.yml")
+    for name in ("claude.yml", "claude-docs.yml")
 }
 
 
@@ -26,11 +26,6 @@ def test_files_named_in_the_prompts_exist() -> None:
 
 def test_no_permission_at_workflow_level() -> None:
     assert all(w["permissions"] == {} for w in WORKFLOWS.values())
-
-
-def test_review_is_skipped_without_the_secret() -> None:
-    steps = WORKFLOWS["claude-review.yml"]["jobs"]["review"]["steps"]
-    assert all(s.get("if") == "steps.secret.outputs.present == 'true'" for s in steps[1:])
 
 
 def test_mentions_run_only_for_people_with_write_access() -> None:
