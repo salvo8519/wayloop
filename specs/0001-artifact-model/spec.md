@@ -845,10 +845,20 @@ Titles (R7, R8):
 - A bracket tag is a group `[...]` at the start or at the end of the title, closed by its
   matching bracket, nested brackets counted; an unbalanced group is not a tag.
 - A final full stop is a title that ends with `.`.
-- Two titles are equal when they are equal after Unicode NFC normalisation, full case folding,
-  NFC normalisation again (decided by the maintainer on 2026-11-25, review of #342), trimming
-  and collapsing runs of white space into one space. Epic and task titles are compared with
-  each other, in every status except `superseded`.
+- Two titles are equal when they are equal after leaving out the characters of the Unicode
+  property `Default_Ignorable_Code_Point`, Unicode NFKC normalisation, full case folding, NFKC
+  normalisation again, leaving out those characters again (#416, replacing NFC, which was decided
+  by the maintainer on 2026-11-25 in the review of #342), trimming and collapsing runs of white
+  space into one space. Epic and task titles are compared with each other, in every status
+  except `superseded`. The ranges of the two properties read by these rules,
+  `Default_Ignorable_Code_Point` and `Bidi_Control` of Unicode 16.0.0, are written in the core,
+  since neither crate of ADR 0031 exposes them, and a test compares them with an independent
+  source (#416, chosen in the pull request and submitted to the maintainer: ADR 0031 records
+  that the core keeps no Unicode table of its own).
+- A title holds no character of the Unicode property `Bidi_Control`, which can show it in
+  another order than it is stored: one error `title_format`, after the rules above, whose `fix`
+  is the title without them with every rule applied (#416; the code `title_format` and the
+  reason `syntax` chosen in the pull request and submitted to the maintainer).
 - Each rule broken is one error `title_format`, in the order of this list; each carries in
   `fix` the title with every rule applied, so a rule that appears once another is fixed counts
   too, and no `fix` when nothing is left of the title (decided by the maintainer on
@@ -939,7 +949,38 @@ The rules of parts and deltas (R18, R20), decided by the maintainer on 2026-11-2
 
 `expected` lists accepted values, never a pattern. For a format error (`syntax`), `expected`
 is absent and `fix` carries a corrected value when one can be derived, for example `M2` for
-`Milestone 2`. A new meaning gets a new code, and codes are never renamed or reused (ADR 0009
+`Milestone 2`. For a text refused with `enum` by a schema, and for an unknown `kind`, `fix` is
+the accepted value closest to it, by the rule of the closest member of a misspelt key (an
+optimal string alignment distance of at most a third of its length, for a text of at most 64
+characters), and is absent when none is close enough (#416). An area outside the policy, and a
+type or a scope of a branch or a header, get no such `fix`: their lists come from the input, so
+the cost would grow with the policy for each document (#416, chosen in the pull request and
+submitted to the maintainer).
+
+Bounds of an input and of a report (#416):
+
+- An input of a command is at most 64 MiB, twice the bytes of a set, so that the documents of a
+  set and the statuses of its base both fit: the bytes of its JSON text, or the counted bytes
+  of a JSON value (the text of every string and key and 128 bytes for every value). A larger
+  input is refused with `command_input`, reason `length`, at the root, before any check (the
+  bound chosen in the pull request and submitted to the maintainer).
+- An error report lists at most 100 errors, the first ones found, and gives the number of the
+  others, from 1, in the member `errors_omitted`, absent when every error is listed: an additive
+  change of `envelope/result` v1, which no release holds (#355) (the bound of 100 and the absence
+  of the member when nothing is omitted chosen in the pull request and submitted to the
+  maintainer). Warnings are not bounded by it.
+- A file not loaded for a bound of size is refused with the reason `length`, not `syntax`: its
+  unreadable entry carries the bound in `error.bound` (`file`, `document` or `set`), an additive
+  member of the input of `validate` v1 (chosen in the pull request and submitted to the
+  maintainer). The files not loaded because the files read before them took the bytes of the
+  set give one error together, at the first of them, whose message counts them, not one error
+  per file. The roadmap file of R28 keeps the fault `syntax` for its bounds of size, as decided
+  by the maintainer on 2026-11-29.
+- A living specification in Markdown may start with a byte order mark, which is skipped. A
+  member of its root that is missing, or empty where a value is needed, is reported with a
+  message that names its place in the Markdown form (the section, the paragraph of Scope, the
+  header row, the title line or the folder of the file); code, pointer and reason are those of
+  the schema. A new meaning gets a new code, and codes are never renamed or reused (ADR 0009
 C8).
 
 | Requirement | Code | Reasons |
