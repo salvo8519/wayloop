@@ -22,6 +22,7 @@ jobs:
   latest-deps:
     name: Tests with the newest compatible dependencies
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -38,6 +39,7 @@ jobs:
   latest-toolchain:
     name: Build, tests and lints with the newest stable Rust
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       # Overrides rust-toolchain.toml: what the next bump of the pinned toolchain would meet.
       RUSTUP_TOOLCHAIN: stable
@@ -82,6 +84,7 @@ jobs:
   audit:
     name: Security advisories
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -110,6 +113,7 @@ jobs:
   links:
     name: Links in documentation
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -127,6 +131,7 @@ jobs:
   required-checks:
     name: Required checks match the ruleset
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -206,6 +211,7 @@ jobs:
     needs: [latest-deps, latest-toolchain, audit, links, required-checks, mutants]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       issues: write

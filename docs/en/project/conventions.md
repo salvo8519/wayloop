@@ -404,7 +404,7 @@ here, item 5).
 This table is the current inventory; the ADR keeps the snapshot of the day of the decision. A
 change that adds, moves, removes or retimes a check updates its row in the same pull request.
 "Required" means listed in `.github/required-checks.txt`. The timeout is the
-`timeout-minutes` of the job ("None declared": the GitHub default of 360 minutes applies);
+`timeout-minutes` of the job (every job declares one; without it GitHub would allow 360 minutes);
 times are given only where measured. No script compares this table with the workflows; the
 `retrospective` skill does, at each milestone. Jobs that check nothing
 (the Pages deploy, the Claude workflows, the reporting jobs of failure issues) are listed after
@@ -423,11 +423,11 @@ the table.
 | CodeQL (python, actions, rust) | `security.yml` `codeql`, not required | 20 minutes | Pull request, push to `main`, Wednesday | Vulnerable code patterns | With the code; Rust about 4 minutes on 2026-11-30, the longest pull request job and the closest to the budget |
 | Dependency review | `security.yml` `dependency-review`, required | 10 minutes | Pull request | A new dependency with an advisory of moderate severity or above, or a licence outside the allow-list | With the dependency change |
 | OpenSSF Scorecard | `security.yml` `scorecard` | 10 minutes | Push to `main`, Wednesday | Supply-chain practices of the repository | Constant |
-| Tests with the newest compatible dependencies | `maintenance.yml` `latest-deps` | None declared | Monday | Breakage by upstream releases before they reach the lock files | With the code |
-| Build, tests and lints with the newest stable Rust | `maintenance.yml` `latest-toolchain` | None declared | Monday | New lints and breakage of the next toolchain bump | With the code |
-| Security advisories | `maintenance.yml` `audit` | None declared | Monday | New advisories on the locked Rust and Python dependencies | With the dependencies |
-| Links in documentation | `maintenance.yml` `links` | None declared | Monday | Broken internal and external links | With the pages and their links |
-| Required checks match the ruleset | `maintenance.yml` `required-checks` | None declared | Monday | Drift between `.github/required-checks.txt` and the ruleset of `main` | Constant |
+| Tests with the newest compatible dependencies | `maintenance.yml` `latest-deps` | 20 minutes | Monday | Breakage by upstream releases before they reach the lock files | With the code |
+| Build, tests and lints with the newest stable Rust | `maintenance.yml` `latest-toolchain` | 20 minutes | Monday | New lints and breakage of the next toolchain bump | With the code |
+| Security advisories | `maintenance.yml` `audit` | 10 minutes | Monday | New advisories on the locked Rust and Python dependencies | With the dependencies |
+| Links in documentation | `maintenance.yml` `links` | 10 minutes | Monday | Broken internal and external links | With the pages and their links |
+| Required checks match the ruleset | `maintenance.yml` `required-checks` | 5 minutes | Monday | Drift between `.github/required-checks.txt` and the ruleset of `main` | Constant |
 | Mutation testing of the pure crates (slice k of 4) | `maintenance.yml` `mutants` | 45 minutes per slice | Monday, 4 of 48 slices by ISO week | Logic of the core that no test notices, over the whole set in 12 weeks | Fixed per week (about 20 minutes of wall time); near the timeout, the number of slices rises (C2) |
 | Roadmap and GitHub agree | `roadmap.yml` `drift` | 5 minutes | Daily, issue closed or reopened, push of the roadmap file | Drift between the roadmap file and the tracker | With the number of planned issues |
 | `just check` | Local | Not applicable | When the agent chooses; CI runs the same checks | Every check of the main gate that runs without GitHub | With the code |

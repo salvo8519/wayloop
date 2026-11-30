@@ -58,3 +58,17 @@ def test_a_job_without_a_timeout_or_above_the_cap_is_refused(tmp_path: Path) -> 
         "x.yml: job a has no timeout-minutes",
         "x.yml: job b has 45 minutes, above 20",
     ]
+
+
+def test_every_job_of_every_workflow_declares_a_timeout() -> None:
+    # Scheduled and reporting jobs too: the inventory of conventions.md states that every job
+    # declares one, and no wait of the repository is unbounded (ADR 0033).
+    missing = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        missing += [
+            f"{path.name}: {job_id}"
+            for job_id, job in workflow["jobs"].items()
+            if job.get("timeout-minutes") is None
+        ]
+    assert missing == []
