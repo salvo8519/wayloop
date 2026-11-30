@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: b63e76057cb7
+source_hash: b5d951751b3f
 ---
 # Architettura
 
