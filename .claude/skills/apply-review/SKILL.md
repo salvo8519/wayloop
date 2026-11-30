@@ -33,7 +33,8 @@ A table of findings with their verdict (confirmed, rejected, needs decision), co
    `commit` skill (`fix(<scope>): <subject>`, `Refs: #<issue>`). Every confirmed finding is
    fixed in this pull request, never deferred; the same agent that wrote the code may apply
    fixes, but does not judge its own fixes as final.
-5. **Gate.** Run `uv run just check` with the `verify` skill.
+5. **Gate.** Run the checks of what the fixes touch (`pre-pr` skill, step 1) with the
+   `verify` skill.
 6. **Record.** In the pull request body, or a reply on each comment thread, list each finding
    with its verdict and the commit that fixed it, or the reason and evidence for its
    rejection. State facts; no thanks or praise.

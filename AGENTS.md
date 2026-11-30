@@ -47,8 +47,16 @@ structural.
 3. Work in one git worktree per session when other sessions are active:
    `git worktree add ../wayloop-<issue> -b <type>/<issue>-<slug> origin/main`.
 4. Test first where it pays: acceptance criteria and bug fixes.
-5. Run `uv run just check` before every pull request, then open it with `uv run just pr open`
-   (never `gh api` or `gh pr create` directly), which checks it first.
+5. Before a pull request, run the checks of what the change touches (ADR 0033, C5):
+   `uv run just python` for Python, `cargo fmt --all --check`,
+   `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` for the
+   touched crates, `uv run just process` for scripts, roadmap and agents, `uv run just schemas`
+   for contracts, `uv run just validate` for specifications and other artifacts,
+   `uv run just style` and `uv run just i18n` for documentation. Then open the pull request
+   with `uv run just pr open` (never `gh api` or `gh pr create` directly), which runs
+   `just pr check` first. CI runs the full gate in parallel; `uv run just check` stays
+   available as the full local gate. The checks, their risk and their budget are listed in
+   `docs/en/project/conventions.md` (Checks and their budget).
 6. Leave the code better than you found it. A defect found during any work, in or out of the
    task, is fixed in the same change, with a test where it pays; it is never deferred, because
    deferred defects are forgotten. A defect too large for the change in hand (its own design,
@@ -103,7 +111,7 @@ structural.
 
 | Tier | Pull requests | Gate before merge | Who merges |
 | --- | --- | --- | --- |
-| Small | Documentation, tooling, CI | `just check`, green CI, the diff read by the orchestrator | The agent |
+| Small | Documentation, tooling, CI | The checks of what it touches, green CI, the diff read by the orchestrator | The agent |
 | Substantial | Engine logic, adapters | One review pass on the whole branch | The agent, after the maintainer confirms |
 | Contract change | Schemas of artifacts, events or commands | Review plus maintainer approval | The agent, after the maintainer approves |
 
@@ -136,7 +144,8 @@ change and the order of dependent branches stays with whoever built them.
 | Goal | Command |
 | --- | --- |
 | Set up | `uv sync --all-groups` |
-| Full gate | `uv run just check` |
+| Full local gate (CI runs it on every pull request) | `uv run just check` |
+| Targeted checks of a change (ADR 0033, C5) | `uv run just style` / `i18n` / `python` / `process` / `rust` / `schemas` / `validate` / `dup` |
 | Pull request: check title, body, roadmap, release fragment and Clippy; then open it or update its body | `uv run just pr check --title "<header>" --body <file>` / `open` / `update --number <n>` |
 | Contract snapshots: generate from the types, check against `origin/main` | `uv run just generate` / `uv run just schemas` |
 | Duplicated code (jscpd, part of the full gate) | `uv run just dup` |

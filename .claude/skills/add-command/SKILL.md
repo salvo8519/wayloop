@@ -32,7 +32,8 @@ changes in place.
    `git status` (clean tree), `uv run python scripts/journal.py search <issue>` and
    `uv run python scripts/roadmap.py list --open` (the issue is planned). Check that the name
    is free: `rg -n '"<command>"' crates/wayloop-cli/src` and `ls schemas/commands/<command>`.
-2. **Baseline.** Run `uv run just check` before changing anything; record a failure that
+2. **Baseline.** Run the checks of what the command touches (`pre-pr` skill, step 1)
+   before changing anything; record a failure that
    already exists on `main`.
 3. **Contract on paper.** From the specification, write in the issue or the plan of the
    specification, before any code:
@@ -90,7 +91,7 @@ changes in place.
    `translation-pending`.
 10. **Release fragment.** Write `changes/<issue>.feature.md` following `changes/README.md`
     (`changes/<issue>.breaking.md` for a breaking change).
-11. **Gate.** Run the contract cases, then `uv run just check`. Apply the `verify` skill.
+11. **Gate.** Run the contract cases, then the checks of what the command touches (`pre-pr` skill, step 1). Apply the `verify` skill.
 12. **Review.** Apply the `pre-pr` skill: the contract-auditor role
     (`.agents/agents/contract-auditor.md`) and the reviewer run on the whole branch; the
     author never reviews its own work. Fix every finding with the `apply-review` skill until

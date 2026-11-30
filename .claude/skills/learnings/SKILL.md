@@ -51,7 +51,7 @@ learning belongs to, regenerates the mirrors, and waits for the maintainer's app
 8. **Pull request**, after the maintainer agrees: an issue through the `roadmap-update`
    skill, branch `docs/<issue>-agent-learnings`, the edits, then
    `uv run python scripts/sync_agents.py`, `uv run python scripts/check_agents.py` and
-   `uv run just check`; `git commit -s` with `docs(agents): promote session learnings`; the
+   `uv run just process`; `git commit -s` with `docs(agents): promote session learnings`; the
    body lists each learning with its source entries. The pull request waits for the
    maintainer's approval, even though its tier is small.
 

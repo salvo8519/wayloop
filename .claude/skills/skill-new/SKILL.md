@@ -15,7 +15,7 @@ the only line an agent reads to pick a skill; the body is followed step by step.
 - `.agents/skills/<name>/SKILL.md` and its behavioural case `.agents/cases/<name>.md`.
 - A row in the Skills table of `.agents/README.md`.
 - The mirror `.claude/skills/<name>/SKILL.md`, regenerated, never written by hand.
-- `uv run python scripts/check_agents.py` and `uv run just check` passing.
+- `uv run python scripts/check_agents.py` and `uv run just process` passing.
 - The case tried with an agent before the pull request, with its result recorded.
 
 ## Steps
@@ -57,7 +57,7 @@ the only line an agent reads to pick a skill; the body is followed step by step.
    `.agents/README.md`.
 8. **Mirrors and checks.** Run `uv run python scripts/sync_agents.py`, then
    `uv run python scripts/check_agents.py`, `uv run python scripts/check_style.py` and
-   `uv run just check`. Never edit `.claude/skills/` by hand.
+   `uv run just process`. Never edit `.claude/skills/` by hand.
 9. **Try the case.** Give the same Input to a fresh agent with the skill and compare its
    result with Expected, line by line. Where it departs, tighten the skill (close the
    loophole, do not widen Expected) and run steps 8 and 9 again. Record the result of both

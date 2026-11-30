@@ -46,17 +46,18 @@ The project settings in `.claude/settings.json` register these hooks:
 
 The hooks never block on a missing tool: they report it and the work goes on.
 
-On GitHub, every pull request that is ready for review receives an automated first review
-against `.agents/agents/reviewer.md` and AGENTS.md; the label `docs-sync` asks Claude to bring
-the documentation of a pull request in line; maintainers and collaborators can mention
-`@claude` in issues and pull requests. All three need the repository secret
-`ANTHROPIC_API_KEY` and are skipped or inactive without it.
+On GitHub, the label `docs-sync` asks Claude to bring the documentation of a pull request in
+line, and maintainers and collaborators can mention `@claude` in issues and pull requests. Both
+need the repository secret `ANTHROPIC_API_KEY` and are inactive without it. The automated
+review workflow was removed by ADR 0033 (C3): the reviewer agents of the loop review every
+substantial change.
 
 ## Pull requests
 
 - One issue per pull request; the body says `Closes #<issue>`.
 - Conventional Commit title with a scope, for example `feat(ledger): chain events by hash`.
-- `uv run just check` passes locally.
+- The checks of what the change touches pass locally (AGENTS.md, How work is done here, item
+  5); CI runs the full gate, and `uv run just check` runs it locally.
 - English documentation changes come with the Italian translation, or the label
   `translation-pending`.
 - A fragment in `changes/` for every user-facing change, or the label `no-release-note`.

@@ -1,6 +1,6 @@
 ---
 name: pre-pr
-description: Runs the full local gate, classifies the branch by risk tier, delegates the review lenses to agents that did not write the code, and drafts the pull request description. Use when a branch is about to be pushed for review or a pull request is about to be opened.
+description: Runs the local checks of what the branch touches, classifies the branch by risk tier, delegates the review lenses to agents that did not write the code, and drafts the pull request description. Use when a branch is about to be pushed for review or a pull request is about to be opened.
 ---
 
 <!-- Generated from .agents/skills/pre-pr/SKILL.md by scripts/sync_agents.py. Edit the source, not this file. -->
@@ -8,11 +8,19 @@ description: Runs the full local gate, classifies the branch by risk tier, deleg
 Talk to the maintainer in their preferred language (`CLAUDE.local.md`); everything written to the repository or to GitHub is in English, without icons.
 
 ## Produces
-A green `uv run just check`, a review of the whole branch by tier with every finding resolved, and a pull request title and body that pass `scripts/conventions.py` and `scripts/roadmap.py check`.
+Green local checks of what the branch touches (CI runs the full gate), a review of the whole branch by tier with every finding resolved, and a pull request title and body that pass `scripts/conventions.py` and `scripts/roadmap.py check`.
 
 ## Steps
-1. **Gate.** Run `uv run just check`. Fix what belongs to the branch's issue and re-run until
-   it passes. A failure that also occurs on `main` is recorded with its output, not hidden.
+1. **Gate.** Run the checks of what the branch touches (AGENTS.md, How work is done here,
+   item 5; ADR 0033, C5): `uv run just python` for Python; `cargo fmt --all --check`,
+   `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` for each
+   touched crate, plus `uv run just mutants --in-diff <file>` for a pure crate;
+   `uv run just process` for scripts, roadmap, sprints and `.agents/`; `uv run just schemas`
+   for contracts; `uv run just validate` for specifications and other artifacts;
+   `uv run just style` and `uv run just i18n` for documentation. CI runs the full gate in
+   parallel; `uv run just check` stays available as the full local gate.
+   Fix what belongs to the branch's issue and re-run until it passes. A failure that also
+   occurs on `main` is recorded with its output, not hidden.
 2. **Scope.** Run `git fetch origin`, `git diff origin/main...HEAD --stat` and
    `git log --oneline origin/main..HEAD`. Every changed file belongs to the issue in the branch
    name; unrelated changes move to their own branch. Run
@@ -26,8 +34,8 @@ A green `uv run just check`, a review of the whole branch by tier with every fin
      `uv run python scripts/i18n.py stamp <file>`, or the label `translation-pending`;
    - mirrors: `uv run python scripts/sync_agents.py --check` when `.agents/` changed.
 4. **Tier** (AGENTS.md, Review effort proportional to risk):
-   - Small (documentation, tooling, CI): the orchestrator reads the whole diff; no review
-     agent.
+   - Small (documentation, tooling, CI): the checks of step 1 and green CI; the orchestrator
+     reads the whole diff; no review agent.
    - Substantial (engine logic, adapters): one reviewer pass on the whole branch.
    - Contract change (schemas of artifacts, events or commands): reviewer plus the
      contract-auditor role, and the maintainer's approval before merge.
@@ -68,6 +76,6 @@ A green `uv run just check`, a review of the whole branch by tier with every fin
 - A finding is rejected or a reviewer disagrees with the specification: the maintainer decides.
 
 ## Report
-- Gate result; tier; reviewers and their verdicts; findings fixed and rejected.
+- Gate result, with the recipes run and those left to CI; tier; reviewers and their verdicts; findings fixed and rejected.
 - The title and body drafted, the output of `just pr check` and the pull request opened.
 - What was not verified (for example CI on other platforms) and the risks.

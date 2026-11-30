@@ -9,7 +9,8 @@ Talk to the maintainer in their preferred language (`CLAUDE.local.md`); everythi
 A gate run, a journal hand-over, a commit and a pull request, a hand-over comment on the issue, and a merge when AGENTS.md allows it.
 
 ## Steps
-1. **Gate.** Run `uv run just check`. If it fails, fix what belongs to this session's issue;
+1. **Gate.** Run the checks of what the session touched (`pre-pr` skill, step 1; ADR 0033,
+   C5); CI runs the full gate. If they fail, fix what belongs to this session's issue;
    otherwise record the failure under Not done and open the pull request as a draft.
 2. **Scope.** `git status` and `git diff origin/main...HEAD --stat`. Every changed file belongs
    to the branch's issue; unrelated changes go to a separate branch.

@@ -28,7 +28,7 @@ the CLI, and `tests/process/` for the process scripts.
 - Tests the core without I/O; adapter tests check translation only, never a decision.
 - For a bug, writes the test that reproduces it first.
 - Runs the new tests and confirms they fail for the right reason, then runs
-  `uv run just check` for the parts that must stay green.
+  the checks of what the tests touch (`pre-pr` skill, step 1).
 
 ## Never
 Writes the implementation. Weakens, skips or deletes an existing test to make a change pass.
