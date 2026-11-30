@@ -107,10 +107,9 @@ the contracts with the engine version that builds its requirement, `issue_base_m
 SPEC-0002 R91 in task T7b and `pull_request_checks_requested` with the deadline of R38 in task
 T8, preceded in a ledger by `min_engine_version_raised` when the ledger was created by an engine
 that did not register it, as SPEC-0003 R65 says (#393, decided by the maintainer on 2026-11-30).
-`subject_stopped`,
-`loop_paused`, `loop_resumed` and `counter_review_recorded` are outside the slice. Every other
-kind of the catalogue raises the minimum engine version when it is first written (SPEC-0003
-R53).
+`subject_stopped`, `loop_paused`, `loop_resumed` and `counter_review_recorded` are outside the
+slice. Every other kind of the catalogue raises the minimum engine version when it is first
+written (SPEC-0003 R53).
 
 ### Questions that block the slice
 
