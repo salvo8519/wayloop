@@ -133,9 +133,12 @@ coverage-floor floor=pure_coverage_floor:
 
 # Mutation testing of the pure crates (cargo-mutants); surviving mutants in target/mutants/mutants.out/missed.txt.
 # Arguments pass to cargo-mutants: `--in-diff <file>` on a pull request, `--shard k/n` weekly.
+# Every mutant runs the tests of every pure crate: the contract cases of wayloop-schemas live in
+# wayloop-core/tests, and by default cargo-mutants runs only the tests of the mutated package.
+[positional-arguments]
 mutants *args:
     mkdir -p target/mutants
-    cargo mutants $(printf -- '--package %s ' {{pure_crates}}) --no-shuffle --output target/mutants {{args}}
+    cargo mutants $(printf -- '--package %s ' {{pure_crates}}) $(printf -- '--test-package %s ' {{pure_crates}}) --no-shuffle --output target/mutants "$@"
 
 # Format everything.
 fmt:
