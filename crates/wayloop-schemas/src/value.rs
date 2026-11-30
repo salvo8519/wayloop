@@ -1,7 +1,7 @@
 //! The value forms of the contracts (ADR 0030 G1): one type per form, used wherever the form
 //! appears.
 //!
-//! - A text in a named format ([`BriefId`], [`ProjectPath`], [`LanguageTag`],
+//! - A text in a named format ([`BriefId`], [`ProjectPath`], [`PathPrefix`], [`LanguageTag`],
 //!   [`TrackerHandle`], [`PolicyName`]) is written with
 //!   [`formatted_text!`](crate::formatted_text!): a string whose schema carries the format of
 //!   [`Format`], checked by the core.
@@ -572,6 +572,16 @@ crate::formatted_text! {
 }
 
 crate::formatted_text! {
+    /// A prefix of paths of the project that the policy marks as security-sensitive (SPEC-0002
+    /// R66; SPEC-0021, path patterns, prefixes in M1): a path of the project, or a folder
+    /// written as one and a trailing `/`, for example `.github/` or `wayloop.toml`; no leading
+    /// `/`, no `\`, no empty, `.` or `..` segment and no drive letter, so that it never leaves
+    /// the project. A changed path matches it when the path begins with it (#415, decided by
+    /// the maintainer on 2026-11-30).
+    pub struct PathPrefix = Format::PathPrefix;
+}
+
+crate::formatted_text! {
     /// Identifier of a session, `session-<ledger>-<YYYY-MM-DD>-<NN>`: the first eight digits of
     /// the `ledger_id`, the UTC date of its `session_started` event and its number on that
     /// date, from 1 with at least two digits, for example `session-5b0c7a1e-2027-01-15-01`
@@ -813,13 +823,6 @@ non_empty_text! {
     /// A pattern of paths of the project, as the policy writes it (SPEC-0021), for example
     /// `crates/wayloop-core/**`; of at least one character.
     pub struct PathPattern;
-}
-
-non_empty_text! {
-    /// A prefix of paths of the project that the policy marks as security-sensitive (SPEC-0002
-    /// R66; SPEC-0021): a changed path matches it when the path begins with it, for example
-    /// `.github/` or `wayloop.toml`; of at least one character.
-    pub struct PathPrefix;
 }
 
 non_empty_text! {

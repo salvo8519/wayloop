@@ -12,9 +12,11 @@
 //!   reasons of `checkout_released`, `model_turns`, the head of the result of `pull_request`, the
 //!   conditional members, and the shape of `found` of `result_head_mismatch`;
 //! - the members of the autonomy profiles (ADR 0032; task T2c): the overrides with their tiers
-//!   and categories, the members of `gate_waived` by kind, never the kind `configuration`, the
-//!   `waiver` of `artifact_status_changed` never beside `by`, the holds of a waived question
-//!   without a gate, and `limits.waived_roadmap_changes` from 0;
+//!   and categories, the profile, the security-sensitive paths in the format `path-prefix`, the
+//!   members of `gate_waived` by kind, never the kind `configuration`, its resolution from the
+//!   table of R62 and its mark `critical` from the table Profiles, the `waiver` of
+//!   `artifact_status_changed` never beside `by`, the holds of a waived question without a
+//!   gate, and `limits.waived_roadmap_changes` from 0, also alone in a configuration gate;
 //! - every member a payload requires is reported `missing` when left out;
 //! - each rule that the subset cannot state is refused by the type with the reason `conflict`
 //!   (ADR 0030 G1, as amended on 2026-11-28), one case per rule. The first clause of AC46, on
@@ -282,7 +284,10 @@ fn payloads() -> Vec<(&'static str, Value)> {
                 "policy_revision": HASH, "project_name": "wayloop", "areas": areas,
                 "path_tiers": [], "skips": [], "autonomy_profile": "supervised",
                 "waived_gates": [{"kind": "merge", "tiers": ["small"]}],
-                "kept_gates": [{"kind": "merge", "tiers": ["contract", "substantial"]}],
+                "kept_gates": [
+                    {"kind": "merge", "tiers": ["contract", "substantial"]},
+                    {"kind": "question", "categories": ["needs_validation", "repeated_failure"]}
+                ],
                 "security_sensitive_paths": [".github/", "wayloop.toml"],
                 "required_checks": ["docs", "rust"], "approved_by": "@example-owner", "gate": GATE
             }),
@@ -1110,13 +1115,6 @@ fn autonomy_rule_cases() -> Vec<RuleCase> {
             ),
             true,
         ),
-        // The kind `configuration` is in the floor: never waived (R61; #372, review of #375,
-        // item 11).
-        (
-            "gate_waived",
-            waived("configuration", json!({"subject": "configuration"})),
-            true,
-        ),
         // A transition of a person, or one the engine takes under a waiver, never both.
         (
             "artifact_status_changed",
@@ -1132,6 +1130,85 @@ fn autonomy_rule_cases() -> Vec<RuleCase> {
         (
             "issue_blocked",
             json!({"reason": "awaiting_valid_block", "gate": GATE}),
+            true,
+        ),
+    ]
+}
+
+/// One case per rule of the resolution and the mark `critical` of a `gate_waived`, which the
+/// type reads from the tables of `wayloop-schemas` (R62, R63; #415, decided by the maintainer on
+/// 2026-11-30).
+fn waived_rule_cases() -> Vec<RuleCase> {
+    let question = json!({"category": "decision", "text": "Which?", "options": ["A."], "recommendation": "A."});
+    let repeated =
+        json!({"category": "repeated_failure", "text": "Retry?", "options": ["retry", "stop"]});
+    let floor = json!({"category": "security_sensitive_action", "text": "Rotate?", "options": ["A."], "recommendation": "A."});
+    let unrecommended = json!({"category": "decision", "text": "Which?", "options": ["A.", "B."]});
+    let misrecommended = json!({"category": "decision", "text": "Which?", "options": ["A."], "recommendation": "B."});
+    vec![
+        // The resolution is the one of the category of the question (R62).
+        (
+            "gate_waived",
+            waived(
+                "question",
+                json!({"question": repeated, "resolution": "recommendation_taken", "critical": true}),
+            ),
+            true,
+        ),
+        // A question of a category of the floor is never waived (R61).
+        (
+            "gate_waived",
+            waived(
+                "question",
+                json!({"question": floor, "resolution": "recommendation_taken", "critical": true}),
+            ),
+            true,
+        ),
+        // `recommendation_taken` takes the recommendation, so the question gives one.
+        (
+            "gate_waived",
+            waived(
+                "question",
+                json!({"question": unrecommended, "resolution": "recommendation_taken", "critical": true}),
+            ),
+            true,
+        ),
+        // The question of a waiver keeps the rules of a question: the recommendation is one of
+        // its options (`Question::check`).
+        (
+            "gate_waived",
+            waived(
+                "question",
+                json!({"question": misrecommended, "resolution": "recommendation_taken", "critical": true}),
+            ),
+            true,
+        ),
+        // `critical` is true exactly for the gate classes that the profile `critical` keeps
+        // (R63, table Profiles).
+        (
+            "gate_waived",
+            waived("merge", json!({"tier": "small", "critical": true})),
+            true,
+        ),
+        (
+            "gate_waived",
+            waived("merge", json!({"tier": "contract"})),
+            true,
+        ),
+        (
+            "gate_waived",
+            waived(
+                "question",
+                json!({"question": question, "resolution": "recommendation_taken"}),
+            ),
+            true,
+        ),
+        (
+            "gate_waived",
+            waived(
+                "specification",
+                json!({"subject": "SPEC-0009", "critical": true}),
+            ),
             true,
         ),
     ]
@@ -1223,6 +1300,7 @@ fn each_rule_the_subset_cannot_state_is_refused_by_the_type_with_conflict() {
         .chain(machine_rule_cases())
         .chain(gate_rule_cases())
         .chain(autonomy_rule_cases())
+        .chain(waived_rule_cases())
         .chain(step_rule_cases())
         .chain(plan_item_rule_cases());
     for (kind, payload, with_issue) in cases {
@@ -1379,5 +1457,115 @@ fn no_roadmap_change_is_waived_at_the_limit_0() {
             "/payload/limits/waived_roadmap_changes".to_owned(),
             Reason::Range
         )]
+    );
+}
+
+#[test]
+fn a_gate_of_kind_configuration_is_never_waived() {
+    // R61: the kind `configuration` is in the floor. The schema of `kind` lists the waivable
+    // kinds only; the type keeps the rule for an event built in Rust.
+    let contract = contract("gate_waived");
+    let document = event(
+        "gate_waived",
+        waived("configuration", json!({"subject": "configuration"})),
+    );
+    let errors = errors(&contract, &document);
+    assert_eq!(found(&errors), [("/payload/kind".to_owned(), Reason::Enum)]);
+    let expected: Vec<&str> = errors[0]
+        .expected()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        expected,
+        [
+            "brief",
+            "council_report",
+            "roadmap",
+            "roadmap_change",
+            "specification",
+            "merge",
+            "question"
+        ]
+    );
+    let refused = (contract.files[0].registered.reread)(&document).unwrap_err();
+    assert_eq!(
+        refusal_reason(&refused.to_string()),
+        Some(Reason::Conflict),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_policy_names_a_known_profile_and_sorted_security_sensitive_paths() {
+    let contract = contract("policy_set");
+    let read = contract.files[0].registered.reread;
+    // An unknown profile is refused with `enum` (R60).
+    let mut payload = policy_with("kept_gates", json!({"kind": "configuration"}));
+    payload["autonomy_profile"] = json!("autonomous");
+    assert_eq!(
+        found(&errors(&contract, &event("policy_set", payload))),
+        [("/payload/autonomy_profile".to_owned(), Reason::Enum)]
+    );
+    // An empty list is a form the contract accepts: the engine refuses a policy without
+    // `wayloop.toml` with `policy_floor_not_waivable` (R52).
+    let mut payload = policy_with("kept_gates", json!({"kind": "configuration"}));
+    payload["security_sensitive_paths"] = json!([]);
+    let document = event("policy_set", payload);
+    assert_eq!(errors(&contract, &document), []);
+    assert_eq!(read(&document).unwrap(), document);
+    // A list out of order is refused with `syntax`, a repeated prefix with `duplicate`.
+    for (paths, reason) in [
+        (json!(["wayloop.toml", ".github/"]), Reason::Syntax),
+        (json!([".github/", ".github/"]), Reason::Duplicate),
+    ] {
+        let mut payload = policy_with("kept_gates", json!({"kind": "configuration"}));
+        payload["security_sensitive_paths"] = paths;
+        let refused = read(&event("policy_set", payload)).unwrap_err();
+        assert_eq!(refusal_reason(&refused.to_string()), Some(reason));
+    }
+}
+
+#[test]
+fn a_security_sensitive_path_is_a_prefix_of_the_project() {
+    // #415, decided by the maintainer on 2026-11-30: relative, `/` separator, no `..`, no `\`,
+    // no absolute path, a trailing `/` for a folder.
+    let contract = contract("policy_set");
+    let with = |path: &str| {
+        let mut payload = policy_with("kept_gates", json!({"kind": "configuration"}));
+        payload["security_sensitive_paths"] = json!([path]);
+        event("policy_set", payload)
+    };
+    for path in [".github/", "wayloop.toml", "scripts/"] {
+        assert_eq!(errors(&contract, &with(path)), [], "{path}");
+    }
+    for path in ["/.github/", "a//b", "../x", ".github\\"] {
+        assert_eq!(
+            found(&errors(&contract, &with(path))),
+            [(
+                "/payload/security_sensitive_paths/0".to_owned(),
+                Reason::Syntax
+            )],
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_configuration_gate_may_propose_only_the_limit_of_waived_roadmap_changes() {
+    // R45, R67: a configuration gate holds only the keys that loosen.
+    let contract = contract("gate_opened");
+    let document = event(
+        "gate_opened",
+        json!({
+            "kind": "configuration", "subject": "configuration",
+            "configuration": {"limits": {"waived_roadmap_changes": 2}}
+        }),
+    );
+    assert_eq!(errors(&contract, &document), []);
+    assert_eq!(
+        (contract.files[0].registered.reread)(&document).unwrap(),
+        document
     );
 }

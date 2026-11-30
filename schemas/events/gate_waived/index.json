@@ -5,7 +5,7 @@
     "1": {
       "file": "events/gate_waived/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "5bde74a2b112d9caccdf7c5337fb1347e02cfb76eddeda8943a1494572280b62"
+      "sha256": "e0dbd4842535f0b2e0bc4926ed60361e6028f31b3094421591f3909daf8f09ce"
     }
   }
 }

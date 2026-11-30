@@ -191,8 +191,10 @@ crate::contract_enum! {
 
 crate::contract_enum! {
     /// The fixed resolution of a waived question, `waived_resolution` (SPEC-0002 R62, table
-    /// Resolution of a waived question), recorded in `gate_waived`. It serialises as its
-    /// identifier.
+    /// Resolution of a waived question), recorded in `gate_waived`, the one of the category of
+    /// the question (table Questions). The resolution `rebuild` of the category `lane_overlap`
+    /// (R85) arrives with the contract of #376 (task T2d), together with that category. It
+    /// serialises as its identifier.
     pub enum WaivedResolution {
         /// The recommendation of the question reaches the next brief; for `decision`,
         /// `methodology_choice`, `broken_plan` and `outside_worktree`.
@@ -230,6 +232,27 @@ crate::contract_enum! {
         NeedsValidation = "needs_validation",
         /// A structured block of the tracker does not validate (SPEC-0005 R3).
         InvalidTrackerBlock = "invalid_tracker_block",
+    }
+}
+
+impl QuestionCategory {
+    /// The fixed resolution of a waived question of the category (SPEC-0002 R62, table
+    /// Questions, column Under a waiver), the one table that the contract of `gate_waived` and
+    /// the engine read; `None` for a category of the floor (R61), `security_sensitive_action`
+    /// and `irreversible_action`, which is never waived. For `needs_validation` it is the
+    /// resolution of a question raised by a tally (I38); the question of I46 is in the floor,
+    /// which the engine, not the category, tells apart.
+    #[must_use]
+    pub const fn waived_resolution(self) -> Option<WaivedResolution> {
+        match self {
+            Self::Decision | Self::OutsideWorktree | Self::BrokenPlan | Self::MethodologyChoice => {
+                Some(WaivedResolution::RecommendationTaken)
+            }
+            Self::RepeatedFailure => Some(WaivedResolution::Stop),
+            Self::NeedsValidation => Some(WaivedResolution::Uncovered),
+            Self::InvalidTrackerBlock => Some(WaivedResolution::NoAnswer),
+            Self::IrreversibleAction | Self::SecuritySensitiveAction => None,
+        }
     }
 }
 
@@ -272,6 +295,42 @@ impl GateKind {
             | Self::Specification
             | Self::Configuration => true,
             Self::Merge | Self::Question => false,
+        }
+    }
+
+    /// Whether a profile may waive a gate of the kind (SPEC-0002 R60, R61): every kind but
+    /// `configuration`, which is in the floor under every profile and every override. A kind
+    /// that is waivable may still hold classes of the floor, such as a question of the category
+    /// `security_sensitive_action` ([`QuestionCategory::waived_resolution`]).
+    #[must_use]
+    pub const fn waivable(self) -> bool {
+        match self {
+            Self::Brief
+            | Self::CouncilReport
+            | Self::Roadmap
+            | Self::RoadmapChange
+            | Self::Specification
+            | Self::Merge
+            | Self::Question => true,
+            Self::Configuration => false,
+        }
+    }
+
+    /// Whether the profile `critical` keeps the gate class of the kind as a person gate, for a
+    /// merge gate of the risk tier `tier` (SPEC-0002, table Profiles, column `critical`; R63):
+    /// every question, the merge of the tier `contract` and the floor kind `configuration`; no
+    /// other class. The mark `critical` of `gate_waived` is this value, whatever the profile in
+    /// force. `tier` is read only for `merge`; a merge gate without a tier is not kept.
+    #[must_use]
+    pub const fn kept_by_critical(self, tier: Option<RiskTier>) -> bool {
+        match self {
+            Self::Question | Self::Configuration => true,
+            Self::Merge => matches!(tier, Some(RiskTier::Contract)),
+            Self::Brief
+            | Self::CouncilReport
+            | Self::Roadmap
+            | Self::RoadmapChange
+            | Self::Specification => false,
         }
     }
 }
@@ -816,6 +875,65 @@ mod tests {
                 Some(StopReason::Hold(held))
             );
         }
+    }
+
+    #[test]
+    fn each_category_has_the_waived_resolution_of_r62_and_the_floor_none() {
+        // An independent copy of SPEC-0002 R62 and the table Questions, column Under a waiver:
+        // the table of the type must equal it, category by category.
+        let expected = [
+            ("decision", Some("recommendation_taken")),
+            ("irreversible_action", None),
+            ("security_sensitive_action", None),
+            ("outside_worktree", Some("recommendation_taken")),
+            ("broken_plan", Some("recommendation_taken")),
+            ("methodology_choice", Some("recommendation_taken")),
+            ("repeated_failure", Some("stop")),
+            ("needs_validation", Some("uncovered")),
+            ("invalid_tracker_block", Some("no_answer")),
+        ];
+        let table: Vec<(&str, Option<&str>)> = QuestionCategory::ALL
+            .into_iter()
+            .map(|c| (c.id(), c.waived_resolution().map(WaivedResolution::id)))
+            .collect();
+        assert_eq!(table, expected);
+    }
+
+    #[test]
+    fn critical_marks_exactly_the_gate_classes_that_the_profile_critical_keeps() {
+        // An independent copy of the table Profiles of SPEC-0002, column `critical` (R63): the
+        // questions and the merge of the tier `contract` are person gates, every other class is
+        // waived; `configuration` is in the floor and never waived.
+        let kept = |kind: GateKind, tier: Option<RiskTier>| match kind.id() {
+            "question" | "configuration" => true,
+            "merge" => tier.map(RiskTier::id) == Some("contract"),
+            _ => false,
+        };
+        for kind in GateKind::ALL {
+            for tier in core::iter::once(None).chain(RiskTier::ALL.map(Some)) {
+                assert_eq!(
+                    kind.kept_by_critical(tier),
+                    kept(kind, tier),
+                    "{kind} {tier:?}"
+                );
+            }
+        }
+        let waivable: Vec<GateKind> = GateKind::ALL
+            .into_iter()
+            .filter(|kind| kind.waivable())
+            .collect();
+        assert_eq!(
+            ids(&waivable),
+            [
+                "brief",
+                "council_report",
+                "roadmap",
+                "roadmap_change",
+                "specification",
+                "merge",
+                "question"
+            ]
+        );
     }
 
     #[test]

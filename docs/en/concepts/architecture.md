@@ -312,7 +312,8 @@ lower-case hexadecimal digits), `session-id` (`session-<ledger>-<YYYY-MM-DD>-<NN
 the user name in lower case, the one spelling of a person),
 `project-path` (a path relative to the root of the project in one spelling: segments joined by
 `/`, none empty, `.` or `..`; no `\` and no drive letter), `common-dir-path` (a path relative to
-the git common directory, in the same spelling), `capability` (lower-case words of letters and digits
+the git common directory, in the same spelling), `path-prefix` (a `project-path`, or a folder
+written as one and a trailing `/`: a security-sensitive path of the policy), `capability` (lower-case words of letters and digits
 joined by single hyphens, the slug of the folder of a living specification), `policy-name` (one
 lower-case word of letters, digits and hyphens that starts with a letter: a type, a scope or an
 area of the project policy), the identifiers of

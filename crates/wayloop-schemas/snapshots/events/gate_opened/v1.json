@@ -98,7 +98,7 @@
         "kept_gates": {
           "description": "The overrides that add gate classes to the person gates of the profile, by kind, sorted by kind in code point order, each kind once; `[]` adds none (R52, R60).",
           "items": {
-            "$ref": "#/$defs/WaivedGate"
+            "$ref": "#/$defs/GateOverride"
           },
           "type": "array"
         },
@@ -132,10 +132,10 @@
           "type": "array"
         },
         "security_sensitive_paths": {
-          "description": "The prefixes of the security-sensitive paths, sorted by code point, each once; the project file `wayloop.toml` is always among them (R52). The merge of a change whose changed paths match one is a person gate in every profile (R61, R66).",
+          "description": "The prefixes of the security-sensitive paths, sorted by code point, each once; the engine refuses a policy without the project file `wayloop.toml` (R52). The merge of a change whose changed paths match one is a person gate in every profile (R61, R66).",
           "items": {
-            "description": "A prefix of paths of the project that the policy marks as security-sensitive (SPEC-0002 R66; SPEC-0021): a changed path matches it when the path begins with it, for example `.github/` or `wayloop.toml`; of at least one character.",
-            "minLength": 1,
+            "description": "A prefix of paths of the project that the policy marks as security-sensitive (SPEC-0002 R66; SPEC-0021, path patterns, prefixes in M1): a path of the project, or a folder written as one and a trailing `/`, for example `.github/` or `wayloop.toml`; no leading `/`, no `\\`, no empty, `.` or `..` segment and no drive letter, so that it never leaves the project. A changed path matches it when the path begins with it (#415, decided by the maintainer on 2026-11-30).",
+            "format": "path-prefix",
             "type": "string"
           },
           "type": "array"
@@ -150,7 +150,7 @@
         "waived_gates": {
           "description": "The overrides that remove gate classes from the person gates of the profile, by kind, sorted by kind in code point order, each kind once; `[]` removes none (R17, R52, R60).",
           "items": {
-            "$ref": "#/$defs/WaivedGate"
+            "$ref": "#/$defs/GateOverride"
           },
           "type": "array"
         }
@@ -255,6 +255,70 @@
           "description": "The artifact the gate decides, or `configuration` for a gate of kind `configuration`; required for every kind but `merge` and `question`, and for a question about an artifact; absent for `merge`, and absent only when the subject is the issue of the header, which is then given.",
           "format": "subject-id",
           "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "GateOverride": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "merge"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "tiers"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "question"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "categories"
+            ]
+          }
+        }
+      ],
+      "description": "An override of the autonomy profile of the policy, for the gate classes of one kind: an entry of `waived_gates`, which removes them from the person gates, or of `kept_gates`, which adds them (SPEC-0002 R17, R52, R60; ADR 0032 D1). A gate class is a gate kind, refined by tier for `merge` and by category for `question`. The policy is flat, so that the profile and its overrides sit at its root within the four levels of objects of ADR 0009 C4 (#356 and #372, decided by the maintainer on 2026-11-28). While the constant `ENABLED_AUTONOMY_PROFILES` of `wayloop-core` enables only `supervised` (R65), the only entry of `waived_gates` accepted is `merge` of the tier `small`; the engine refuses any other with `policy_waiver_not_allowed`, and an entry that names a gate class of the floor (R61) with `policy_floor_not_waivable` (R52).",
+      "properties": {
+        "categories": {
+          "description": "The categories of the questions the entry names, sorted by code point, each once; required when `kind` is `question`, absent otherwise.",
+          "items": {
+            "$ref": "#/$defs/QuestionCategory"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/GateKind",
+          "description": "The gate kind of the gate classes the entry names; refined by `tiers` for `merge` and by `categories` for `question`."
+        },
+        "tiers": {
+          "description": "The risk tiers of the merge gates the entry names, sorted by code point, each once; required when `kind` is `merge`, absent otherwise.",
+          "items": {
+            "$ref": "#/$defs/RiskTier"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -493,70 +557,6 @@
       "required": [
         "tier",
         "steps"
-      ],
-      "type": "object"
-    },
-    "WaivedGate": {
-      "additionalProperties": false,
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "kind": {
-                "const": "merge"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          },
-          "then": {
-            "required": [
-              "tiers"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "kind": {
-                "const": "question"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          },
-          "then": {
-            "required": [
-              "categories"
-            ]
-          }
-        }
-      ],
-      "description": "An override of the autonomy profile of the policy, for the gate classes of one kind: an entry of `waived_gates`, which removes them from the person gates, or of `kept_gates`, which adds them (SPEC-0002 R17, R52, R60; ADR 0032 D1). A gate class is a gate kind, refined by tier for `merge` and by category for `question`. The policy is flat, so that the profile and its overrides sit at its root within the four levels of objects of ADR 0009 C4 (#356 and #372, decided by the maintainer on 2026-11-28). While the constant `ENABLED_AUTONOMY_PROFILES` of `wayloop-core` enables only `supervised` (R65), the only entry of `waived_gates` accepted is `merge` of the tier `small`; the engine refuses any other with `policy_waiver_not_allowed`, and an entry that names a gate class of the floor (R61) with `policy_floor_not_waivable` (R52).",
-      "properties": {
-        "categories": {
-          "description": "The categories of the questions the entry names, sorted by code point, each once; required when `kind` is `question`, absent otherwise.",
-          "items": {
-            "$ref": "#/$defs/QuestionCategory"
-          },
-          "type": "array"
-        },
-        "kind": {
-          "$ref": "#/$defs/GateKind",
-          "description": "The kind of the gates."
-        },
-        "tiers": {
-          "description": "The risk tiers of the merge gates the entry names, sorted by code point, each once; required when `kind` is `merge`, absent otherwise.",
-          "items": {
-            "$ref": "#/$defs/RiskTier"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "kind"
       ],
       "type": "object"
     }

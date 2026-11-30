@@ -179,11 +179,11 @@ const NOT_SORTED: &str = "a list must be sorted by code point";
 /// A list sorted by the code points of the key of its elements, without two elements of one
 /// key, as the specifications require of approvers, check names, coverage units, paths, path
 /// prefixes, tiers, question categories and the entries of the policy keyed by a name or a kind
-/// (SPEC-0002, Events; SPEC-0003, Payloads). Its
-/// schema is that of the list: JSON Schema cannot state the order, so reading refuses a list in
-/// order whose key repeats with the reason `duplicate`, and any other list out of order with the
-/// reason `syntax`, which the loader reports with the code `event_schema` (SPEC-0003 AC46; #356,
-/// decided by the maintainer on 2026-11-28). It is written `[]` when empty.
+/// (SPEC-0002, Events; SPEC-0003, Payloads). Its schema is that of the list: JSON Schema cannot
+/// state the order, so reading refuses a list in order whose key repeats with the reason
+/// `duplicate`, and any other list out of order with the reason `syntax`, which the loader
+/// reports with the code `event_schema` (SPEC-0003 AC46; #356, decided by the maintainer on
+/// 2026-11-28). It is written `[]` when empty.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SortedSet<T>(Vec<T>);
 

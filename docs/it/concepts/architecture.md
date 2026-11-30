@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 1c1c21db0703
+source_hash: b63e76057cb7
 ---
 # Architettura
 
@@ -331,7 +331,9 @@ La condizione di un `if` usa `type`, `properties`, `required`, `enum`, `const` e
 nome utente in minuscolo, l'unica grafia di una persona),
 `project-path` (un percorso relativo alla radice del progetto in una sola grafia: segmenti uniti
 da `/`, nessuno vuoto, `.` o `..`; nessun `\` e nessuna lettera di unità), `common-dir-path` (un
-percorso relativo alla directory comune di git, nella stessa grafia), `capability` (parole
+percorso relativo alla directory comune di git, nella stessa grafia), `path-prefix` (un
+`project-path`, o una cartella scritta come tale e una `/` finale: un percorso sensibile per la
+sicurezza della policy), `capability` (parole
 minuscole di lettere e cifre unite da un solo trattino, lo slug della cartella di una specifica
 viva), `policy-name` (una parola minuscola di lettere, cifre e trattini che inizia con una
 lettera: un tipo, uno scope o un'area della policy del progetto), gli identificativi di ogni

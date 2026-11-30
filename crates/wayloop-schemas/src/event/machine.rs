@@ -204,9 +204,10 @@ impl SortKey for TierSkip {
 /// `policy_waiver_not_allowed`, and an entry that names a gate class of the floor (R61) with
 /// `policy_floor_not_waivable` (R52).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[schemars(transform = waived_gate_rules)]
-pub struct WaivedGate {
-    /// The kind of the gates.
+#[schemars(transform = override_rules)]
+pub struct GateOverride {
+    /// The gate kind of the gate classes the entry names; refined by `tiers` for `merge` and by
+    /// `categories` for `question`.
     pub kind: GateKind,
     /// The risk tiers of the merge gates the entry names, sorted by code point, each once;
     /// required when `kind` is `merge`, absent otherwise.
@@ -219,12 +220,12 @@ pub struct WaivedGate {
 }
 
 /// The rules of an override: the tiers of a merge gate, the categories of a question.
-fn waived_gate_rules(schema: &mut Schema) {
+fn override_rules(schema: &mut Schema) {
     rules::require_if_equals(schema, "kind", GateKind::Merge.id(), &["tiers"]);
     rules::require_if_equals(schema, "kind", GateKind::Question.id(), &["categories"]);
 }
 
-impl WaivedGate {
+impl GateOverride {
     /// The rules of an override the schema cannot state: tiers only for `merge`, categories
     /// only for `question`.
     fn check(&self) -> Result<(), &'static str> {
@@ -240,7 +241,7 @@ impl WaivedGate {
 }
 
 /// The overrides of a list are ordered by kind, each kind once.
-impl SortKey for WaivedGate {
+impl SortKey for GateOverride {
     fn sort_key(&self) -> &str {
         self.kind.id()
     }
@@ -249,14 +250,14 @@ impl SortKey for WaivedGate {
 /// The rules of the overrides of a policy, in `waived_gates` then in `kept_gates`, each in
 /// turn; a list that is not given has none.
 fn check_overrides(
-    waived: Option<&SortedSet<WaivedGate>>,
-    kept: Option<&SortedSet<WaivedGate>>,
+    waived: Option<&SortedSet<GateOverride>>,
+    kept: Option<&SortedSet<GateOverride>>,
 ) -> Result<(), &'static str> {
     waived
         .into_iter()
         .chain(kept)
         .flat_map(SortedSet::items)
-        .try_for_each(WaivedGate::check)
+        .try_for_each(GateOverride::check)
 }
 
 configuration_group! {
@@ -280,13 +281,14 @@ configuration_group! {
         /// The overrides that remove gate classes from the person gates of the profile, by
         /// kind, sorted by kind in code point order, each kind once; `[]` removes none (R17,
         /// R52, R60).
-        waived_gates: SortedSet<WaivedGate> => SortedSet<WaivedGate>,
+        waived_gates: SortedSet<GateOverride> => SortedSet<GateOverride>,
         /// The overrides that add gate classes to the person gates of the profile, by kind,
         /// sorted by kind in code point order, each kind once; `[]` adds none (R52, R60).
-        kept_gates: SortedSet<WaivedGate> => SortedSet<WaivedGate>,
+        kept_gates: SortedSet<GateOverride> => SortedSet<GateOverride>,
         /// The prefixes of the security-sensitive paths, sorted by code point, each once; the
-        /// project file `wayloop.toml` is always among them (R52). The merge of a change whose
-        /// changed paths match one is a person gate in every profile (R61, R66).
+        /// engine refuses a policy without the project file `wayloop.toml` (R52). The merge of
+        /// a change whose changed paths match one is a person gate in every profile (R61,
+        /// R66).
         security_sensitive_paths: SortedSet<PathPrefix> => SortedSet<PathPrefix>,
         /// The names of the required checks, sorted by code point, each once.
         required_checks: SortedSet<ToolName> => SortedSet<ToolName>,
@@ -577,11 +579,12 @@ pub struct ConfigurationChange {
 }
 
 /// The rule of the subject that the schema states, for `gate_opened` and `gate_waived`: a gate
-/// of a kind that names its subject requires it ([`GateKind::names_subject`]).
-fn gate_subject_rules(schema: &mut Schema) {
+/// of a kind that names its subject requires it ([`GateKind::names_subject`]), among the kinds
+/// that `accepted` keeps, the kinds the event accepts.
+fn gate_subject_rules(schema: &mut Schema, accepted: fn(GateKind) -> bool) {
     let kinds: Vec<&str> = GateKind::ALL
         .into_iter()
-        .filter(|kind| kind.names_subject())
+        .filter(|kind| kind.names_subject() && accepted(*kind))
         .map(GateKind::id)
         .collect();
     rules::require_if_in(schema, "kind", &kinds, &["subject"]);
@@ -641,7 +644,7 @@ pub struct GateOpened {
 
 /// The rules of `gate_opened`: the subject, the question and the configuration of their kinds.
 fn gate_opened_rules(schema: &mut Schema) {
-    gate_subject_rules(schema);
+    gate_subject_rules(schema, |_| true);
     rules::require_if_equals(schema, "kind", GateKind::Question.id(), &["question"]);
     rules::require_if_equals(
         schema,
@@ -723,7 +726,10 @@ const PROPOSAL_KINDS: [GateKind; 2] = [GateKind::Roadmap, GateKind::RoadmapChang
 /// SPEC-0002 R17, G7); it is never recorded as a decision of a person. While the constant
 /// `ENABLED_AUTONOMY_PROFILES` of `wayloop-core` enables only `supervised` (R65), the only gate
 /// class waived is `merge` of the tier `small` (R17, R52). A gate of kind `configuration` is in
-/// the floor (R61) and is never waived: the type refuses it.
+/// the floor (R61) and is never waived: the schema of `kind` lists only the waivable kinds, and
+/// the type refuses it in an event built in Rust. The resolution of a question and the mark
+/// `critical` are not chosen: they are read from the table Questions (R62) and the table
+/// Profiles (R63), which the type checks (#415, decided by the maintainer on 2026-11-30).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(transform = gate_waived_rules)]
 pub struct GateWaived {
@@ -745,8 +751,9 @@ pub struct GateWaived {
     /// required when `kind` is `question`, absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
-    /// The fixed resolution of the waived question (R62); required when `kind` is `question`,
-    /// absent otherwise.
+    /// The fixed resolution of the waived question, the one of its category (R62, table
+    /// Questions); `recommendation_taken` only for a question with a recommendation; required
+    /// when `kind` is `question`, absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<WaivedResolution>,
     /// The proposal of the validated result that the waiver applies, as stored; required when
@@ -756,7 +763,8 @@ pub struct GateWaived {
     /// The autonomy profile of the policy that waives it.
     pub profile: AutonomyProfile,
     /// Whether the profile `critical` keeps the gate class as a person gate, whatever the
-    /// profile in force: a critical waiver, of which the adapters notify the approvers (R63).
+    /// profile in force: a critical waiver, of which the adapters notify the approvers (R63);
+    /// true exactly for a question and for the merge of the tier `contract` (table Profiles).
     pub critical: bool,
     /// The revision of the policy that waives it.
     pub policy_revision: Sha256,
@@ -764,10 +772,17 @@ pub struct GateWaived {
     pub policy_approved_by: TrackerHandle,
 }
 
-/// The rules of `gate_waived` the schema states: the subject of its kind, the tier of a merge,
-/// the question and the resolution of a question, the proposal of a roadmap or of its change.
+/// The rules of `gate_waived` the schema states: the waivable kinds, the subject of its kind,
+/// the tier of a merge, the question and the resolution of a question, the proposal of a
+/// roadmap or of its change.
 fn gate_waived_rules(schema: &mut Schema) {
-    gate_subject_rules(schema);
+    let waivable: Vec<(&str, &str)> = GateKind::ALL
+        .into_iter()
+        .filter(|kind| kind.waivable())
+        .map(|kind| (kind.id(), kind.meaning()))
+        .collect();
+    rules::only_values(schema, "kind", &waivable);
+    gate_subject_rules(schema, GateKind::waivable);
     rules::require_if_equals(schema, "kind", GateKind::Merge.id(), &["tier"]);
     rules::require_if_equals(
         schema,
@@ -786,7 +801,7 @@ fn gate_waived_rules(schema: &mut Schema) {
 impl Rules for GateWaived {
     fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
         rule(
-            self.kind != GateKind::Configuration,
+            self.kind.waivable(),
             "a gate of kind configuration is in the floor and never waived",
         )?;
         check_gate_subject(self.kind, self.subject.as_ref(), issue)?;
@@ -807,8 +822,39 @@ impl Rules for GateWaived {
             self.proposal.is_none() || PROPOSAL_KINDS.contains(&self.kind),
             "proposal is given only when kind is roadmap or roadmap_change",
         )?;
-        self.question.as_ref().map_or(Ok(()), Question::check)
+        rule(
+            self.critical == self.kind.kept_by_critical(self.tier),
+            "critical is true exactly for a gate class that the profile critical keeps",
+        )?;
+        self.question.as_ref().map_or(Ok(()), |asked| {
+            Question::check(asked)?;
+            check_waived_resolution(asked, self.resolution)
+        })
     }
+}
+
+/// The rules of the resolution of a waived question (R62): its category is not in the floor,
+/// the resolution is the one of the category, and `recommendation_taken` takes a
+/// recommendation that the question gives. A question without its resolution is refused by
+/// the schema; an event built in Rust without it fails the first rule that compares it.
+fn check_waived_resolution(
+    question: &Question,
+    resolution: Option<WaivedResolution>,
+) -> Result<(), &'static str> {
+    let fixed = question.category.waived_resolution();
+    rule(
+        fixed.is_some(),
+        "a question of a category of the floor is never waived",
+    )?;
+    rule(
+        resolution == fixed,
+        "the resolution of a waived question is the one of its category",
+    )?;
+    rule(
+        resolution != Some(WaivedResolution::RecommendationTaken)
+            || question.recommendation.is_some(),
+        "the resolution recommendation_taken requires a recommendation of the question",
+    )
 }
 
 /// `gate_bypassed`: a pull request merged without its approval (SPEC-0002 I24).
@@ -1251,9 +1297,10 @@ pub struct ArtifactStatusChanged {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<TrackerHandle>,
     /// The waiver that lets the engine take a transition of a person, by the hash of its
-    /// `gate_waived` event: present exactly when the actor of the header is the engine and the
-    /// transition is a transition of a person of SPEC-0001; absent otherwise, and never beside
-    /// `by` (ADR 0032 D6; #372).
+    /// `gate_waived` event (ADR 0032 D6; #372). The contract refuses `waiver` beside `by`; the
+    /// engine, not the contract, gives it exactly when it takes a transition of a person of
+    /// SPEC-0001 (SPEC-0001, actor rule; SPEC-0002 AC13), since the contract does not know
+    /// which transitions are of a person (#415, decided by the maintainer on 2026-11-30).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiver: Option<WaiverRef>,
 }

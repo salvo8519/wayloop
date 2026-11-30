@@ -53,7 +53,7 @@
           "description": "Its status after, never `from`."
         },
         "waiver": {
-          "description": "The waiver that lets the engine take a transition of a person, by the hash of its `gate_waived` event: present exactly when the actor of the header is the engine and the transition is a transition of a person of SPEC-0001; absent otherwise, and never beside `by` (ADR 0032 D6; #372).",
+          "description": "The waiver that lets the engine take a transition of a person, by the hash of its `gate_waived` event (ADR 0032 D6; #372). The contract refuses `waiver` beside `by`; the engine, not the contract, gives it exactly when it takes a transition of a person of SPEC-0001 (SPEC-0001, actor rule; SPEC-0002 AC13), since the contract does not know which transitions are of a person (#415, decided by the maintainer on 2026-11-30).",
           "format": "sha256",
           "maxLength": 64,
           "minLength": 64,

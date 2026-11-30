@@ -5,7 +5,7 @@
     "1": {
       "file": "events/artifact_status_changed/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "e34f3953aca008cc521e6209e024b387fa0b5493fd91ca38fe14b9717489f703"
+      "sha256": "af3d0bc0cf95c50db13097abb51e7e2ad7e81a21fe31ef64476fe8e16ae8e5fa"
     }
   }
 }
