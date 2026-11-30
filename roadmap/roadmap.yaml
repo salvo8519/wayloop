@@ -94,6 +94,7 @@ milestones:
           - { issue: 408, title: "Checks of the repository have a budget and a stated risk", status: done }
           - { issue: 411, title: "Pull request jobs declare a timeout within the budget of the checks", status: done }
           - { issue: 412, title: "Process files apply the budget of the checks", status: done }
+          - { issue: 417, title: "Dependabot pull requests pass the naming check", status: done }
           - { issue: 421, title: "Mutation testing of a pull request samples a large diff", status: done }
       - title: "Artifact model"
         issue: 18

@@ -3,6 +3,8 @@
 # yanked before it reaches the repository; security updates are not delayed by it.
 # Dependabot pull requests are merged by the session agent during pull-request triage once the
 # required checks are green; Rust crates and ruff (pinned to a minor range) wait for review.
+# The scope is written in the prefix (`build(deps)`, `ci(deps)`): with `include: scope` Dependabot
+# writes `deps-dev` for development dependencies, a scope outside docs/en/project/conventions.md.
 # Policy: docs/en/project/dependencies.md.
 version: 2
 updates:
@@ -10,26 +12,26 @@ updates:
     directory: "/"
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
-    commit-message: { prefix: "build", include: scope }
+    commit-message: { prefix: "build(deps)" }
     groups: { cargo: { patterns: ["*"], update-types: [minor, patch] } }
   # The uv ecosystem updates pyproject.toml and uv.lock together.
   - package-ecosystem: uv
     directory: "/"
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
-    commit-message: { prefix: "build", include: scope }
+    commit-message: { prefix: "build(deps)" }
     groups: { python: { patterns: ["*"], update-types: [minor, patch] } }
   # The workflows and the local composite actions of .github/actions.
   - package-ecosystem: github-actions
     directories: ["/", "/.github/actions/*"]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
-    commit-message: { prefix: "ci", include: scope }
+    commit-message: { prefix: "ci(deps)" }
     groups: { actions: { patterns: ["*"], update-types: [minor, patch] } }
   # Development tools from npm (package.json and package-lock.json): jscpd.
   - package-ecosystem: npm
     directory: "/"
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
-    commit-message: { prefix: "build", include: scope }
+    commit-message: { prefix: "build(deps)" }
     groups: { npm: { patterns: ["*"], update-types: [minor, patch] } }
