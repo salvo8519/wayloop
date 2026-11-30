@@ -342,7 +342,14 @@ CI run the same commands.
   `rust-toolchain.toml`) and `.github/actions/python-env` (uv and `uv sync --locked`) set up
   the jobs; the `justfile` names the pure crates (`pure_crates`) and the Python paths
   (`py_paths`) once, and CI calls its recipes (`just python`, `just sprints`, `just dup`,
-  `just mutants`) instead of repeating their commands.
+  `just mutants`, `just validate`) instead of repeating their commands.
+- **Artifacts of the repository**: `just validate` builds the command line interface and runs
+  [`wayloop validate`](../reference/validate.md) at the root of the repository, with the
+  statuses compared with `origin/main`. A non-zero exit code fails the recipe, which then prints
+  the envelope with every error, its pointer and its file. It is part of `just check` and a step
+  of the required CI job "House style, translations and Rust", so a pull request that breaks a
+  living specification, a link between artifacts or a status cannot be merged. `just validate
+  <folder>` checks another project.
 
 Problems are fixed where they appear, without the maintainer watching for them:
 
