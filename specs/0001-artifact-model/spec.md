@@ -987,7 +987,10 @@ Bounds of an input and of a report (#416):
   the bound on `errors` is a breaking change of `envelope/result` v1 and of the output of
   `validate` v1, allowed because no release holds them (#355), by the amendment of ADR 0030 of
   2026-11-20, so the change amends version 1 instead of writing version 2. Warnings are not
-  bounded by it (#416, decided by the maintainer on 2026-11-30).
+  bounded by it (#416, decided by the maintainer on 2026-11-30). The schema checker builds,
+  with its pointer, only an error the report lists and counts the others into
+  `errors_omitted`, so that its work stays linear in the size of the document whatever the
+  number of its errors; the errors listed and their count are those of the rule above (#423).
 - A file not loaded for a bound of size is refused with the reason `length`, not `syntax`: its
   unreadable entry carries the bound in `error.bound` (`file`, `document` or `set`), an additive
   member of the input of `validate` v1 (#416, decided by the maintainer on 2026-11-30). Once a

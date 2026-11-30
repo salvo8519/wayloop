@@ -1,8 +1,11 @@
-//! Checking a document against a loaded schema: one pass, every error, in document order.
+//! Checking a document against a loaded schema: one pass that finds every error, in document
+//! order, and builds the first ones within the cap of a report (#423).
 
+use core::convert::Infallible;
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
+use wayloop_schemas::KeptErrors;
 
 use super::closest::closest;
 use super::format;
@@ -58,11 +61,12 @@ fn listed(values: &[Value]) -> String {
         .join(", ")
 }
 
-/// One pass over a document; collects every error with `code`.
+/// One pass over a document; finds every error with `code`, keeps the first ones within the
+/// cap of a report and counts the others without building them (#423).
 pub(super) struct Checker<'s> {
     pub(super) schema: &'s Compiled,
     pub(super) code: Code,
-    pub(super) errors: Vec<Error>,
+    pub(super) errors: KeptErrors,
     /// Whether the string checked is the name of a member (`propertyNames`), not a value.
     pub(super) naming: bool,
     /// The bytes of the pointers written, for the tests of the work of the checker.
@@ -71,11 +75,29 @@ pub(super) struct Checker<'s> {
 }
 
 impl Checker<'_> {
-    /// An error at `pointer`: the only place where the pointer the checker walks with is
-    /// copied, so that the work stays linear in the size of the document (#416).
-    fn error(&mut self, message: String, pointer: &Pointer, reason: Reason) -> Error {
-        self.wrote(pointer.as_str().len());
-        Error::new(self.code.clone(), message, pointer.clone(), reason)
+    /// Reports the error that `build` gives from the code and a copy of `pointer`. It is the
+    /// only place where the pointer the checker walks with is copied (#416), and it copies it
+    /// only while the list of errors has room: once the list is full, the error is counted and
+    /// neither it nor its pointer is built, so that the work stays linear in the size of the
+    /// document whatever the number of errors (#423).
+    fn report(&mut self, pointer: &Pointer, build: impl FnOnce(Code, Pointer) -> Error) {
+        let code = &self.code;
+        let mut bytes = 0;
+        let pushed = self.errors.push_with(|| {
+            let error = build(code.clone(), pointer.clone());
+            bytes = error.pointer().as_str().len()
+                + error
+                    .pointers()
+                    .map_or(0, |all| all.iter().map(|p| p.as_str().len()).sum());
+            Ok::<_, Infallible>(error)
+        });
+        let Ok(()) = pushed;
+        self.wrote(bytes);
+    }
+
+    /// Reports an error of `reason` at `pointer` with `message`, built only when it is kept.
+    fn push(&mut self, pointer: &Pointer, reason: Reason, message: impl FnOnce() -> String) {
+        self.report(pointer, |code, at| Error::new(code, message(), at, reason));
     }
 
     /// Counts `bytes` of pointers written, for the tests of the work of the checker.
@@ -89,19 +111,22 @@ impl Checker<'_> {
         let _ = bytes;
     }
 
-    /// An error at the member `name` of the object at `pointer`, a member the document does
-    /// not give; `pointer` is given back as it was.
-    fn member_error(
+    /// Reports the error that `build` gives at the member `name` of the object at `pointer`, a
+    /// member the document does not give; `pointer` is given back as it was.
+    fn report_member(
         &mut self,
-        message: String,
         pointer: &mut Pointer,
         name: &str,
-        reason: Reason,
-    ) -> Error {
+        build: impl FnOnce(Code, Pointer) -> Error,
+    ) {
+        if self.errors.is_full() {
+            // Counted without walking to the member: nothing of it is built.
+            self.report(pointer, build);
+            return;
+        }
         self.descend(pointer, |at| at.push(name));
-        let error = self.error(message, pointer, reason);
+        self.report(pointer, build);
         pointer.pop();
-        error
     }
 
     /// Appends the token that `push` writes to `pointer`, in place.
@@ -109,11 +134,6 @@ impl Checker<'_> {
         let before = pointer.as_str().len();
         push(pointer);
         self.wrote(pointer.as_str().len().saturating_sub(before));
-    }
-
-    fn push(&mut self, message: String, pointer: &Pointer, reason: Reason) {
-        let error = self.error(message, pointer, reason);
-        self.errors.push(error);
     }
 
     /// Checks `value`, found at `pointer`, against the node `node`. The recursion follows the
@@ -131,16 +151,18 @@ impl Checker<'_> {
     fn rules(&mut self, rules: &Rules, value: &Value, pointer: &mut Pointer) {
         if let Some(kind) = rules.kind {
             if !has_type(kind, value) {
-                let message = format!("Expected {}, found {}.", kind.name(), type_of(value));
-                self.push(message, pointer, Reason::Type);
+                self.push(pointer, Reason::Type, || {
+                    format!("Expected {}, found {}.", kind.name(), type_of(value))
+                });
                 return;
             }
         }
         if integer(value).is_some_and(|n| !is_safe(n)) {
-            let message = format!(
-                "The integer {value} is beyond the accepted range, from -{SAFE_INTEGER} to {SAFE_INTEGER}."
-            );
-            self.push(message, pointer, Reason::Range);
+            self.push(pointer, Reason::Range, || {
+                format!(
+                    "The integer {value} is beyond the accepted range, from -{SAFE_INTEGER} to {SAFE_INTEGER}."
+                )
+            });
             return;
         }
         // One error per value (#364): a failing `enum` or `const` is the error of the value, and
@@ -167,22 +189,23 @@ impl Checker<'_> {
         if values.list.iter().any(|accepted| same(accepted, value)) {
             return true;
         }
-        let message = if values.is_const {
-            format!("The value must be {}.", listed(&values.list))
-        } else {
-            format!("The value must be one of {}.", listed(&values.list))
-        };
-        let mut error = self
-            .error(message, pointer, Reason::Enum)
-            .with_expected(values.list.iter().cloned());
-        // The closest accepted text, as for a misspelt key (#416).
-        if let Value::String(text) = value {
-            let texts = values.list.iter().filter_map(Value::as_str);
-            if let Some(fix) = closest(text, texts) {
-                error = error.with_fix(fix);
+        self.report(pointer, |code, at| {
+            let message = if values.is_const {
+                format!("The value must be {}.", listed(&values.list))
+            } else {
+                format!("The value must be one of {}.", listed(&values.list))
+            };
+            let mut error = Error::new(code, message, at, Reason::Enum)
+                .with_expected(values.list.iter().cloned());
+            // The closest accepted text, as for a misspelt key (#416).
+            if let Value::String(text) = value {
+                let texts = values.list.iter().filter_map(Value::as_str);
+                if let Some(fix) = closest(text, texts) {
+                    error = error.with_fix(fix);
+                }
             }
-        }
-        self.errors.push(error);
+            error
+        });
         false
     }
 
@@ -206,27 +229,30 @@ impl Checker<'_> {
         };
         let length = size(text.chars().count());
         if let Some(min) = rules.min_length.filter(|min| length < *min) {
-            let message =
-                format!("{subject} has {length} characters; at least {min} are required.");
-            self.push(message, pointer, Reason::Length);
+            self.push(pointer, Reason::Length, || {
+                format!("{subject} has {length} characters; at least {min} are required.")
+            });
             return;
         }
         if let Some(max) = rules.max_length.filter(|max| length > *max) {
-            let message = format!("{subject} has {length} characters; at most {max} are accepted.");
-            self.push(message, pointer, Reason::Length);
+            self.push(pointer, Reason::Length, || {
+                format!("{subject} has {length} characters; at most {max} are accepted.")
+            });
             return;
         }
         if let Some(format) = rules.format {
             if !format::accepts(format, text) {
-                let message = format!(
-                    "{subject} is not in the form of the format `{}`.",
-                    format.id()
-                );
-                let mut error = self.error(message, pointer, Reason::Syntax);
-                if let Some(fix) = format::fix(format, text) {
-                    error = error.with_fix(fix);
-                }
-                self.errors.push(error);
+                self.report(pointer, |code, at| {
+                    let message = format!(
+                        "{subject} is not in the form of the format `{}`.",
+                        format.id()
+                    );
+                    let error = Error::new(code, message, at, Reason::Syntax);
+                    match format::fix(format, text) {
+                        Some(fix) => error.with_fix(fix),
+                        None => error,
+                    }
+                });
             }
         }
     }
@@ -237,24 +263,28 @@ impl Checker<'_> {
             return;
         };
         if let Some(min) = rules.minimum.filter(|min| number < i128::from(*min)) {
-            let message = format!("The number {value} is below the minimum {min}.");
-            self.push(message, pointer, Reason::Range);
+            self.push(pointer, Reason::Range, || {
+                format!("The number {value} is below the minimum {min}.")
+            });
         }
         if let Some(max) = rules.maximum.filter(|max| number > i128::from(*max)) {
-            let message = format!("The number {value} is above the maximum {max}.");
-            self.push(message, pointer, Reason::Range);
+            self.push(pointer, Reason::Range, || {
+                format!("The number {value} is above the maximum {max}.")
+            });
         }
     }
 
     fn array(&mut self, rules: &Rules, items: &[Value], pointer: &mut Pointer) {
         let length = size(items.len());
         if let Some(min) = rules.min_items.filter(|min| length < *min) {
-            let message = format!("The list has {length} items; at least {min} are required.");
-            self.push(message, pointer, Reason::Length);
+            self.push(pointer, Reason::Length, || {
+                format!("The list has {length} items; at least {min} are required.")
+            });
         }
         if let Some(max) = rules.max_items.filter(|max| length > *max) {
-            let message = format!("The list has {length} items; at most {max} are accepted.");
-            self.push(message, pointer, Reason::Length);
+            self.push(pointer, Reason::Length, || {
+                format!("The list has {length} items; at most {max} are accepted.")
+            });
         }
         if let Some(schema) = rules.items {
             for (i, item) in items.iter().enumerate() {
@@ -278,27 +308,31 @@ impl Checker<'_> {
             } else if let Some(schema) = rules.additional {
                 self.check(schema, member, pointer);
             } else if rules.closed {
-                let absent = rules
-                    .properties
-                    .keys()
-                    .map(String::as_str)
-                    .filter(|k| !given(k));
-                // The key comes from the input: the message quotes it within the bound (#416).
-                let message = format!("Unknown field `{}`.", locations::quoted(key));
-                let mut error = self.error(message, pointer, Reason::UnknownField);
-                if let Some(fix) = closest(key, absent) {
-                    error = error.with_fix(fix);
-                }
-                self.errors.push(error);
+                self.report(pointer, |code, at| {
+                    // The key comes from the input: the message quotes it within the bound
+                    // (#416).
+                    let message = format!("Unknown field `{}`.", locations::quoted(key));
+                    let error = Error::new(code, message, at, Reason::UnknownField);
+                    let absent = rules
+                        .properties
+                        .keys()
+                        .map(String::as_str)
+                        .filter(|k| !given(k));
+                    match closest(key, absent) {
+                        Some(fix) => error.with_fix(fix),
+                        None => error,
+                    }
+                });
             }
             pointer.pop();
         }
         let mut reported: BTreeSet<&str> = BTreeSet::new();
         for name in rules.required.iter().filter(|n| !given(n)) {
             reported.insert(name);
-            let message = format!("The required field `{name}` is missing.");
-            let error = self.member_error(message, pointer, name, Reason::Missing);
-            self.errors.push(error);
+            self.report_member(pointer, name, |code, at| {
+                let message = format!("The required field `{name}` is missing.");
+                Error::new(code, message, at, Reason::Missing)
+            });
         }
         for conditional in &rules.conditionals {
             if !self.matches_object(conditional.when, members) {
@@ -323,21 +357,27 @@ impl Checker<'_> {
                 if given(name) || !reported.insert(name) {
                     continue;
                 }
-                let message = if tested.is_empty() {
-                    format!("The field `{name}` is required by a condition of the schema.")
-                } else {
-                    let fields: Vec<String> = tested.iter().map(|t| format!("`{t}`")).collect();
-                    format!(
-                        "The field `{name}` is required by the value of {}.",
-                        fields.join(", ")
-                    )
-                };
-                let mut error = self.member_error(message, pointer, name, Reason::Requires);
+                // The pointers of the tested members, built only when the error is kept (#423).
                 // An empty list would say that no member is involved (ADR 0009 C2).
-                if !tested.is_empty() {
-                    error = error.with_pointers(tested.iter().map(|t| pointer.join(t)));
-                }
-                self.errors.push(error);
+                let object: &Pointer = pointer;
+                let involved: Option<Vec<Pointer>> = (!self.errors.is_full() && !tested.is_empty())
+                    .then(|| tested.iter().map(|t| object.join(t)).collect());
+                self.report_member(pointer, name, |code, at| {
+                    let message = if tested.is_empty() {
+                        format!("The field `{name}` is required by a condition of the schema.")
+                    } else {
+                        let fields: Vec<String> = tested.iter().map(|t| format!("`{t}`")).collect();
+                        format!(
+                            "The field `{name}` is required by the value of {}.",
+                            fields.join(", ")
+                        )
+                    };
+                    let error = Error::new(code, message, at, Reason::Requires);
+                    match involved {
+                        Some(pointers) => error.with_pointers(pointers),
+                        None => error,
+                    }
+                });
             }
         }
     }

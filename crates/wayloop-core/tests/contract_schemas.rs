@@ -83,7 +83,9 @@ fn round_trip(name: &str, document: &Value) {
         let schema = contract_schema(registered, direction).unwrap();
         let errors = Schema::load(&schema)
             .unwrap()
-            .validate(document, Code::new("contract"));
+            .validate(document, Code::new("contract"))
+            .kept()
+            .to_vec();
         assert_eq!(errors, [], "{name} {direction:?}: {document}");
         let oracle = jsonschema::draft202012::new(&schema).unwrap();
         assert!(
@@ -326,7 +328,9 @@ fn the_envelope_snapshot_is_the_schema_of_the_envelope_and_accepts_an_envelope()
     assert!(oracle.is_valid(&empty_success()));
     let errors = Schema::load(&read)
         .unwrap()
-        .validate(&empty_success(), Code::new("contract"));
+        .validate(&empty_success(), Code::new("contract"))
+        .kept()
+        .to_vec();
     assert_eq!(errors, []);
 }
 
@@ -336,7 +340,9 @@ fn errors_of(name: &str, direction: Direction, document: &Value) -> Vec<(String,
     let schema = contract_schema(named(name), direction).unwrap();
     let found = Schema::load(&schema)
         .unwrap()
-        .validate(document, Code::new("contract"));
+        .validate(document, Code::new("contract"))
+        .kept()
+        .to_vec();
     let oracle = jsonschema::draft202012::new(&schema).unwrap();
     assert_eq!(
         oracle.is_valid(document),
@@ -386,10 +392,18 @@ fn the_meta_schema_refuses_an_input_hash_that_is_not_a_digest() {
     .unwrap();
     let schema = contract_schema(named("Meta"), Direction::Output).unwrap();
     let schema = Schema::load(&schema).unwrap();
-    assert_eq!(schema.validate(&meta, Code::new("contract")), []);
+    assert_eq!(
+        schema
+            .validate(&meta, Code::new("contract"))
+            .kept()
+            .to_vec(),
+        []
+    );
     let errors = |meta: &Value| -> Vec<(String, Reason)> {
         schema
             .validate(meta, Code::new("contract"))
+            .kept()
+            .to_vec()
             .iter()
             .map(|e| (e.pointer().to_string(), e.reason()))
             .collect()
@@ -632,7 +646,10 @@ fn a_free_map_is_refused_by_the_rules_and_a_typed_map_is_read() {
     for direction in [Direction::Input, Direction::Output] {
         let schema = contract_schema(registered::<WithMap>(), direction).unwrap();
         let read = Schema::load(&schema).unwrap();
-        let errors = read.validate(&json!({"a": {"k": -1}}), Code::new("contract"));
+        let errors = read
+            .validate(&json!({"a": {"k": -1}}), Code::new("contract"))
+            .kept()
+            .to_vec();
         let found: Vec<(&str, Reason)> = errors
             .iter()
             .map(|e| (e.pointer().as_str(), e.reason()))

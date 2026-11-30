@@ -10,6 +10,8 @@ use std::sync::OnceLock;
 use proptest::prelude::*;
 use regex::Regex;
 use serde_json::{Value, json};
+use wayloop_schemas::KeptErrors;
+use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
 
 use super::{LoadError, MAX_DEPTH, Schema};
 use crate::envelope::without_nulls;
@@ -253,7 +255,7 @@ pub(crate) fn oracle(schema: &Value) -> jsonschema::Validator {
 /// verdict and that a second run gives the same errors.
 fn check(schema: &Value, document: &Value) -> Vec<Error> {
     let loaded = Schema::load(schema).unwrap();
-    let errors = loaded.validate(document, CODE);
+    let errors = loaded.validate(document, CODE).kept().to_vec();
     // The oracle knows no bound on integers: the decision of the maintainer of 2026-11-20 is
     // added to its verdict, checked on every number of the document.
     assert_eq!(
@@ -263,7 +265,11 @@ fn check(schema: &Value, document: &Value) -> Vec<Error> {
         errors.is_empty(),
         "the oracle disagrees on {document} against {schema}: {errors:?}"
     );
-    assert_eq!(loaded.validate(document, CODE), errors, "not deterministic");
+    assert_eq!(
+        loaded.validate(document, CODE).kept(),
+        errors,
+        "not deterministic"
+    );
     errors
 }
 
@@ -703,7 +709,7 @@ fn a_number_no_schema_describes_is_not_checked() {
     // canonical form for it, RFC 8785).
     let schema = Schema::load(&json!({"type": "object"})).unwrap();
     let document = json!({"any": 9_007_199_254_740_993_u64});
-    assert_eq!(schema.validate(&document, CODE), []);
+    assert_eq!(schema.validate(&document, CODE).kept(), []);
 }
 
 #[test]
@@ -2367,13 +2373,14 @@ fn a_definition_measured_once_is_bounded_where_it_is_used_again() {
     ));
 }
 
-/// The errors of `document` against `schema` and the bytes of the pointers the checker wrote.
-fn checked_with_work(schema: &Value, document: &Value) -> (Vec<Error>, usize) {
+/// The errors of `document` against `schema`, kept and counted, and the bytes of the pointers
+/// the checker wrote.
+fn checked_with_work(schema: &Value, document: &Value) -> (KeptErrors, usize) {
     let loaded = Schema::load(schema).unwrap();
     let mut checker = super::check::Checker {
         schema: &loaded.compiled,
         code: CODE,
-        errors: Vec::new(),
+        errors: KeptErrors::default(),
         naming: false,
         written: 0,
     };
@@ -2406,7 +2413,7 @@ fn a_long_key_above_many_checked_values_is_written_once() {
     items[0] = Value::Object(members);
     let document = json!({ key.clone(): items });
     let (errors, written) = checked_with_work(&schema, &document);
-    assert_eq!(errors, []);
+    assert_eq!(errors.kept(), []);
     let indices: usize = (0..16_000).map(|i: usize| 1 + i.to_string().len()).sum();
     let names: usize = (0..4_000).map(|i: usize| 2 + i.to_string().len()).sum();
     assert_eq!(written, 1 + key.len() + indices + names);
@@ -2416,9 +2423,68 @@ fn a_long_key_above_many_checked_values_is_written_once() {
     let document = json!({ key.clone(): items });
     let (errors, written) = checked_with_work(&schema, &document);
     let pointer = format!("/{key}/9/m");
-    assert_eq!(found(&errors), [(pointer.clone(), Reason::Type)]);
+    assert_eq!(found(errors.kept()), [(pointer.clone(), Reason::Type)]);
     assert_eq!(
         written,
         1 + key.len() + indices + "/m".len() + pointer.len()
+    );
+}
+
+#[test]
+fn a_long_key_above_many_wrong_values_is_copied_at_most_the_cap_of_the_report() {
+    // #423: the checker keeps the first `REPORT_ERRORS_MAX` errors and only counts the others,
+    // so a key of 1 MiB above 16,000 wrong values is copied into at most that many pointers,
+    // not once per error.
+    let key = "k".repeat(1 << 20);
+    let schema = json!({
+        "type": "object",
+        "additionalProperties": {"type": "array", "items": {"type": "integer"}}
+    });
+    let wrong = 16_000;
+    let document = json!({ key.clone(): vec![json!("x"); wrong] });
+    let (errors, written) = checked_with_work(&schema, &document);
+    let listed: Vec<(String, Reason)> = (0..REPORT_ERRORS_MAX)
+        .map(|i| (format!("/{key}/{i}"), Reason::Type))
+        .collect();
+    assert_eq!(found(errors.kept()), listed);
+    assert_eq!(
+        errors.omitted(),
+        u64::try_from(wrong - REPORT_ERRORS_MAX).unwrap()
+    );
+    let indices: usize = (0..wrong).map(|i: usize| 1 + i.to_string().len()).sum();
+    let pointers: usize = listed.iter().map(|(pointer, _)| pointer.len()).sum();
+    assert_eq!(written, 1 + key.len() + indices + pointers);
+    // The same errors, in the same order, as the report of every error would list first.
+    let loaded = Schema::load(&schema).unwrap();
+    assert_eq!(loaded.validate(&document, CODE), errors);
+    let report = errors.into_report().unwrap();
+    assert_eq!(report.errors().count(), REPORT_ERRORS_MAX);
+    assert_eq!(
+        report.omitted().get(),
+        u64::try_from(wrong - REPORT_ERRORS_MAX).unwrap()
+    );
+    // A missing member is reported at a pointer that names it: once the list is full, the
+    // checker counts the error without writing that name either.
+    let schema = json!({
+        "type": "object",
+        "additionalProperties": {
+            "type": "array",
+            "items": {"type": "object", "required": ["r"], "properties": {"r": {"type": "integer"}}}
+        }
+    });
+    let document = json!({ key.clone(): vec![json!({}); wrong] });
+    let (errors, written) = checked_with_work(&schema, &document);
+    let listed: Vec<(String, Reason)> = (0..REPORT_ERRORS_MAX)
+        .map(|i| (format!("/{key}/{i}/r"), Reason::Missing))
+        .collect();
+    assert_eq!(found(errors.kept()), listed);
+    assert_eq!(
+        errors.omitted(),
+        u64::try_from(wrong - REPORT_ERRORS_MAX).unwrap()
+    );
+    let pointers: usize = listed.iter().map(|(pointer, _)| pointer.len()).sum();
+    assert_eq!(
+        written,
+        1 + key.len() + indices + REPORT_ERRORS_MAX * "/r".len() + pointers
     );
 }

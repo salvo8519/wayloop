@@ -13,6 +13,7 @@
 use core::num::NonZeroU32;
 
 use serde_json::{Map, Value};
+use wayloop_schemas::KeptErrors;
 use wayloop_schemas::artifact::ArtifactKind;
 use wayloop_schemas::contract::rules::SCHEMA_VERSION;
 use wayloop_schemas::contract::{Area, CONTRACTS, Contract, Embedded, HANDOVER, Part, Reread};
@@ -218,8 +219,14 @@ pub(crate) fn load_all(kinds: &[Kind]) -> Result<Vec<Loaded>, Box<Error>> {
 pub(crate) enum Checked {
     /// The document is valid; it is given in the current version of its type.
     Valid(Map<String, Value>),
-    /// The document is refused, with every error found.
-    Refused(Vec<Error>),
+    /// The document is refused: the errors kept, at most the cap of a report, and the number
+    /// of the errors of its schema found beyond them, counted and not built (#423).
+    Refused {
+        /// The errors kept, in the order of the stages.
+        errors: Vec<Error>,
+        /// The errors of the schema found after `errors` was full.
+        omitted: u64,
+    },
     /// The engine failed: a migration gave a document that the current schema refuses.
     Failed(Box<Error>),
 }
@@ -227,7 +234,7 @@ pub(crate) enum Checked {
 impl Loaded {
     /// The errors of `value` against the schema of the current version, with the code of the
     /// type.
-    fn against_current(&self, value: &Value) -> Vec<Error> {
+    fn against_current(&self, value: &Value) -> KeptErrors {
         self.versions
             .last()
             .map(|s| s.validate(value, self.code.clone()))
@@ -250,14 +257,17 @@ impl Loaded {
         let Some(version) = given.and_then(integer) else {
             // Missing or not an integer: the schema of the current version reports it, with
             // every other error of the document, in one pass (ADR 0009 C3).
-            return Checked::Refused(in_stage_order(self.against_current(&value)));
+            return refused(self.against_current(&value));
         };
         if !is_safe(version) {
             let message = format!(
                 "The version {version} is beyond the accepted range of integers, \
                  plus or minus {SAFE_INTEGER}."
             );
-            return Checked::Refused(vec![Error::new(code.clone(), message, at, Reason::Range)]);
+            return Checked::Refused {
+                errors: vec![Error::new(code.clone(), message, at, Reason::Range)],
+                omitted: 0,
+            };
         }
         let found = usize::try_from(version)
             .ok()
@@ -281,11 +291,14 @@ impl Loaded {
                 Reason::Enum,
             )
             .with_expected(known);
-            return Checked::Refused(vec![error]);
+            return Checked::Refused {
+                errors: vec![error],
+                omitted: 0,
+            };
         };
         let errors = schema.validate(&value, code.clone());
         if !errors.is_empty() {
-            return Checked::Refused(in_stage_order(errors));
+            return refused(errors);
         }
         let mut current = document.clone();
         for migration in self.migrations.iter().skip(index) {
@@ -294,7 +307,7 @@ impl Loaded {
         // The current schema checks the migrated document: a migration that breaks it is a
         // defect of the engine, never a refusal of the input.
         let latest = self.against_current(&Value::Object(current.clone()));
-        if let Some(first) = latest.into_iter().next() {
+        if let Some(first) = latest.kept().first() {
             return Checked::Failed(boxed(format!(
                 "The migration of a {} from version {version} gives a document that the \
                  current schema refuses: {first}",
@@ -302,6 +315,16 @@ impl Loaded {
             )));
         }
         Checked::Valid(current)
+    }
+}
+
+/// The refusal of a document with the errors of its schema `errors`, the kept ones in the order
+/// of the stages.
+fn refused(errors: KeptErrors) -> Checked {
+    let (errors, omitted) = errors.into_parts();
+    Checked::Refused {
+        errors: in_stage_order(errors),
+        omitted,
     }
 }
 

@@ -568,7 +568,9 @@ fn errors(contract: &Contract, document: &Value) -> Vec<Error> {
     let schema = contract_schema(file.registered, file.direction).unwrap();
     let errors = Schema::load(&schema)
         .unwrap()
-        .validate(document, Code::new("event_schema"));
+        .validate(document, Code::new("event_schema"))
+        .kept()
+        .to_vec();
     // In draft 2020-12 a format is an annotation, so the oracle judges every document whose
     // errors are not of a format; the formats have their own oracle in the tests of the core. A
     // member set to null is not given (ADR 0009 C2), which JSON Schema does not say, so a

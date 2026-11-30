@@ -850,11 +850,7 @@ impl ErrorReport {
     /// bounded whatever the input (#416).
     #[must_use]
     pub fn from_errors(errors: impl IntoIterator<Item = Error>) -> Option<Self> {
-        let mut kept = KeptErrors::default();
-        for error in errors {
-            kept.push(error);
-        }
-        kept.into_report()
+        errors.into_iter().collect::<KeptErrors>().into_report()
     }
 
     /// The report of one error.
@@ -928,6 +924,49 @@ impl KeptErrors {
         Ok(())
     }
 
+    /// Counts `count` errors found after the list was full and never built, as
+    /// [`Self::push_with`] counts one: the errors that another reader of the same input, such as
+    /// a schema checker, only counted. The count is added only to a full list, so that the
+    /// report still reads back; `false` when the list is not full and `count` is above 0, and
+    /// nothing is counted.
+    #[must_use]
+    pub fn omit(&mut self, count: u64) -> bool {
+        if count == 0 {
+            return true;
+        }
+        if !self.is_full() {
+            return false;
+        }
+        self.unkept = self.unkept.saturating_add(count);
+        true
+    }
+
+    /// The errors kept, in the order they were found.
+    #[must_use]
+    pub fn kept(&self) -> &[Error] {
+        &self.kept
+    }
+
+    /// The number of errors found after the list was full, counted and not kept.
+    #[must_use]
+    pub const fn omitted(&self) -> u64 {
+        self.unkept
+    }
+
+    /// Whether no error was found, kept or counted: errors are counted only once the list is
+    /// full.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+
+    /// The errors kept, in the order they were found, and the number of the errors counted
+    /// after them.
+    #[must_use]
+    pub fn into_parts(self) -> (Vec<Error>, u64) {
+        (self.kept, self.unkept)
+    }
+
     /// The report of the errors, in the order they were found, with the errors counted beyond
     /// the list in `errors_omitted`; `None` when there is none.
     #[must_use]
@@ -939,6 +978,24 @@ impl KeptErrors {
             rest: kept.collect(),
             omitted: ErrorCount::new(self.unkept),
         })
+    }
+}
+
+impl Extend<Error> for KeptErrors {
+    /// Keeps or counts each of `errors` in turn, as [`KeptErrors::push`].
+    fn extend<I: IntoIterator<Item = Error>>(&mut self, errors: I) {
+        for error in errors {
+            self.push(error);
+        }
+    }
+}
+
+impl FromIterator<Error> for KeptErrors {
+    /// The first [`REPORT_ERRORS_MAX`] of `errors` kept, the others counted.
+    fn from_iter<I: IntoIterator<Item = Error>>(errors: I) -> Self {
+        let mut kept = Self::default();
+        kept.extend(errors);
+        kept
     }
 }
 
@@ -1819,6 +1876,25 @@ mod tests {
                 }
             }
             assert_eq!(kept.is_full(), count >= REPORT_ERRORS_MAX, "{count}");
+            assert_eq!(kept.kept().len(), count.min(REPORT_ERRORS_MAX), "{count}");
+            assert_eq!(kept.is_empty(), count == 0, "{count}");
+            // #423: errors counted by another reader are added only to a full list, so that
+            // the report still reads back; 0 more errors are accepted on any list.
+            let mut counted = kept.clone();
+            assert!(counted.omit(0), "{count}");
+            assert_eq!(counted.omit(3), count >= REPORT_ERRORS_MAX, "{count}");
+            let added = if count >= REPORT_ERRORS_MAX { 3 } else { 0 };
+            assert_eq!(counted.omitted(), kept.omitted() + added, "{count}");
+            let counted = counted.into_report().unwrap();
+            assert_eq!(
+                serde_json::from_value::<ErrorReport>(serde_json::to_value(&counted).unwrap())
+                    .unwrap(),
+                counted,
+                "{count}"
+            );
+            let (listed, omitted) = kept.clone().into_parts();
+            assert_eq!(listed, kept.kept(), "{count}");
+            assert_eq!(omitted, kept.omitted(), "{count}");
             let report = kept.into_report().unwrap();
             assert_eq!(
                 report.errors().count(),

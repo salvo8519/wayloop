@@ -114,14 +114,20 @@
 //! A schema is at most [`MAX_DEPTH`] levels of subschemas deep, counted through `$ref`; a
 //! reference that reaches itself is refused. The interpreter descends into a document only
 //! where its schema does, so its recursion is bounded by [`MAX_DEPTH`] whatever the document.
+//!
+//! Every error is found, but only the first ones, within the cap of a report
+//! ([`REPORT_ERRORS_MAX`](wayloop_schemas::contract::rules::REPORT_ERRORS_MAX)), are built with
+//! their pointer; the others are counted (#423). The pointer of an error is a copy of the path
+//! walked to the value, so a key above many wrong values is copied at most that many times.
 
 use core::fmt;
 
 use serde_json::Value;
 
+use wayloop_schemas::KeptErrors;
 use wayloop_schemas::contract::{ContractError, Direction, Registered};
 
-use crate::{Code, Error, Pointer};
+use crate::{Code, Pointer};
 
 mod check;
 pub(crate) mod closest;
@@ -258,14 +264,17 @@ impl Schema {
         load::load(schema).map(|compiled| Self { compiled })
     }
 
-    /// Every error of `document` against this schema, in document order, each with the
-    /// given `code`; empty when the document is valid.
+    /// The errors of `document` against this schema, in document order, each with the given
+    /// `code`: the first
+    /// [`REPORT_ERRORS_MAX`](wayloop_schemas::contract::rules::REPORT_ERRORS_MAX) are kept and the others counted without being
+    /// built, so that the work stays linear in the size of the document (#423); empty when the
+    /// document is valid.
     #[must_use]
-    pub fn validate(&self, document: &Value, code: Code) -> Vec<Error> {
+    pub fn validate(&self, document: &Value, code: Code) -> KeptErrors {
         let mut checker = check::Checker {
             schema: &self.compiled,
             code,
-            errors: Vec::new(),
+            errors: KeptErrors::default(),
             naming: false,
             #[cfg(test)]
             written: 0,

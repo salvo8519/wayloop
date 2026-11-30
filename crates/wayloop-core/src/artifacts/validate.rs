@@ -26,7 +26,9 @@ use wayloop_schemas::validate::{
     RoadmapUnreadable, ValidateData, Waiver,
 };
 use wayloop_schemas::value::{Line, ProjectPath};
-use wayloop_schemas::{DefaultApplied, Diagnostics, ErrorReport, NotDone, NotDoneReason, Outcome};
+use wayloop_schemas::{
+    DefaultApplied, Diagnostics, ErrorReport, KeptErrors, NotDone, NotDoneReason, Outcome,
+};
 
 use super::identifiers::{self, Indexed};
 use super::input::{self, Body, Entry, Input, Place};
@@ -45,8 +47,13 @@ use crate::{Check, Error, Pointer, Reason};
 pub(crate) struct Validation {
     /// One summary per document, in the order of the input.
     pub(crate) documents: Vec<DocumentSummary>,
-    /// Every error found, in one pass.
+    /// Every error found, in one pass, except the errors of a schema found beyond the cap of a
+    /// report, which are only counted in `omitted`.
     pub(crate) errors: Vec<Error>,
+    /// The errors of the schemas found beyond the cap of a report and never built (#423): a
+    /// document refused with that many errors fills the report by itself, so they are counted
+    /// after every error listed.
+    pub(crate) omitted: u64,
     /// Warnings: the set is not refused for them.
     pub(crate) warnings: Vec<Error>,
     /// The checks not run, each once, in the order of their identifiers.
@@ -593,7 +600,10 @@ fn checked(
             Ok(read) => return Some(read),
             Err(failure) => validation.failures.push(*failure),
         },
-        Checked::Refused(errors) => validation.errors.extend(errors.into_iter().map(located)),
+        Checked::Refused { errors, omitted } => {
+            validation.errors.extend(errors.into_iter().map(located));
+            validation.omitted = validation.omitted.saturating_add(omitted);
+        }
         Checked::Failed(failure) => validation.failures.push(*failure),
     }
     None
@@ -688,7 +698,7 @@ pub(crate) fn run_with(input: &Value, kinds: &[Kind]) -> Ran {
         Ok(schema) => schema,
         Err(failure) => return alone(failed(*failure)),
     };
-    if let Some(report) = ErrorReport::from_errors(schema.validate(input, COMMAND_INPUT)) {
+    if let Some(report) = schema.validate(input, COMMAND_INPUT).into_report() {
         return alone(refused(report));
     }
     if let Some(report) = ErrorReport::from_errors(input::rules(input)) {
@@ -703,7 +713,13 @@ pub(crate) fn run_with(input: &Value, kinds: &[Kind]) -> Ran {
         return alone(Outcome::failed(report).unwrap_or_else(not_an_outcome));
     }
     let diagnostics = Diagnostics::new(validation.warnings, validation.not_done, validation.checks);
-    let outcome = match ErrorReport::from_errors(validation.errors) {
+    let mut errors: KeptErrors = validation.errors.into_iter().collect();
+    if !errors.omit(validation.omitted) {
+        return alone(failed(Error::internal(
+            "The engine counted errors of a schema beyond a report that is not full.",
+        )));
+    }
+    let outcome = match errors.into_report() {
         Some(report) => refused(report),
         None => Outcome::success(ValidateData {
             documents: validation.documents,
