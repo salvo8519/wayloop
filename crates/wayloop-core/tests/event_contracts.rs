@@ -34,12 +34,13 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use wayloop_core::ledger::checklist::Checklist;
 use wayloop_core::schema::{Schema, contract_schema};
 use wayloop_core::{Code, Error, Pointer, Reason};
 use wayloop_schemas::contract::{Area, CONTRACTS, Contract, EVENTS, PULL_REQUEST_RESULT, Part};
 use wayloop_schemas::event::checklist::{
-    Checklist, ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemRefuted,
-    ChecklistItemsDefined, ItemId,
+    ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemRefuted, ChecklistItemsDefined,
+    ItemId,
 };
 use wayloop_schemas::event::kinds::{CheckConclusion, ReleaseReason};
 use wayloop_schemas::event::refusal_reason;
@@ -80,12 +81,12 @@ fn payloads() -> Vec<(&'static str, Value)> {
     vec![
         (
             "approval_recorded",
-            json!({"gate": GATE, "decision": "approve", "by": "@example-owner", "proposal_sha256": HASH}),
+            json!({"approves": "gate", "gate": GATE, "decision": "approve", "by": "@example-owner", "proposal_sha256": HASH}),
         ),
         (
             "approval_recorded",
             json!({
-                "decision": "approve", "by": "@example-owner",
+                "approves": "status_change", "decision": "approve", "by": "@example-owner",
                 "status_change": {"artifact": "SPEC-0009", "from": "draft", "to": "approved"}
             }),
         ),
@@ -111,6 +112,14 @@ fn payloads() -> Vec<(&'static str, Value)> {
                 "attempt": 3, "source": "review", "failing_checks": [], "failing_items": [],
                 "uncovered_units": ["0009/R10/AC1", "0009/R6/AC3"],
                 "note": {"tried": "A cache.", "failed": "review", "first_error": "uncovered", "next": "Test AC3."}
+            }),
+        ),
+        (
+            "attempt_failed",
+            json!({
+                "attempt": 4, "source": "pull_request_checks", "failing_checks": ["rust"],
+                "failing_items": ["C6"],
+                "note": {"tried": "A cache.", "failed": "rust", "first_error": "timeout", "next": "Retry."}
             }),
         ),
         (
@@ -172,22 +181,22 @@ fn payloads() -> Vec<(&'static str, Value)> {
         ),
         (
             "checklist_item_checked",
-            json!({"item": "C2", "step": "build", "by": {"executor": "claude_code", "holder": "agent-lane-1"}, "evidence": {"red_commit": RED}}),
+            json!({"item": "C2", "step": "build", "by": {"executor": "claude_code", "holder": "agent-lane-1"}, "evidence": {"form": "red_commit", "red_commit": RED}}),
         ),
         (
             "checklist_item_checked",
-            json!({"item": "C3", "step": "build", "by": {"executor": "claude_code", "holder": "agent-lane-1"}, "evidence": {"head_sha": HEAD}}),
+            json!({"item": "C3", "step": "build", "by": {"executor": "claude_code", "holder": "agent-lane-1"}, "evidence": {"form": "head_sha", "head_sha": HEAD}}),
         ),
         (
             "checklist_item_checked",
             json!({
                 "item": "C1", "step": "reanalysis", "by": {"executor": "claude_code", "holder": "agent-lane-1"},
-                "evidence": {"citations": [{"role": "code", "file": "src/a.rs", "line": 4, "end_line": 9}]}
+                "evidence": {"form": "citations", "citations": [{"role": "code", "file": "src/a.rs", "line": 4, "end_line": 9}]}
             }),
         ),
         (
             "checklist_item_checked",
-            json!({"item": "C6", "step": "pull_request", "evidence": {"head_sha": HEAD}}),
+            json!({"item": "C6", "step": "pull_request", "evidence": {"form": "head_sha", "head_sha": HEAD}}),
         ),
         (
             "checklist_item_confirmed",
@@ -727,7 +736,7 @@ fn ac46_checks_out_of_order_or_repeated_are_refused() {
         let document = checks_event(refused);
         assert_eq!(errors(&contract, &document), []);
         let message = read(&document).unwrap_err().to_string();
-        assert!(message.contains("sorted by code point"), "{message}");
+        assert!(message.contains("sorted by its key"), "{message}");
     }
     // Code point order: an upper-case letter sorts before a lower-case one.
     let code_points = checks_event(json!([
@@ -915,7 +924,7 @@ fn the_conditional_members_of_the_payloads_are_required_with_their_condition() {
         (
             "step_started",
             json!({"step": "review", "turn": true, "attempt": 1}),
-            vec!["lens", "verifier", "items_due"],
+            vec!["lens", "items_due", "verifier"],
         ),
         (
             "step_started",
@@ -990,8 +999,8 @@ fn the_conditional_members_of_the_payloads_are_required_with_their_condition() {
 #[test]
 fn the_members_of_the_pattern_audit_are_required_with_their_condition() {
     // SPEC-0002, Events, as amended by #376 (task T2d): the verifier of `counter_review`, the
-    // `redo_turns` of `decision` and `methodology_choice`, the status change of an approval
-    // without a gate, and the agent or the head of a confirmation.
+    // `redo_turns` of `decision` and `methodology_choice`, the member that an approval approves,
+    // the member of the form of an evidence, and the agent or the head of a confirmation.
     let cases = [
         (
             "step_started",
@@ -1008,10 +1017,32 @@ fn the_members_of_the_pattern_audit_are_required_with_their_condition() {
             json!({"kind": "question", "question": {"category": "methodology_choice", "text": "Which?", "options": []}}),
             vec!["question/redo_turns"],
         ),
+        // ADR 0009 C4: a choice is a discriminant and the member it names (#393, decided by
+        // the maintainer on 2026-11-30).
         (
             "approval_recorded",
-            json!({"decision": "approve", "by": "@example-owner"}),
+            json!({"approves": "status_change", "decision": "approve", "by": "@example-owner"}),
             vec!["status_change"],
+        ),
+        (
+            "approval_recorded",
+            json!({"approves": "gate", "decision": "approve", "by": "@example-owner"}),
+            vec!["gate"],
+        ),
+        (
+            "checklist_item_checked",
+            json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {"form": "head_sha"}}),
+            vec!["evidence/head_sha"],
+        ),
+        (
+            "checklist_item_checked",
+            json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {"form": "red_commit"}}),
+            vec!["evidence/red_commit"],
+        ),
+        (
+            "checklist_item_checked",
+            json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {"form": "citations"}}),
+            vec!["evidence/citations"],
         ),
         (
             "checklist_item_confirmed",
@@ -1789,13 +1820,16 @@ fn agent(holder: &str) -> Value {
 
 /// One case per rule of one checklist event that the subset cannot state (SPEC-0003, Payloads;
 /// #376): the identifiers of a definition in the order the engine assigns them, the target of
-/// the kind of each item, one form of evidence, the agent of an agent confirmation only, the
-/// head of an engine confirmation only, and the issue of the header always.
+/// the kind of each item, the member of the form of the evidence and no other, a citation in
+/// order, the agent of an agent confirmation only, the head of an engine confirmation only, and
+/// the issue of the header always, for the checklist events and for `ruling_recorded`.
 fn checklist_rule_cases() -> Vec<RuleCase> {
     let item =
         |id: &str| json!({"id": id, "phase": "development", "kind": "command", "check": "rust"});
-    let checked =
-        json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {"head_sha": HEAD}});
+    let checked = json!({
+        "item": "C1", "step": "build", "by": agent("a"),
+        "evidence": {"form": "head_sha", "head_sha": HEAD}
+    });
     vec![
         // Identifiers from the next free one, in order, each once: `C<k>` then `C<k+1>`.
         (
@@ -1836,16 +1870,32 @@ fn checklist_rule_cases() -> Vec<RuleCase> {
             json!({"items": [{"id": "C1", "phase": "development", "kind": "requirement", "requirement": "0002/R70/AC1", "test": {"file": "a.rs", "name": "t"}}]}),
             true,
         ),
-        ("checklist_item_checked", checked.clone(), false),
-        // One form of evidence: a head, a red commit or citations.
+        ("checklist_item_checked", checked, false),
+        // The member of the form of the evidence and no other (ADR 0009 C4; #393, decided by
+        // the maintainer on 2026-11-30).
         (
             "checklist_item_checked",
-            json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {"head_sha": HEAD, "red_commit": RED}}),
+            json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {"form": "head_sha", "head_sha": HEAD, "red_commit": RED}}),
             true,
         ),
         (
             "checklist_item_checked",
-            json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {}}),
+            json!({
+                "item": "C1", "step": "build", "by": agent("a"),
+                "evidence": {
+                    "form": "red_commit", "red_commit": RED,
+                    "citations": [{"role": "code", "file": "a.rs", "line": 1, "end_line": 1}]
+                }
+            }),
+            true,
+        ),
+        // The last line of a citation is not before its first.
+        (
+            "checklist_item_checked",
+            json!({
+                "item": "C1", "step": "reanalysis", "by": agent("a"),
+                "evidence": {"form": "citations", "citations": [{"role": "code", "file": "a.rs", "line": 9, "end_line": 4}]}
+            }),
             true,
         ),
         // An engine confirmation names no agent, an agent confirmation no head.
@@ -1864,6 +1914,11 @@ fn checklist_rule_cases() -> Vec<RuleCase> {
             json!({"item": "C1", "by": agent("a"), "reason": "No test."}),
             false,
         ),
+        (
+            "ruling_recorded",
+            json!({"decision": "Keep it.", "reason": "One reader.", "cost_if_wrong": "One turn."}),
+            false,
+        ),
     ]
 }
 
@@ -1871,6 +1926,7 @@ fn checklist_rule_cases() -> Vec<RuleCase> {
 fn audit_rule_cases() -> Vec<RuleCase> {
     let change = json!({"artifact": "SPEC-0009", "from": "draft", "to": "approved"});
     let note = json!({"tried": "t", "failed": "f", "first_error": "e", "next": "n"});
+    let failed = |source: &str| json!({"attempt": 1, "source": source, "failing_checks": [], "failing_items": ["C1"], "note": note});
     vec![
         // `redo_turns` is a member of the questions of `decision` and `methodology_choice` only.
         (
@@ -1878,21 +1934,26 @@ fn audit_rule_cases() -> Vec<RuleCase> {
             json!({"kind": "question", "question": {"category": "broken_plan", "text": "Which?", "options": [], "redo_turns": 2}}),
             true,
         ),
-        // `approval_recorded` names a gate or a status change, never both, and a status change
-        // is accepted by an approval only.
+        // `approval_recorded` gives the member that `approves` names and not the other, and a
+        // status change is accepted by an approval only.
         (
             "approval_recorded",
-            json!({"gate": GATE, "decision": "approve", "by": "@example-owner", "status_change": change}),
+            json!({"approves": "status_change", "gate": GATE, "decision": "approve", "by": "@example-owner", "status_change": change}),
             true,
         ),
         (
             "approval_recorded",
-            json!({"decision": "reject", "by": "@example-owner", "status_change": change}),
+            json!({"approves": "gate", "gate": GATE, "decision": "approve", "by": "@example-owner", "status_change": change}),
             true,
         ),
         (
             "approval_recorded",
-            json!({"decision": "approve", "by": "@example-owner", "status_change": change, "proposal_sha256": HASH}),
+            json!({"approves": "status_change", "decision": "reject", "by": "@example-owner", "status_change": change}),
+            true,
+        ),
+        (
+            "approval_recorded",
+            json!({"approves": "status_change", "decision": "approve", "by": "@example-owner", "status_change": change, "proposal_sha256": HASH}),
             true,
         ),
         // A status change changes the status, and only the last part of a head carries them.
@@ -1931,7 +1992,22 @@ fn audit_rule_cases() -> Vec<RuleCase> {
             json!({"attempt": 1, "source": "checklist", "failing_checks": [], "failing_items": [], "uncovered_units": ["0009/R6/AC3"], "note": note}),
             true,
         ),
+        // Only the checks name failing items (#393, decided by the maintainer on 2026-11-30).
+        ("attempt_failed", failed("checklist"), true),
+        ("attempt_failed", failed("lane_overlap"), true),
+        ("attempt_failed", failed("merge_rejected"), true),
     ]
+}
+
+#[test]
+fn a_definition_holds_at_least_one_item() {
+    // SPEC-0003, Payloads: `items` of `checklist_items_defined` holds at least one item (#393,
+    // decided by the maintainer on 2026-11-30).
+    let document = event("checklist_items_defined", json!({"items": []}));
+    assert_eq!(
+        found(&errors(&contract("checklist_items_defined"), &document)),
+        [("/payload/items".to_owned(), Reason::Length)]
+    );
 }
 
 #[test]
@@ -2283,7 +2359,7 @@ fn defined(ids: &[&str]) -> ChecklistItemsDefined {
 fn checked(item: &str) -> ChecklistItemChecked {
     read(json!({
         "item": item, "step": "reanalysis", "by": agent("a"),
-        "evidence": {"citations": [{"role": "code", "file": "src/a.rs", "line": 1, "end_line": 2}]}
+        "evidence": {"form": "citations", "citations": [{"role": "code", "file": "src/a.rs", "line": 1, "end_line": 2}]}
     }))
 }
 
@@ -2311,12 +2387,18 @@ fn ac73_each_rule_of_r64_refuses_its_case_across_the_events_of_an_issue() {
     assert!(start().confirm(&confirmed("C1")).is_err());
     // Evidence of another kind: a red commit for a `requirement`.
     let red: ChecklistItemChecked = read(
-        json!({"item": "C1", "step": "reanalysis", "by": agent("a"), "evidence": {"red_commit": RED}}),
+        json!({"item": "C1", "step": "reanalysis", "by": agent("a"), "evidence": {"form": "red_commit", "red_commit": RED}}),
     );
     assert!(start().check(&red).is_err());
     // A second definition of C1, or C3 while C2 is the next free identifier.
     assert!(start().define(&defined(&["C1"])).is_err());
     assert!(start().define(&defined(&["C3"])).is_err());
+    // A definition refused at its second item adds none of its items: C2 stays the next free
+    // identifier (#393, decided by the maintainer on 2026-11-30).
+    let mut half = start();
+    assert!(half.define(&defined(&["C2", "C4"])).is_err());
+    assert_eq!(half, start());
+    assert_eq!(half.next_id(), ItemId::from_number(2));
     // A refutation of an item neither checked nor confirmed.
     assert!(start().refute(&refuted("C1")).is_err());
     // A refutation of an item confirmed in the current pass validates.
@@ -2329,6 +2411,20 @@ fn ac73_each_rule_of_r64_refuses_its_case_across_the_events_of_an_issue() {
     assert!(checklist.confirm(&confirmed("C1")).is_err());
     assert!(checklist.refute(&refuted("C1")).is_err());
     checklist.check(&checked("C1")).unwrap();
+    // A return to `verify` without an attempt sets a confirmed item back to checked (SPEC-0002,
+    // Later passes): it is confirmed again, and can still be refuted in between.
+    let one = ItemId::from_number(1).unwrap();
+    checklist.confirm(&confirmed("C1")).unwrap();
+    checklist.unconfirm(one);
+    checklist.refute(&refuted("C1")).unwrap();
+    checklist.confirm(&confirmed("C1")).unwrap();
+    // A dropped item is left as it is by a return.
+    let mut kept = start();
+    kept.drop_item(one);
+    let dropped_before = kept.clone();
+    kept.unconfirm(one);
+    kept.reopen(one);
+    assert_eq!(kept, dropped_before);
     // An item dropped under SPEC-0002 R87 is never checked, confirmed or refuted again.
     let mut dropped = start();
     dropped.drop_item(ItemId::from_number(1).unwrap());
@@ -2340,10 +2436,10 @@ fn ac73_each_rule_of_r64_refuses_its_case_across_the_events_of_an_issue() {
     valid.define(&defined(&["C2", "C3"])).unwrap();
     valid.check(&checked("C3")).unwrap();
     valid.confirm(&confirmed("C3")).unwrap();
-    assert_eq!(valid.next_id(), ItemId::from_number(4).unwrap());
+    assert_eq!(valid.next_id(), ItemId::from_number(4));
     // A command item of the phase `review` is the only item the engine checks without an agent.
     let unchecked_by: ChecklistItemChecked = read(
-        json!({"item": "C1", "step": "build", "evidence": {"citations": [{"role": "code", "file": "a.rs", "line": 1, "end_line": 1}]}}),
+        json!({"item": "C1", "step": "build", "evidence": {"form": "citations", "citations": [{"role": "code", "file": "a.rs", "line": 1, "end_line": 1}]}}),
     );
     assert!(start().check(&unchecked_by).is_err());
 }

@@ -331,8 +331,10 @@ or 64 lower-case hexadecimal digits), `coverage-unit` (`<spec>/R<k>/AC<k>`), `cu
 Versioning 2.0.0), `project-name` (the slug of the project, in the form of `capability`),
 `artifact-id` (the identifier of any artifact type, one of the identifier formats above) and
 `subject-id` (an `artifact-id` or `configuration`), and the forms of the checklist of an issue:
-`item-id` (`C` and a number from 1, the identifier of an item) and `requirement-ref` (a
-requirement `<spec>/R<k>` or a `coverage-unit`, what an item meets). The documentation of the module lists each form and each fix. The list of named
+`item-id` (`C` and a number from 1 to 4294967295, the identifier of an item) and
+`requirement-ref` (a requirement `<spec>/R<k>` or a `coverage-unit`, what an item meets). The
+documentation of the module lists each form and each fix; `coverage-unit` and `requirement-ref`
+take the same fix. The list of named
 formats is one enum, `wayloop_schemas::Format`, and the format checker of the core matches on
 it exhaustively: a format added to the enum does not compile until the core checks it.
 

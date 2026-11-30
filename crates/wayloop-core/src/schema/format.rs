@@ -4,16 +4,16 @@
 //! Every check works on ASCII and reads the text once; no regular expression is involved. A
 //! fix is offered only when it is a value the format accepts and differs from the text.
 
+use wayloop_schemas::event::checklist::{ITEM_PREFIX, ItemId};
 use wayloop_schemas::hash::{CommitSha, Sha256, is_lower_hex};
+// The written forms of numbers are shared with the reading of the contract types, so that the
+// format checker and the types read one rule (ADR 0030).
+use wayloop_schemas::number::{all_digits, is_counter, is_sequence};
 use wayloop_schemas::time::{Fraction, Timestamp, is_date, is_utc_date_time};
 use wayloop_schemas::value::{
     CONFIGURATION_SUBJECT, CoverageUnit, ProjectPath, RequirementRef, TrackerHandle,
 };
 use wayloop_schemas::{CURRENCY_CHARS, Format, Pointer, UUID_CHARS};
-
-// The written forms of numbers are shared with the reading of the contract types, so that the
-// format checker and the types read one rule (ADR 0030).
-pub(crate) use wayloop_schemas::number::{all_digits, is_counter, is_sequence};
 
 /// How a named format is checked. The match in [`shape`] is exhaustive over [`Format`], the
 /// one list of named formats shared with the generator of `wayloop-schemas` (ADR 0030 G2): a
@@ -52,8 +52,11 @@ enum Shape {
     Milestone,
     /// `HANDOVER-<issue>-<k>`, both numbers from 1.
     Handover,
-    /// `<PREFIX><k>`, a part of an artifact or an item of a checklist: a number from 1.
+    /// `<PREFIX><k>`, a part of an artifact: a number from 1.
     Part(&'static str),
+    /// `C<k>`, an item of a checklist: a part whose number is bounded by its type, as
+    /// [`ItemId::accepts`] reads it, so that the format and the type accept the same texts.
+    Item,
     /// An RFC 6901 JSON pointer, as [`Pointer::parse`] reads it.
     JsonPointer,
     /// The full name of a git commit, as [`CommitSha::accepts`] reads it.
@@ -103,7 +106,7 @@ const fn shape(format: Format) -> Shape {
         Format::CriterionId => Shape::Part("AC"),
         Format::DecisionId => Shape::Part("D"),
         Format::QuestionId => Shape::Part("Q"),
-        Format::ItemId => Shape::Part("C"),
+        Format::ItemId => Shape::Item,
         Format::RequirementRef => Shape::RequirementRef,
         Format::JsonPointer => Shape::JsonPointer,
         Format::CommitSha => Shape::CommitSha,
@@ -127,10 +130,19 @@ pub(crate) fn accepts(format: Format, text: &str) -> bool {
 /// The prefix of `format` when it is the identifier of a part, such as `R` of a requirement or
 /// `C` of an item of a checklist; `None` for any other format.
 pub(crate) const fn part_prefix(format: Format) -> Option<&'static str> {
-    if let Shape::Part(prefix) = shape(format) {
-        Some(prefix)
-    } else {
-        None
+    match shape(format) {
+        Shape::Part(prefix) => Some(prefix),
+        Shape::Item => Some(ITEM_PREFIX),
+        _ => None,
+    }
+}
+
+/// The prefix of `format` when it is the identifier of an artifact of one type, such as `SPEC`
+/// of a specification; `None` for any other format.
+const fn sequence_prefix(format: Format) -> Option<&'static str> {
+    match shape(format) {
+        Shape::Sequence([prefix]) => Some(prefix),
+        _ => None,
     }
 }
 
@@ -172,6 +184,7 @@ impl Shape {
                 .and_then(|rest| rest.split_once('-'))
                 .is_some_and(|(issue, k)| is_counter(issue) && is_counter(k)),
             Shape::Part(prefix) => text.strip_prefix(prefix).is_some_and(is_counter),
+            Shape::Item => ItemId::accepts(text),
             Shape::JsonPointer => Pointer::parse(text).is_some(),
             Shape::CommitSha => CommitSha::accepts(text),
             Shape::CoverageUnit => CoverageUnit::accepts(text),
@@ -197,7 +210,6 @@ impl Shape {
             | Shape::SessionId
             | Shape::JsonPointer
             | Shape::CommitSha
-            | Shape::CoverageUnit
             | Shape::Currency
             | Shape::Uuid
             | Shape::SemanticVersion => None,
@@ -213,8 +225,8 @@ impl Shape {
             Shape::PolicyName => Some(text.to_ascii_lowercase()),
             Shape::Sequence(prefixes) => prefixes.iter().find_map(|prefix| {
                 after_prefix(text, &[prefix])
-                    .and_then(number)
-                    .map(|n| format!("{prefix}-{n:0>4}"))
+                    .and_then(sequence_number)
+                    .map(|n| format!("{prefix}-{n}"))
             }),
             Shape::Milestone => after_prefix(text, &["MILESTONE", "M"])
                 .and_then(number)
@@ -223,10 +235,11 @@ impl Shape {
                 let (issue, k) = rest.split_once('-')?;
                 Some(format!("HANDOVER-{}-{}", number(issue)?, number(k)?))
             }),
-            Shape::Part(prefix) => after_prefix(text, &[prefix])
-                .and_then(number)
-                .map(|n| format!("{prefix}{n}")),
-            Shape::RequirementRef => requirement_fix(text),
+            Shape::Part(prefix) => part_fix(prefix, text),
+            Shape::Item => part_fix(ITEM_PREFIX, text),
+            // A coverage unit is a requirement reference of three parts: the same fix, which
+            // `accepts` below keeps only when it has the three parts.
+            Shape::RequirementRef | Shape::CoverageUnit => requirement_fix(text),
             Shape::OneOf(formats, _) => formats.iter().find_map(|format| fix(*format, text)),
         }?;
         (candidate != text && self.accepts(&candidate)).then_some(candidate)
@@ -298,14 +311,33 @@ pub(crate) fn hyphenated_words_fix(text: &str) -> Option<String> {
 fn requirement_fix(text: &str) -> Option<String> {
     let mut parts = text.split('/');
     let spec = parts.next()?;
-    let spec = number(after_prefix(spec, &["SPEC"]).unwrap_or(spec))?;
-    let requirement = after_prefix(parts.next()?, &["R"]).and_then(number)?;
-    let mut fixed = format!("{spec:0>4}/R{requirement}");
+    let spec = sequence_prefix(Format::SpecId)
+        .and_then(|prefix| after_prefix(spec, &[prefix]))
+        .unwrap_or(spec);
+    let mut fixed = format!(
+        "{}/{}",
+        sequence_number(spec)?,
+        part_fix(part_prefix(Format::RequirementId)?, parts.next()?)?
+    );
     if let Some(criterion) = parts.next() {
-        let criterion = after_prefix(criterion, &["AC"]).and_then(number)?;
-        fixed = format!("{fixed}/AC{criterion}");
+        let criterion = part_fix(part_prefix(Format::CriterionId)?, criterion)?;
+        fixed = format!("{fixed}/{criterion}");
     }
     parts.next().is_none().then_some(fixed)
+}
+
+/// The part `text` written in its one form, `prefix` and its number without leading zeros,
+/// whatever the case of the prefix and with an optional separator after it.
+fn part_fix(prefix: &str, text: &str) -> Option<String> {
+    after_prefix(text, &[prefix])
+        .and_then(number)
+        .map(|n| format!("{prefix}{n}"))
+}
+
+/// The sequence of an identifier of an artifact written in its one form: the number of `text`
+/// padded to four digits.
+fn sequence_number(text: &str) -> Option<String> {
+    number(text).map(|n| format!("{n:0>4}"))
 }
 
 /// What follows the first of `prefixes` that starts `text`, ignoring ASCII case, and one
@@ -323,7 +355,7 @@ fn after_prefix<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
 /// The digits of `text` without leading zeros (`0` for zeros only), when `text` is one or
 /// more ASCII digits.
 fn number(text: &str) -> Option<&str> {
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+    if !all_digits(text) {
         return None;
     }
     let trimmed = text.trim_start_matches('0');
@@ -447,11 +479,10 @@ mod tests {
             }
             assert_eq!(
                 part_prefix(format).is_some(),
-                matches!(shape(format), Shape::Part(_)),
+                matches!(shape(format), Shape::Part(_) | Shape::Item),
                 "{name}"
             );
-            if let Shape::Part(prefix) = shape(format) {
-                assert_eq!(part_prefix(format), Some(prefix));
+            if let Some(prefix) = part_prefix(format) {
                 assert!(name.ends_with("-id"), "{name}");
                 assert!(accepts(format, &format!("{prefix}1")), "{name}");
             }

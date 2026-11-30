@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 4fff58756137
+source_hash: 27e526786c41
 ---
 # Architettura
 
@@ -351,9 +351,10 @@ un commit git, 40 o 64 cifre esadecimali minuscole), `coverage-unit` (`<spec>/R<
 (Semantic Versioning 2.0.0), `project-name` (lo slug del progetto, nella forma di `capability`),
 `artifact-id` (l'identificativo di qualsiasi tipo di artefatto, uno dei formati di
 identificativo sopra) e `subject-id` (un `artifact-id` o `configuration`), e le forme della
-checklist di una issue: `item-id` (`C` e un numero da 1, l'identificativo di una voce) e
-`requirement-ref` (un requisito `<spec>/R<k>` o una `coverage-unit`, ciò che una voce
-soddisfa). La documentazione del modulo elenca ogni forma e ogni correzione.
+checklist di una issue: `item-id` (`C` e un numero da 1 a 4294967295, l'identificativo di una
+voce) e `requirement-ref` (un requisito `<spec>/R<k>` o una `coverage-unit`, ciò che una voce
+soddisfa). La documentazione del modulo elenca ogni forma e ogni correzione; `coverage-unit` e
+`requirement-ref` hanno la stessa correzione.
 L'elenco dei formati con nome è un solo enum, `wayloop_schemas::Format`, e il controllo dei
 formati del core lo esamina in modo esaustivo: un formato aggiunto all'enum non compila finché
 il core non lo controlla.

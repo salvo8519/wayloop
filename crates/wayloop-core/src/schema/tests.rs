@@ -54,7 +54,8 @@ fn oracle_format(name: &str, text: &str) -> bool {
         "criterion-id" => part_of("AC"),
         "decision-id" => part_of("D"),
         "question-id" => part_of("Q"),
-        "item-id" => part_of("C"),
+        // The number of an item is bounded by its type, a `u32`.
+        "item-id" => part_of("C") && text.get(1..).is_some_and(|n| n.parse::<u32>().is_ok()),
         "utc-date-time" => {
             let re = DATE_TIME.get_or_init(|| {
                 full("([0-9]{4}-[0-9]{2}-[0-9]{2})T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z")
@@ -1062,7 +1063,18 @@ const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 38] = [
     (
         "item-id",
         &["C1", "C9", "C10", "C4294967295"],
-        &["C0", "C01", "c1", "C", "1", "C-1", "C1a", "CC1", ""],
+        &[
+            "C0",
+            "C01",
+            "c1",
+            "C",
+            "1",
+            "C-1",
+            "C1a",
+            "CC1",
+            "C4294967296",
+            "",
+        ],
     ),
     (
         "commit-sha",
@@ -1516,12 +1528,18 @@ fn fixes_of_formats() {
         ("item-id", "C-3", Some("C3")),
         ("item-id", "C 3", Some("C3")),
         ("item-id", "C0", None),
+        ("item-id", "C04294967296", None),
         ("requirement-ref", "0002/r70", Some("0002/R70")),
         ("requirement-ref", "SPEC-0002/R70/ac3", Some("0002/R70/AC3")),
         ("requirement-ref", "2/R070", Some("0002/R70")),
         ("requirement-ref", "0002/R0", None),
         ("requirement-ref", "0002/R70/", None),
         ("requirement-ref", "0002/X70", None),
+        // A coverage unit takes the fix of a requirement reference, with its three parts only.
+        ("coverage-unit", "0009/r6/ac3", Some("0009/R6/AC3")),
+        ("coverage-unit", "SPEC-9/R06/AC3", Some("0009/R6/AC3")),
+        ("coverage-unit", "0009/r6", None),
+        ("coverage-unit", "0009/R6/AC0", None),
         ("item-id", "D3", None),
         ("handover-id", "handover-012-3", Some("HANDOVER-12-3")),
         ("handover-id", "HANDOVER-12", None),
