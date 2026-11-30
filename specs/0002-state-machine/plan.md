@@ -100,8 +100,14 @@ second counter-review B9, decided by the maintainer on 2026-11-25), `session_sta
 `reconciliation_required`, `coverage_planned` and `coverage_verdict`: 44 kinds. Task T2d (#393) adds
 `ruling_recorded` and the four checklist kinds of #376 (`checklist_items_defined`,
 `checklist_item_checked`, `checklist_item_confirmed`, `checklist_item_refuted`) before 0.1.0 is
-released, so that 0.1.0 registers 49 kinds and needs no `min_engine_version_raised` for them
-(SPEC-0003 R65; #376, decided by the maintainer on 2026-11-29). `subject_stopped`,
+released, so that the contracts hold 49 kinds after T2d and no ledger needs
+`min_engine_version_raised` for them (SPEC-0003 R65; #376, decided by the maintainer on
+2026-11-29). T2d does not add `issue_base_moved` and `pull_request_checks_requested`: each enters
+the contracts with the engine version that builds its requirement, `issue_base_moved` with
+SPEC-0002 R91 in task T7b and `pull_request_checks_requested` with the deadline of R38 in task
+T8, preceded in a ledger by `min_engine_version_raised` when the ledger was created by an engine
+that did not register it, as SPEC-0003 R65 says (#393, decided by the maintainer on 2026-11-30).
+`subject_stopped`,
 `loop_paused`, `loop_resumed` and `counter_review_recorded` are outside the slice. Every other
 kind of the catalogue raises the minimum engine version when it is first written (SPEC-0003
 R53).
@@ -517,10 +523,16 @@ All new or additive; no released contract changes. Every task that adds a snapsh
   the decision of #355, not a version 2; the values `lane_overlap`, `rebuild`,
   `checklist_unconfirmed` and `independent_agent_unavailable`; the code
   `checklist_item_invalid`), and the payloads of the checklist kinds and of `ruling_recorded`
-  (SPEC-0003 section Payloads). The result contracts of the steps gain
+  (SPEC-0003 section Payloads). T2d adds neither `issue_base_moved` nor
+  `pull_request_checks_requested`, which T7b and T8 add (section Event kinds registered by
+  0.1.0), nor the parts that task T2e (#426) adds once the specification decides each of them:
+  the executor call record of `handover_submitted` (R90), once the contract of the commands
+  exists; the checklist parts of `step_result` and `verification_result`, once SPEC-0002 defines
+  their form; `verify_checks` in the policy contract of SPEC-0021, once that contract exists
+  (#393, decided by the maintainer on 2026-11-30). With T2e the result contracts of the steps gain
   the checklist part, the rulings and the context (SPEC-0008 owns the result schemas of the
-  executor steps; until it is built, the slice tests them with fixtures of the core). The policy
-  contract of SPEC-0021 gains `verify_checks`. No release holds these contracts: each change
+  executor steps; until it is built, the slice tests them with fixtures of the core), and the
+  policy contract of SPEC-0021 gains `verify_checks`. No release holds these contracts: each change
   follows ADR 0030 against the snapshots of `main` and needs the maintainer's approval as a
   contract change.
 - No command contract is added: `wayloop next`, `status` and `history` belong to SPEC-0004
@@ -557,6 +569,7 @@ Acceptance criteria per task:
 | T2b | (payloads of the 44 kinds; the head required in the result of `pull_request`; `result_head_mismatch` with its `found` shape) | AC46 |
 | T2c | (the contract members of ADR 0032: `policy_set`, `limits_set`, `gate_waived`, `artifact_status_changed`, the hold reasons and the enums of section Autonomy profiles; #372) | |
 | T2d | (the contract members of #376: the checklist kinds, `ruling_recorded`, `verify_checks`, the limits and the budget, the members of `step_started`, `attempt_failed`, `branch_changes_observed`, `approval_recorded`, `gate_opened` and `gate_waived`) | AC73 (schemas), AC74 (registration) |
+| T2e | (the remaining contract parts of #376: the executor call record of `handover_submitted`, the checklist parts of `step_result` and `verification_result`, `verify_checks` in the policy contract of SPEC-0021; #393, decided by the maintainer on 2026-11-30) | |
 | T3 | AC58 (finishing part) | AC2, AC10, AC11, AC12 (genesis and format), AC17, AC26, AC49, AC50, AC56, AC57, AC58, AC65 (malformed line), each on the regenerated fixtures (B11) |
 | T4 | (dependency of P10, P11, I34, R43) | |
 | T14 | AC54, AC55 | |
