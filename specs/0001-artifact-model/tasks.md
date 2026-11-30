@@ -178,7 +178,7 @@ Prerequisites outside this specification:
 
 ## Adoption and project structure
 
-- [ ] **T19 Run wayloop validate on this repository in CI**
+- [x] **T19 Run wayloop validate on this repository in CI**
   - Covers: R3, R12 on real data; SPEC-0001 Markdown form (migration done by #229). Issue: #268.
   - Files: `justfile`, `.github/workflows/ci.yml`, `scripts/required_checks.py`, `tests/process/test_required_checks.py`.
   - Tests first: the recipe fails on a fixture repository with a broken link; passes on this repository.

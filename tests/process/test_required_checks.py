@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import required_checks as rc
+import yaml
 
 WORKFLOW = """
 name: CI
@@ -86,3 +87,17 @@ def test_comparison_with_the_ruleset() -> None:
 
 def test_the_committed_list_matches_the_workflows() -> None:
     assert rc.check(rc.required(), rc.produced_on_pull_requests()) == []
+
+
+def test_a_required_check_validates_the_artifacts_of_the_repository() -> None:
+    # SPEC-0001 T19: `just validate` runs in a job the ruleset requires, so a pull request that
+    # breaks an artifact of the repository cannot be merged.
+    workflow = yaml.safe_load((rc.WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+    required = set(rc.required())
+    gates = [
+        job.get("name", job_id)
+        for job_id, job in workflow["jobs"].items()
+        if job.get("name", job_id) in required
+        and any("just validate" in str(step.get("run", "")) for step in job.get("steps", []))
+    ]
+    assert gates, "no required job of ci.yml runs `just validate`"

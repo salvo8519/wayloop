@@ -11,8 +11,28 @@ default:
     @just --list
 
 # Full local gate: run before every pull request (CI runs the same checks).
-check: style i18n python process dup rust schemas
+check: style i18n python process dup rust schemas validate
     @echo "All checks passed."
+
+# The artifacts of a project valid against their schemas, links and statuses (`wayloop validate`,
+# docs/en/reference/validate.md), by default those of this repository; `root` is relative to it.
+# The statuses are compared with `base`. Builds the command line interface in the debug profile
+# of the other Rust recipes; a non-zero exit code of the envelope fails, and prints the envelope.
+validate root="." base="origin/main":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    cargo build --quiet --locked --package wayloop-cli || exit
+    bin="${CARGO_TARGET_DIR:-target}/debug/wayloop"
+    bin="$(cd "$(dirname "$bin")" && pwd)/wayloop"
+    cd {{quote(root)}} || exit
+    envelope=$("$bin" validate --base {{quote(base)}})
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        printf '%s\n' "$envelope"
+        echo "wayloop validate failed in "{{quote(root)}}" (exit code $status): see the envelope above." >&2
+        exit "$status"
+    fi
+    echo "wayloop validate: the artifacts of "{{quote(root)}}" are valid."
 
 # Python of the process: lint (error handling included), format, strict types. CI passes
 # `github` to annotate the findings on the pull request.

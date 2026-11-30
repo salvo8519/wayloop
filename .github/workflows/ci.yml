@@ -114,6 +114,10 @@ jobs:
         run: cargo test --workspace --doc
       - name: Rust API documentation, broken links refused (justfile)
         run: uv run just rustdoc
+      # The debug build of the command line interface is the one the process tests made above;
+      # the statuses are compared with origin/main (fetch-depth 0).
+      - name: Artifacts of this repository valid (wayloop validate, justfile)
+        run: uv run just validate
       - name: Rust line coverage in the summary
         run: |
           {
