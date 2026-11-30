@@ -366,9 +366,13 @@ Problems are fixed where they appear, without the maintainer watching for them:
   covered, and because mutation testing judges the strength of the tests better than the last
   few percent would. `just coverage` measures locally (it needs the `llvm-tools-preview`
   component); `just coverage 100` tries a floor.
-- **Mutation testing**: every week the maintenance workflow runs cargo-mutants on `wayloop-core`
-  and `wayloop-schemas` (`just mutants` locally). A mutant that survives means a change in the
-  logic that no test notices; the surviving mutants are listed in the maintenance issue.
+- **Mutation testing**: a pull request that changes `wayloop-core` or `wayloop-schemas` tests
+  the mutants of its own changed lines (CI job "Mutation testing of the changed lines",
+  `just mutants --in-diff <file>` locally). The whole set is tested in weekly slices: the
+  maintenance workflow runs four slices in parallel, chosen by the week, so the cost of a week
+  stays fixed while the core grows and every mutant is tested once every twelve weeks. A mutant
+  that survives means a change in the logic that no test notices; the summary of the job lists
+  it and the maintenance issue points to the run.
 - **Failures**: a failure of CI or of the documentation on `main`, or of a scheduled workflow,
   opens or updates one issue labelled `bug` per workflow with the failing jobs and the link to
   the log, and the next green run closes it (`scripts/failure_issue.py`). A fix references such

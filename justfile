@@ -111,9 +111,10 @@ coverage-floor floor=pure_coverage_floor:
     done
 
 # Mutation testing of the pure crates (cargo-mutants); surviving mutants in target/mutants/mutants.out/missed.txt.
-mutants:
+# Arguments pass to cargo-mutants: `--in-diff <file>` on a pull request, `--shard k/n` weekly.
+mutants *args:
     mkdir -p target/mutants
-    cargo mutants $(printf -- '--package %s ' {{pure_crates}}) --no-shuffle --output target/mutants
+    cargo mutants $(printf -- '--package %s ' {{pure_crates}}) --no-shuffle --output target/mutants {{args}}
 
 # Format everything.
 fmt:
