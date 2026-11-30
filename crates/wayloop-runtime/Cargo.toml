@@ -22,7 +22,7 @@ serde_json.workspace = true
 # used only by the buffered input behind `Parser::new_from_iter`, which the runtime does not
 # call (it uses `Parser::new_from_str`). Fallback if saphyr-parser is abandoned or keeps the
 # dependency: vendor the parser without the buffered input, or replace it.
-saphyr-parser = "0.3.4"
+saphyr-parser = "0.4.0"
 
 # `O_NONBLOCK`, to open a file without blocking on a named pipe (#416); already in the tree.
 [target.'cfg(unix)'.dependencies]
