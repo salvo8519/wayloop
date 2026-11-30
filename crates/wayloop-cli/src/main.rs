@@ -32,7 +32,8 @@ use std::process::ExitCode;
 use serde_json::Value;
 use wayloop_core::artifacts::locations::{self, MAX_INPUT_BYTES, Refused};
 use wayloop_core::{
-    Command, Context, Envelope, Reason, envelope_json, input_unreadable, run_json, usage_error,
+    Command, Context, Envelope, Reason, envelope_json, input_unreadable, is_default_ignorable,
+    run_json, usage_error,
 };
 use wayloop_runtime::project::{self, LoadError};
 
@@ -97,27 +98,21 @@ fn main() -> ExitCode {
     code
 }
 
-/// `text` with its control characters and its invisible format characters (zero-width
-/// spaces and joiners, marks and overrides of direction) escaped as Rust writes them (a line
-/// break as `\n`, an escape as `\u{1b}`), so that a path or a name read from the project can
-/// neither move the cursor nor show other text than it holds.
+/// `text` with its control characters and the characters ignorable by default (zero-width
+/// spaces and joiners, marks, embeddings, overrides and isolates of direction, and the others
+/// of the one list of the core) escaped as Rust writes them (a line break as `\n`, an escape as
+/// `\u{1b}`), so that a path or a name read from the project can neither move the cursor nor
+/// show other text than it holds.
 fn printable(text: &str) -> String {
     text.chars()
         .map(|c| {
-            if c.is_control() || is_invisible_format(c) {
+            if c.is_control() || is_default_ignorable(c) {
                 c.escape_default().to_string()
             } else {
                 c.to_string()
             }
         })
         .collect()
-}
-
-/// Whether `c` changes how text is shown without showing itself: zero-width characters and
-/// marks of direction (U+200B to U+200F), embeddings and overrides of direction (U+202A to
-/// U+202E) and isolates (U+2066 to U+2069).
-fn is_invisible_format(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Runs one command, reading standard input from `stdin`, and writes its JSON result to `out`.
@@ -560,9 +555,18 @@ mod tests {
         ] {
             assert_eq!(super::printable(&format!("a{c}b")), format!("a{written}b"));
         }
+        // The other characters ignorable by default are escaped too, from the one list of the
+        // core (#416).
+        for (c, written) in [
+            ('\u{ad}', "\\u{ad}"),
+            ('\u{2065}', "\\u{2065}"),
+            ('\u{feff}', "\\u{feff}"),
+        ] {
+            assert_eq!(super::printable(&format!("a{c}b")), format!("a{written}b"));
+        }
         // Their neighbours are shown as they are.
         for c in [
-            '\u{200a}', '\u{2010}', '\u{2029}', '\u{202f}', '\u{2065}', '\u{206a}',
+            '\u{200a}', '\u{2010}', '\u{2029}', '\u{202f}', '\u{2070}', '\u{fe10}',
         ] {
             let text = format!("a{c}b");
             assert_eq!(super::printable(&text), text, "{c:?}");

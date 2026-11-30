@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 8798f7d1a3f1
+source_hash: c6a050f5b975
 ---
 # wayloop validate
 
@@ -158,7 +158,7 @@ letto; il messaggio per una persona, con il percorso, va sullo standard error.
 | `statuses` | Lo stato di ogni artefatto rispetto al suo stato sul branch predefinito, in `base`: un cambiamento che il suo tipo ammette, e un artefatto nuovo in uno stato iniziale del suo tipo (vedi Stati rispetto al branch predefinito più sotto); solo con `base` |
 | `parts` | Nessun identificativo di parte è dato due volte nella sua lista, un dissenso nomina una decisione del suo verbale, una raccomandazione o una risposta è una delle opzioni della sua domanda, un task non dipende da sé stesso, né da un task sostituito, né da un ciclo, una modifica a delta ha al più un'operazione per requisito e nessun membro che il suo `op` rifiuta, e né un task né un criterio di accettazione è verificato da `none` accanto a una tecnica (vedi Parti più sotto) |
 | `adr_citations` | Ogni citazione `ADR <NNNN>` in `related` di una specifica viva indica un ADR di `adrs`; solo con `adrs` |
-| `title_format` | Il titolo di ogni epic e di ogni task non ha un prefisso di tipo, né un tag tra parentesi quadre all'inizio o alla fine, né un punto finale (vedi Titoli di epic e task più sotto) |
+| `title_format` | Il titolo di ogni epic e di ogni task non ha un prefisso di tipo, né un tag tra parentesi quadre all'inizio o alla fine, né un punto finale, né un controllo del testo bidirezionale (vedi Titoli di epic e task più sotto) |
 | `title_duplicate` | Due titoli di epic e task, in qualunque stato tranne `superseded`, non sono mai uguali dopo la normalizzazione |
 | `areas` | L'`area` di ogni epic e di ogni task è un'area della policy (vedi Aree di epic e task più sotto) |
 | `branch_name` | Il `branch` di ogni pull request segue la grammatica dei branch, con un tipo della policy (vedi Branch e intestazioni dei commit più sotto) |
@@ -498,6 +498,7 @@ errori e rientra in quella lunghezza, qualunque siano i suoi altri errori.
 | Nessun prefisso di tipo: un `<word>:`, `<word>(<anything>):`, `<word>!:` o `<word>(<anything>)!:` iniziale dove `<word>` è un tipo della policy, senza distinzione tra maiuscole e minuscole | `feat(core)!: Record time entries` | `Record time entries` |
 | Nessun tag tra parentesi quadre `[...]` all'inizio o alla fine, chiuso dalla parentesi corrispondente, contando quelle annidate; un gruppo non bilanciato non è un tag | `[EPIC] Monthly export of time entries` | `Monthly export of time entries` |
 | Nessun punto finale | `Monthly export of time entries.` | `Monthly export of time entries` |
+| Nessun controllo del testo bidirezionale (U+061C, U+200E, U+200F, da U+202A a U+202E, da U+2066 a U+2069), che può mostrare il titolo in un ordine diverso da quello in cui è memorizzato | `Monthly export of time` e U+202E | `Monthly export of time` |
 
 Una parola che non è un tipo della policy non è un prefisso: `wayloop init creates a project
 structure that validates` è accettato. Ogni regola violata è un errore `title_format`,
@@ -505,10 +506,13 @@ nell'ordine della tabella, e ogni `fix` è il titolo con tutte le regole applica
 anche una regola che emerge togliendone un'altra: `[EPIC] feat: Export.` dà tre errori il cui
 `fix` è `Export`. Quando del titolo non resta nulla, l'errore non ha `fix`.
 
-Due titoli sono uguali quando lo sono dopo la normalizzazione Unicode NFC, il case folding, di
-nuovo la normalizzazione NFC, la rimozione degli spazi iniziali e finali e la riduzione di ogni
-sequenza di spazi bianchi a un solo spazio: `Export of the café entries` e ` EXPORT of the  CAFÉ
-entries` sono un solo titolo. I titoli di epic e task sono confrontati tra loro, in ogni stato
+Due titoli sono uguali quando lo sono dopo l'esclusione dei caratteri ignorabili per default (la
+proprietà Unicode `Default_Ignorable_Code_Point`, come lo spazio a larghezza zero U+200B e il
+trattino morbido U+00AD), la normalizzazione Unicode NFKC, il case folding, di nuovo la
+normalizzazione NFKC, di nuovo l'esclusione di quei caratteri, la rimozione degli spazi iniziali
+e finali e la riduzione di ogni sequenza di spazi bianchi a un solo spazio: `Export of the café
+entries` e ` EXPORT of the  CAFÉ entries` sono un solo titolo, e lo sono un titolo scritto con
+lettere a larghezza piena, come `Ｅxport`, e lo stesso titolo in lettere normali. I titoli di epic e task sono confrontati tra loro, in ogni stato
 tranne `superseded`. Il case folding è quello completo di Unicode: la s tedesca `ß` equivale a
 `ss`, e il sigma finale al sigma.
 
@@ -573,7 +577,8 @@ della sua intestazione e mai per il suo autore: un'intestazione che inizia con `
 non ha questa esenzione.
 
 Un nome di branch prodotto è `<type>/<issue>-<slug>`: lo slug è il titolo confrontato come lo
-sono i titoli (Unicode NFC, case folding, di nuovo NFC), senza accenti, con ogni sequenza di
+sono i titoli (senza i caratteri ignorabili per default, Unicode NFKC, case folding, di nuovo
+NFKC), senza accenti, con ogni sequenza di
 altri caratteri trasformata in un solo trattino, troncato dopo cinque parole e poi alle parole
 intere che stanno in 100 caratteri (la prima parola troncata quando nessuna ci sta intera), e
 `work` quando non resta nulla: `Città di Salerno` dà `citta-di-salerno`, `Straße` dà
@@ -801,7 +806,7 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 | `transition_refused` | `state` | 1 | Lo stato di un artefatto è cambiato rispetto al suo stato in `base` in un modo che il suo tipo non ammette; `expected` elenca gli stati che può raggiungere, nessuno da uno stato terminale; vedi Stati rispetto al branch predefinito |
 | `initial_status` | `state` | 1 | Un artefatto che `base` non dà è creato in uno stato che non è uno stato iniziale del suo tipo; `expected` elenca gli stati iniziali |
 | `delta_conflict` | `conflict` | 1 | Due o più operazioni di una modifica a delta sullo stesso requisito: ognuna dopo la prima è rifiutata, con la prima in `pointers` |
-| `title_format` | `syntax` | 1 | Il titolo di un epic o di un task ha un prefisso di tipo, un tag tra parentesi quadre all'inizio o alla fine, o un punto finale: un errore per regola in `/title`, ciascuno con `fix` il titolo con tutte le regole applicate, quando ne resta qualcosa |
+| `title_format` | `syntax` | 1 | Il titolo di un epic o di un task ha un prefisso di tipo, un tag tra parentesi quadre all'inizio o alla fine, un punto finale, o un controllo del testo bidirezionale: un errore per regola in `/title`, ciascuno con `fix` il titolo con tutte le regole applicate, quando ne resta qualcosa |
 | `title_duplicate` | `duplicate` | 1 | Due o più titoli di epic o task, in qualunque stato tranne `superseded`, sono uguali dopo la normalizzazione: ciascuno è rifiutato in `/title`, e nomina un altro in `related`, il primo il secondo, ogni successivo il primo |
 | `branch_name` | `syntax`, `length`, `enum` | 1 | Il `branch` di una pull request viola la grammatica dei branch: la sua forma o un numero di issue fuori dal suo intervallo (`syntax`), uno slug di più di cinque parole o un nome di più di 100 caratteri (`length`), o un tipo fuori dalla policy (`enum`, con i tipi in `expected`); vedi Branch e intestazioni dei commit |
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | L'`header` di un commit o il `title` di una pull request viola la grammatica delle intestazioni: la sua forma o il suo oggetto (`syntax`), nessuno scope (`missing`), un tipo o uno scope fuori dalla policy (`enum`), più di 72 caratteri (`length`); o un commit segnala una modifica incompatibile senza il suo paragrafo o footer (`requires` in `/body`); un'intestazione scritta da git è esente; vedi Branch e intestazioni dei commit |

@@ -50,6 +50,7 @@ use serde_json::Value;
 
 pub use command::{COMMAND_INPUT, CURRENT_COMMAND_VERSION, Command, Context, parse_json};
 pub use envelope::envelope_json;
+pub use naming::unicode::{is_bidi_control, is_default_ignorable};
 pub use wayloop_schemas::{
     Check, Code, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, Envelope, Error,
     ErrorReport, ExitCode, Found, FoundCode, INPUT_UNREADABLE, INTERNAL_ERROR, IssueStep, Meta,

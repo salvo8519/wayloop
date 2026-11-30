@@ -7,6 +7,7 @@ pub(crate) mod branch;
 pub(crate) mod commit;
 pub(crate) mod pull_request;
 pub(crate) mod titles;
+pub(crate) mod unicode;
 
 use std::collections::BTreeSet;
 

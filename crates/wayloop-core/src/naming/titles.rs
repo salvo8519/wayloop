@@ -5,18 +5,25 @@
 //! `syntax` at `/title`, each with `fix` the title with every rule applied, when anything is
 //! left of it. A title that starts with a command name, such as `wayloop init`, has no prefix.
 //!
-//! [`key`] is the form in which two titles are compared (R8): Unicode NFC, full case folding,
-//! NFC again, then trimmed, with every run of white space collapsed into one space.
+//! [`format`] also refuses a control of bidirectional text in a title, which can show it in
+//! another order than it is stored (#416).
+//!
+//! [`key`] is the form in which two titles are compared (R8): without the characters ignorable
+//! by default, Unicode NFKC, full case folding, NFKC again and without those characters again
+//! (#416), then trimmed, with every run of white space collapsed into one space.
 //!
 //! The rules are applied until none is broken, so their cost grows with the square of the
 //! length of the title; the callers pass titles of at most `TITLE_MAX_CHARS` characters, the
 //! limit of the schema.
+
+use std::borrow::Cow;
 
 use caseless::default_case_fold_str;
 use unicode_normalization::UnicodeNormalization as _;
 use wayloop_schemas::contract::rules::{TITLE, TITLE_MAX_CHARS};
 use wayloop_schemas::value::PolicyName;
 
+use super::unicode::{is_bidi_control, is_default_ignorable};
 use crate::artifacts::codes;
 use crate::{Error, Pointer, Reason};
 
@@ -80,35 +87,40 @@ pub(crate) fn format(title: &str, prefixes: &Prefixes) -> Vec<Error> {
             if fix.is_empty() {
                 error
             } else {
-                error.with_fix(fix)
+                error.with_fix(fix.clone())
             }
         })
         .collect()
 }
 
-/// A rule of the form of titles (R7).
+/// A rule of the form of titles (R7), and the controls of bidirectional text (#416).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rule {
     Prefix,
     Tag,
     FullStop,
+    BidiControl,
 }
 
 impl Rule {
-    /// The rules in the order of the grammar.
-    const ALL: [Rule; 3] = [Rule::Prefix, Rule::Tag, Rule::FullStop];
+    /// The rules in the order of the grammar, then the controls of bidirectional text.
+    const ALL: [Rule; 4] = [Rule::Prefix, Rule::Tag, Rule::FullStop, Rule::BidiControl];
 
     /// `text` without what breaks the rule, or `None` when the rule holds. A run of final full
-    /// stops is removed at once.
-    fn without<'t>(self, text: &'t str, prefixes: &Prefixes) -> Option<&'t str> {
+    /// stops is removed at once, and every control of bidirectional text at once.
+    fn without<'t>(self, text: &'t str, prefixes: &Prefixes) -> Option<Cow<'t, str>> {
         match self {
-            Rule::Prefix => without_prefix(text, prefixes),
-            Rule::Tag => without_tag(text),
+            Rule::Prefix => without_prefix(text, prefixes).map(Cow::Borrowed),
+            Rule::Tag => without_tag(text).map(Cow::Borrowed),
             Rule::FullStop => {
                 let text = text.trim_end();
-                text.ends_with('.')
-                    .then(|| text.trim_end_matches(|c: char| c == '.' || c.is_whitespace()))
+                text.ends_with('.').then(|| {
+                    Cow::Borrowed(text.trim_end_matches(|c: char| c == '.' || c.is_whitespace()))
+                })
             }
+            Rule::BidiControl => text
+                .contains(is_bidi_control)
+                .then(|| Cow::Owned(text.chars().filter(|c| !is_bidi_control(*c)).collect())),
         }
     }
 
@@ -123,15 +135,28 @@ impl Rule {
                  artifact is its `kind`."
             }
             Rule::FullStop => "The title ends with a full stop; a title is not a sentence.",
+            Rule::BidiControl => {
+                "The title holds a control of bidirectional text, which can show it in another \
+                 order than it is stored."
+            }
         }
     }
 }
 
-/// The form of `title` that two equal titles share (R8).
+/// The form of `title` that two equal titles share (R8): the characters ignorable by default
+/// are left out before NFKC, so that none stops a composition, and again after it, since NFKC
+/// maps a few characters to others of the property (#416).
 pub(crate) fn key(title: &str) -> String {
-    let composed: String = title.nfc().collect();
+    let composed: String = title
+        .chars()
+        .filter(|c| !is_default_ignorable(*c))
+        .nfkc()
+        .collect();
     let folded = default_case_fold_str(&composed);
-    let recomposed: String = folded.nfc().collect();
+    let recomposed: String = folded
+        .nfkc()
+        .filter(|c| !is_default_ignorable(*c))
+        .collect();
     recomposed.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -213,20 +238,20 @@ fn trailing_tag_start(text: &str) -> Option<usize> {
 
 /// `title` with every rule applied until none is broken, trimmed, empty when nothing is left,
 /// and the rules it broke. Each step removes at least one character, so the loop ends.
-fn corrected<'t>(title: &'t str, prefixes: &Prefixes) -> (&'t str, Vec<Rule>) {
-    let mut text = title.trim();
+fn corrected(title: &str, prefixes: &Prefixes) -> (String, Vec<Rule>) {
+    let mut text = title.trim().to_owned();
     let mut broken = Vec::new();
     loop {
         let next = Rule::ALL
             .into_iter()
-            .find_map(|rule| Some((rule, rule.without(text, prefixes)?)));
+            .find_map(|rule| Some((rule, rule.without(&text, prefixes)?.trim().to_owned())));
         let Some((rule, shorter)) = next else {
             return (text, broken);
         };
         if !broken.contains(&rule) {
             broken.push(rule);
         }
-        text = shorter.trim();
+        text = shorter;
     }
 }
 
@@ -417,6 +442,46 @@ mod tests {
             "monthly export of entries"
         );
         assert_ne!(key("Monthly export"), key("Monthly exports"));
+    }
+
+    #[test]
+    fn titles_are_compared_after_nfkc_and_without_default_ignorable_characters() {
+        // #416: compatibility forms and invisible characters do not make two titles differ.
+        assert_eq!(key("\u{ff25}xport"), key("Export"));
+        assert_eq!(key("\u{fb01}le export"), key("FILE export"));
+        assert_eq!(key("Ex\u{200b}port"), key("Export"));
+        assert_eq!(key("Ex\u{ad}port\u{feff}"), key("export"));
+        assert_eq!(key("Ex\u{202e}port"), key("export"));
+        // A joiner between a letter and its mark does not stop their composition.
+        assert_eq!(key("Export e\u{34f}\u{301}"), key("Export \u{e9}"));
+        // The halfwidth filler becomes the Hangul filler under NFKC; both are ignorable.
+        assert_eq!(key("Export\u{ffa0}"), key("Export"));
+        assert_ne!(key("Export 2"), key("Export"));
+    }
+
+    #[test]
+    fn a_bidirectional_control_character_is_refused_with_a_fix() {
+        // #416: a title shown in another order than it is stored is refused.
+        for title in [
+            "Monthly \u{202e}export\u{202c} of time entries",
+            "\u{2067}Monthly export of time entries\u{2069}",
+            "Monthly export\u{200f} of time entries",
+        ] {
+            let errors = format(title, &types());
+            assert_eq!(errors.len(), 1, "{title:?}");
+            assert_eq!(
+                errors[0].fix().and_then(|f| f.as_str()),
+                Some("Monthly export of time entries"),
+                "{title:?}"
+            );
+            assert!(errors[0].message().contains("bidirectional"), "{title:?}");
+        }
+        // A prefix hidden behind a control is found once the control is removed.
+        let errors = format("\u{2066}feat: Export\u{2069}", &types());
+        assert_eq!(errors.len(), 2);
+        assert_eq!(errors[0].fix().and_then(|f| f.as_str()), Some("Export"));
+        // A zero-width space is ignorable for the comparison, not refused.
+        assert_eq!(format("Monthly\u{200b} export", &types()), []);
     }
 
     #[test]

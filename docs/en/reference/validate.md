@@ -150,7 +150,7 @@ person, with the path, goes to standard error.
 | `statuses` | The status of each artifact against its status on the default branch, in `base`: a change that its type allows, and a new artifact in an initial status of its type (see Statuses against the default branch below); with `base` only |
 | `parts` | No part identifier is given twice in its list, a dissent names a decision of its report, a recommendation or an answer is one of the options of its question, a task depends neither on itself, nor on a superseded task, nor on a cycle, a change delta has at most one operation per requirement and no member its `op` refuses, and neither a task nor an acceptance criterion is verified by `none` beside a technique (see Parts below) |
 | `adr_citations` | Each citation `ADR <NNNN>` in `related` of a living specification names an ADR of `adrs`; with `adrs` only |
-| `title_format` | The title of each epic and task has no type prefix, no bracket tag at its start or end and no final full stop (see Titles of epics and tasks below) |
+| `title_format` | The title of each epic and task has no type prefix, no bracket tag at its start or end, no final full stop and no control of bidirectional text (see Titles of epics and tasks below) |
 | `title_duplicate` | No two titles of epics and tasks, in any status except `superseded`, are equal after normalisation |
 | `areas` | The `area` of each epic and task is an area of the policy (see Areas of epics and tasks below) |
 | `branch_name` | The `branch` of each pull request follows the grammar of branches, with a type of the policy (see Branches and commit headers below) |
@@ -476,6 +476,7 @@ length, whatever its other errors.
 | No type prefix: a leading `<word>:`, `<word>(<anything>):`, `<word>!:` or `<word>(<anything>)!:` where `<word>` is a type of the policy, without regard to case | `feat(core)!: Record time entries` | `Record time entries` |
 | No bracket tag `[...]` at the start or at the end, closed by its matching bracket, nested brackets counted; an unbalanced group is no tag | `[EPIC] Monthly export of time entries` | `Monthly export of time entries` |
 | No final full stop | `Monthly export of time entries.` | `Monthly export of time entries` |
+| No control of bidirectional text (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), which can show the title in another order than it is stored | `Monthly export of time` and U+202E | `Monthly export of time` |
 
 A word that is not a type of the policy is not a prefix: `wayloop init creates a project
 structure that validates` passes. Each rule broken is one error `title_format`, in the order of
@@ -483,9 +484,12 @@ the table, and each `fix` is the title with every rule applied, so a rule reveal
 another counts too: `[EPIC] feat: Export.` gives three errors whose `fix` is `Export`. When
 nothing is left of the title, the error has no `fix`.
 
-Two titles are equal when they are equal after Unicode NFC normalisation, case folding, NFC
-normalisation again, trimming and collapsing every run of white space into one space: `Export of
-the café entries` and ` EXPORT of the  CAFÉ entries` are one title. Epic and task titles are
+Two titles are equal when they are equal after leaving out the characters ignorable by default
+(the Unicode property `Default_Ignorable_Code_Point`, such as the zero-width space U+200B and the
+soft hyphen U+00AD), Unicode NFKC normalisation, case folding, NFKC normalisation again, leaving
+out those characters again, trimming and collapsing every run of white space into one space:
+`Export of the café entries` and ` EXPORT of the  CAFÉ entries` are one title, and so are a
+title written with fullwidth letters, such as `Ｅxport`, and the same title in plain letters. Epic and task titles are
 compared with each other, in every status except `superseded`. Case folding is the full folding
 of Unicode: the sharp s `ß` equals `ss`, and the final sigma equals sigma.
 
@@ -547,7 +551,8 @@ and never by its author: a header that starts with `Merge `, `Revert "`, `fixup!
 `squash! `. A pull request title is not written by git, so it has no such exemption.
 
 A produced branch name is `<type>/<issue>-<slug>`: the slug is the title compared as titles are
-(Unicode NFC, case folding, NFC again), without its accents, with every run of other characters
+(without the characters ignorable by default, Unicode NFKC, case folding, NFKC again), without
+its accents, with every run of other characters
 turned into one hyphen, cut after five words and then to the whole words that fit in 100
 characters (the first word cut when none fits whole), and `work` when nothing is left: `Città di
 Salerno` gives `citta-di-salerno`, `Straße` gives `strasse`. A produced name always passes
@@ -764,7 +769,7 @@ of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carr
 | `transition_refused` | `state` | 1 | The status of an artifact changed from its status in `base` in a way its type does not allow; `expected` lists the statuses it may reach, none from a terminal status; see Statuses against the default branch |
 | `initial_status` | `state` | 1 | An artifact that `base` does not give is created in a status that is not an initial status of its type; `expected` lists the initial statuses |
 | `delta_conflict` | `conflict` | 1 | Two operations of a change delta or more on one requirement: each after the first is refused, with the first in `pointers` |
-| `title_format` | `syntax` | 1 | The title of an epic or a task has a type prefix, a bracket tag at its start or end, or a final full stop: one error per rule at `/title`, each with `fix` the title with every rule applied, when anything is left |
+| `title_format` | `syntax` | 1 | The title of an epic or a task has a type prefix, a bracket tag at its start or end, a final full stop, or a control of bidirectional text: one error per rule at `/title`, each with `fix` the title with every rule applied, when anything is left |
 | `title_duplicate` | `duplicate` | 1 | Two epic or task titles or more, in any status except `superseded`, are equal after normalisation: each is refused at `/title`, and names one other in `related`, the first the second, each later one the first |
 | `branch_name` | `syntax`, `length`, `enum` | 1 | The `branch` of a pull request breaks the grammar of branches: its form or an issue number beyond its range (`syntax`), a slug of more than five words or a name of more than 100 characters (`length`), or a type outside the policy (`enum`, with the types in `expected`); see Branches and commit headers |
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | The `header` of a commit or the `title` of a pull request breaks the grammar of headers: its form or its subject (`syntax`), no scope (`missing`), a type or a scope outside the policy (`enum`), more than 72 characters (`length`); or a commit marks a breaking change without its paragraph or footer (`requires` at `/body`); a header that git writes is exempt; see Branches and commit headers |
