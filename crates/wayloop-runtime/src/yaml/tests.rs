@@ -138,7 +138,7 @@ fn tags_of_the_core_schema_are_accepted_when_the_value_has_their_type() {
 
 #[test]
 fn every_value_has_its_line_members_at_their_key() {
-    let text = "# A comment\nkind: brief\ngoals:\n  - one\n  - two\nnested:\n  inner: |\n    text\n  list: [a,\n    b]\nlast: x\n";
+    let text = "# A comment\nkind: brief\ngoals:\n  - one\n  - two\n  - |\n    three\nnested:\n  inner: |\n    text\n  list: [a,\n    b]\nlast: x\n";
     assert_eq!(
         lines(text),
         [
@@ -146,13 +146,16 @@ fn every_value_has_its_line_members_at_their_key() {
             ("/goals".to_owned(), 3),
             ("/goals/0".to_owned(), 4),
             ("/goals/1".to_owned(), 5),
+            // A block scalar in a list is at the line of its dash, not of its content (the
+            // start of the node since saphyr-parser 0.4); a parser update that moves it fails here.
+            ("/goals/2".to_owned(), 6),
             ("/kind".to_owned(), 2),
-            ("/last".to_owned(), 11),
-            ("/nested".to_owned(), 6),
-            ("/nested/inner".to_owned(), 7),
-            ("/nested/list".to_owned(), 9),
-            ("/nested/list/0".to_owned(), 9),
-            ("/nested/list/1".to_owned(), 10),
+            ("/last".to_owned(), 13),
+            ("/nested".to_owned(), 8),
+            ("/nested/inner".to_owned(), 9),
+            ("/nested/list".to_owned(), 11),
+            ("/nested/list/0".to_owned(), 11),
+            ("/nested/list/1".to_owned(), 12),
         ]
     );
 }
