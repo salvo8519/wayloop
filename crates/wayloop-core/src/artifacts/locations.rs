@@ -32,6 +32,7 @@
 //!   large value is refused before the value is built.
 //! - [`MAX_PROJECT_BYTES`]: the counted bytes of every file read and every document built for
 //!   one set; a file beyond it is not loaded.
+//! - [`MAX_INPUT_BYTES`]: the bytes of the input of a command, as JSON text or as a value.
 //!
 //! - [`QUOTED_CHARS`]: the characters of a key, a value or a message of the input that a
 //!   message quotes, through [`quoted`].
@@ -80,6 +81,14 @@ pub const MAX_PROJECT_BYTES: usize = 32 << 20;
 
 // The set holds at least one file of the largest size and its document.
 const _: () = assert!(MAX_PROJECT_BYTES >= MAX_FILE_BYTES + MAX_DOCUMENT_BYTES);
+
+/// Most bytes of the input of one command (64 MiB): the bytes of the JSON text a channel sends,
+/// or the counted bytes of the JSON value it passes, counted as for [`MAX_DOCUMENT_BYTES`]
+/// (the text of every string and key, and [`VALUE_COST_BYTES`] for every value). Twice
+/// [`MAX_PROJECT_BYTES`], since an input read from a project holds the documents of the set and
+/// the statuses of its base, each read within that bound; a larger input is refused before any
+/// check runs (#416, chosen in the pull request and submitted to the maintainer).
+pub const MAX_INPUT_BYTES: usize = 2 * MAX_PROJECT_BYTES;
 
 pub use wayloop_schemas::contract::rules::QUOTED_CHARS;
 

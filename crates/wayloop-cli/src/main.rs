@@ -6,7 +6,8 @@
 //! locations of the core, or the files named, as one set, with the statuses of the stored
 //! artifacts at the git reference `--base`, by default the default branch (SPEC-0001 R13,
 //! R19). `wayloop validate --input <file|->` reads the
-//! canonical input as JSON instead. Either way the input goes to the entry point of the core
+//! canonical input as JSON instead, from a regular file or standard input, at most one byte
+//! beyond the bound of an input of the core, which refuses a longer one (#416). Either way the input goes to the entry point of the core
 //! with the requested version in the context, and the command line prints the envelope exactly
 //! as the core writes it and exits with the exit code of the envelope. A command line that is
 //! not understood, a path named outside the project included (exit code 2), and an input or a
@@ -29,7 +30,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use serde_json::Value;
-use wayloop_core::artifacts::locations::{self, Refused};
+use wayloop_core::artifacts::locations::{self, MAX_INPUT_BYTES, Refused};
 use wayloop_core::{
     Command, Context, Envelope, Reason, envelope_json, input_unreadable, run_json, usage_error,
 };
@@ -212,11 +213,15 @@ fn from_input(
     stdin: &mut impl Read,
     out: &mut impl Write,
 ) -> Result<Ran, Failure> {
+    // One byte beyond the bound of the core, which then refuses the input (#416).
+    let limit = u64::try_from(MAX_INPUT_BYTES)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
     let mut bytes = Vec::new();
     let read = if path == "-" {
-        stdin.read_to_end(&mut bytes).map(|_| ())
+        stdin.take(limit).read_to_end(&mut bytes).map(|_| ())
     } else {
-        std::fs::read(path).map(|content| bytes = content)
+        regular_file(path).and_then(|file| file.take(limit).read_to_end(&mut bytes).map(|_| ()))
     };
     if let Err(error) = read {
         return unreadable(
@@ -228,6 +233,18 @@ fn from_input(
     }
     let envelope = run_json(command, &bytes, &context);
     print(&envelope, out, None)
+}
+
+/// The file at `path`, opened when it is a regular file; a folder, a pipe or a device is
+/// refused before it is opened, so that a read never blocks nor runs without end (#416).
+fn regular_file(path: &str) -> io::Result<std::fs::File> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    std::fs::File::open(path)
 }
 
 /// Validates the stored artifacts of the project in the current folder: those at the
@@ -491,6 +508,35 @@ mod tests {
         // A folder exists but cannot be read as a file.
         let (value, code) = envelope(&["validate", "--input", "/"], b"");
         assert_eq!(code, ExitCode::from(3));
+        assert_eq!(value["error"]["reason"], "state");
+    }
+
+    #[test]
+    fn an_input_beyond_its_bound_is_read_only_up_to_the_bound_and_refused() {
+        // #416: standard input is read through `take`, one byte beyond the bound of the core,
+        // which refuses it with `length` at the root.
+        use wayloop_core::artifacts::locations::MAX_INPUT_BYTES;
+        let mut stdin = vec![b' '; MAX_INPUT_BYTES + 4096];
+        stdin[0] = b'{';
+        let mut source = &stdin[..];
+        let args = vec!["validate".to_owned(), "--input".to_owned(), "-".to_owned()];
+        let mut out = Vec::new();
+        let ran = run(&args, &mut source, &mut out).unwrap();
+        assert_eq!(ran.code, ExitCode::from(1));
+        // What was not read is left in the source.
+        assert_eq!(source.len(), 4095);
+        let value: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(value["error"]["code"], "command_input");
+        assert_eq!(value["error"]["reason"], "length");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_input_that_is_not_a_regular_file_is_not_read() {
+        // #416: a device or a pipe could block or never end; it is refused before it is opened.
+        let (value, code) = envelope(&["validate", "--input", "/dev/null"], b"");
+        assert_eq!(code, ExitCode::from(3));
+        assert_eq!(value["error"]["code"], "input_unreadable");
         assert_eq!(value["error"]["reason"], "state");
     }
 

@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 8047d4d93e9d
+source_hash: 4e1cdd35caa1
 ---
 # wayloop validate
 
@@ -126,8 +126,11 @@ un input che non può essere letto, con il motivo `missing`; ogni altro errore d
 commit che contiene più di 10.000 artefatti salvati, con il motivo `state` (codice di uscita 3).
 Il riferimento è nominato solo sullo standard error.
 
-`--input` indica un file che contiene l'input canonico in JSON, oppure `-` per lo standard
-input; non accetta percorsi né `--base`. `--command-version` richiede una versione del comando;
+`--input` indica un file regolare che contiene l'input canonico in JSON, oppure `-` per lo
+standard input; non accetta percorsi né `--base`. Un percorso che non è un file regolare (una
+cartella, una pipe, un dispositivo) non può essere letto (codice di uscita 3), e il comando legge
+al massimo un byte oltre il limite di un input, 64 MiB, così che un input più grande sia
+rifiutato senza essere letto per intero (vedi Input). `--command-version` richiede una versione del comando;
 senza, viene eseguita la versione corrente, e `meta.defaults_applied` lo dice. Il comando stampa
 un envelope su una riga dello standard output, esattamente come il motore l'ha scritto, ed esce
 con il codice di uscita dell'envelope. Stampa un envelope anche quando la riga di comando non è
@@ -669,6 +672,13 @@ tengono uno dei due valori, quindi il motore rifiuta il testo con il motivo `dup
 scegliere. Un numero oltre l'intervallo di un double, come `1e400`, è rifiutato con il motivo
 `range`.
 
+Un input è al massimo di 64 MiB: i byte del suo testo JSON oppure, per un input passato come
+valore (la riga di comando che legge un progetto), i suoi byte contati, cioè il testo di ogni
+stringa e di ogni chiave e 128 byte fissi per ogni valore, come si conta un documento di un
+progetto. È il doppio dei 32 MiB di un insieme, così che vi entrino sia i documenti di un
+insieme sia gli stati della sua base. Un input più grande è rifiutato come input del comando
+(`command_input`, motivo `length`, alla radice) prima di essere analizzato o controllato.
+
 ## Output
 
 L'envelope dell'[ADR 0009](https://salvo8519.github.io/wayloop/project/adr/0009-contract-guidelines/),
@@ -770,7 +780,7 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 
 | Codice | Motivi | Codice di uscita | Significato |
 | --- | --- | --- | --- |
-| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | L'input canonico è rifiutato: non è JSON, ripete una chiave, contiene un numero oltre un double, o viola il suo schema o una regola della sezione Input; oppure `--command-version` richiede una versione che il motore non esegue (`enum`, le versioni note in `expected`) |
+| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | L'input canonico è rifiutato: supera 64 MiB (`length`, alla radice), non è JSON, ripete una chiave, contiene un numero oltre un double, o viola il suo schema o una regola della sezione Input; oppure `--command-version` richiede una versione che il motore non esegue (`enum`, le versioni note in `expected`) |
 | `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`) e `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) |
 | `area_outside_policy` | `enum` | 1 | L'`area` di un epic o di un task non è un'area della policy, o della policy predefinita senza `policy`; `expected` elenca le aree; vedi Aree di epic e task |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | Un input di passaggio di mano viola il suo schema, per esempio impostando un membro che solo il motore imposta (`unknown_field`) |

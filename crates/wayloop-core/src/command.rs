@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 
 use wayloop_schemas::contract::{Contract, VALIDATE};
 
+use crate::artifacts::locations::{MAX_INPUT_BYTES, VALUE_COST_BYTES};
 use crate::{Code, DefaultReason, Error, ErrorReport, Pointer, Reason};
 
 /// The input of a command is refused: it is not JSON, repeats a key, or breaks the input
@@ -113,7 +114,8 @@ impl Context {
 }
 
 /// The JSON value of `text`, or every error that refuses it with the code
-/// [`COMMAND_INPUT`]: `range` at the pointer of a number beyond the range of a double (such as
+/// [`COMMAND_INPUT`]: `length` at the root when it has more than [`MAX_INPUT_BYTES`] bytes,
+/// which are then not read (#416); `range` at the pointer of a number beyond the range of a double (such as
 /// `1e400`), `syntax` at the root when it is not JSON, or `duplicate` at each member that
 /// repeats a key of its object (plan of SPEC-0001, decided on 2026-11-20). A JSON value cannot
 /// hold two equal keys, so a parser that kept one of them would change the input silently.
@@ -122,6 +124,9 @@ impl Context {
 ///
 /// The report of the errors that refuse `text`, in the order found.
 pub fn parse_json(text: &[u8]) -> Result<Value, Box<ErrorReport>> {
+    if text.len() > MAX_INPUT_BYTES {
+        return Err(Box::new(ErrorReport::single(oversized("bytes of text"))));
+    }
     let state = State::default();
     let mut deserializer = serde_json::Deserializer::from_slice(text);
     let parsed = Seed {
@@ -156,6 +161,43 @@ pub fn parse_json(text: &[u8]) -> Result<Value, Box<ErrorReport>> {
             ErrorReport::from_errors(errors).map_or(Ok(value), |report| Err(Box::new(report)))
         }
     }
+}
+
+/// The refusal of an input larger than [`MAX_INPUT_BYTES`], counted in `unit`: the code
+/// [`COMMAND_INPUT`], the reason `length` at the root (#416). No check runs on it.
+pub(crate) fn oversized(unit: &str) -> Error {
+    let message = format!(
+        "The input takes more than {MAX_INPUT_BYTES} {unit}, the most an input may take; send a \
+         smaller set of documents."
+    );
+    Error::new(COMMAND_INPUT, message, Pointer::root(), Reason::Length)
+}
+
+/// Whether `value`, an input passed as a JSON value, takes at most [`MAX_INPUT_BYTES`] counted
+/// bytes: the text of every string and key and [`VALUE_COST_BYTES`] for every value, as a
+/// document of a project is counted. The walk stops as soon as the bound is passed, and uses a
+/// stack of its own, so its cost is bounded by the bound and not by the depth of the value.
+pub(crate) fn within_bound(value: &Value) -> bool {
+    let mut counted: usize = 0;
+    let mut stack: Vec<&Value> = vec![value];
+    while let Some(next) = stack.pop() {
+        counted = counted.saturating_add(VALUE_COST_BYTES);
+        match next {
+            Value::String(text) => counted = counted.saturating_add(text.len()),
+            Value::Array(items) => stack.extend(items),
+            Value::Object(members) => {
+                for (key, member) in members {
+                    counted = counted.saturating_add(key.len());
+                    stack.push(member);
+                }
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
+        if counted > MAX_INPUT_BYTES {
+            return false;
+        }
+    }
+    true
 }
 
 /// The start of the message of `serde_json` for a number beyond the range of a double.
@@ -319,6 +361,46 @@ mod tests {
             .deserialize(BytesDeserializer::<Error>::new(b"x"))
             .unwrap_err();
         assert!(error.to_string().contains("a JSON value"), "{error}");
+    }
+
+    #[test]
+    fn text_beyond_the_bound_of_an_input_is_refused_with_length_unread() {
+        // #416: the size of the text is checked before it is parsed.
+        use crate::artifacts::locations::MAX_INPUT_BYTES;
+        let mut text = vec![b' '; MAX_INPUT_BYTES + 1];
+        text[0] = b'{';
+        assert_eq!(
+            refused(core::str::from_utf8(&text).unwrap()),
+            [(String::new(), Reason::Length)]
+        );
+        // At the bound, the text is read: here it is not JSON.
+        text.truncate(MAX_INPUT_BYTES);
+        assert_eq!(
+            refused(core::str::from_utf8(&text).unwrap()),
+            [(String::new(), Reason::Syntax)]
+        );
+    }
+
+    #[test]
+    fn a_value_is_within_the_bound_of_an_input_by_its_counted_bytes() {
+        use super::within_bound;
+        use crate::artifacts::locations::{MAX_INPUT_BYTES, VALUE_COST_BYTES};
+        assert!(within_bound(&json!({"documents": []})));
+        // One string: the string value and the root object each cost VALUE_COST_BYTES, plus the
+        // text of the key and of the string.
+        let room = MAX_INPUT_BYTES - 2 * VALUE_COST_BYTES - 1;
+        assert!(within_bound(&json!({"a": "x".repeat(room)})));
+        assert!(!within_bound(&json!({"a": "x".repeat(room + 1)})));
+        // Many small values count their fixed cost.
+        let many = MAX_INPUT_BYTES / VALUE_COST_BYTES;
+        assert!(!within_bound(&serde_json::Value::Array(vec![
+            serde_json::Value::Null;
+            many
+        ])));
+        assert!(within_bound(&serde_json::Value::Array(vec![
+            serde_json::Value::Null;
+            many - 1
+        ])));
     }
 
     #[test]

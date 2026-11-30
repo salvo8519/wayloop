@@ -61,7 +61,9 @@ pub use wayloop_schemas::{
 /// C1, with the data of the command as a JSON value, in the shape of its output contract. It
 /// never panics: a refused input and a failure of the engine are outcomes of the envelope, whose
 /// [`Envelope::exit_code`] the command line exits with. `meta.input_hash` is the SHA-256 of the
-/// canonical JSON of `input` without its members set to null.
+/// canonical JSON of `input` without its members set to null. An input of more than
+/// [`artifacts::locations::MAX_INPUT_BYTES`] counted bytes is refused with [`COMMAND_INPUT`],
+/// reason `length` at the root, and no check runs (#416).
 ///
 /// The version of the command comes from the context (ADR 0028, amended on 2026-11-20): when
 /// the channel requests none, the current version runs and is listed in `meta.defaults_applied`
@@ -78,6 +80,13 @@ pub fn run(command: Command, input: &Value, context: &Context) -> Envelope<Value
             Diagnostics::default(),
             command.version(),
             Vec::new(),
+        ),
+        // An input beyond the bound of an input is refused before any check (#416).
+        Ok((version, defaults)) if !command::within_bound(input) => (
+            reported(ErrorReport::single(command::oversized("counted bytes"))),
+            Diagnostics::default(),
+            version,
+            defaults,
         ),
         Ok((version, mut defaults)) => {
             // The defaults of the input itself come first, then those of its documents, in the
@@ -265,6 +274,22 @@ mod tests {
             );
             assert!(first.message().contains("mixes"), "{first:?}");
         }
+    }
+
+    #[test]
+    fn a_value_beyond_the_bound_of_an_input_is_refused_before_any_check() {
+        // #416: the entry point refuses an input value larger than the bound, with `length` at
+        // the root, and runs no check.
+        use crate::artifacts::locations::MAX_INPUT_BYTES;
+        use serde_json::json;
+        let input = json!({"documents": [], "x": "a".repeat(MAX_INPUT_BYTES)});
+        let envelope = super::run(super::Command::Validate, &input, &super::Context::default());
+        let written = serde_json::to_value(&envelope).unwrap();
+        assert_eq!(written["error"]["code"], "command_input");
+        assert_eq!(written["error"]["reason"], "length");
+        assert_eq!(written["error"]["pointer"], "");
+        assert_eq!(written["diagnostics"]["checks"], json!([]));
+        assert_eq!(envelope.exit_code().code(), 1);
     }
 
     #[test]

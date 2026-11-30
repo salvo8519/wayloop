@@ -120,8 +120,10 @@ that names no commit is an input that cannot be read, with the reason `missing`;
 failure of git, and a commit that holds more than 10,000 stored artifacts, with the reason
 `state` (exit code 3). The reference is named on standard error only.
 
-`--input` names a file holding the canonical input as JSON, or `-` for standard input; it takes
-no path and no `--base`. `--command-version` requests a version of the command; without it the
+`--input` names a regular file holding the canonical input as JSON, or `-` for standard input;
+it takes no path and no `--base`. A path that is not a regular file (a folder, a pipe, a device)
+cannot be read (exit code 3), and the command reads at most one byte more than the bound of an
+input, 64 MiB, so that a larger input is refused without being read whole (see Input). `--command-version` requests a version of the command; without it the
 current version runs, and `meta.defaults_applied` says so. The command prints one envelope on
 one line of standard output, exactly as the engine wrote it, and exits with the exit code of
 the envelope. It prints an envelope also when the command line is not understood, a path
@@ -640,6 +642,13 @@ The JSON text of the input must not repeat a key in one object: JSON parsers kee
 two values, so the engine refuses the text with the reason `duplicate` instead of choosing. A
 number beyond the range of a double, such as `1e400`, is refused with the reason `range`.
 
+An input is at most 64 MiB: the bytes of its JSON text, or, for an input passed as a value
+(the command line reading a project), its counted bytes, the text of every string and key and
+a fixed 128 bytes for every value, as a document of a project is counted. That is twice the
+32 MiB of a set, so that the documents of a set and the statuses of its base both fit. A larger
+input is refused as a command input (`command_input`, reason `length`, at the root) before it
+is parsed or checked.
+
 ## Output
 
 The envelope of [ADR 0009](../project/adr/0009-contract-guidelines.md), version 1 of
@@ -735,7 +744,7 @@ of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carr
 
 | Code | Reasons | Exit code | Meaning |
 | --- | --- | --- | --- |
-| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | The canonical input is refused: it is not JSON, repeats a key, holds a number beyond a double, or breaks its schema or a rule of the section Input; or `--command-version` requests a version the engine does not run (`enum`, the known versions in `expected`) |
+| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | The canonical input is refused: it is larger than 64 MiB (`length`, at the root), is not JSON, repeats a key, holds a number beyond a double, or breaks its schema or a rule of the section Input; or `--command-version` requests a version the engine does not run (`enum`, the known versions in `expected`) |
 | `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | A document breaks the schema of its type or of its input (a pull request, a commit); also a document without a `kind`, or with a `kind` outside the list (`enum`, with the types in `expected`), a `schema_version` that is missing, not an integer (reported with every other error against the current version) or beyond plus or minus (2^53 - 1) (`range`), a file that did not parse (`syntax`, at the pointer of the whole document, with its line in `source`), the faults of a living specification in Markdown, among them a section given twice (`duplicate`; see Living specifications in Markdown), a member the `op` of an operation refuses (`unknown_field`), and `none` beside a technique in the `verification` of a task or of an acceptance criterion (`enum`; see Parts) |
 | `area_outside_policy` | `enum` | 1 | The `area` of an epic or a task is not an area of the policy, or of the default policy without `policy`; `expected` lists the areas; see Areas of epics and tasks |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | A hand-over input breaks its schema, for example by setting a member that only the engine sets (`unknown_field`) |
