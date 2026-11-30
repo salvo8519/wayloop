@@ -85,7 +85,7 @@
 //! | `artifact-id` | An identifier of any kind of artifact: a `brief-id`, `council-id`, `gate-id`, `milestone-id`, `epic-id`, `story-id`, `spec-id`, `change-id`, `task-id` or `handover-id` | the first fix of those formats |
 //! | `subject-id` | An `artifact-id`, or the word `configuration` | as for `artifact-id` |
 //! | `item-id` | `C` then a number from 1 without a leading zero: the identifier of an item of a checklist (#393) | `C` in upper case, separator and leading zeros removed |
-//! | `item-target` | The target of an item of a checklist when it is a text: a project path, a requirement `<spec>/R<k>`, a coverage unit or the name of a check, each in the spelling of `project-path` (#393) | as for `project-path` |
+//! | `requirement-ref` | `<spec>/R<k>`, a whole requirement, or `<spec>/R<k>/AC<k>`, one of its acceptance criteria in the form of `coverage-unit`: what an item of a checklist meets (#393) | the sequence padded to four digits without `SPEC-`, `R` and `AC` in upper case, leading zeros removed |
 //! | `semantic-version` | A version of Semantic Versioning 2.0.0: `MAJOR.MINOR.PATCH`, each `0` or without a leading zero, then optionally `-` and dot-separated pre-release identifiers of ASCII letters, digits and hyphens (a numeric one without a leading zero), then optionally `+` and dot-separated build identifiers of the same characters | none |
 //!
 //! # Order of the errors

@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 1cbe81d475b2
+source_hash: d9e4a661d3bc
 ---
 # Riferimento
 
@@ -95,8 +95,11 @@ perché un motore precedente rifiuta un membro che non conosce. I codici di erro
 eventi sono in [Codici di errore degli eventi del ledger](errors.md).
 L'identificativo di una voce di una checklist è nel formato con nome `item-id`, `C` e un numero
 da 1 senza zeri iniziali, e gli elenchi di identificativi sono ordinati per quel numero, `C9`
-prima di `C10`; il target di una voce, quando è un testo, è nel formato con nome `item-target`,
-la grafia di un percorso del progetto.
+prima di `C10`. Una voce è `{id, phase, kind}` con l'unico membro target del suo tipo di
+evidenza: `check` per `command`, il nome di un check come lo nomina la policy; `path` per
+`file`, un percorso del progetto; `test` per `test`, `{file, name}`; `requirement` per
+`requirement`, un requisito `<spec>/R<k>` o un criterio di accettazione `<spec>/R<k>/AC<k>`, nel
+formato con nome `requirement-ref`.
 
 Una versione, una volta rilasciata, cambia solo in modo additivo: un nuovo membro facoltativo
 di input, un nuovo membro di output, un nuovo valore di `enum`. Ogni altra modifica è una nuova

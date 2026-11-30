@@ -6,7 +6,9 @@
 
 use wayloop_schemas::hash::{CommitSha, Sha256, is_lower_hex};
 use wayloop_schemas::time::{Fraction, Timestamp, is_date, is_utc_date_time};
-use wayloop_schemas::value::{CONFIGURATION_SUBJECT, CoverageUnit, ProjectPath, TrackerHandle};
+use wayloop_schemas::value::{
+    CONFIGURATION_SUBJECT, CoverageUnit, ProjectPath, RequirementRef, TrackerHandle,
+};
 use wayloop_schemas::{CURRENCY_CHARS, Format, Pointer, UUID_CHARS};
 
 // The written forms of numbers are shared with the reading of the contract types, so that the
@@ -33,8 +35,7 @@ enum Shape {
     /// Tracker handle, as [`TrackerHandle::accepts`] reads it.
     TrackerHandle,
     /// A path relative to a root, in one spelling, as [`ProjectPath::accepts`] reads it: the
-    /// root of the project, or the git common directory; and the target of an item of a
-    /// checklist, whose texts are written in that spelling.
+    /// root of the project, or the git common directory.
     RelativePath,
     /// A prefix of relative paths: a relative path, or a folder written as one and a trailing
     /// `/`.
@@ -59,6 +60,9 @@ enum Shape {
     CommitSha,
     /// `<spec>/R<k>/AC<k>`, a coverage unit, as [`CoverageUnit::accepts`] reads it.
     CoverageUnit,
+    /// `<spec>/R<k>` or `<spec>/R<k>/AC<k>`, a requirement or one of its acceptance criteria,
+    /// as [`RequirementRef::accepts`] reads it.
+    RequirementRef,
     /// Three upper-case ASCII letters.
     Currency,
     /// A UUID in lower-case hexadecimal digits, `8-4-4-4-12`.
@@ -80,7 +84,7 @@ const fn shape(format: Format) -> Shape {
         Format::SessionId => Shape::SessionId,
         Format::LanguageTag => Shape::LanguageTag,
         Format::TrackerHandle => Shape::TrackerHandle,
-        Format::ProjectPath | Format::CommonDirPath | Format::ItemTarget => Shape::RelativePath,
+        Format::ProjectPath | Format::CommonDirPath => Shape::RelativePath,
         Format::PathPrefix => Shape::PathPrefix,
         Format::Capability | Format::ProjectName => Shape::HyphenatedWords,
         Format::PolicyName => Shape::PolicyName,
@@ -100,6 +104,7 @@ const fn shape(format: Format) -> Shape {
         Format::DecisionId => Shape::Part("D"),
         Format::QuestionId => Shape::Part("Q"),
         Format::ItemId => Shape::Part("C"),
+        Format::RequirementRef => Shape::RequirementRef,
         Format::JsonPointer => Shape::JsonPointer,
         Format::CommitSha => Shape::CommitSha,
         Format::CoverageUnit => Shape::CoverageUnit,
@@ -170,6 +175,7 @@ impl Shape {
             Shape::JsonPointer => Pointer::parse(text).is_some(),
             Shape::CommitSha => CommitSha::accepts(text),
             Shape::CoverageUnit => CoverageUnit::accepts(text),
+            Shape::RequirementRef => RequirementRef::accepts(text),
             Shape::Currency => {
                 text.len() == CURRENCY_CHARS && text.bytes().all(|b| b.is_ascii_uppercase())
             }
@@ -220,6 +226,7 @@ impl Shape {
             Shape::Part(prefix) => after_prefix(text, &[prefix])
                 .and_then(number)
                 .map(|n| format!("{prefix}{n}")),
+            Shape::RequirementRef => requirement_fix(text),
             Shape::OneOf(formats, _) => formats.iter().find_map(|format| fix(*format, text)),
         }?;
         (candidate != text && self.accepts(&candidate)).then_some(candidate)
@@ -283,6 +290,22 @@ pub(crate) fn hyphenated_words_fix(text: &str) -> Option<String> {
         .filter(|word| !word.is_empty())
         .collect();
     Some(words.join("-"))
+}
+
+/// The requirement written in its one form: the sequence of the specification padded to four
+/// digits, without a prefix `SPEC-`; `R` and `AC` in upper case with their numbers without
+/// leading zeros. None when a part is not a number, or when there are not two or three parts.
+fn requirement_fix(text: &str) -> Option<String> {
+    let mut parts = text.split('/');
+    let spec = parts.next()?;
+    let spec = number(after_prefix(spec, &["SPEC"]).unwrap_or(spec))?;
+    let requirement = after_prefix(parts.next()?, &["R"]).and_then(number)?;
+    let mut fixed = format!("{spec:0>4}/R{requirement}");
+    if let Some(criterion) = parts.next() {
+        let criterion = after_prefix(criterion, &["AC"]).and_then(number)?;
+        fixed = format!("{fixed}/AC{criterion}");
+    }
+    parts.next().is_none().then_some(fixed)
 }
 
 /// What follows the first of `prefixes` that starts `text`, ignoring ASCII case, and one

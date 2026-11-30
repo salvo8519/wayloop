@@ -382,7 +382,10 @@ fn levels(
             _ => Ok(()),
         };
     }
-    let is_object = schema.get("type").and_then(Value::as_str) == Some("object");
+    // A schema that declares members checks an object with them, whatever its `type` says: one
+    // without a `type` is a level of objects too (#393).
+    let is_object = schema.get("type").and_then(Value::as_str) == Some("object")
+        || schema.contains_key("properties");
     let level = if is_object {
         level.saturating_add(1)
     } else {

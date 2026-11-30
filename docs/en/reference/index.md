@@ -90,8 +90,11 @@ because an older engine refuses a member it does not know. The error codes that 
 are on [Error codes of the ledger events](errors.md).
 The identifier of an item of a checklist is in the named format `item-id`, `C` and a number
 from 1 without a leading zero, and lists of identifiers are ordered by that number, `C9` before
-`C10`; the target of an item, when it is a text, is in the named format `item-target`, the
-spelling of a project path.
+`C10`. An item is `{id, phase, kind}` with the one target member of its evidence kind:
+`check` for `command`, the name of a check as the policy names it; `path` for `file`, a project
+path; `test` for `test`, `{file, name}`; `requirement` for `requirement`, a requirement
+`<spec>/R<k>` or an acceptance criterion `<spec>/R<k>/AC<k>`, in the named format
+`requirement-ref`.
 
 A version, once released, changes only additively: a new optional input member, a new output
 member, a new `enum` value. Any other change is a new version, published beside the earlier

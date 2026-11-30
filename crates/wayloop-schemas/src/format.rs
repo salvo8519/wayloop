@@ -106,12 +106,10 @@ crate::closed_enum! {
         /// The identifier of an item of the checklist of an issue, `C` and a number from 1
         /// without a leading zero, assigned by the engine (SPEC-0002, Checklists; #393).
         ItemId = "item-id",
-        /// The target of an item of a checklist, when it is a text: a project path for `file`,
-        /// a requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>` for
-        /// `requirement`, each written in the spelling of a project path, and the name of a check
-        /// for `command`, in the same spelling (SPEC-0002, table Evidence kinds; #393). The form
-        /// of the kind of the item is checked when the event is read.
-        ItemTarget = "item-target",
+        /// A requirement that an item of a checklist meets: `<spec>/R<k>`, a whole requirement,
+        /// or `<spec>/R<k>/AC<k>`, one of its acceptance criteria, a `coverage-unit` (SPEC-0002,
+        /// table Evidence kinds; #393).
+        RequirementRef = "requirement-ref",
     }
 }
 
@@ -230,7 +228,7 @@ mod tests {
             Format::ArtifactId => 34,
             Format::SubjectId => 35,
             Format::ItemId => 36,
-            Format::ItemTarget => 37,
+            Format::RequirementRef => 37,
         }
     }
 
@@ -287,7 +285,7 @@ mod tests {
                 "artifact-id",
                 "subject-id",
                 "item-id",
-                "item-target",
+                "requirement-ref",
             ]
         );
         for unknown in ["email", "uint32", "", "Date"] {

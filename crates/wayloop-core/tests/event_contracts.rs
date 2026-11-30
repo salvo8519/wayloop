@@ -22,8 +22,8 @@
 //!   budget of an issue, `redo_turns` of the questions of `decision` and `methodology_choice`,
 //!   the status changes of a head, the acceptance of a status change without a gate, the items
 //!   due of `review` and the verifier of `counter_review`, never a member `context`, the
-//!   identifiers of items in the format `item-id` and their targets in the format `item-target`
-//!   (#393), and the rules of SPEC-0003 R64 across the checklist events of an issue (AC73);
+//!   identifiers of items in the format `item-id` and their targets in one member of the item
+//!   per evidence kind, a requirement in the format `requirement-ref` (#393), and the rules of SPEC-0003 R64 across the checklist events of an issue (AC73);
 //! - every member a payload requires is reported `missing` when left out;
 //! - each rule that the subset cannot state is refused by the type with the reason `conflict`
 //!   (ADR 0030 G1, as amended on 2026-11-28), one case per rule. The first clause of AC46, on
@@ -205,11 +205,11 @@ fn payloads() -> Vec<(&'static str, Value)> {
             "checklist_items_defined",
             json!({
                 "items": [
-                    {"id": "C9", "phase": "development", "evidence": {"kind": "test", "target": {"file": "tests/record.rs", "name": "records_a_time_entry"}}},
-                    {"id": "C10", "phase": "development", "evidence": {"kind": "command", "target": "rust"}},
-                    {"id": "C11", "phase": "development", "evidence": {"kind": "file", "target": "crates/a.rs"}},
-                    {"id": "C12", "phase": "exploration", "evidence": {"kind": "requirement", "target": "0009/R6"}},
-                    {"id": "C13", "phase": "review", "evidence": {"kind": "requirement", "target": "0009/R6/AC3"}}
+                    {"id": "C9", "phase": "development", "kind": "test", "test": {"file": "tests/record.rs", "name": "records_a_time_entry"}},
+                    {"id": "C10", "phase": "development", "kind": "command", "check": "rust"},
+                    {"id": "C11", "phase": "development", "kind": "file", "path": "crates/a.rs"},
+                    {"id": "C12", "phase": "exploration", "kind": "requirement", "requirement": "0009/R6"},
+                    {"id": "C13", "phase": "review", "kind": "requirement", "requirement": "0009/R6/AC3"}
                 ]
             }),
         ),
@@ -1792,7 +1792,8 @@ fn agent(holder: &str) -> Value {
 /// the kind of each item, one form of evidence, the agent of an agent confirmation only, the
 /// head of an engine confirmation only, and the issue of the header always.
 fn checklist_rule_cases() -> Vec<RuleCase> {
-    let item = |id: &str| json!({"id": id, "phase": "development", "evidence": {"kind": "command", "target": "rust"}});
+    let item =
+        |id: &str| json!({"id": id, "phase": "development", "kind": "command", "check": "rust"});
     let checked =
         json!({"item": "C1", "step": "build", "by": agent("a"), "evidence": {"head_sha": HEAD}});
     vec![
@@ -1817,6 +1818,23 @@ fn checklist_rule_cases() -> Vec<RuleCase> {
             "checklist_items_defined",
             json!({"items": [item("C1")]}),
             false,
+        ),
+        // Only the target member of the kind of the item is given (#393, decided by the
+        // maintainer on 2026-11-30).
+        (
+            "checklist_items_defined",
+            json!({"items": [{"id": "C1", "phase": "development", "kind": "command", "check": "rust", "path": "a.rs"}]}),
+            true,
+        ),
+        (
+            "checklist_items_defined",
+            json!({"items": [{"id": "C1", "phase": "development", "kind": "file", "path": "a.rs", "requirement": "0002/R70/AC1"}]}),
+            true,
+        ),
+        (
+            "checklist_items_defined",
+            json!({"items": [{"id": "C1", "phase": "development", "kind": "requirement", "requirement": "0002/R70/AC1", "test": {"file": "a.rs", "name": "t"}}]}),
+            true,
         ),
         ("checklist_item_checked", checked.clone(), false),
         // One form of evidence: a head, a red commit or citations.
@@ -2019,12 +2037,14 @@ fn step_started_names_no_context() {
     );
 }
 
-/// A definition of one item `C1` of `development` whose evidence is of `kind` with `target`.
-fn item_with(kind: &str, target: &Value) -> Value {
-    event(
-        "checklist_items_defined",
-        json!({"items": [{"id": "C1", "phase": "development", "evidence": {"kind": kind, "target": target}}]}),
-    )
+/// A definition of one item `C1` of `development` of the evidence kind `kind`, with the members
+/// `targets`.
+fn item_with(kind: &str, targets: &Value) -> Value {
+    let mut item = targets.clone();
+    item["id"] = json!("C1");
+    item["phase"] = json!("development");
+    item["kind"] = json!(kind);
+    event("checklist_items_defined", json!({"items": [item]}))
 }
 
 /// The one error of `document`, as its pointer, its reason and its fix.
@@ -2041,105 +2061,135 @@ fn only_error(contract: &Contract, document: &Value) -> (String, Reason, Option<
 }
 
 #[test]
-fn the_target_of_an_item_has_the_form_of_its_kind() {
-    // SPEC-0002, table Evidence kinds: a check name, a project path, the file and the name of a
-    // test, a requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`. A text is in the
-    // format `item-target` and an object has the members of a test, both checked by the
-    // interpreter; the type reads the form of the kind (#393, decided by the maintainer on
-    // 2026-11-30).
+fn the_target_of_an_item_is_the_member_of_its_kind() {
+    // SPEC-0002, Items; SPEC-0003, Payloads: one member of the item per evidence kind, each with
+    // one meaning and one form: `check` the name of a check as the policy names it, `path` a
+    // project path, `test` the file and the name of a test, `requirement` a requirement or one of
+    // its acceptance criteria. The member of the kind is required by the schema, and every other
+    // is refused by the type (#393, decided by the maintainer on 2026-11-30).
     let contract = contract("checklist_items_defined");
     let read = contract.files[0].registered.reread;
-    for (kind, target) in [
-        ("command", json!("rust")),
-        ("command", json!("CI / rust (ubuntu)")),
-        ("file", json!("crates/wayloop-core/src/lib.rs")),
-        ("test", json!({"file": "tests/a.rs", "name": "a_case"})),
-        ("requirement", json!("0002/R70")),
-        ("requirement", json!("0002/R70/AC100")),
-    ] {
-        let document = item_with(kind, &target);
-        assert_eq!(errors(&contract, &document), [], "{kind} {target}");
-        assert_eq!(read(&document).unwrap(), document, "{kind} {target}");
-    }
-    // The interpreter refuses a text outside the spelling of a project path with `syntax`, and
-    // gives a fix only when a value in that spelling exists.
-    let at = "/payload/items/0/evidence/target";
-    for (kind, target, pointer, fix) in [
-        (
-            "file",
-            json!("src\\lib.rs"),
-            at.to_owned(),
-            Some(json!("src/lib.rs")),
-        ),
-        ("file", json!("/etc/passwd"), at.to_owned(), None),
-        ("file", json!("../a.rs"), at.to_owned(), None),
-        (
-            "requirement",
-            json!("./0002/R70"),
-            at.to_owned(),
-            Some(json!("0002/R70")),
-        ),
-        (
-            "requirement",
-            json!("0002/R70/"),
-            at.to_owned(),
-            Some(json!("0002/R70")),
-        ),
-        ("command", json!("C:/rust"), at.to_owned(), None),
+    for (kind, targets) in [
+        ("command", json!({"check": "rust"})),
+        // Any name the policy accepts for a check, whatever its spelling.
+        ("command", json!({"check": "CI / rust (ubuntu)"})),
+        ("command", json!({"check": "lint\\windows"})),
+        ("file", json!({"path": "crates/wayloop-core/src/lib.rs"})),
         (
             "test",
-            json!({"file": "tests\\a.rs", "name": "t"}),
-            format!("{at}/file"),
+            json!({"test": {"file": "tests/a.rs", "name": "a_case"}}),
+        ),
+        ("requirement", json!({"requirement": "0002/R70"})),
+        ("requirement", json!({"requirement": "0002/R70/AC100"})),
+    ] {
+        let document = item_with(kind, &targets);
+        assert_eq!(errors(&contract, &document), [], "{kind} {targets}");
+        assert_eq!(read(&document).unwrap(), document, "{kind} {targets}");
+    }
+    // The member of the kind is required by the schema.
+    let item = "/payload/items/0";
+    for (kind, member) in [
+        ("command", "check"),
+        ("file", "path"),
+        ("test", "test"),
+        ("requirement", "requirement"),
+    ] {
+        let (at, reason, _) = only_error(&contract, &item_with(kind, &json!({})));
+        assert_eq!(
+            (at, reason),
+            (format!("{item}/{member}"), Reason::Requires),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn each_target_member_is_checked_in_its_form() {
+    // #393, decided by the maintainer on 2026-11-30: each member in its format, with a fix only
+    // when a value that can be written exists; the test is `{file, name}`, closed; no member
+    // `evidence` or `target` remains.
+    let contract = contract("checklist_items_defined");
+    let item = "/payload/items/0";
+    for (kind, targets, pointer, fix) in [
+        (
+            "file",
+            json!({"path": "src\\lib.rs"}),
+            "path",
+            Some(json!("src/lib.rs")),
+        ),
+        ("file", json!({"path": "/etc/passwd"}), "path", None),
+        ("file", json!({"path": "../a.rs"}), "path", None),
+        (
+            "test",
+            json!({"test": {"file": "tests\\a.rs", "name": "t"}}),
+            "test/file",
             Some(json!("tests/a.rs")),
         ),
         (
             "test",
-            json!({"file": "/a.rs", "name": "t"}),
-            format!("{at}/file"),
+            json!({"test": {"file": "/a.rs", "name": "t"}}),
+            "test/file",
+            None,
+        ),
+        (
+            "requirement",
+            json!({"requirement": "0002/r70"}),
+            "requirement",
+            Some(json!("0002/R70")),
+        ),
+        (
+            "requirement",
+            json!({"requirement": "SPEC-0002/R70/ac3"}),
+            "requirement",
+            Some(json!("0002/R70/AC3")),
+        ),
+        (
+            "requirement",
+            json!({"requirement": "0002/R70/AC0"}),
+            "requirement",
+            None,
+        ),
+        (
+            "requirement",
+            json!({"requirement": "crates/a.rs"}),
+            "requirement",
             None,
         ),
     ] {
         assert_eq!(
-            only_error(&contract, &item_with(kind, &target)),
-            (pointer, Reason::Syntax, fix),
-            "{kind} {target}"
+            only_error(&contract, &item_with(kind, &targets)),
+            (format!("{item}/{pointer}"), Reason::Syntax, fix),
+            "{targets}"
         );
     }
-    // An object is checked as the target of a test, whatever the kind.
-    for (target, pointer, reason) in [
+    // The test is `{file, name}`, closed.
+    for (targets, pointer, reason) in [
         (
-            json!({"file": "tests/a.rs"}),
-            format!("{at}/name"),
+            json!({"test": {"file": "tests/a.rs"}}),
+            "test/name",
             Reason::Missing,
         ),
         (
-            json!({"file": "tests/a.rs", "name": "t", "line": 3}),
-            format!("{at}/line"),
+            json!({"test": {"file": "tests/a.rs", "name": "t", "line": 3}}),
+            "test/line",
             Reason::UnknownField,
         ),
     ] {
-        let (found_at, found_reason, _) = only_error(&contract, &item_with("test", &target));
-        assert_eq!((found_at, found_reason), (pointer, reason), "{target}");
-    }
-    // What the schema accepts and is not in the form of the kind is refused by the type with
-    // `syntax`: the subset has no alternative of types, and the form depends on the kind.
-    for (kind, target) in [
-        ("command", json!({"file": "a.rs", "name": "t"})),
-        ("file", json!(["a.rs"])),
-        ("test", json!("tests/a.rs")),
-        ("requirement", json!(6)),
-        ("requirement", json!("0002/R07")),
-        ("requirement", json!("0002/R70/AC0")),
-        ("requirement", json!("002/R70")),
-        ("requirement", json!("crates/a.rs")),
-    ] {
-        let document = item_with(kind, &target);
-        assert_eq!(errors(&contract, &document), [], "{kind} {target}");
-        let refused = read(&document).expect_err(&format!("{kind} {target}"));
+        let (at, found_reason, _) = only_error(&contract, &item_with("test", &targets));
         assert_eq!(
-            refusal_reason(&refused.to_string()),
-            Some(Reason::Syntax),
-            "{kind} {target}: {refused}"
+            (at, found_reason),
+            (format!("{item}/{pointer}"), reason),
+            "{targets}"
+        );
+    }
+    // No member `evidence` or `target` remains.
+    for member in ["evidence", "target"] {
+        let mut targets = json!({"check": "rust"});
+        targets[member] = json!("rust");
+        let (at, reason, _) = only_error(&contract, &item_with("command", &targets));
+        assert_eq!(
+            (at, reason),
+            (format!("{item}/{member}"), Reason::UnknownField)
         );
     }
 }
@@ -2154,7 +2204,7 @@ fn an_item_is_identified_in_the_format_item_id() {
     let with = |id: &str| {
         event(
             "checklist_items_defined",
-            json!({"items": [{"id": id, "phase": "development", "evidence": {"kind": "command", "target": "rust"}}]}),
+            json!({"items": [{"id": id, "phase": "development", "kind": "command", "check": "rust"}]}),
         )
     };
     for id in ["C1", "C9", "C10"] {
@@ -2224,7 +2274,7 @@ fn read<T: serde::de::DeserializeOwned>(payload: Value) -> T {
 fn defined(ids: &[&str]) -> ChecklistItemsDefined {
     let items: Vec<Value> = ids
         .iter()
-        .map(|id| json!({"id": id, "phase": "exploration", "evidence": {"kind": "requirement", "target": "0009/R6"}}))
+        .map(|id| json!({"id": id, "phase": "exploration", "kind": "requirement", "requirement": "0009/R6"}))
         .collect();
     read(json!({"items": items}))
 }

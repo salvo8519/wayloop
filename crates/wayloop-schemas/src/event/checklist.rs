@@ -2,9 +2,11 @@
 //! 1, and the rules of SPEC-0003 R64 that hold across the checklist events of one issue
 //! (SPEC-0002, Checklists; #376, decided by the maintainer on 2026-11-29).
 //!
-//! An item of the checklist of an issue is `{id, phase, evidence}`: `id` is `C<k>`, assigned by
-//! the engine from 1 in the order the items are declared, never reused; `phase` a value of
-//! [`CyclePhase`]; `evidence` the kind of the evidence it requires and its target. It is
+//! An item of the checklist of an issue is `{id, phase, kind}` with the target member of its kind
+//! (#393, decided by the maintainer on 2026-11-30): `id` is `C<k>`, assigned by the engine from 1
+//! in the order the items are declared, never reused; `phase` a value of [`CyclePhase`]; `kind`
+//! the kind of the evidence it requires, and `check`, `path`, `test` or `requirement` its
+//! target. It is
 //! defined by `checklist_items_defined`, checked by `checklist_item_checked`, confirmed by
 //! `checklist_item_confirmed` and refuted by `checklist_item_refuted`. Each payload keeps the
 //! rules of one event ([`Rules`]); the rules that compare an event with the events before it
@@ -26,7 +28,9 @@ use crate::contract::rules;
 use crate::hash::CommitSha;
 use crate::number::is_counter;
 use crate::state::{CyclePhase, EvidenceKind};
-use crate::value::{ActorId, CoverageUnit, ExecutorName, IssueNumber, ProjectPath, Text, ToolName};
+use crate::value::{
+    ActorId, ExecutorName, IssueNumber, ProjectPath, RequirementRef, Text, ToolName,
+};
 use crate::{Format, IssueStep, Reason};
 
 /// The letter that starts the identifier of an item, `C<k>`.
@@ -136,7 +140,6 @@ pub struct AgentIdentity {
 
 /// The test a `test` item names: its file and its name (SPEC-0002, table Evidence kinds).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct TestTarget {
     /// The file of the test, relative to the root of the project.
     pub file: ProjectPath,
@@ -144,151 +147,82 @@ pub struct TestTarget {
     pub name: ToolName,
 }
 
-/// What an item requires evidence of, in the form of its kind (SPEC-0002, table Evidence
-/// kinds).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
-    /// For `command`, the name of a check of `verify_checks`, or for the phase `review` of
-    /// `required_checks`.
-    Check(ToolName),
-    /// For `file`, a path of the project.
-    Path(ProjectPath),
-    /// For `test`, the file and the name of a test.
-    Test(TestTarget),
-    /// For `requirement`, a requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`
-    /// cited by the task, in the form [`CoverageUnit::accepts_requirement`] or
-    /// [`CoverageUnit::accepts`] reads.
-    Requirement(Text),
-}
-
-/// The evidence an item requires: its kind and its target, in the form of the kind.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemEvidence {
-    /// The kind of the evidence.
-    pub kind: EvidenceKind,
-    /// The target, in the form of the kind.
-    pub target: Target,
-}
-
-/// The evidence of an item, as written: its schema, and the form it is read from. The subset of
-/// the interpreter has no alternative of types, so the schema of `target` names no type: a text
-/// is checked by the format `item-target`, an object as the `{file, name}` of a test, each by
-/// the interpreter; the type reads it in the form of the kind, refusing another with the reason
-/// `syntax` (#393, decided by the maintainer on 2026-11-30).
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[schemars(rename = "ItemEvidence")]
-struct EvidenceForm {
-    /// The kind of the evidence the item requires.
-    kind: EvidenceKind,
-    /// The target, in the form of `kind`: for `command`, the name of a check, a string; for
-    /// `file`, a path of the project, a string; for `test`, `{file, name}`, the file of the test
-    /// relative to the root of the project and its name; for `requirement`, a requirement
-    /// `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`, a string (SPEC-0002, table Evidence
-    /// kinds). A string is in the format `item-target`, the spelling of a project path; the form
-    /// of the kind is checked when the event is read.
-    #[schemars(schema_with = "target_schema")]
-    target: serde_json::Value,
-}
-
-/// The schema of the target of an item: no type, since the subset has no alternative of types;
-/// a string in the format `item-target`, or an object with the members of [`TestTarget`]. The
-/// format applies to strings only and the members to objects only, in the interpreter and in
-/// JSON Schema.
-fn target_schema(generator: &mut SchemaGenerator) -> Schema {
-    // The description is the doc comment of the member, which the derive writes over this one.
-    let mut schema = rules::formatted(Format::ItemTarget, "The target of an item.");
-    schema.remove("type");
-    let test = TestTarget::json_schema(generator);
-    for member in ["properties", "required"] {
-        if let Some(value) = test.get(member) {
-            schema.insert(member.to_owned(), value.clone());
-        }
-    }
-    schema
-}
-
-/// Why a target is not read in the form of its kind.
-const TARGET_FORM: &str = "the target of an item has the form of its kind: the name of a \
-    check, a project path, {file, name} of a test, or a requirement <spec>/R<k> or a coverage \
-    unit <spec>/R<k>/AC<k>";
-
-impl ItemEvidence {
-    /// The evidence of the kind `kind` whose target is `target`, read in the form of the kind;
-    /// `None` when the target has another form. The paths and the requirements are checked with
-    /// the rules of their formats, shared with the interpreter.
-    fn read(kind: EvidenceKind, target: serde_json::Value) -> Option<Self> {
-        let target = match kind {
-            EvidenceKind::Command => Target::Check(serde_json::from_value(target).ok()?),
-            EvidenceKind::File => Target::Path(
-                serde_json::from_value::<ProjectPath>(target)
-                    .ok()
-                    .filter(|path| ProjectPath::accepts(path.as_str()))?,
-            ),
-            EvidenceKind::Test => Target::Test(
-                serde_json::from_value::<TestTarget>(target)
-                    .ok()
-                    .filter(|test| ProjectPath::accepts(test.file.as_str()))?,
-            ),
-            EvidenceKind::Requirement => {
-                Target::Requirement(serde_json::from_value::<Text>(target).ok().filter(|text| {
-                    CoverageUnit::accepts_requirement(text.as_str())
-                        || CoverageUnit::accepts(text.as_str())
-                })?)
-            }
-        };
-        Some(Self { kind, target })
-    }
-
-    /// The target as it is written.
-    fn written_target(&self) -> serde_json::Value {
-        // Each form serialises to JSON: a text, or an object of two texts.
-        let written = match &self.target {
-            Target::Check(name) => serde_json::to_value(name),
-            Target::Path(path) => serde_json::to_value(path),
-            Target::Test(test) => serde_json::to_value(test),
-            Target::Requirement(requirement) => serde_json::to_value(requirement),
-        };
-        written.unwrap_or(serde_json::Value::Null)
-    }
-}
-
-impl Serialize for ItemEvidence {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        EvidenceForm {
-            kind: self.kind,
-            target: self.written_target(),
-        }
-        .serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for ItemEvidence {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let EvidenceForm { kind, target } = EvidenceForm::deserialize(deserializer)?;
-        Self::read(kind, target).ok_or_else(|| refuse(Reason::Syntax, TARGET_FORM))
-    }
-}
-
-impl JsonSchema for ItemEvidence {
-    fn schema_name() -> Cow<'static, str> {
-        EvidenceForm::schema_name()
-    }
-
-    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        EvidenceForm::json_schema(generator)
-    }
-}
-
-/// An item of the checklist of an issue, as `checklist_items_defined` defines it.
+/// An item of the checklist of an issue, as `checklist_items_defined` defines it: its
+/// identifier, its phase, the kind of the evidence it requires, and its target in the one member
+/// of that kind, each member with one meaning and one form (SPEC-0002, Items and table Evidence
+/// kinds; #393, decided by the maintainer on 2026-11-30). The members of the evidence are members
+/// of the item, so that the target of a test, `{file, name}`, stays within the four levels of
+/// objects of ADR 0009 C4. The schema requires the member of the kind; the type refuses every
+/// other member with the reason `conflict`, a rule the subset cannot state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = item_rules)]
 pub struct ChecklistItem {
     /// The identifier of the item, `C` and a number from 1 without a leading zero, assigned by
     /// the engine.
     pub id: ItemId,
     /// The cycle phase that holds the item.
     pub phase: CyclePhase,
-    /// The evidence the item requires.
-    pub evidence: ItemEvidence,
+    /// The kind of the evidence the item requires.
+    pub kind: EvidenceKind,
+    /// For `command`, the name of a check of `verify_checks` of the recorded policy, or for the
+    /// phase `review` of `required_checks`, as the policy names it; required for `command`,
+    /// absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<ToolName>,
+    /// For `file`, the path of the project whose presence is the evidence; required for `file`,
+    /// absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<ProjectPath>,
+    /// For `test`, the test written first, its file and its name; required for `test`, absent
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test: Option<TestTarget>,
+    /// For `requirement`, the requirement `<spec>/R<k>` or the acceptance criterion
+    /// `<spec>/R<k>/AC<k>` that the item meets, of the requirements cited by the task; required
+    /// for `requirement`, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<RequirementRef>,
+}
+
+impl ChecklistItem {
+    /// The name of the member that holds the target of an item of the kind `kind`.
+    #[must_use]
+    pub const fn target_member(kind: EvidenceKind) -> &'static str {
+        match kind {
+            EvidenceKind::Command => "check",
+            EvidenceKind::File => "path",
+            EvidenceKind::Test => "test",
+            EvidenceKind::Requirement => "requirement",
+        }
+    }
+
+    /// The rule of the target: the member of the kind of the item is given, and no other.
+    fn check_target(&self) -> Result<(), &'static str> {
+        let given = [
+            (EvidenceKind::Command, self.check.is_some()),
+            (EvidenceKind::File, self.path.is_some()),
+            (EvidenceKind::Test, self.test.is_some()),
+            (EvidenceKind::Requirement, self.requirement.is_some()),
+        ];
+        rule(
+            given
+                .iter()
+                .all(|(kind, given)| *given == (*kind == self.kind)),
+            "an item gives the target member of its kind and no other",
+        )
+    }
+}
+
+/// The rules of an item the schema states: the target member of each kind is required with it.
+fn item_rules(schema: &mut Schema) {
+    for kind in EvidenceKind::ALL {
+        rules::require_if_equals(
+            schema,
+            "kind",
+            kind.id(),
+            &[ChecklistItem::target_member(kind)],
+        );
+    }
 }
 
 /// `checklist_items_defined`: items of the checklist of the issue of the header, defined in the
@@ -312,6 +246,9 @@ fn of_an_issue(issue: Option<IssueNumber>) -> Result<(), &'static str> {
 impl Rules for ChecklistItemsDefined {
     fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
         of_an_issue(issue)?;
+        self.items
+            .iter()
+            .try_for_each(ChecklistItem::check_target)?;
         rule(
             self.items
                 .windows(2)
@@ -542,7 +479,7 @@ impl Checklist {
             )?;
             self.items.push(ItemState {
                 phase: item.phase,
-                kind: item.evidence.kind,
+                kind: item.kind,
                 checked: false,
                 confirmed: false,
                 dropped: false,

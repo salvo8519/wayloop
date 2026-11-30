@@ -32,26 +32,115 @@
     },
     "ChecklistItem": {
       "additionalProperties": false,
-      "description": "An item of the checklist of an issue, as `checklist_items_defined` defines it.",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "command"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "check"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "file"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "path"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "test"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "test"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "requirement"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "requirement"
+            ]
+          }
+        }
+      ],
+      "description": "An item of the checklist of an issue, as `checklist_items_defined` defines it: its identifier, its phase, the kind of the evidence it requires, and its target in the one member of that kind, each member with one meaning and one form (SPEC-0002, Items and table Evidence kinds; #393, decided by the maintainer on 2026-11-30). The members of the evidence are members of the item, so that the target of a test, `{file, name}`, stays within the four levels of objects of ADR 0009 C4. The schema requires the member of the kind; the type refuses every other member with the reason `conflict`, a rule the subset cannot state.",
       "properties": {
-        "evidence": {
-          "$ref": "#/$defs/ItemEvidence",
-          "description": "The evidence the item requires."
+        "check": {
+          "description": "For `command`, the name of a check of `verify_checks` of the recorded policy, or for the phase `review` of `required_checks`, as the policy names it; required for `command`, absent otherwise.",
+          "minLength": 1,
+          "type": "string"
         },
         "id": {
           "description": "The identifier of the item, `C` and a number from 1 without a leading zero, assigned by the engine.",
           "format": "item-id",
           "type": "string"
         },
+        "kind": {
+          "$ref": "#/$defs/EvidenceKind",
+          "description": "The kind of the evidence the item requires."
+        },
+        "path": {
+          "description": "For `file`, the path of the project whose presence is the evidence; required for `file`, absent otherwise.",
+          "format": "project-path",
+          "type": "string"
+        },
         "phase": {
           "$ref": "#/$defs/CyclePhase",
           "description": "The cycle phase that holds the item."
+        },
+        "requirement": {
+          "description": "For `requirement`, the requirement `<spec>/R<k>` or the acceptance criterion `<spec>/R<k>/AC<k>` that the item meets, of the requirements cited by the task; required for `requirement`, absent otherwise.",
+          "format": "requirement-ref",
+          "type": "string"
+        },
+        "test": {
+          "$ref": "#/$defs/TestTarget",
+          "description": "For `test`, the test written first, its file and its name; required for `test`, absent otherwise."
         }
       },
       "required": [
         "id",
         "phase",
-        "evidence"
+        "kind"
       ],
       "type": "object"
     },
@@ -92,39 +181,24 @@
       ],
       "type": "string"
     },
-    "ItemEvidence": {
+    "TestTarget": {
       "additionalProperties": false,
-      "description": "The evidence of an item, as written: its schema, and the form it is read from. The subset of the interpreter has no alternative of types, so the schema of `target` names no type: a text is checked by the format `item-target`, an object as the `{file, name}` of a test, each by the interpreter; the type reads it in the form of the kind, refusing another with the reason `syntax` (#393, decided by the maintainer on 2026-11-30).",
+      "description": "The test a `test` item names: its file and its name (SPEC-0002, table Evidence kinds).",
       "properties": {
-        "kind": {
-          "$ref": "#/$defs/EvidenceKind",
-          "description": "The kind of the evidence the item requires."
+        "file": {
+          "description": "The file of the test, relative to the root of the project.",
+          "format": "project-path",
+          "type": "string"
         },
-        "target": {
-          "additionalProperties": false,
-          "description": "The target, in the form of `kind`: for `command`, the name of a check, a string; for `file`, a path of the project, a string; for `test`, `{file, name}`, the file of the test relative to the root of the project and its name; for `requirement`, a requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`, a string (SPEC-0002, table Evidence kinds). A string is in the format `item-target`, the spelling of a project path; the form of the kind is checked when the event is read.",
-          "format": "item-target",
-          "properties": {
-            "file": {
-              "description": "The file of the test, relative to the root of the project.",
-              "format": "project-path",
-              "type": "string"
-            },
-            "name": {
-              "description": "The name of the test, as its test runner names it.",
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          "required": [
-            "file",
-            "name"
-          ]
+        "name": {
+          "description": "The name of the test, as its test runner names it.",
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [
-        "kind",
-        "target"
+        "file",
+        "name"
       ],
       "type": "object"
     }

@@ -477,6 +477,60 @@ fn the_values_of_a_map_count_in_the_levels_of_objects() {
     }
 }
 
+/// A schema of members that names no type: an object for every object it meets, as JSON Schema
+/// applies `properties` to objects only.
+fn untyped_with_members(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "description": "Any value; an object has the member b.",
+        "properties": {"b": {"description": "A member.", "type": "integer"}}
+    })
+}
+
+/// Level 3, whose member is an object of members without a type.
+#[derive(JsonSchema)]
+struct UntypedLevel3 {
+    /// A value whose schema declares members and no type.
+    #[schemars(schema_with = "untyped_with_members")]
+    a: Value,
+}
+
+/// Level 2.
+#[derive(JsonSchema)]
+struct UntypedLevel2 {
+    /// A member.
+    a: UntypedLevel3,
+}
+
+/// Level 1.
+#[derive(JsonSchema)]
+struct UntypedLevel1 {
+    /// A member.
+    a: UntypedLevel2,
+}
+
+/// Level 0.
+#[derive(JsonSchema)]
+struct UntypedLevel0 {
+    /// A member.
+    a: UntypedLevel1,
+}
+
+#[test]
+fn a_schema_of_members_without_a_type_counts_as_an_object() {
+    // #393: a schema that declares `properties` and no `type` checks an object with them, so it
+    // is a level of objects; without this, a fifth level hides behind a missing `type`.
+    assert!(schema_for::<UntypedLevel1>(Direction::Output).is_ok());
+    for direction in [Direction::Input, Direction::Output] {
+        assert_eq!(
+            refused::<UntypedLevel0>(direction),
+            ContractError {
+                pointer: at("/$defs/UntypedLevel3/properties/a"),
+                problem: Problem::TooDeep
+            }
+        );
+    }
+}
+
 #[test]
 fn objects_nest_at_most_four_levels() {
     assert_eq!(MAX_OBJECT_LEVELS, 4);

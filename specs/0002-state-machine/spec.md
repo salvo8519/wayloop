@@ -1238,13 +1238,21 @@ a phase holds the items of its steps.
 `cycle_phase` is a name of its own: the project has a `phase` (section Project phase), and the
 value `review` of `cycle_phase` spans the issue states `review`, `pull_request` and `merge`.
 
-Items. An item is `{id, phase, evidence}`: `id` is `C<k>`, assigned by the engine from 1 in the
+Items. An item is `{id, phase, kind}` with the target member of its kind (#393, decided by the maintainer on 2026-11-30): `id` is `C<k>`, assigned by the engine from 1 in the
 order the items are declared in the issue, never reused, so that no agent chooses or reuses an
 identifier, written in the named format `item-id` (`k` from 1 without a leading zero) and ordered
-by its number in every list, `C9` before `C10`; a target that is a text is written in the named
-format `item-target`, the spelling of a project path, and the interpreter refuses another form of
-either with the reason `syntax` (#393, decided by the maintainer on 2026-11-30); a result declares an item without an identifier and names an item declared before by
-its identifier; `phase` is a value of `cycle_phase`; `evidence` names its kind and its target.
+by its number in every list, `C9` before `C10`, the interpreter refusing another form with the
+reason `syntax` (#393, decided by the maintainer on 2026-11-30); a result declares an item without an identifier and names an item declared
+before by its identifier; `phase` is a value of `cycle_phase`; `kind` is the evidence kind of
+the item, and its target is held in one member of the item per evidence kind, each with one
+meaning and one form: `check` for `command` (the name of a check, of the type that
+`verify_checks` and `required_checks` use), `path` for `file` (a project path, format
+`project-path`), `test` for `test` (`{file, name}`) and `requirement` for `requirement` (a
+whole requirement `<spec>/R<k>` or one of its acceptance criteria `<spec>/R<k>/AC<k>`, named format
+`requirement-ref`, which reuses the check of `coverage-unit`); exactly the member of the kind of
+the item is present, required by the schema for its kind and refused by the contract type for
+every other kind. The members are members of the item, not of a nested `evidence`, so that the
+target of a test stays within the four levels of objects of ADR 0009 C4 (#393, decided by the maintainer on 2026-11-30).
 Table Evidence kinds (#376, decided by the maintainer on 2026-11-29: the four kinds and who
 confirms; the evidence of each kind and the confirmations in `verify`, Q40, decided by the
 maintainer on 2026-11-29, with critic finding 18; the identifiers, Q39 with critic finding 8):
@@ -1254,7 +1262,7 @@ maintainer on 2026-11-29, with critic finding 18; the identifiers, Q39 with crit
 | `command` | A check of `verify_checks` of the recorded policy; for the phase `review`, a check of `required_checks` | The head it was checked at | The engine: a passing `verification_result` that reports the check `success` (I10); for the phase `review`, `required_checks_green` (I16, I17) |
 | `file` | A project path | The head it was checked at | The engine: a passing `verification_result` that reports the path present at its head (I10). It proves the presence of the path only, never its content |
 | `test` | The file and the name of a test | `red_commit`: a commit of the branch at which the test exists and fails, before the code it tests | The engine: a passing `verification_result` that reports `red_commit` an ancestor of its head and not an ancestor of the base of the branch, and the test failing at `red_commit` and passing at its head (I10), which is the evidence that the test was written first on the branch. The engine does not prove that the test at the head is the test at `red_commit`; the verifiers of `review` read it |
-| `requirement` | A requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`, of the requirements cited by the task | Citations `{role, file, line, end_line}`, as a vote cites them (SPEC-0003) | A verifier of `review` (R49), whose dispatch lists the item in `items_due` and whose result answers `confirmed` or `refuted`; for the phase `review`, the engine at the tally of R9 (I13) |
+| `requirement` | A requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`, of the requirements cited by the task (format `requirement-ref`, (#393, decided by the maintainer on 2026-11-30)) | Citations `{role, file, line, end_line}`, as a vote cites them (SPEC-0003) | A verifier of `review` (R49), whose dispatch lists the item in `items_due` and whose result answers `confirmed` or `refuted`; for the phase `review`, the engine at the tally of R9 (I13) |
 
 Sources of the items (#376, Q39, decided by the maintainer on 2026-11-29, with critic finding 8):
 

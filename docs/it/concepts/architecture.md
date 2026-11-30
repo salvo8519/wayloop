@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 2ddd1b80cd0a
+source_hash: 4fff58756137
 ---
 # Architettura
 
@@ -352,7 +352,8 @@ un commit git, 40 o 64 cifre esadecimali minuscole), `coverage-unit` (`<spec>/R<
 `artifact-id` (l'identificativo di qualsiasi tipo di artefatto, uno dei formati di
 identificativo sopra) e `subject-id` (un `artifact-id` o `configuration`), e le forme della
 checklist di una issue: `item-id` (`C` e un numero da 1, l'identificativo di una voce) e
-`item-target` (il target di una voce quando è un testo, nella grafia di un `project-path`). La documentazione del modulo elenca ogni forma e ogni correzione.
+`requirement-ref` (un requisito `<spec>/R<k>` o una `coverage-unit`, ciò che una voce
+soddisfa). La documentazione del modulo elenca ogni forma e ogni correzione.
 L'elenco dei formati con nome è un solo enum, `wayloop_schemas::Format`, e il controllo dei
 formati del core lo esamina in modo esaustivo: un formato aggiunto all'enum non compila finché
 il core non lo controlla.

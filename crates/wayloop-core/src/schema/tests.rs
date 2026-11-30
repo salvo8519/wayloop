@@ -88,9 +88,7 @@ fn oracle_format(name: &str, text: &str) -> bool {
                 full("(?i)[a-z]{2,3}(-[a-z]{4})?(-([a-z]{2}|[0-9]{3}))?(-([a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*")
             })
             .is_match(text),
-        // The texts of the target of an item are written in the spelling of a project path
-        // (SPEC-0002, table Evidence kinds; #393, decided by the maintainer on 2026-11-30).
-        "project-path" | "common-dir-path" | "item-target" => {
+        "project-path" | "common-dir-path" => {
             // Independent of the core: a regular expression per segment, written from the
             // conventions of the contract (one spelling per path).
             static SEGMENT: OnceLock<Regex> = OnceLock::new();
@@ -139,6 +137,13 @@ fn oracle_ledger_format(name: &str, text: &str) -> Option<bool> {
         "coverage-unit" => {
             static UNIT: OnceLock<Regex> = OnceLock::new();
             UNIT.get_or_init(|| full("([0-9]{4}|[1-9][0-9]{4,})/R[1-9][0-9]*/AC[1-9][0-9]*"))
+                .is_match(text)
+        }
+        // SPEC-0002, table Evidence kinds (#393, decided by the maintainer on 2026-11-30).
+        "requirement-ref" => {
+            static REQUIREMENT: OnceLock<Regex> = OnceLock::new();
+            REQUIREMENT
+                .get_or_init(|| full("([0-9]{4}|[1-9][0-9]{4,})/R[1-9][0-9]*(/AC[1-9][0-9]*)?"))
                 .is_match(text)
         }
         "project-name" => {
@@ -1038,29 +1043,26 @@ fn every_named_format_is_known_to_the_interpreter_and_to_the_oracle() {
 /// Accepted and refused examples of each named format.
 const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 38] = [
     (
+        "requirement-ref",
+        &["0002/R70", "0002/R70/AC100", "12345/R1", "12345/R1/AC1"],
+        &[
+            "0002",
+            "002/R70",
+            "01234/R1",
+            "0002/R0",
+            "0002/R07",
+            "0002/R70/AC0",
+            "0002/R70/",
+            "0002/R70/AC1/AC2",
+            "SPEC-0002/R70",
+            "0002/r70",
+            "",
+        ],
+    ),
+    (
         "item-id",
         &["C1", "C9", "C10", "C4294967295"],
         &["C0", "C01", "c1", "C", "1", "C-1", "C1a", "CC1", ""],
-    ),
-    (
-        "item-target",
-        &[
-            "crates/wayloop-core/src/lib.rs",
-            "0002/R70",
-            "0002/R70/AC100",
-            "rust",
-            "CI / rust (ubuntu)",
-        ],
-        &[
-            "",
-            "/etc/passwd",
-            "a//b",
-            "./a",
-            "../a",
-            "a\\b",
-            "C:/a",
-            "0002/R70/",
-        ],
     ),
     (
         "commit-sha",
@@ -1514,12 +1516,13 @@ fn fixes_of_formats() {
         ("item-id", "C-3", Some("C3")),
         ("item-id", "C 3", Some("C3")),
         ("item-id", "C0", None),
+        ("requirement-ref", "0002/r70", Some("0002/R70")),
+        ("requirement-ref", "SPEC-0002/R70/ac3", Some("0002/R70/AC3")),
+        ("requirement-ref", "2/R070", Some("0002/R70")),
+        ("requirement-ref", "0002/R0", None),
+        ("requirement-ref", "0002/R70/", None),
+        ("requirement-ref", "0002/X70", None),
         ("item-id", "D3", None),
-        ("item-target", "src\\lib.rs", Some("src/lib.rs")),
-        ("item-target", "./0002/R70", Some("0002/R70")),
-        ("item-target", "0002//R70/AC1/", Some("0002/R70/AC1")),
-        ("item-target", "/0002/R70", None),
-        ("item-target", "../a.rs", None),
         ("handover-id", "handover-012-3", Some("HANDOVER-12-3")),
         ("handover-id", "HANDOVER-12", None),
         (

@@ -565,9 +565,9 @@ crate::formatted_text! {
 
 impl ProjectPath {
     /// Whether `text` is a path of the project in its one spelling: segments joined by `/`,
-    /// none empty, `.` or `..`; no `\` and no drive letter (`C:`) at the start. The check of the
-    /// formats `project-path`, `common-dir-path` and `item-target` in the core, and of the paths
-    /// of an item of a checklist when an event is read, so that both read one rule.
+    /// none empty, `.` or `..`; no `\` and no drive letter (`C:`) at the start: the check of the
+    /// formats `project-path`, `common-dir-path` and `path-prefix` in the core, kept beside the
+    /// type so that the rule has one source (ADR 0030).
     #[must_use]
     pub fn accepts(text: &str) -> bool {
         let drive = matches!(text.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
@@ -650,28 +650,44 @@ crate::formatted_text! {
 }
 
 impl CoverageUnit {
-    /// Whether `text` is a coverage unit, `<spec>/R<k>/AC<k>`: a requirement
-    /// ([`accepts_requirement`](Self::accepts_requirement)), then `/AC` and a number from 1. The
-    /// check of the format `coverage-unit` in the core, and of the target of a `requirement`
-    /// item of a checklist when an event is read.
+    /// Whether `text` is a coverage unit, `<spec>/R<k>/AC<k>`: a requirement of a specification
+    /// ([`RequirementRef`]), then `/AC` and a number from 1. The check of the format
+    /// `coverage-unit` in the core, kept beside the type so that the rule has one source
+    /// (ADR 0030).
     #[must_use]
     pub fn accepts(text: &str) -> bool {
         text.rsplit_once('/')
             .is_some_and(|(requirement, criterion)| {
-                Self::accepts_requirement(requirement)
-                    && criterion.strip_prefix("AC").is_some_and(is_counter)
+                is_requirement(requirement) && criterion.strip_prefix("AC").is_some_and(is_counter)
             })
     }
+}
 
-    /// Whether `text` is a requirement of a specification, `<spec>/R<k>`: the sequence of the
-    /// specification (four digits, or five or more without a leading zero), `/R` and a number
-    /// from 1, the requirement that a coverage unit belongs to (SPEC-0003, Coverage and
-    /// verification).
+/// Whether `text` is a requirement of a specification, `<spec>/R<k>`: the sequence of the
+/// specification (four digits, or five or more without a leading zero), `/R` and a number from
+/// 1 (SPEC-0003, Coverage and verification).
+fn is_requirement(text: &str) -> bool {
+    text.split_once('/').is_some_and(|(spec, requirement)| {
+        is_sequence(spec) && requirement.strip_prefix('R').is_some_and(is_counter)
+    })
+}
+
+crate::formatted_text! {
+    /// A requirement that an item of a checklist meets: a whole requirement of a specification,
+    /// `<spec>/R<k>`, or one of its acceptance criteria, `<spec>/R<k>/AC<k>`, a coverage unit;
+    /// the sequence of the specification (four digits, or five or more without a leading zero)
+    /// and numbers from 1, for example `0002/R70` or `0002/R70/AC3` (SPEC-0002, table Evidence
+    /// kinds; #393, decided by the maintainer on 2026-11-30).
+    pub struct RequirementRef = Format::RequirementRef;
+}
+
+impl RequirementRef {
+    /// Whether `text` is a requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`: the
+    /// check of the format `requirement-ref` in the core, which reuses the check of
+    /// `coverage-unit` ([`CoverageUnit::accepts`]).
     #[must_use]
-    pub fn accepts_requirement(text: &str) -> bool {
-        text.split_once('/').is_some_and(|(spec, requirement)| {
-            is_sequence(spec) && requirement.strip_prefix('R').is_some_and(is_counter)
-        })
+    pub fn accepts(text: &str) -> bool {
+        is_requirement(text) || CoverageUnit::accepts(text)
     }
 }
 
