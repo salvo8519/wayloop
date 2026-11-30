@@ -74,7 +74,8 @@ of each version and their SHA-256, is in `schemas/index.json` at the same addres
 The schema of an event is its header, common to every kind, with the payload of its kind and the
 constants `kind` and `schema_version` of its contract. The kinds registered are
 `approval_recorded`, `artifact_status_changed`, `attempt_failed`, `branch_changes_observed`,
-`budget_exhausted`, `budget_restored`, `checkout_acquired`, `checkout_released`,
+`budget_exhausted`, `budget_restored`, `checklist_item_checked`, `checklist_item_confirmed`,
+`checklist_item_refuted`, `checklist_items_defined`, `checkout_acquired`, `checkout_released`,
 `coverage_planned`, `coverage_verdict`, `executor_call_recorded`, `gate_bypassed`,
 `gate_opened`, `gate_resolved`, `gate_waived`, `gate_withdrawn`, `handover_recorded`,
 `input_ignored`, `issue_blocked`, `issue_done`, `issue_unblocked`, `lease_renewed`,
@@ -82,11 +83,15 @@ constants `kind` and `schema_version` of its contract. The kinds registered are
 `pull_request_checks_completed`, `pull_request_closed`, `pull_request_merged`,
 `pull_request_opened`, `pull_request_reopened`, `pull_request_review_submitted`,
 `pull_request_synchronized`, `question_answered`, `reconciliation_required`, `result_rejected`,
-`session_ended`, `session_started`, `step_completed`, `step_failed`, `step_retried`,
+`ruling_recorded`, `session_ended`, `session_started`, `step_completed`, `step_failed`, `step_retried`,
 `step_started` and `torn_tail_discarded`. A kind that is not registered is not read. Every
 change of a released version of an event contract is a new version, additive changes included,
 because an older engine refuses a member it does not know. The error codes that the events carry
 are on [Error codes of the ledger events](errors.md).
+The identifier of an item of a checklist is in the named format `item-id`, `C` and a number
+from 1 without a leading zero, and lists of identifiers are ordered by that number, `C9` before
+`C10`; the target of an item, when it is a text, is in the named format `item-target`, the
+spelling of a project path.
 
 A version, once released, changes only additively: a new optional input member, a new output
 member, a new `enum` value. Any other change is a new version, published beside the earlier

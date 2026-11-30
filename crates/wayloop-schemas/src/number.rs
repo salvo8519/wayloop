@@ -39,10 +39,49 @@ pub fn integer(value: &Value) -> Option<i128> {
     (float.is_finite() && float.trunc().to_bits() == float.to_bits()).then_some(whole)
 }
 
+/// Whether `text` is one or more ASCII digits.
+#[must_use]
+pub fn all_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether `text` is a number from 1 written without a leading zero, `[1-9][0-9]*`: the number
+/// of a requirement, a criterion, a hand-over or an item of a checklist.
+#[must_use]
+pub fn is_counter(text: &str) -> bool {
+    all_digits(text) && !text.starts_with('0')
+}
+
+/// Whether `text` is the sequence of an identifier, `[0-9]{4}|[1-9][0-9]{4,}`: four digits, or
+/// five or more without a leading zero (SPEC-0001, Identifiers).
+#[must_use]
+pub fn is_sequence(text: &str) -> bool {
+    all_digits(text) && text.len() >= 4 && (text.len() == 4 || !text.starts_with('0'))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SAFE_INTEGER, integer, is_safe};
+    use super::{SAFE_INTEGER, integer, is_counter, is_safe, is_sequence};
     use serde_json::json;
+
+    #[test]
+    fn counters_and_sequences_are_written_in_one_form() {
+        for (text, counter, sequence) in [
+            ("1", true, false),
+            ("10", true, false),
+            ("0", false, false),
+            ("01", false, false),
+            ("", false, false),
+            ("1a", false, false),
+            ("0001", false, true),
+            ("1234", true, true),
+            ("12345", true, true),
+            ("01234", false, false),
+        ] {
+            assert_eq!(is_counter(text), counter, "{text}");
+            assert_eq!(is_sequence(text), sequence, "{text}");
+        }
+    }
 
     #[test]
     fn an_integer_is_read_by_value() {

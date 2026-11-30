@@ -71,7 +71,7 @@
           "description": "The identifiers of the items that `verify` reported as failed, sorted by number, each once; `[]` when none (R70; #376).",
           "items": {
             "description": "The identifier of an item of the checklist of an issue, `C` and a number from 1 without a leading zero, for example `C3`, assigned by the engine in the order the items are declared (SPEC-0002 Q39).",
-            "minLength": 2,
+            "format": "item-id",
             "type": "string"
           },
           "type": "array"

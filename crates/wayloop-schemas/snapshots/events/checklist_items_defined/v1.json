@@ -40,7 +40,7 @@
         },
         "id": {
           "description": "The identifier of the item, `C` and a number from 1 without a leading zero, assigned by the engine.",
-          "minLength": 2,
+          "format": "item-id",
           "type": "string"
         },
         "phase": {
@@ -94,14 +94,32 @@
     },
     "ItemEvidence": {
       "additionalProperties": false,
-      "description": "The evidence of an item, as written: its schema, and the form it is read from. The subset of the interpreter has no alternative of types, so the schema gives `target` as any value and the type reads it in the form of the kind, refusing another with the reason `syntax`.",
+      "description": "The evidence of an item, as written: its schema, and the form it is read from. The subset of the interpreter has no alternative of types, so the schema of `target` names no type: a text is checked by the format `item-target`, an object as the `{file, name}` of a test, each by the interpreter; the type reads it in the form of the kind, refusing another with the reason `syntax` (#393, decided by the maintainer on 2026-11-30).",
       "properties": {
         "kind": {
           "$ref": "#/$defs/EvidenceKind",
           "description": "The kind of the evidence the item requires."
         },
         "target": {
-          "description": "The target, in the form of `kind`: for `command`, the name of a check, a string; for `file`, a path of the project, a string; for `test`, `{file, name}`, the file of the test relative to the root of the project and its name; for `requirement`, a requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`, a string (SPEC-0002, table Evidence kinds). The form of the kind is checked when the event is read."
+          "additionalProperties": false,
+          "description": "The target, in the form of `kind`: for `command`, the name of a check, a string; for `file`, a path of the project, a string; for `test`, `{file, name}`, the file of the test relative to the root of the project and its name; for `requirement`, a requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`, a string (SPEC-0002, table Evidence kinds). A string is in the format `item-target`, the spelling of a project path; the form of the kind is checked when the event is read.",
+          "format": "item-target",
+          "properties": {
+            "file": {
+              "description": "The file of the test, relative to the root of the project.",
+              "format": "project-path",
+              "type": "string"
+            },
+            "name": {
+              "description": "The name of the test, as its test runner names it.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "file",
+            "name"
+          ]
         }
       },
       "required": [

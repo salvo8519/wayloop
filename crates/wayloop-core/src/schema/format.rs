@@ -6,8 +6,12 @@
 
 use wayloop_schemas::hash::{CommitSha, Sha256, is_lower_hex};
 use wayloop_schemas::time::{Fraction, Timestamp, is_date, is_utc_date_time};
-use wayloop_schemas::value::{CONFIGURATION_SUBJECT, TrackerHandle};
+use wayloop_schemas::value::{CONFIGURATION_SUBJECT, CoverageUnit, ProjectPath, TrackerHandle};
 use wayloop_schemas::{CURRENCY_CHARS, Format, Pointer, UUID_CHARS};
+
+// The written forms of numbers are shared with the reading of the contract types, so that the
+// format checker and the types read one rule (ADR 0030).
+pub(crate) use wayloop_schemas::number::{all_digits, is_counter, is_sequence};
 
 /// How a named format is checked. The match in [`shape`] is exhaustive over [`Format`], the
 /// one list of named formats shared with the generator of `wayloop-schemas` (ADR 0030 G2): a
@@ -28,8 +32,9 @@ enum Shape {
     LanguageTag,
     /// Tracker handle, as [`TrackerHandle::accepts`] reads it.
     TrackerHandle,
-    /// A path relative to a root, in one spelling: the root of the project, or the git common
-    /// directory.
+    /// A path relative to a root, in one spelling, as [`ProjectPath::accepts`] reads it: the
+    /// root of the project, or the git common directory; and the target of an item of a
+    /// checklist, whose texts are written in that spelling.
     RelativePath,
     /// A prefix of relative paths: a relative path, or a folder written as one and a trailing
     /// `/`.
@@ -46,13 +51,13 @@ enum Shape {
     Milestone,
     /// `HANDOVER-<issue>-<k>`, both numbers from 1.
     Handover,
-    /// `<PREFIX><k>`, a part of an artifact: a number from 1.
+    /// `<PREFIX><k>`, a part of an artifact or an item of a checklist: a number from 1.
     Part(&'static str),
     /// An RFC 6901 JSON pointer, as [`Pointer::parse`] reads it.
     JsonPointer,
     /// The full name of a git commit, as [`CommitSha::accepts`] reads it.
     CommitSha,
-    /// `<spec>/R<k>/AC<k>`, a coverage unit.
+    /// `<spec>/R<k>/AC<k>`, a coverage unit, as [`CoverageUnit::accepts`] reads it.
     CoverageUnit,
     /// Three upper-case ASCII letters.
     Currency,
@@ -75,7 +80,7 @@ const fn shape(format: Format) -> Shape {
         Format::SessionId => Shape::SessionId,
         Format::LanguageTag => Shape::LanguageTag,
         Format::TrackerHandle => Shape::TrackerHandle,
-        Format::ProjectPath | Format::CommonDirPath => Shape::RelativePath,
+        Format::ProjectPath | Format::CommonDirPath | Format::ItemTarget => Shape::RelativePath,
         Format::PathPrefix => Shape::PathPrefix,
         Format::Capability | Format::ProjectName => Shape::HyphenatedWords,
         Format::PolicyName => Shape::PolicyName,
@@ -94,6 +99,7 @@ const fn shape(format: Format) -> Shape {
         Format::CriterionId => Shape::Part("AC"),
         Format::DecisionId => Shape::Part("D"),
         Format::QuestionId => Shape::Part("Q"),
+        Format::ItemId => Shape::Part("C"),
         Format::JsonPointer => Shape::JsonPointer,
         Format::CommitSha => Shape::CommitSha,
         Format::CoverageUnit => Shape::CoverageUnit,
@@ -113,8 +119,8 @@ pub(crate) fn accepts(format: Format, text: &str) -> bool {
     shape(format).accepts(text)
 }
 
-/// The prefix of `format` when it is the identifier of a part of an artifact, such as `R` of a
-/// requirement; `None` for any other format.
+/// The prefix of `format` when it is the identifier of a part, such as `R` of a requirement or
+/// `C` of an item of a checklist; `None` for any other format.
 pub(crate) const fn part_prefix(format: Format) -> Option<&'static str> {
     if let Shape::Part(prefix) = shape(format) {
         Some(prefix)
@@ -144,8 +150,8 @@ impl Shape {
             Shape::SessionId => is_session_id(text),
             Shape::LanguageTag => is_language_tag(text),
             Shape::TrackerHandle => TrackerHandle::accepts(text),
-            Shape::RelativePath => is_project_path(text),
-            Shape::PathPrefix => is_project_path(text.strip_suffix('/').unwrap_or(text)),
+            Shape::RelativePath => ProjectPath::accepts(text),
+            Shape::PathPrefix => ProjectPath::accepts(text.strip_suffix('/').unwrap_or(text)),
             Shape::HyphenatedWords => is_hyphenated_words(text),
             Shape::PolicyName => is_policy_name(text),
             Shape::Sequence(prefixes) => prefixes.iter().any(|prefix| {
@@ -163,7 +169,7 @@ impl Shape {
             Shape::Part(prefix) => text.strip_prefix(prefix).is_some_and(is_counter),
             Shape::JsonPointer => Pointer::parse(text).is_some(),
             Shape::CommitSha => CommitSha::accepts(text),
-            Shape::CoverageUnit => is_coverage_unit(text),
+            Shape::CoverageUnit => CoverageUnit::accepts(text),
             Shape::Currency => {
                 text.len() == CURRENCY_CHARS && text.bytes().all(|b| b.is_ascii_uppercase())
             }
@@ -218,17 +224,6 @@ impl Shape {
         }?;
         (candidate != text && self.accepts(&candidate)).then_some(candidate)
     }
-}
-
-/// Whether `text` is a path relative to the root of the project in its one spelling: segments
-/// joined by `/`, none empty, `.` or `..`; no `\`; no drive letter (`C:`) at the start.
-fn is_project_path(text: &str) -> bool {
-    let drive = matches!(text.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
-    !drive
-        && !text.contains('\\')
-        && text
-            .split('/')
-            .all(|segment| !matches!(segment, "" | "." | ".."))
 }
 
 /// The path written in its one spelling: `\` as `/`, without empty and `.` segments. None for
@@ -312,21 +307,6 @@ fn number(text: &str) -> Option<&str> {
     Some(if trimmed.is_empty() { "0" } else { trimmed })
 }
 
-/// One or more ASCII digits.
-pub(crate) fn all_digits(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// `[1-9][0-9]*`.
-pub(crate) fn is_counter(text: &str) -> bool {
-    all_digits(text) && !text.starts_with('0')
-}
-
-/// `[0-9]{4}|[1-9][0-9]{4,}`.
-pub(crate) fn is_sequence(text: &str) -> bool {
-    all_digits(text) && text.len() >= 4 && (text.len() == 4 || !text.starts_with('0'))
-}
-
 /// Whether `text` is the identifier of a session, `session-<ledger>-<YYYY-MM-DD>-<NN>`
 /// (SPEC-0003 R47): eight lower-case hexadecimal digits of the ledger, a day of the calendar,
 /// and a number from 1 written with at least two digits, `01` to `99`, then without a leading
@@ -351,21 +331,6 @@ fn is_session_id(text: &str) -> bool {
         && number.iter().any(|b| *b != b'0')
         && (number.len() == 2 || number.first() != Some(&b'0'));
     ledger.into_iter().all(is_lower_hex) && is_date(date) && number_ok
-}
-
-/// Whether `text` is a coverage unit, `<spec>/R<k>/AC<k>`: the sequence of a specification,
-/// `R` and a number from 1, then `AC` and a number from 1 (SPEC-0003, Coverage and
-/// verification).
-fn is_coverage_unit(text: &str) -> bool {
-    let mut parts = text.split('/');
-    parts.next().is_some_and(is_sequence)
-        && parts
-            .next()
-            .is_some_and(|r| r.strip_prefix('R').is_some_and(is_counter))
-        && parts
-            .next()
-            .is_some_and(|ac| ac.strip_prefix("AC").is_some_and(is_counter))
-        && parts.next().is_none()
 }
 
 /// Whether `text` is a UUID in its canonical text: [`UUID_CHARS`] characters, lower-case

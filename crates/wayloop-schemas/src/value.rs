@@ -22,7 +22,7 @@ use schemars::Schema;
 use serde_json::{Map, Value};
 
 use crate::Format;
-use crate::number::{integer, is_safe};
+use crate::number::{integer, is_counter, is_safe, is_sequence};
 
 #[doc(hidden)]
 pub mod __private {
@@ -563,6 +563,22 @@ crate::formatted_text! {
     pub struct ProjectPath = Format::ProjectPath;
 }
 
+impl ProjectPath {
+    /// Whether `text` is a path of the project in its one spelling: segments joined by `/`,
+    /// none empty, `.` or `..`; no `\` and no drive letter (`C:`) at the start. The check of the
+    /// formats `project-path`, `common-dir-path` and `item-target` in the core, and of the paths
+    /// of an item of a checklist when an event is read, so that both read one rule.
+    #[must_use]
+    pub fn accepts(text: &str) -> bool {
+        let drive = matches!(text.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+        !drive
+            && !text.contains('\\')
+            && text
+                .split('/')
+                .all(|segment| !matches!(segment, "" | "." | ".."))
+    }
+}
+
 crate::formatted_text! {
     /// Path of a file relative to the git common directory, where the ledger, its segments and
     /// its quarantine are stored, in one spelling: segments joined by `/`, none empty, `.` or
@@ -631,6 +647,32 @@ crate::formatted_text! {
     /// five or more without a leading zero), `R` and a number from 1, `AC` and a number from 1,
     /// for example `0009/R6/AC3` (SPEC-0003, Coverage and verification).
     pub struct CoverageUnit = Format::CoverageUnit;
+}
+
+impl CoverageUnit {
+    /// Whether `text` is a coverage unit, `<spec>/R<k>/AC<k>`: a requirement
+    /// ([`accepts_requirement`](Self::accepts_requirement)), then `/AC` and a number from 1. The
+    /// check of the format `coverage-unit` in the core, and of the target of a `requirement`
+    /// item of a checklist when an event is read.
+    #[must_use]
+    pub fn accepts(text: &str) -> bool {
+        text.rsplit_once('/')
+            .is_some_and(|(requirement, criterion)| {
+                Self::accepts_requirement(requirement)
+                    && criterion.strip_prefix("AC").is_some_and(is_counter)
+            })
+    }
+
+    /// Whether `text` is a requirement of a specification, `<spec>/R<k>`: the sequence of the
+    /// specification (four digits, or five or more without a leading zero), `/R` and a number
+    /// from 1, the requirement that a coverage unit belongs to (SPEC-0003, Coverage and
+    /// verification).
+    #[must_use]
+    pub fn accepts_requirement(text: &str) -> bool {
+        text.split_once('/').is_some_and(|(spec, requirement)| {
+            is_sequence(spec) && requirement.strip_prefix('R').is_some_and(is_counter)
+        })
+    }
 }
 
 crate::formatted_text! {

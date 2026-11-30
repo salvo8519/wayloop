@@ -94,7 +94,7 @@
         },
         "item": {
           "description": "The item checked, `C<k>`.",
-          "minLength": 2,
+          "format": "item-id",
           "type": "string"
         },
         "step": {

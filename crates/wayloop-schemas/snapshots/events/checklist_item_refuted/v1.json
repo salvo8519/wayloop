@@ -61,7 +61,7 @@
         },
         "item": {
           "description": "The item refuted, `C<k>`.",
-          "minLength": 2,
+          "format": "item-id",
           "type": "string"
         },
         "reason": {

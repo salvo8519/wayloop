@@ -22,20 +22,22 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::kinds::Citation;
 use super::values::SortKey;
 use super::{Rules, refuse, rule};
-use crate::IssueStep;
-use crate::Reason;
 use crate::contract::rules;
 use crate::hash::CommitSha;
+use crate::number::is_counter;
 use crate::state::{CyclePhase, EvidenceKind};
-use crate::value::{ActorId, ExecutorName, IssueNumber, ProjectPath, Text, ToolName};
+use crate::value::{ActorId, CoverageUnit, ExecutorName, IssueNumber, ProjectPath, Text, ToolName};
+use crate::{Format, IssueStep, Reason};
 
 /// The letter that starts the identifier of an item, `C<k>`.
 const ITEM_PREFIX: char = 'C';
 
 /// The identifier of an item of the checklist of an issue, `C<k>`: `C` and a number from 1
 /// without a leading zero, assigned by the engine in the order the items are declared, never
-/// reused (SPEC-0002 Q39). Its schema is a string; reading refuses any other form with the
-/// reason `syntax`. Lists of identifiers are ordered by number, `C9` before `C10`.
+/// reused (SPEC-0002 Q39). Its schema is a string in the format `item-id`, which the interpreter
+/// checks with the reason `syntax`, and reading refuses any other form with the same reason
+/// (#393, decided by the maintainer on 2026-11-30). Lists of identifiers are ordered by number,
+/// `C9` before `C10` (#393, decided by the maintainer on 2026-11-30).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ItemId(NonZeroU32);
 
@@ -65,10 +67,7 @@ impl ItemId {
     /// any other text.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let digits = text.strip_prefix(ITEM_PREFIX)?;
-        if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
+        let digits = text.strip_prefix(ITEM_PREFIX).filter(|d| is_counter(d))?;
         digits.parse().ok().map(Self)
     }
 }
@@ -106,13 +105,12 @@ impl JsonSchema for ItemId {
     }
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        schemars::json_schema!({
-            "type": "string",
-            "minLength": 2,
-            "description": "The identifier of an item of the checklist of an issue, `C` and a \
-                number from 1 without a leading zero, for example `C3`, assigned by the engine \
-                in the order the items are declared (SPEC-0002 Q39).",
-        })
+        rules::formatted(
+            Format::ItemId,
+            "The identifier of an item of the checklist of an issue, `C` and a number from 1 \
+             without a leading zero, for example `C3`, assigned by the engine in the order the \
+             items are declared (SPEC-0002 Q39).",
+        )
     }
 }
 
@@ -137,7 +135,7 @@ pub struct AgentIdentity {
 }
 
 /// The test a `test` item names: its file and its name (SPEC-0002, table Evidence kinds).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TestTarget {
     /// The file of the test, relative to the root of the project.
@@ -158,7 +156,8 @@ pub enum Target {
     /// For `test`, the file and the name of a test.
     Test(TestTarget),
     /// For `requirement`, a requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`
-    /// cited by the task.
+    /// cited by the task, in the form [`CoverageUnit::accepts_requirement`] or
+    /// [`CoverageUnit::accepts`] reads.
     Requirement(Text),
 }
 
@@ -172,8 +171,10 @@ pub struct ItemEvidence {
 }
 
 /// The evidence of an item, as written: its schema, and the form it is read from. The subset of
-/// the interpreter has no alternative of types, so the schema gives `target` as any value and
-/// the type reads it in the form of the kind, refusing another with the reason `syntax`.
+/// the interpreter has no alternative of types, so the schema of `target` names no type: a text
+/// is checked by the format `item-target`, an object as the `{file, name}` of a test, each by
+/// the interpreter; the type reads it in the form of the kind, refusing another with the reason
+/// `syntax` (#393, decided by the maintainer on 2026-11-30).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "ItemEvidence")]
 struct EvidenceForm {
@@ -183,23 +184,57 @@ struct EvidenceForm {
     /// `file`, a path of the project, a string; for `test`, `{file, name}`, the file of the test
     /// relative to the root of the project and its name; for `requirement`, a requirement
     /// `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`, a string (SPEC-0002, table Evidence
-    /// kinds). The form of the kind is checked when the event is read.
+    /// kinds). A string is in the format `item-target`, the spelling of a project path; the form
+    /// of the kind is checked when the event is read.
+    #[schemars(schema_with = "target_schema")]
     target: serde_json::Value,
 }
 
+/// The schema of the target of an item: no type, since the subset has no alternative of types;
+/// a string in the format `item-target`, or an object with the members of [`TestTarget`]. The
+/// format applies to strings only and the members to objects only, in the interpreter and in
+/// JSON Schema.
+fn target_schema(generator: &mut SchemaGenerator) -> Schema {
+    // The description is the doc comment of the member, which the derive writes over this one.
+    let mut schema = rules::formatted(Format::ItemTarget, "The target of an item.");
+    schema.remove("type");
+    let test = TestTarget::json_schema(generator);
+    for member in ["properties", "required"] {
+        if let Some(value) = test.get(member) {
+            schema.insert(member.to_owned(), value.clone());
+        }
+    }
+    schema
+}
+
 /// Why a target is not read in the form of its kind.
-const TARGET_FORM: &str =
-    "the target of an item has the form of its kind: a string, or {file, name} for a test";
+const TARGET_FORM: &str = "the target of an item has the form of its kind: the name of a \
+    check, a project path, {file, name} of a test, or a requirement <spec>/R<k> or a coverage \
+    unit <spec>/R<k>/AC<k>";
 
 impl ItemEvidence {
     /// The evidence of the kind `kind` whose target is `target`, read in the form of the kind;
-    /// `None` when the target has another form.
+    /// `None` when the target has another form. The paths and the requirements are checked with
+    /// the rules of their formats, shared with the interpreter.
     fn read(kind: EvidenceKind, target: serde_json::Value) -> Option<Self> {
         let target = match kind {
             EvidenceKind::Command => Target::Check(serde_json::from_value(target).ok()?),
-            EvidenceKind::File => Target::Path(serde_json::from_value(target).ok()?),
-            EvidenceKind::Test => Target::Test(serde_json::from_value(target).ok()?),
-            EvidenceKind::Requirement => Target::Requirement(serde_json::from_value(target).ok()?),
+            EvidenceKind::File => Target::Path(
+                serde_json::from_value::<ProjectPath>(target)
+                    .ok()
+                    .filter(|path| ProjectPath::accepts(path.as_str()))?,
+            ),
+            EvidenceKind::Test => Target::Test(
+                serde_json::from_value::<TestTarget>(target)
+                    .ok()
+                    .filter(|test| ProjectPath::accepts(test.file.as_str()))?,
+            ),
+            EvidenceKind::Requirement => {
+                Target::Requirement(serde_json::from_value::<Text>(target).ok().filter(|text| {
+                    CoverageUnit::accepts_requirement(text.as_str())
+                        || CoverageUnit::accepts(text.as_str())
+                })?)
+            }
         };
         Some(Self { kind, target })
     }

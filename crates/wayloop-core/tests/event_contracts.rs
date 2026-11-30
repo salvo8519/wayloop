@@ -21,8 +21,9 @@
 //!   checklist kinds and `ruling_recorded`, `verify_checks` never empty, the new limits and the
 //!   budget of an issue, `redo_turns` of the questions of `decision` and `methodology_choice`,
 //!   the status changes of a head, the acceptance of a status change without a gate, the items
-//!   due of `review` and the verifier of `counter_review`, never a member `context`, and the
-//!   rules of SPEC-0003 R64 across the checklist events of an issue (AC73);
+//!   due of `review` and the verifier of `counter_review`, never a member `context`, the
+//!   identifiers of items in the format `item-id` and their targets in the format `item-target`
+//!   (#393), and the rules of SPEC-0003 R64 across the checklist events of an issue (AC73);
 //! - every member a payload requires is reported `missing` when left out;
 //! - each rule that the subset cannot state is refused by the type with the reason `conflict`
 //!   (ADR 0030 G1, as amended on 2026-11-28), one case per rule. The first clause of AC46, on
@@ -2018,28 +2019,121 @@ fn step_started_names_no_context() {
     );
 }
 
+/// A definition of one item `C1` of `development` whose evidence is of `kind` with `target`.
+fn item_with(kind: &str, target: &Value) -> Value {
+    event(
+        "checklist_items_defined",
+        json!({"items": [{"id": "C1", "phase": "development", "evidence": {"kind": kind, "target": target}}]}),
+    )
+}
+
+/// The one error of `document`, as its pointer, its reason and its fix.
+fn only_error(contract: &Contract, document: &Value) -> (String, Reason, Option<Value>) {
+    let errors = errors(contract, document);
+    let [error] = errors.as_slice() else {
+        panic!("one error expected for {document}: {errors:?}");
+    };
+    (
+        error.pointer().as_str().to_owned(),
+        error.reason(),
+        error.fix().cloned(),
+    )
+}
+
 #[test]
 fn the_target_of_an_item_has_the_form_of_its_kind() {
     // SPEC-0002, table Evidence kinds: a check name, a project path, the file and the name of a
-    // test, a requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`. The schema gives
-    // the target as any value, so the type refuses a target of another form with `syntax`.
+    // test, a requirement `<spec>/R<k>` or a coverage unit `<spec>/R<k>/AC<k>`. A text is in the
+    // format `item-target` and an object has the members of a test, both checked by the
+    // interpreter; the type reads the form of the kind (#393, decided by the maintainer on
+    // 2026-11-30).
     let contract = contract("checklist_items_defined");
     let read = contract.files[0].registered.reread;
+    for (kind, target) in [
+        ("command", json!("rust")),
+        ("command", json!("CI / rust (ubuntu)")),
+        ("file", json!("crates/wayloop-core/src/lib.rs")),
+        ("test", json!({"file": "tests/a.rs", "name": "a_case"})),
+        ("requirement", json!("0002/R70")),
+        ("requirement", json!("0002/R70/AC100")),
+    ] {
+        let document = item_with(kind, &target);
+        assert_eq!(errors(&contract, &document), [], "{kind} {target}");
+        assert_eq!(read(&document).unwrap(), document, "{kind} {target}");
+    }
+    // The interpreter refuses a text outside the spelling of a project path with `syntax`, and
+    // gives a fix only when a value in that spelling exists.
+    let at = "/payload/items/0/evidence/target";
+    for (kind, target, pointer, fix) in [
+        (
+            "file",
+            json!("src\\lib.rs"),
+            at.to_owned(),
+            Some(json!("src/lib.rs")),
+        ),
+        ("file", json!("/etc/passwd"), at.to_owned(), None),
+        ("file", json!("../a.rs"), at.to_owned(), None),
+        (
+            "requirement",
+            json!("./0002/R70"),
+            at.to_owned(),
+            Some(json!("0002/R70")),
+        ),
+        (
+            "requirement",
+            json!("0002/R70/"),
+            at.to_owned(),
+            Some(json!("0002/R70")),
+        ),
+        ("command", json!("C:/rust"), at.to_owned(), None),
+        (
+            "test",
+            json!({"file": "tests\\a.rs", "name": "t"}),
+            format!("{at}/file"),
+            Some(json!("tests/a.rs")),
+        ),
+        (
+            "test",
+            json!({"file": "/a.rs", "name": "t"}),
+            format!("{at}/file"),
+            None,
+        ),
+    ] {
+        assert_eq!(
+            only_error(&contract, &item_with(kind, &target)),
+            (pointer, Reason::Syntax, fix),
+            "{kind} {target}"
+        );
+    }
+    // An object is checked as the target of a test, whatever the kind.
+    for (target, pointer, reason) in [
+        (
+            json!({"file": "tests/a.rs"}),
+            format!("{at}/name"),
+            Reason::Missing,
+        ),
+        (
+            json!({"file": "tests/a.rs", "name": "t", "line": 3}),
+            format!("{at}/line"),
+            Reason::UnknownField,
+        ),
+    ] {
+        let (found_at, found_reason, _) = only_error(&contract, &item_with("test", &target));
+        assert_eq!((found_at, found_reason), (pointer, reason), "{target}");
+    }
+    // What the schema accepts and is not in the form of the kind is refused by the type with
+    // `syntax`: the subset has no alternative of types, and the form depends on the kind.
     for (kind, target) in [
         ("command", json!({"file": "a.rs", "name": "t"})),
         ("file", json!(["a.rs"])),
         ("test", json!("tests/a.rs")),
-        ("test", json!({"file": "tests/a.rs"})),
-        (
-            "test",
-            json!({"file": "tests/a.rs", "name": "t", "line": 3}),
-        ),
         ("requirement", json!(6)),
+        ("requirement", json!("0002/R07")),
+        ("requirement", json!("0002/R70/AC0")),
+        ("requirement", json!("002/R70")),
+        ("requirement", json!("crates/a.rs")),
     ] {
-        let document = event(
-            "checklist_items_defined",
-            json!({"items": [{"id": "C1", "phase": "development", "evidence": {"kind": kind, "target": target}}]}),
-        );
+        let document = item_with(kind, &target);
         assert_eq!(errors(&contract, &document), [], "{kind} {target}");
         let refused = read(&document).expect_err(&format!("{kind} {target}"));
         assert_eq!(
@@ -2048,19 +2142,54 @@ fn the_target_of_an_item_has_the_form_of_its_kind() {
             "{kind} {target}: {refused}"
         );
     }
-    // An identifier is `C` and a number from 1, without a leading zero.
-    for id in ["C0", "C01", "c1", "Q1", "C"] {
-        let document = event(
+}
+
+#[test]
+fn an_item_is_identified_in_the_format_item_id() {
+    // `C` and a number from 1 without a leading zero, in the format `item-id` (#393, decided by
+    // the maintainer on 2026-11-30): the interpreter refuses another form with `syntax`, with a
+    // fix only when an identifier can be written from it, and the type refuses it too.
+    let contract = contract("checklist_items_defined");
+    let read = contract.files[0].registered.reread;
+    let with = |id: &str| {
+        event(
             "checklist_items_defined",
             json!({"items": [{"id": id, "phase": "development", "evidence": {"kind": "command", "target": "rust"}}]}),
+        )
+    };
+    for id in ["C1", "C9", "C10"] {
+        assert_eq!(errors(&contract, &with(id)), [], "{id}");
+    }
+    for (id, fix) in [
+        ("c1", Some("C1")),
+        ("C01", Some("C1")),
+        ("C-1", Some("C1")),
+        ("C0", None),
+        ("Q1", None),
+        ("C", None),
+        ("C1a", None),
+    ] {
+        assert_eq!(
+            only_error(&contract, &with(id)),
+            (
+                "/payload/items/0/id".to_owned(),
+                Reason::Syntax,
+                fix.map(|f| json!(f))
+            ),
+            "{id}"
         );
-        let refused = read(&document).expect_err(id);
+        let refused = read(&with(id)).expect_err(id);
         assert_eq!(
             refusal_reason(&refused.to_string()),
             Some(Reason::Syntax),
             "{id}"
         );
     }
+    // The lists of identifiers carry the format on each element.
+    let started = self::contract("step_started").files[0];
+    let schema = contract_schema(started.registered, started.direction).unwrap();
+    let due = &schema["$defs"]["StepStarted"]["properties"]["items_due"];
+    assert_eq!(due["items"]["format"], "item-id", "{due}");
 }
 
 #[test]

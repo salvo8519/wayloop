@@ -54,6 +54,7 @@ fn oracle_format(name: &str, text: &str) -> bool {
         "criterion-id" => part_of("AC"),
         "decision-id" => part_of("D"),
         "question-id" => part_of("Q"),
+        "item-id" => part_of("C"),
         "utc-date-time" => {
             let re = DATE_TIME.get_or_init(|| {
                 full("([0-9]{4}-[0-9]{2}-[0-9]{2})T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z")
@@ -87,7 +88,9 @@ fn oracle_format(name: &str, text: &str) -> bool {
                 full("(?i)[a-z]{2,3}(-[a-z]{4})?(-([a-z]{2}|[0-9]{3}))?(-([a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*")
             })
             .is_match(text),
-        "project-path" | "common-dir-path" => {
+        // The texts of the target of an item are written in the spelling of a project path
+        // (SPEC-0002, table Evidence kinds; #393, decided by the maintainer on 2026-11-30).
+        "project-path" | "common-dir-path" | "item-target" => {
             // Independent of the core: a regular expression per segment, written from the
             // conventions of the contract (one spelling per path).
             static SEGMENT: OnceLock<Regex> = OnceLock::new();
@@ -1033,7 +1036,32 @@ fn every_named_format_is_known_to_the_interpreter_and_to_the_oracle() {
 }
 
 /// Accepted and refused examples of each named format.
-const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 36] = [
+const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 38] = [
+    (
+        "item-id",
+        &["C1", "C9", "C10", "C4294967295"],
+        &["C0", "C01", "c1", "C", "1", "C-1", "C1a", "CC1", ""],
+    ),
+    (
+        "item-target",
+        &[
+            "crates/wayloop-core/src/lib.rs",
+            "0002/R70",
+            "0002/R70/AC100",
+            "rust",
+            "CI / rust (ubuntu)",
+        ],
+        &[
+            "",
+            "/etc/passwd",
+            "a//b",
+            "./a",
+            "../a",
+            "a\\b",
+            "C:/a",
+            "0002/R70/",
+        ],
+    ),
     (
         "commit-sha",
         &[
@@ -1481,6 +1509,17 @@ fn fixes_of_formats() {
         ("requirement-id", "R 2", Some("R2")),
         ("requirement-id", "R0", None),
         ("criterion-id", "ac3", Some("AC3")),
+        ("item-id", "c3", Some("C3")),
+        ("item-id", "C03", Some("C3")),
+        ("item-id", "C-3", Some("C3")),
+        ("item-id", "C 3", Some("C3")),
+        ("item-id", "C0", None),
+        ("item-id", "D3", None),
+        ("item-target", "src\\lib.rs", Some("src/lib.rs")),
+        ("item-target", "./0002/R70", Some("0002/R70")),
+        ("item-target", "0002//R70/AC1/", Some("0002/R70/AC1")),
+        ("item-target", "/0002/R70", None),
+        ("item-target", "../a.rs", None),
         ("handover-id", "handover-012-3", Some("HANDOVER-12-3")),
         ("handover-id", "HANDOVER-12", None),
         (
