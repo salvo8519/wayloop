@@ -5,7 +5,7 @@
     "1": {
       "file": "events/branch_changes_observed/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "b0ba5e719f6d2293e92d4fda9a8779d6ac6f1cf5a3df4f70d6c00e80d94f5cd0"
+      "sha256": "5ad9cbae28a46c1851fab72e00bf5d3c4e102fe6a5b641403364f4a3cfa43595"
     }
   }
 }

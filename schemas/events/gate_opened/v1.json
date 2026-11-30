@@ -30,6 +30,15 @@
       ],
       "type": "string"
     },
+    "AutonomyProfile": {
+      "description": "The autonomy profile of the recorded policy, `autonomy_profile` (SPEC-0002, Autonomy profiles, R60; ADR 0032 D1), from the narrowest to the widest: a move to a later value loosens the policy, a move to an earlier one tightens it. It serialises as its identifier.\n\n- `supervised`: Every gate class is a person gate, unless an override waives it.\n- `critical`: A person gate where the loop needs a decision it cannot take from evidence: the questions, and the merge of the tier `contract`; the other gate classes are waived.\n- `delegated`: Every gate class outside the floor (R61) is waived.",
+      "enum": [
+        "supervised",
+        "critical",
+        "delegated"
+      ],
+      "type": "string"
+    },
     "BudgetsChange": {
       "additionalProperties": false,
       "description": "The budgets that a configuration gate proposes, each absent when not proposed.",
@@ -78,9 +87,20 @@
           },
           "type": "array"
         },
+        "autonomy_profile": {
+          "$ref": "#/$defs/AutonomyProfile",
+          "description": "The autonomy profile, which sets the default of every gate class (R60; ADR 0032)."
+        },
         "budgets": {
           "$ref": "#/$defs/BudgetsChange",
           "description": "The token budgets of the steps, in provider tokens."
+        },
+        "kept_gates": {
+          "description": "The overrides that add gate classes to the person gates of the profile, by kind, sorted by kind in code point order, each kind once; `[]` adds none (R52, R60).",
+          "items": {
+            "$ref": "#/$defs/GateOverride"
+          },
+          "type": "array"
         },
         "ledger_budgets": {
           "$ref": "#/$defs/LedgerBudgetsChange",
@@ -111,6 +131,15 @@
           },
           "type": "array"
         },
+        "security_sensitive_paths": {
+          "description": "The prefixes of the security-sensitive paths, sorted by code point, each once; the engine refuses a policy without the project file `wayloop.toml` (R52). The merge of a change whose changed paths match one is a person gate in every profile (R61, R66).",
+          "items": {
+            "description": "A prefix of paths of the project that the policy marks as security-sensitive (SPEC-0002 R66; SPEC-0021, path patterns, prefixes in M1): a path of the project, or a folder written as one and a trailing `/`, for example `.github/` or `wayloop.toml`; no leading `/`, no `\\`, no empty, `.` or `..` segment and no drive letter, so that it never leaves the project. A changed path matches it when the path begins with it (#415, decided by the maintainer on 2026-11-30).",
+            "format": "path-prefix",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "skips": {
           "description": "The steps skipped for each tier, sorted by tier in code point order, each tier once.",
           "items": {
@@ -119,9 +148,9 @@
           "type": "array"
         },
         "waived_gates": {
-          "description": "The gates the policy waives, by kind, sorted by kind in code point order, each kind once; `[]` waives none (R17, R52).",
+          "description": "The overrides that remove gate classes from the person gates of the profile, by kind, sorted by kind in code point order, each kind once; `[]` removes none (R17, R52, R60).",
           "items": {
-            "$ref": "#/$defs/WaivedGate"
+            "$ref": "#/$defs/GateOverride"
           },
           "type": "array"
         }
@@ -233,6 +262,70 @@
       ],
       "type": "object"
     },
+    "GateOverride": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "merge"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "tiers"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "question"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "categories"
+            ]
+          }
+        }
+      ],
+      "description": "An override of the autonomy profile of the policy, for the gate classes of one kind: an entry of `waived_gates`, which removes them from the person gates, or of `kept_gates`, which adds them (SPEC-0002 R17, R52, R60; ADR 0032 D1). A gate class is a gate kind, refined by tier for `merge` and by category for `question`. The policy is flat, so that the profile and its overrides sit at its root within the four levels of objects of ADR 0009 C4 (#356 and #372, decided by the maintainer on 2026-11-28). While the constant `ENABLED_AUTONOMY_PROFILES` of `wayloop-core` enables only `supervised` (R65), the only entry of `waived_gates` accepted is `merge` of the tier `small`; the engine refuses any other with `policy_waiver_not_allowed`, and an entry that names a gate class of the floor (R61) with `policy_floor_not_waivable` (R52).",
+      "properties": {
+        "categories": {
+          "description": "The categories of the questions the entry names, sorted by code point, each once; required when `kind` is `question`, absent otherwise.",
+          "items": {
+            "$ref": "#/$defs/QuestionCategory"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/GateKind",
+          "description": "The gate kind of the gate classes the entry names; refined by `tiers` for `merge` and by `categories` for `question`."
+        },
+        "tiers": {
+          "description": "The risk tiers of the merge gates the entry names, sorted by code point, each once; required when `kind` is `merge`, absent otherwise.",
+          "items": {
+            "$ref": "#/$defs/RiskTier"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
     "IssueStep": {
       "description": "Step of the issue cycle, in order. The identifier of a step is its spelling in the contract: in the ledger, in hand-overs and in the JSON output of every channel, a `snake_case` value as every enum value of the contract (ADR 0009 C4, SPEC-0001), with one spelling everywhere. Other spellings, such as the kebab-case labels of a tracker, are produced by the adapters from it; the core never spells them.\n\n- `claim`: First checkout in progress: branch and worktree being prepared.\n- `reanalysis`: The issue, story, specification and code are read again.\n- `counter_review`: A second agent looks for gaps; every objection ends in a ruling or a question.\n- `checklist`: The checklist is generated from the specification and published.\n- `build`: Tests where they pay, then the code.\n- `verify`: Deterministic checks decide.\n- `review`: Verifiers by risk tier, one dispatch per lens, none of them the implementer or the counter-reviewer (R8, R11, R49).\n- `pull_request`: The pull request is opened or updated, then its required checks run.\n- `merge`: Approval state: the merge gate is pending, approved or waived; the merge is awaited.",
       "enum": [
@@ -302,6 +395,11 @@
         "turns_per_issue": {
           "description": "The most turns of an issue, from 1.",
           "minimum": 1,
+          "type": "integer"
+        },
+        "waived_roadmap_changes": {
+          "description": "The most gates of kind `roadmap_change` waived in one active sprint, a count of changes from 0; 0 waives none, and the next one opens a person gate (R67).",
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -459,46 +557,6 @@
       "required": [
         "tier",
         "steps"
-      ],
-      "type": "object"
-    },
-    "WaivedGate": {
-      "additionalProperties": false,
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "kind": {
-                "const": "merge"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          },
-          "then": {
-            "required": [
-              "tiers"
-            ]
-          }
-        }
-      ],
-      "description": "The gates of one kind that the policy waives (SPEC-0002 R17, R52; ADR 0032): a gate class is a kind of gate, refined by tier for `merge`. The policy is flat, so that the profile of ADR 0032 and its overrides can sit at its root within the four levels of objects of ADR 0009 C4 (#356, decided by the maintainer on 2026-11-28).",
-      "properties": {
-        "kind": {
-          "$ref": "#/$defs/GateKind",
-          "description": "The kind of the gates waived; in this version only `merge` is accepted, any other kind is refused with `policy_waiver_not_allowed` (R52)."
-        },
-        "tiers": {
-          "description": "The risk tiers whose gates of `kind` are waived, sorted by code point, each once; required when `kind` is `merge`, absent otherwise. In this version only `small` is accepted (R52).",
-          "items": {
-            "$ref": "#/$defs/RiskTier"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "kind"
       ],
       "type": "object"
     }

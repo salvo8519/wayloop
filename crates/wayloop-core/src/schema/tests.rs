@@ -98,6 +98,7 @@ fn oracle_format(name: &str, text: &str) -> bool {
                     .split('/')
                     .all(|s| segment.is_match(s) && s != "." && s != "..")
         }
+        "path-prefix" => is_path_prefix(text),
         "capability" => {
             static CAPABILITY: OnceLock<Regex> = OnceLock::new();
             CAPABILITY
@@ -170,6 +171,24 @@ fn oracle_ledger_format(name: &str, text: &str) -> Option<bool> {
         _ => return None,
     };
     Some(accepted)
+}
+
+/// Whether `text` is a `path-prefix`, by the oracle: a project path, or a folder written with
+/// one trailing `/` (SPEC-0002, Autonomy profiles; #415). Independent of the core: a regular
+/// expression written from the decision of the maintainer.
+fn is_path_prefix(text: &str) -> bool {
+    static PREFIX: OnceLock<Regex> = OnceLock::new();
+    static DRIVE: OnceLock<Regex> = OnceLock::new();
+    PREFIX
+        .get_or_init(|| full(r"([^/\\]+/)*[^/\\]+/?"))
+        .is_match(text)
+        && !DRIVE
+            .get_or_init(|| Regex::new("^[A-Za-z]:").unwrap())
+            .is_match(text)
+        && text
+            .trim_end_matches('/')
+            .split('/')
+            .all(|s| s != "." && s != "..")
 }
 
 /// Whether `text` is the identifier of an artifact, by the oracle, written from SPEC-0001
@@ -969,7 +988,7 @@ fn every_named_format_is_known_to_the_interpreter_and_to_the_oracle() {
 }
 
 /// Accepted and refused examples of each named format.
-const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 35] = [
+const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 36] = [
     (
         "commit-sha",
         &[
@@ -1161,6 +1180,28 @@ const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 35] = [
             "plan\\briefs\\BRIEF-0001.yaml",
             "C:/Users/x.yaml",
             "c:relative.yaml",
+        ],
+    ),
+    (
+        "path-prefix",
+        &[
+            ".github/",
+            "wayloop.toml",
+            "scripts/",
+            ".agents/skills/",
+            "crates/wayloop-core/src/lib.rs",
+        ],
+        &[
+            "",
+            "/",
+            "/.github/",
+            "a//b",
+            "../x",
+            "scripts/../x",
+            "./scripts/",
+            ".github\\",
+            "scripts//",
+            "C:/x/",
         ],
     ),
     (
@@ -1408,6 +1449,11 @@ fn fixes_of_formats() {
         ("project-path", "\\etc", None),
         ("project-path", "../a.yaml", None),
         ("project-path", "C:/a.yaml", None),
+        ("path-prefix", ".github\\", Some(".github/")),
+        ("path-prefix", "a//b", Some("a/b")),
+        ("path-prefix", "./scripts//", Some("scripts/")),
+        ("path-prefix", "/.github/", None),
+        ("path-prefix", "../x", None),
         ("capability", "Time Entries", Some("time-entries")),
         ("capability", "time_entries", Some("time-entries")),
         ("capability", " time -- entries ", Some("time-entries")),

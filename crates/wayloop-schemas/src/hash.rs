@@ -7,8 +7,9 @@
 //! - [`Revision`]: the hash of the last event a sender read.
 //! - [`DispatchRef`]: the hash of a `step_started` event, which a result answers.
 //! - [`GateRef`]: the hash of a `gate_opened` event, which names a gate.
+//! - [`WaiverRef`]: the hash of a `gate_waived` event, which names a waiver.
 //!
-//! The three wrappers do not convert into each other, nor from a [`Sha256`] without
+//! The four wrappers do not convert into each other, nor from a [`Sha256`] without
 //! [`new`](Revision::new):
 //!
 //! ```compile_fail,E0308
@@ -27,6 +28,12 @@
 //! use wayloop_schemas::hash::{GateRef, Revision, Sha256};
 //! let gate = GateRef::new(Sha256::from_digest(&[0; 32]));
 //! let revision: Revision = gate;
+//! ```
+//!
+//! ```compile_fail,E0308
+//! use wayloop_schemas::hash::{GateRef, Sha256, WaiverRef};
+//! let waiver = WaiverRef::new(Sha256::from_digest(&[0; 32]));
+//! let gate: GateRef = waiver;
 //! ```
 //!
 //! ```compile_fail,E0308
@@ -207,9 +214,16 @@ named_sha256! {
     pub struct GateRef;
 }
 
+named_sha256! {
+    /// A waiver: the hash of its `gate_waived` event, 64 lower-case hexadecimal digits; a
+    /// transition of a person that the engine takes under a waiver names it (SPEC-0002 R17;
+    /// ADR 0032 D6).
+    pub struct WaiverRef;
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CommitSha, DispatchRef, GateRef, Revision, Sha256, is_lower_hex};
+    use super::{CommitSha, DispatchRef, GateRef, Revision, Sha256, WaiverRef, is_lower_hex};
     use schemars::JsonSchema;
     use serde_json::json;
 
@@ -256,19 +270,31 @@ mod tests {
         let revision = Revision::new(hash.clone());
         let dispatch = DispatchRef::new(hash.clone());
         let gate = GateRef::new(hash.clone());
+        let waiver = WaiverRef::new(hash.clone());
         assert_eq!(
-            (revision.sha256(), dispatch.sha256(), gate.sha256()),
-            (&hash, &hash, &hash)
+            (
+                revision.sha256(),
+                dispatch.sha256(),
+                gate.sha256(),
+                waiver.sha256()
+            ),
+            (&hash, &hash, &hash, &hash)
         );
         assert_eq!(
-            (revision.as_str(), dispatch.as_str(), gate.as_str()),
-            (DIGITS, DIGITS, DIGITS)
+            (
+                revision.as_str(),
+                dispatch.as_str(),
+                gate.as_str(),
+                waiver.as_str()
+            ),
+            (DIGITS, DIGITS, DIGITS, DIGITS)
         );
         assert_eq!(gate.to_string(), DIGITS);
         for written in [
             serde_json::to_value(&revision).unwrap(),
             serde_json::to_value(&dispatch).unwrap(),
             serde_json::to_value(&gate).unwrap(),
+            serde_json::to_value(&waiver).unwrap(),
         ] {
             assert_eq!(written, json!(DIGITS));
         }
@@ -278,6 +304,7 @@ mod tests {
         );
         assert!(serde_json::from_value::<Revision>(json!("ab")).is_err());
         assert!(serde_json::from_value::<GateRef>(json!(DIGITS.to_uppercase())).is_err());
+        assert!(serde_json::from_value::<WaiverRef>(json!(DIGITS.to_uppercase())).is_err());
     }
 
     #[test]
@@ -288,12 +315,14 @@ mod tests {
             Revision::json_schema(&mut generator).to_value(),
             DispatchRef::json_schema(&mut generator).to_value(),
             GateRef::json_schema(&mut generator).to_value(),
+            WaiverRef::json_schema(&mut generator).to_value(),
         ];
         assert!(
             Sha256::inline_schema()
                 && Revision::inline_schema()
                 && DispatchRef::inline_schema()
                 && GateRef::inline_schema()
+                && WaiverRef::inline_schema()
         );
         for schema in &schemas {
             assert_eq!(
@@ -301,11 +330,12 @@ mod tests {
                 (json!("string"), json!("sha256"))
             );
         }
-        for (schema, meaning) in
-            schemas[1..]
-                .iter()
-                .zip(["last event a sender read", "step_started", "gate_opened"])
-        {
+        for (schema, meaning) in schemas[1..].iter().zip([
+            "last event a sender read",
+            "step_started",
+            "gate_opened",
+            "gate_waived",
+        ]) {
             let description = schema["description"].as_str().unwrap();
             assert!(description.contains(meaning), "{description}");
         }

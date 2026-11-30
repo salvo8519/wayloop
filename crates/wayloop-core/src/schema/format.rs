@@ -31,6 +31,9 @@ enum Shape {
     /// A path relative to a root, in one spelling: the root of the project, or the git common
     /// directory.
     RelativePath,
+    /// A prefix of relative paths: a relative path, or a folder written as one and a trailing
+    /// `/`.
+    PathPrefix,
     /// Lower-case words of ASCII letters and digits joined by single hyphens.
     HyphenatedWords,
     /// A name of the policy: a lower-case ASCII letter, then lower-case ASCII letters, digits and
@@ -73,6 +76,7 @@ const fn shape(format: Format) -> Shape {
         Format::LanguageTag => Shape::LanguageTag,
         Format::TrackerHandle => Shape::TrackerHandle,
         Format::ProjectPath | Format::CommonDirPath => Shape::RelativePath,
+        Format::PathPrefix => Shape::PathPrefix,
         Format::Capability | Format::ProjectName => Shape::HyphenatedWords,
         Format::PolicyName => Shape::PolicyName,
         Format::BriefId => Shape::Sequence(&["BRIEF"]),
@@ -141,6 +145,7 @@ impl Shape {
             Shape::LanguageTag => is_language_tag(text),
             Shape::TrackerHandle => TrackerHandle::accepts(text),
             Shape::RelativePath => is_project_path(text),
+            Shape::PathPrefix => is_project_path(text.strip_suffix('/').unwrap_or(text)),
             Shape::HyphenatedWords => is_hyphenated_words(text),
             Shape::PolicyName => is_policy_name(text),
             Shape::Sequence(prefixes) => prefixes.iter().any(|prefix| {
@@ -191,6 +196,7 @@ impl Shape {
                 text.strip_prefix('@').unwrap_or(text).to_ascii_lowercase()
             )),
             Shape::RelativePath => project_path_fix(text),
+            Shape::PathPrefix => path_prefix_fix(text),
             Shape::HyphenatedWords => hyphenated_words_fix(text),
             Shape::PolicyName => Some(text.to_ascii_lowercase()),
             Shape::Sequence(prefixes) => prefixes.iter().find_map(|prefix| {
@@ -236,6 +242,19 @@ fn project_path_fix(text: &str) -> Option<String> {
         .filter(|segment| !matches!(*segment, "" | "."))
         .collect();
     Some(segments.join("/"))
+}
+
+/// The prefix written in its one spelling: the text without its trailing separators written
+/// as a project path ([`project_path_fix`]), and one `/` after it when the text ended with a
+/// separator, the mark of a folder. None for an absolute path.
+fn path_prefix_fix(text: &str) -> Option<String> {
+    let path = text.trim_end_matches(['/', '\\']);
+    let fixed = project_path_fix(path)?;
+    Some(if path.len() < text.len() {
+        format!("{fixed}/")
+    } else {
+        fixed
+    })
 }
 
 /// Whether `text` is one or more words of `[a-z0-9]+` joined by single hyphens: a

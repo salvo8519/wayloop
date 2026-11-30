@@ -163,6 +163,50 @@ crate::contract_enum! {
         ReconciliationRequired = "reconciliation_required",
         /// A person stopped the issue (I33, or the answer `stop`).
         StoppedByPerson = "stopped_by_person",
+        /// A question `repeated_failure` was waived with the resolution `stop` (G7, R62);
+        /// removed by an approver, with the effect of the answer `retry`.
+        StoppedByPolicy = "stopped_by_policy",
+        /// A question `invalid_tracker_block` that names the issue was waived with the
+        /// resolution `no_answer` (G7, R62); removed by a later valid `plan_observed` of the
+        /// item or by an approver.
+        AwaitingValidBlock = "awaiting_valid_block",
+    }
+}
+
+crate::contract_enum! {
+    /// The autonomy profile of the recorded policy, `autonomy_profile` (SPEC-0002, Autonomy
+    /// profiles, R60; ADR 0032 D1), from the narrowest to the widest: a move to a later value
+    /// loosens the policy, a move to an earlier one tightens it. It serialises as its
+    /// identifier.
+    pub enum AutonomyProfile {
+        /// Every gate class is a person gate, unless an override waives it.
+        Supervised = "supervised",
+        /// A person gate where the loop needs a decision it cannot take from evidence: the
+        /// questions, and the merge of the tier `contract`; the other gate classes are waived.
+        Critical = "critical",
+        /// Every gate class outside the floor (R61) is waived.
+        Delegated = "delegated",
+    }
+}
+
+crate::contract_enum! {
+    /// The fixed resolution of a waived question, `waived_resolution` (SPEC-0002 R62, table
+    /// Resolution of a waived question), recorded in `gate_waived`, the one of the category of
+    /// the question (table Questions). The resolution `rebuild` of the category `lane_overlap`
+    /// (R85) arrives with the contract of #376 (task T2d), together with that category. It
+    /// serialises as its identifier.
+    pub enum WaivedResolution {
+        /// The recommendation of the question reaches the next brief; for `decision`,
+        /// `methodology_choice`, `broken_plan` and `outside_worktree`.
+        RecommendationTaken = "recommendation_taken",
+        /// The issue is held with `stopped_by_policy`; for `repeated_failure`.
+        Stop = "stop",
+        /// The tally is read as `uncovered` and the issue returns to `build`; for
+        /// `needs_validation` raised by a tally (I38).
+        Uncovered = "uncovered",
+        /// No answer: an issue that the block names is held with `awaiting_valid_block`; for
+        /// `invalid_tracker_block`.
+        NoAnswer = "no_answer",
     }
 }
 
@@ -188,6 +232,27 @@ crate::contract_enum! {
         NeedsValidation = "needs_validation",
         /// A structured block of the tracker does not validate (SPEC-0005 R3).
         InvalidTrackerBlock = "invalid_tracker_block",
+    }
+}
+
+impl QuestionCategory {
+    /// The fixed resolution of a waived question of the category (SPEC-0002 R62, table
+    /// Questions, column Under a waiver), the one table that the contract of `gate_waived` and
+    /// the engine read; `None` for a category of the floor (R61), `security_sensitive_action`
+    /// and `irreversible_action`, which is never waived. For `needs_validation` it is the
+    /// resolution of a question raised by a tally (I38); the question of I46 is in the floor,
+    /// which the engine, not the category, tells apart.
+    #[must_use]
+    pub const fn waived_resolution(self) -> Option<WaivedResolution> {
+        match self {
+            Self::Decision | Self::OutsideWorktree | Self::BrokenPlan | Self::MethodologyChoice => {
+                Some(WaivedResolution::RecommendationTaken)
+            }
+            Self::RepeatedFailure => Some(WaivedResolution::Stop),
+            Self::NeedsValidation => Some(WaivedResolution::Uncovered),
+            Self::InvalidTrackerBlock => Some(WaivedResolution::NoAnswer),
+            Self::IrreversibleAction | Self::SecuritySensitiveAction => None,
+        }
     }
 }
 
@@ -230,6 +295,42 @@ impl GateKind {
             | Self::Specification
             | Self::Configuration => true,
             Self::Merge | Self::Question => false,
+        }
+    }
+
+    /// Whether a profile may waive a gate of the kind (SPEC-0002 R60, R61): every kind but
+    /// `configuration`, which is in the floor under every profile and every override. A kind
+    /// that is waivable may still hold classes of the floor, such as a question of the category
+    /// `security_sensitive_action` ([`QuestionCategory::waived_resolution`]).
+    #[must_use]
+    pub const fn waivable(self) -> bool {
+        match self {
+            Self::Brief
+            | Self::CouncilReport
+            | Self::Roadmap
+            | Self::RoadmapChange
+            | Self::Specification
+            | Self::Merge
+            | Self::Question => true,
+            Self::Configuration => false,
+        }
+    }
+
+    /// Whether the profile `critical` keeps the gate class of the kind as a person gate, for a
+    /// merge gate of the risk tier `tier` (SPEC-0002, table Profiles, column `critical`; R63):
+    /// every question, the merge of the tier `contract` and the floor kind `configuration`; no
+    /// other class. The mark `critical` of `gate_waived` is this value, whatever the profile in
+    /// force. `tier` is read only for `merge`; a merge gate without a tier is not kept.
+    #[must_use]
+    pub const fn kept_by_critical(self, tier: Option<RiskTier>) -> bool {
+        match self {
+            Self::Question | Self::Configuration => true,
+            Self::Merge => matches!(tier, Some(RiskTier::Contract)),
+            Self::Brief
+            | Self::CouncilReport
+            | Self::Roadmap
+            | Self::RoadmapChange
+            | Self::Specification => false,
         }
     }
 }
@@ -569,9 +670,9 @@ composed_enum!(Step, STEP_COUNT, step_doc!());
 #[cfg(test)]
 mod tests {
     use super::{
-        ActionKind, GateKind, GateState, HeldStop, HoldReason, Integrity, IssueState,
-        OwnStopReason, Phase, ProjectStep, QuestionCategory, ReconciliationCode, Resolution,
-        RiskTier, Step, StopReason,
+        ActionKind, AutonomyProfile, GateKind, GateState, HeldStop, HoldReason, Integrity,
+        IssueState, OwnStopReason, Phase, ProjectStep, QuestionCategory, ReconciliationCode,
+        Resolution, RiskTier, Step, StopReason, WaivedResolution,
     };
     use crate::IssueStep;
     use schemars::JsonSchema;
@@ -679,6 +780,8 @@ mod tests {
                 "pull_request_closed",
                 "reconciliation_required",
                 "stopped_by_person",
+                "stopped_by_policy",
+                "awaiting_valid_block",
             ]
         );
         assert_eq!(
@@ -744,6 +847,92 @@ mod tests {
         assert_eq!(
             ids(&Phase::ALL),
             ["delivery", "planning", "council", "complete", "intake"]
+        );
+        // SPEC-0002, Autonomy profiles: from the narrowest profile to the widest (R60).
+        assert_eq!(
+            ids(&AutonomyProfile::ALL),
+            ["supervised", "critical", "delegated"]
+        );
+        assert!(
+            AutonomyProfile::Supervised < AutonomyProfile::Critical
+                && AutonomyProfile::Critical < AutonomyProfile::Delegated
+        );
+        // SPEC-0002 R62, table Resolution of a waived question.
+        assert_eq!(
+            ids(&WaivedResolution::ALL),
+            ["recommendation_taken", "stop", "uncovered", "no_answer"]
+        );
+    }
+
+    #[test]
+    fn the_holds_of_a_waived_question_are_stop_reasons_of_their_own() {
+        // SPEC-0002, Stop reasons: a hold that a waived question leaves reports the stop reason
+        // of its hold reason, as every hold does (R62; #372).
+        for reason in [HoldReason::StoppedByPolicy, HoldReason::AwaitingValidBlock] {
+            let held = HeldStop::new(reason).unwrap();
+            assert_eq!(
+                StopReason::from_id(reason.id()),
+                Some(StopReason::Hold(held))
+            );
+        }
+    }
+
+    #[test]
+    fn each_category_has_the_waived_resolution_of_r62_and_the_floor_none() {
+        // An independent copy of SPEC-0002 R62 and the table Questions, column Under a waiver:
+        // the table of the type must equal it, category by category.
+        let expected = [
+            ("decision", Some("recommendation_taken")),
+            ("irreversible_action", None),
+            ("security_sensitive_action", None),
+            ("outside_worktree", Some("recommendation_taken")),
+            ("broken_plan", Some("recommendation_taken")),
+            ("methodology_choice", Some("recommendation_taken")),
+            ("repeated_failure", Some("stop")),
+            ("needs_validation", Some("uncovered")),
+            ("invalid_tracker_block", Some("no_answer")),
+        ];
+        let table: Vec<(&str, Option<&str>)> = QuestionCategory::ALL
+            .into_iter()
+            .map(|c| (c.id(), c.waived_resolution().map(WaivedResolution::id)))
+            .collect();
+        assert_eq!(table, expected);
+    }
+
+    #[test]
+    fn critical_marks_exactly_the_gate_classes_that_the_profile_critical_keeps() {
+        // An independent copy of the table Profiles of SPEC-0002, column `critical` (R63): the
+        // questions and the merge of the tier `contract` are person gates, every other class is
+        // waived; `configuration` is in the floor and never waived.
+        let kept = |kind: GateKind, tier: Option<RiskTier>| match kind.id() {
+            "question" | "configuration" => true,
+            "merge" => tier.map(RiskTier::id) == Some("contract"),
+            _ => false,
+        };
+        for kind in GateKind::ALL {
+            for tier in core::iter::once(None).chain(RiskTier::ALL.map(Some)) {
+                assert_eq!(
+                    kind.kept_by_critical(tier),
+                    kept(kind, tier),
+                    "{kind} {tier:?}"
+                );
+            }
+        }
+        let waivable: Vec<GateKind> = GateKind::ALL
+            .into_iter()
+            .filter(|kind| kind.waivable())
+            .collect();
+        assert_eq!(
+            ids(&waivable),
+            [
+                "brief",
+                "council_report",
+                "roadmap",
+                "roadmap_change",
+                "specification",
+                "merge",
+                "question"
+            ]
         );
     }
 

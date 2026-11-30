@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use super::Contract;
 use crate::Format;
-use crate::ident::string_schema;
+use crate::ident::{enum_schema, string_schema};
 
 /// The name of the member that holds the status of an artifact (SPEC-0001, Common rules), the
 /// member the conditions on a status test.
@@ -125,6 +125,12 @@ pub fn version(schema: &mut Schema, contract: &Contract) {
     );
 }
 
+/// The description of the member `member` among `properties`, kept when a rule replaces the
+/// derived schema of the member.
+fn description_of<'a>(properties: &'a Map<String, Value>, member: &str) -> Option<&'a Value> {
+    properties.get(member).and_then(|m| m.get("description"))
+}
+
 /// The member `member` of `schema` becomes the constant `value`, of the JSON type `kind` when
 /// given, keeping its description: the subset allows only annotations beside a `$ref`, so the
 /// derived schema of the member is replaced, not extended. A type keeps a value of another type
@@ -135,10 +141,7 @@ fn constant(schema: &mut Schema, member: &str, value: Value, kind: Option<&str>)
     let Some(properties) = properties(schema) else {
         return;
     };
-    let description = properties
-        .get(member)
-        .and_then(|m| m.get("description"))
-        .cloned();
+    let description = description_of(properties, member).cloned();
     let mut replaced = Map::new();
     if let Some(description) = description {
         replaced.insert("description".to_owned(), description);
@@ -164,6 +167,24 @@ pub fn at_least(schema: &mut Schema, member: &str, min: u64) {
     if let Value::Object(declared) = declared {
         declared.insert("minimum".to_owned(), min.into());
     }
+}
+
+/// The member `member` of `schema` takes only `values`, each with its meaning, a part of the
+/// values of its enum, keeping its description: for a member whose contract accepts fewer
+/// values than its type, such as the waivable kinds of `gate_waived`. The derived schema of the
+/// member is replaced, as in `constant`, since the subset allows only annotations beside a
+/// `$ref`; the generator writes the values as an `enum` with their meanings.
+pub fn only_values(schema: &mut Schema, member: &str, values: &[(&str, &str)]) {
+    let Some(properties) = properties(schema) else {
+        return;
+    };
+    let description = description_of(properties, member)
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    properties.insert(
+        member.to_owned(),
+        enum_schema(description, values).to_value(),
+    );
 }
 
 /// The optional boolean member `member` of `schema` is only ever `true`: a flag that is left

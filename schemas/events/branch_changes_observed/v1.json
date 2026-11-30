@@ -57,7 +57,7 @@
           "type": "integer"
         },
         "paths": {
-          "description": "The changed paths of this part, relative to the root of the project, in Unicode NFC, sorted by code point, each once.",
+          "description": "The changed paths of this part, relative to the root of the project, in Unicode NFC, sorted by code point, each once: every path added, modified or deleted relative to the base of the branch, and both the old and the new path of a renamed file, so that a deletion or a rename of a security-sensitive file is seen (R66; #372, B3).",
           "items": {
             "description": "Path of a repository file relative to the root of the project, in one spelling: segments joined by `/`, none empty, `.` or `..`; no leading `/`, no `\\` and no drive letter, so that it never leaves the project.",
             "format": "project-path",

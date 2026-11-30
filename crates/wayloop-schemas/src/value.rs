@@ -1,7 +1,7 @@
 //! The value forms of the contracts (ADR 0030 G1): one type per form, used wherever the form
 //! appears.
 //!
-//! - A text in a named format ([`BriefId`], [`ProjectPath`], [`LanguageTag`],
+//! - A text in a named format ([`BriefId`], [`ProjectPath`], [`PathPrefix`], [`LanguageTag`],
 //!   [`TrackerHandle`], [`PolicyName`]) is written with
 //!   [`formatted_text!`](crate::formatted_text!): a string whose schema carries the format of
 //!   [`Format`], checked by the core.
@@ -569,6 +569,16 @@ crate::formatted_text! {
     /// `..`; no leading `/`, no `\` and no drive letter, so that it never leaves that directory
     /// (SPEC-0003, Storage). It is not a path of the project.
     pub struct CommonDirPath = Format::CommonDirPath;
+}
+
+crate::formatted_text! {
+    /// A prefix of paths of the project that the policy marks as security-sensitive (SPEC-0002
+    /// R66; SPEC-0021, path patterns, prefixes in M1): a path of the project, or a folder
+    /// written as one and a trailing `/`, for example `.github/` or `wayloop.toml`; no leading
+    /// `/`, no `\`, no empty, `.` or `..` segment and no drive letter, so that it never leaves
+    /// the project. A changed path matches it when the path begins with it (#415, decided by
+    /// the maintainer on 2026-11-30).
+    pub struct PathPrefix = Format::PathPrefix;
 }
 
 crate::formatted_text! {

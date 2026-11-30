@@ -30,17 +30,12 @@
       ],
       "type": "string"
     },
-    "GateKind": {
-      "description": "The kind of a gate, a pending decision of a person, `gate_kind` (SPEC-0002, Gates and approval states). It serialises as its identifier.\n\n- `brief`: A submitted brief awaits approval (P1).\n- `council_report`: A council report awaits approval (P4).\n- `roadmap`: A plan proposal awaits approval (P6).\n- `roadmap_change`: A reconciliation proposal awaits approval (P12).\n- `specification`: A specification awaits approval, by the merge that sets it to `Approved`.\n- `merge`: An issue at `merge` awaits the approval of its merge (I16).\n- `configuration`: A run started with a wider configuration (R45).\n- `question`: A question awaits its answer.",
+    "AutonomyProfile": {
+      "description": "The autonomy profile of the recorded policy, `autonomy_profile` (SPEC-0002, Autonomy profiles, R60; ADR 0032 D1), from the narrowest to the widest: a move to a later value loosens the policy, a move to an earlier one tightens it. It serialises as its identifier.\n\n- `supervised`: Every gate class is a person gate, unless an override waives it.\n- `critical`: A person gate where the loop needs a decision it cannot take from evidence: the questions, and the merge of the tier `contract`; the other gate classes are waived.\n- `delegated`: Every gate class outside the floor (R61) is waived.",
       "enum": [
-        "brief",
-        "council_report",
-        "roadmap",
-        "roadmap_change",
-        "specification",
-        "merge",
-        "configuration",
-        "question"
+        "supervised",
+        "critical",
+        "delegated"
       ],
       "type": "string"
     },
@@ -56,8 +51,7 @@
                   "council_report",
                   "roadmap",
                   "roadmap_change",
-                  "specification",
-                  "configuration"
+                  "specification"
                 ]
               }
             },
@@ -87,13 +81,64 @@
               "tier"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "question"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "question",
+              "resolution"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "roadmap",
+                  "roadmap_change"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "proposal"
+            ]
+          }
         }
       ],
-      "description": "`gate_waived`: a gate is waived by the policy instead of being opened (ADR 0029, ADR 0032; SPEC-0002 R17, R39); it is never recorded as a decision of a person.",
+      "description": "`gate_waived`: a gate is waived by the policy instead of being opened (ADR 0032 D4; SPEC-0002 R17, G7); it is never recorded as a decision of a person. While the constant `ENABLED_AUTONOMY_PROFILES` of `wayloop-core` enables only `supervised` (R65), the only gate class waived is `merge` of the tier `small` (R17, R52). A gate of kind `configuration` is in the floor (R61) and is never waived: the schema of `kind` lists only the waivable kinds, and the type refuses it in an event built in Rust. The resolution of a question and the mark `critical` are not chosen: they are read from the table Questions (R62) and the table Profiles (R63), which the type checks (#415, decided by the maintainer on 2026-11-30).",
       "properties": {
+        "critical": {
+          "description": "Whether the profile `critical` keeps the gate class as a person gate, whatever the profile in force: a critical waiver, of which the adapters notify the approvers (R63); true exactly for a question and for the merge of the tier `contract` (table Profiles).",
+          "type": "boolean"
+        },
         "kind": {
-          "$ref": "#/$defs/GateKind",
-          "description": "The kind of the waived gate; in this version only `merge` (R52)."
+          "description": "The kind of the waived gate, a kind that a profile may waive (R60); never `configuration`.\n\n- `brief`: A submitted brief awaits approval (P1).\n- `council_report`: A council report awaits approval (P4).\n- `roadmap`: A plan proposal awaits approval (P6).\n- `roadmap_change`: A reconciliation proposal awaits approval (P12).\n- `specification`: A specification awaits approval, by the merge that sets it to `Approved`.\n- `merge`: An issue at `merge` awaits the approval of its merge (I16).\n- `question`: A question awaits its answer.",
+          "enum": [
+            "brief",
+            "council_report",
+            "roadmap",
+            "roadmap_change",
+            "specification",
+            "merge",
+            "question"
+          ],
+          "type": "string"
         },
         "policy_approved_by": {
           "description": "The tracker handle of the approver of that policy.",
@@ -107,8 +152,24 @@
           "minLength": 64,
           "type": "string"
         },
+        "profile": {
+          "$ref": "#/$defs/AutonomyProfile",
+          "description": "The autonomy profile of the policy that waives it."
+        },
+        "proposal": {
+          "$ref": "#/$defs/StoredFile",
+          "description": "The proposal of the validated result that the waiver applies, as stored; required when `kind` is `roadmap` or `roadmap_change`, absent otherwise."
+        },
+        "question": {
+          "$ref": "#/$defs/Question",
+          "description": "The question, as `gate_opened` would carry it: its `category` is the category of the gate class, and its `recommendation` the option that `recommendation_taken` takes; required when `kind` is `question`, absent otherwise."
+        },
+        "resolution": {
+          "$ref": "#/$defs/WaivedResolution",
+          "description": "The fixed resolution of the waived question, the one of its category (R62, table Questions); `recommendation_taken` only for a question with a recommendation; required when `kind` is `question`, absent otherwise."
+        },
         "subject": {
-          "description": "The artifact the waived gate decides, or `configuration`, as in `gate_opened`: required for a kind that names its subject, absent for `merge`, and absent only when the subject is the issue of the header, which is then given.",
+          "description": "The artifact the waived gate decides, as `gate_opened` names it: the brief, the council report, the plan proposal, the reconciliation or the specification, required for a kind that names its subject; absent for `merge`; for a question, the artifact it asks about, absent only when the subject is the issue of the header, which is then given.",
           "format": "subject-id",
           "type": "string"
         },
@@ -119,10 +180,62 @@
       },
       "required": [
         "kind",
+        "profile",
+        "critical",
         "policy_revision",
         "policy_approved_by"
       ],
       "type": "object"
+    },
+    "Question": {
+      "additionalProperties": false,
+      "description": "A question that a gate of kind `question` asks.",
+      "properties": {
+        "category": {
+          "$ref": "#/$defs/QuestionCategory",
+          "description": "The category of the question."
+        },
+        "options": {
+          "description": "The possible answers, each with its cost; `[]` for a free-text answer.",
+          "items": {
+            "description": "A prose text of at least one character, in the language of the document.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "recommendation": {
+          "description": "The answer the asker recommends, one of `options`, so absent for a free-text answer; absent when the engine asks a question with fixed options.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "description": "The question, with its context.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "text",
+        "options"
+      ],
+      "type": "object"
+    },
+    "QuestionCategory": {
+      "description": "The category of a question, `question_category` (SPEC-0002, Questions). It serialises as its identifier.\n\n- `decision`: A decision the agent cannot take alone; the answer reaches the next brief.\n- `irreversible_action`: An action that cannot be undone.\n- `security_sensitive_action`: An action that touches security.\n- `outside_worktree`: Work outside the worktree of the issue.\n- `broken_plan`: The plan cannot be followed as written.\n- `methodology_choice`: A choice of methodology.\n- `repeated_failure`: The engine saw the same failure repeat (R27); answered `retry` or `stop`.\n- `needs_validation`: The engine needs a fact validated by a person (R49, I38, I46).\n- `invalid_tracker_block`: A structured block of the tracker does not validate (SPEC-0005 R3).",
+      "enum": [
+        "decision",
+        "irreversible_action",
+        "security_sensitive_action",
+        "outside_worktree",
+        "broken_plan",
+        "methodology_choice",
+        "repeated_failure",
+        "needs_validation",
+        "invalid_tracker_block"
+      ],
+      "type": "string"
     },
     "RiskTier": {
       "description": "The risk tier of a change, `risk_tier` (SPEC-0002, Risk tier), in rising order of risk; computed by the engine at every decision that uses it, never reported by an agent. It serialises as its identifier.\n\n- `small`: The lowest risk.\n- `substantial`: A risk above `small`.\n- `contract`: The highest risk: a change of a contract.",
@@ -130,6 +243,39 @@
         "small",
         "substantial",
         "contract"
+      ],
+      "type": "string"
+    },
+    "StoredFile": {
+      "additionalProperties": false,
+      "description": "A file stored once under the git common directory and named by its content (SPEC-0003, Common fields): content larger than an event is never inlined.",
+      "properties": {
+        "file": {
+          "description": "Path of the file relative to the git common directory, for example `wayloop/blobs/<sha256>`.",
+          "format": "common-dir-path",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the bytes of the file, 64 lower-case hexadecimal digits.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "WaivedResolution": {
+      "description": "The fixed resolution of a waived question, `waived_resolution` (SPEC-0002 R62, table Resolution of a waived question), recorded in `gate_waived`, the one of the category of the question (table Questions). The resolution `rebuild` of the category `lane_overlap` (R85) arrives with the contract of #376 (task T2d), together with that category. It serialises as its identifier.\n\n- `recommendation_taken`: The recommendation of the question reaches the next brief; for `decision`, `methodology_choice`, `broken_plan` and `outside_worktree`.\n- `stop`: The issue is held with `stopped_by_policy`; for `repeated_failure`.\n- `uncovered`: The tally is read as `uncovered` and the issue returns to `build`; for `needs_validation` raised by a tally (I38).\n- `no_answer`: No answer: an issue that the block names is held with `awaiting_valid_block`; for `invalid_tracker_block`.",
+      "enum": [
+        "recommendation_taken",
+        "stop",
+        "uncovered",
+        "no_answer"
       ],
       "type": "string"
     }

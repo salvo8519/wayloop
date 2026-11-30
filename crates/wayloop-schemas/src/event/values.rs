@@ -12,8 +12,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use super::refuse;
 use crate::Reason;
 use crate::hash::Sha256;
-use crate::state::RiskTier;
-use crate::value::{CommonDirPath, CoverageUnit, ProjectPath, ToolName, TrackerHandle};
+use crate::state::{QuestionCategory, RiskTier};
+use crate::value::{CommonDirPath, CoverageUnit, PathPrefix, ProjectPath, ToolName, TrackerHandle};
 
 crate::positive_integer! {
     /// The number of an attempt of an issue, from 1, or a number of attempts (SPEC-0002,
@@ -41,6 +41,12 @@ crate::positive_integer! {
 crate::positive_integer! {
     /// A duration in whole minutes, from 1.
     pub struct Minutes;
+}
+
+crate::count_integer! {
+    /// A number of changes of the roadmap, from 0: the gates of kind `roadmap_change` waived in
+    /// one sprint (SPEC-0002 R67, Limits and budgets).
+    pub struct RoadmapChanges;
 }
 
 crate::count_integer! {
@@ -143,7 +149,13 @@ macro_rules! keyed_by_text {
     };
 }
 
-keyed_by_text!(ToolName, TrackerHandle, ProjectPath, CoverageUnit);
+keyed_by_text!(
+    ToolName,
+    TrackerHandle,
+    ProjectPath,
+    PathPrefix,
+    CoverageUnit
+);
 
 /// [`SortKey`] for the enums of the contracts, whose key is their spelling.
 macro_rules! keyed_by_id {
@@ -156,7 +168,7 @@ macro_rules! keyed_by_id {
     };
 }
 
-keyed_by_id!(RiskTier);
+keyed_by_id!(RiskTier, QuestionCategory);
 
 /// Why a list with a repeated key is not read as a [`SortedSet`].
 const REPEATED: &str = "a list sorted by code point holds each key once";
@@ -165,12 +177,13 @@ const REPEATED: &str = "a list sorted by code point holds each key once";
 const NOT_SORTED: &str = "a list must be sorted by code point";
 
 /// A list sorted by the code points of the key of its elements, without two elements of one
-/// key, as the specifications require of approvers, check names, coverage units, paths, tiers
-/// and the entries of the policy keyed by a name (SPEC-0002, Events; SPEC-0003, Payloads). Its
-/// schema is that of the list: JSON Schema cannot state the order, so reading refuses a list in
-/// order whose key repeats with the reason `duplicate`, and any other list out of order with the
-/// reason `syntax`, which the loader reports with the code `event_schema` (SPEC-0003 AC46; #356,
-/// decided by the maintainer on 2026-11-28). It is written `[]` when empty.
+/// key, as the specifications require of approvers, check names, coverage units, paths, path
+/// prefixes, tiers, question categories and the entries of the policy keyed by a name or a kind
+/// (SPEC-0002, Events; SPEC-0003, Payloads). Its schema is that of the list: JSON Schema cannot
+/// state the order, so reading refuses a list in order whose key repeats with the reason
+/// `duplicate`, and any other list out of order with the reason `syntax`, which the loader
+/// reports with the code `event_schema` (SPEC-0003 AC46; #356, decided by the maintainer on
+/// 2026-11-28). It is written `[]` when empty.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SortedSet<T>(Vec<T>);
 
