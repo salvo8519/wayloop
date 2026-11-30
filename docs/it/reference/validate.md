@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 0ab3effd05b3
+source_hash: 2bf9221aa60c
 ---
 # wayloop validate
 
@@ -666,7 +666,7 @@ Una voce di `documents`:
 | --- | --- | --- | --- |
 | `format` | `document`, `markdown` o `unreadable` | sì | `document`: un valore JSON nella forma normalizzata del suo tipo; `markdown`: il testo di una specifica viva; `unreadable`: un file che non è stato possibile analizzare |
 | `document` | oggetto | con `document` | Il documento |
-| `lines` | oggetto | no; solo con `document` e un'origine `file` | La riga, da 1, di ogni valore del documento, indicizzata dal suo puntatore RFC 6901 nel documento; lo schema dichiara entrambe le regole: chiavi nel formato `json-pointer`, valori interi da 1. Una riga impostata a null non è data, come ogni membro (ADR 0009 C2); un validatore del semplice draft 2020-12 la rifiuta |
+| `lines` | oggetto | no; solo con `document` e un'origine `file` | La riga, da 1, di ogni valore del documento, indicizzata dal suo puntatore RFC 6901 nel documento: un membro di una mappa ha la riga della sua chiave, un elemento di una lista la riga del suo trattino, anche per un block scalar (`\|` o `>`), e la radice la riga del suo primo nodo; lo schema dichiara entrambe le regole: chiavi nel formato `json-pointer`, valori interi da 1. Una riga impostata a null non è data, come ogni membro (ADR 0009 C2); un validatore del semplice draft 2020-12 la rifiuta |
 | `text` | stringa | con `markdown` | Il contenuto del file |
 | `error` | oggetto `{line, message, bound}` | con `unreadable` | Dove il parser si è fermato, dalla riga 1, e il suo messaggio; `bound`, facoltativo, è il limite di dimensione per cui il file non è stato caricato: `file` (più grande del limite di un file), `document` (il suo documento oltre i byte contati di un documento) o `set` (i file letti prima hanno occupato i byte contati dell'insieme, o un file precedente è stato rifiutato per essi). Con `bound` l'errore ha il motivo `length`, e le voci con `set` danno insieme un solo errore, sulla prima di esse; assente: un difetto del testo, il motivo `syntax` |
 | `input_kind` | `pull_request`, `commit` o `handover_input` | no; solo con `document` | Il tipo di un input, che non ha un membro `kind` |
