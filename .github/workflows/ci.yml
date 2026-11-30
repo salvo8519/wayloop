@@ -218,12 +218,28 @@ jobs:
         if: steps.diff.outputs.changed == 'true'
       - name: cargo mutants on the changed lines (just mutants)
         if: steps.diff.outputs.changed == 'true'
+        # A large diff gives more mutants than the budget allows (about 25 seconds each; PR #420
+        # reached the timeout). Above LIMIT, one slice of about LIMIT mutants runs, chosen from
+        # the head commit: the same commit always tests the same slice, the next commit another;
+        # the weekly slices of maintenance.yml cover the whole set (ADR 0033 C1, C2).
+        env:
+          LIMIT: 40
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          count=$(uv run just mutants --list --in-diff pr.diff | grep -c . || true)
+          slices=$(( (count + LIMIT - 1) / LIMIT ))
+          shard=""
+          if [ "$slices" -gt 1 ]; then
+            index=$(( 16#${HEAD_SHA:0:8} % slices ))
+            shard="--shard $index/$slices"
+          fi
           status=0
-          uv run just mutants --in-diff pr.diff || status=$?
+          # shellcheck disable=SC2086 # $shard is empty or two words on purpose
+          uv run just mutants --in-diff pr.diff $shard || status=$?
           out=target/mutants/mutants.out
           {
             echo '### Mutation testing of the changed lines'
+            echo "Mutants of the diff: $count; ${shard:-all of them} tested."
             cat "$out/missed.txt" "$out/timeout.txt" 2>/dev/null | sed 's/^/    /'
           } >> "$GITHUB_STEP_SUMMARY"
           # 2: a mutant survived (add the test that kills it), 3: a mutant timed out.
