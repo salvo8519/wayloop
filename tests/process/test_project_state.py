@@ -149,7 +149,11 @@ def test_red_main_lists_the_failure_issues_of_the_automation_only() -> None:
         _report(9, "github-actions[bot]", "maintenance"),
         _report(5, "someone", "bug"),
     ]
-    assert ps.red_main(pool) == ["#296 Workflow 296 passes again on main"]
+    # ADR 0033 C4: the maintenance report stops merges as a bug report does; ordered by number.
+    assert ps.red_main(pool) == [
+        "#9 Workflow 9 passes again on main",
+        "#296 Workflow 296 passes again on main",
+    ]
 
 
 def test_briefing_starts_with_stop_while_main_is_red() -> None:
