@@ -125,6 +125,12 @@ pub fn version(schema: &mut Schema, contract: &Contract) {
     );
 }
 
+/// The description of the member `member` among `properties`, kept when a rule replaces the
+/// derived schema of the member.
+fn description_of<'a>(properties: &'a Map<String, Value>, member: &str) -> Option<&'a Value> {
+    properties.get(member).and_then(|m| m.get("description"))
+}
+
 /// The member `member` of `schema` becomes the constant `value`, of the JSON type `kind` when
 /// given, keeping its description: the subset allows only annotations beside a `$ref`, so the
 /// derived schema of the member is replaced, not extended. A type keeps a value of another type
@@ -135,10 +141,7 @@ fn constant(schema: &mut Schema, member: &str, value: Value, kind: Option<&str>)
     let Some(properties) = properties(schema) else {
         return;
     };
-    let description = properties
-        .get(member)
-        .and_then(|m| m.get("description"))
-        .cloned();
+    let description = description_of(properties, member).cloned();
     let mut replaced = Map::new();
     if let Some(description) = description {
         replaced.insert("description".to_owned(), description);
@@ -175,9 +178,7 @@ pub fn only_values(schema: &mut Schema, member: &str, values: &[(&str, &str)]) {
     let Some(properties) = properties(schema) else {
         return;
     };
-    let description = properties
-        .get(member)
-        .and_then(|m| m.get("description"))
+    let description = description_of(properties, member)
         .and_then(Value::as_str)
         .unwrap_or_default();
     properties.insert(

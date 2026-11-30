@@ -944,13 +944,10 @@ fn machine_rule_cases() -> Vec<RuleCase> {
     vec![
         (
             "policy_set",
-            json!({
-                "policy_revision": HASH, "project_name": "wayloop", "areas": [], "path_tiers": [],
-                "skips": [], "autonomy_profile": "supervised",
-                "waived_gates": [{"kind": "specification", "tiers": ["small"]}], "kept_gates": [],
-                "security_sensitive_paths": ["wayloop.toml"], "required_checks": [],
-                "approved_by": "@example-owner"
-            }),
+            policy_with(
+                "waived_gates",
+                json!({"kind": "specification", "tiers": ["small"]}),
+            ),
             true,
         ),
         (
@@ -1016,17 +1013,20 @@ fn gate_rule_cases() -> Vec<RuleCase> {
         ),
         (
             "gate_waived",
-            json!({"kind": "specification", "subject": "SPEC-0001", "tier": "small", "profile": "supervised", "critical": false, "policy_revision": HASH, "policy_approved_by": "@a"}),
+            waived(
+                "specification",
+                json!({"subject": "SPEC-0001", "tier": "small"}),
+            ),
             true,
         ),
         (
             "gate_waived",
-            json!({"kind": "merge", "subject": "TASK-0001", "tier": "small", "profile": "supervised", "critical": false, "policy_revision": HASH, "policy_approved_by": "@a"}),
+            waived("merge", json!({"subject": "TASK-0001", "tier": "small"})),
             true,
         ),
         (
             "gate_waived",
-            json!({"kind": "merge", "tier": "small", "profile": "supervised", "critical": false, "policy_revision": HASH, "policy_approved_by": "@a"}),
+            waived("merge", json!({"tier": "small"})),
             false,
         ),
     ]
