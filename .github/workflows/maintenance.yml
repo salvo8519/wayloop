@@ -172,7 +172,7 @@ jobs:
           failed=$(gh api "repos/$REPO/issues?state=open&labels=maintenance&per_page=20" \
             --jq '.[] | select(.user.login == "github-actions[bot]") | .body' \
             | sed -n 's/^Failing mutant slices: //p' | tr ' ' '\n' | sed -n 's#^\([0-9]\+\)/.*#\1#p')
-          shards=$(printf '%s\n' $new $failed | sort -n -u | paste -sd, -)
+          shards=$(printf '%s\n%s\n' "$new" "$failed" | grep . | sort -n -u | paste -sd, -)
           echo "shards=[$shards]" >> "$GITHUB_OUTPUT"
 
   mutants:
