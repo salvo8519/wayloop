@@ -179,7 +179,7 @@ milestones:
           - { issue: 369, title: "Configurable autonomy profiles of the loop", status: done }
           - { issue: 370, title: "Rollback of the work of an agent", spec: "0023", status: open }
           - { issue: 372, title: "Specifications follow the configurable autonomy profiles", spec: "0002", status: done }
-          - { issue: 390, title: "The runtime library builds without its test-support feature and with no warning", status: open }
+          - { issue: 390, title: "The runtime library builds without its test-support feature and with no warning", status: done }
       - title: "State machine"
         issue: 21
         labels: ["area:core"]

@@ -98,6 +98,8 @@ jobs:
         run: uv run python scripts/check_core_io.py
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Rust lints of each library without its test features (justfile)
+        run: uv run just lib-lints
       # The Rust tests run once, instrumented: cargo-llvm-cov 0.9.1, pinned like the other tools.
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         id: llvm-cov-install

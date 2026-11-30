@@ -302,9 +302,12 @@ CI run the same commands.
   one: the CI job "Minimum supported Rust version" builds every crate with it on each pull
   request.
 
-- **Rust**: `cargo clippy --workspace --all-targets -- -D warnings` with the `all` and
-  `pedantic` groups and the restriction lints of the workspace manifest that refuse a panic in
-  the code that ships: `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`,
+- **Rust**: `cargo clippy --workspace --all-targets -- -D warnings`, then the same with `--lib`
+  (`just lib-lints`): a development dependency that enables a test feature such as
+  `test-support` also enables it for the library in the first run, and hides the warnings of
+  the library as a release builds it. Both runs use the `all` and `pedantic` groups and the
+  restriction lints of the workspace manifest that refuse a panic in the code that ships:
+  `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`,
   `unreachable`, `indexing_slicing`, `string_slice`, `get_unwrap`, `panic_in_result_fn`, `exit`
   and `mem_forget`. Tests may unwrap, expect, panic and index (`clippy.toml`). A failure is a
   value: the error type of the core carries the code, reason and pointer of ADR 0009 (C3).
