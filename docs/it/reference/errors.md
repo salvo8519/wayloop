@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: cc3bed7bdc4a
+source_hash: 638ca0f0e4c9
 ---
 # Codici di errore degli eventi del ledger
 
@@ -8,8 +8,8 @@ Alcuni codici del report degli errori dell'[ADR 0009](https://salvo8519.github.i
 (C3) sono portati da un evento del ledger anziché dall'envelope di un comando: un risultato o
 un'osservazione che il motore non rifiuta viene registrato, con il suo codice, da
 `result_rejected` o `input_ignored`. I codici qui sotto sono definiti con i contratti degli eventi
-(`wayloop-schemas`), ciascuno con un solo significato e, quando ce l'ha, l'unica forma del suo
-membro `found`. I codici di `wayloop validate` sono nella sua pagina
+(`wayloop-schemas`) o con le guardie della macchina a stati (`wayloop-core`, SPEC-0002 sezione
+Errors), ciascuno con un solo significato e, quando ce l'ha, l'unica forma del suo membro `found`. I codici di `wayloop validate` sono nella sua pagina
 ([wayloop validate](validate.md#errori)).
 
 | Codice | Motivo | Registrato da | `expected` | `found` | Significato |
@@ -23,6 +23,26 @@ membro `found`. I codici di `wayloop validate` sono nella sua pagina
 | `question_below_threshold` | `range` | `result_rejected` | Nessuno | I `redo_turns` dati dalla domanda, un intero | Una domanda delle categorie `decision` e `methodology_choice` dichiara meno `redo_turns` di `limits.question_min_redo_turns` |
 | `question_limit` | `range` | `result_rejected` | Nessuno | Il numero di domande delle categorie `decision` e `methodology_choice` registrate per l'issue, un intero | Viene posta un'ulteriore domanda di quelle categorie quando ne sono già registrate `limits.questions_per_issue` per l'issue |
 | `context_not_fresh` | `conflict` | `result_rejected` | Nessuno | Nessuno | Il contesto che un risultato nomina non è il dispatch a cui risponde |
+| `result_kind_mismatch` | `enum` | `result_rejected` | I tipi e gli esiti di risultato che il passo del dispatch accetta | Nessuno | Un risultato di un tipo o di un esito che il passo del suo dispatch non accetta |
+| `result_schema` | I motivi dell'interprete degli schemi: `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `syntax`, `requires` | `result_rejected` | Come li fornisce l'interprete degli schemi | Nessuno | Un risultato non valido rispetto allo schema del suo passo |
+| `checkout_mismatch` | `conflict` | `result_rejected` | I nomi del branch e del worktree del checkout | Nessuno | Il risultato di `claim` nomina un branch o un worktree diversi da quelli che il motore ha derivato per il checkout |
+| `checklist_incomplete` | `missing` | `result_rejected` | I requisiti che la checklist non nomina | Nessuno | Il risultato di `checklist` non nomina ogni requisito citato dal task |
+| `objection_unruled` | `missing` | `result_rejected` | Le obiezioni senza decisione | Nessuno | Il risultato di `counter_review` lascia un'obiezione senza decisione |
+| `vote_missing` | `missing` | `result_rejected` | Le unità di copertura senza voto | Nessuno | Il risultato di una lente di `review` non dà un voto per ogni unità di copertura |
+| `question_invalid` | `missing` | `result_rejected` | I membri mancanti della domanda | Nessuno | Una domanda senza il suo contesto, le sue opzioni con il loro costo o la sua raccomandazione |
+| `verdict_commit_stale` | Definito da SPEC-0003 (R17) | `result_rejected` | Come lo fornisce SPEC-0003 | Nessuno | La prova di un verdetto è stata prodotta su un commit diverso dalla head che giudica |
+| `verdict_tree_dirty` | Definito da SPEC-0003 (R17) | `result_rejected` | Come lo fornisce SPEC-0003 | Nessuno | La prova di un verdetto è stata prodotta su un working tree con modifiche non committate |
+| `actor_not_authorised` | `requires` | `input_ignored` | Nessuno | Nessuno | Un'approvazione, una risposta, una review o una richiesta di una persona che non è un approvatore registrato |
+| `option_unknown` | `enum` | `input_ignored` | `retry`, `stop` per `repeated_failure`; `proceed`, `rebuild` e, finché l'issue non ha una pull request, `wait` per `lane_overlap` | Nessuno | Una risposta che non è una delle opzioni fisse della sua domanda |
+| `subject_invalid` | `requires` | `input_ignored` | Nessuno | Nessuno | L'approvazione di un gate il cui oggetto non è valido; il primo errore dell'oggetto in `message` |
+| `question_unanswered` | `requires` | `input_ignored` | Nessuno | Nessuno | L'approvazione di un verbale del comitato con una domanda senza risposta |
+| `checks_not_green` | `requires` | `input_ignored` | Nessuno | Nessuno | L'approvazione di un gate di merge mentre i controlli richiesti non sono tutti `success` alla head registrata |
+| `plan_changed` | `requires` | `input_ignored` | Nessuno | Nessuno | L'approvazione di una modifica della roadmap che non si applica più al piano corrente |
+| `proposal_hash_mismatch` | `conflict` | `input_ignored` | Lo SHA-256 della proposta del gate | Nessuno | Il contenuto che un'approvazione porta non corrisponde alla proposta del suo gate |
+| `configuration_unchanged` | `requires` | `input_ignored` | Nessuno | Nessuno | L'approvazione di un gate di configurazione la cui proposta non differisce più dalla configurazione registrata |
+| `transition_refused` | Definito da SPEC-0001 (R13) | `input_ignored` | Come lo fornisce SPEC-0001 | Nessuno | Un cambio di stato che una persona chiede e che il tipo di artefatto non consente |
+| `head_stale` | `stale` | `input_ignored` | La head registrata | Nessuno | Un'esecuzione dei controlli o una review nomina una head che la pull request aveva in precedenza; le conclusioni di un'esecuzione dei controlli sono conservate a quella head |
+| `no_effect` | `state` | `input_ignored` | Nessuno | Nessuno | Un'osservazione che non cambia nulla |
 
 Due codici delle checklist sono definiti con questi contratti ma non sono portati da un evento:
 `verify_checks_empty` rifiuta una policy il cui `verify_checks` è assente o vuoto, con il motivo

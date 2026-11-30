@@ -21,7 +21,8 @@
 //! with the meta of a result ([`envelope`]). The envelope types themselves are contract types
 //! of `wayloop-schemas`, re-exported here; [`Envelope`] is generic over the data of a command.
 //! The folds of the ledger that compare an event with the events before it, the checklist of an
-//! issue first, are in [`ledger`].
+//! issue first, are in [`ledger`]. The state machine of SPEC-0002 is in [`state`], as data: the
+//! transition table of the slice with its guards, selectors and named conditions.
 
 // I/O is refused by the compiler: these lints read the clippy.toml of the workspace, and
 // forbid, unlike deny, cannot be lifted by an inner allow. `scripts/check_core_io.py` keeps
@@ -43,6 +44,7 @@ mod naming;
 mod policy;
 pub mod schema;
 pub mod sha256;
+pub mod state;
 #[cfg(test)]
 mod test_support;
 
