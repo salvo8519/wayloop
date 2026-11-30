@@ -96,6 +96,7 @@ milestones:
           - { issue: 412, title: "Process files apply the budget of the checks", status: done }
           - { issue: 417, title: "Dependabot pull requests pass the naming check", status: done }
           - { issue: 421, title: "Mutation testing of a pull request samples a large diff", status: done }
+          - { issue: 427, title: "Mutation slices of a pull request fit the job timeout", status: done }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
