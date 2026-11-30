@@ -6,7 +6,7 @@
 
 use super::conditions::ConditionId;
 use super::named;
-use super::transitions::TransitionId;
+use super::transitions::{InputKind, TransitionId};
 
 named! {
     /// A selector: a named predicate without a code.
@@ -14,7 +14,9 @@ named! {
         /// A pull request is recorded for the issue.
         PullRequestRecorded = "pull_request_recorded",
         /// A dispatch of the issue is open.
-        DispatchOpen = "dispatch_open",
+        DispatchIsOpen = "dispatch_is_open",
+        /// The issue is at `pull_request` (I39, for a check run).
+        AtPullRequest = "at_pull_request",
         /// The issue holds at least one hold.
         Held = "held",
         /// The issue holds the hold `pull_request_closed`.
@@ -26,6 +28,8 @@ named! {
         TurnLimitReached = "turn_limit_reached",
         /// The task has no coverage unit (I46).
         NoCoverageUnit = "no_coverage_unit",
+        /// Every check of the `verification_result` passed (I10, I11).
+        VerificationPassed = "verification_passed",
         /// The limits of R27 are reached by the failure.
         AttemptLimitsReached = "attempt_limits_reached",
         /// The retries of the open step reached `limits.executor_retries`, or, for a dispatch of
@@ -82,6 +86,8 @@ named! {
         StatusOrLaneConflict = "status_or_lane_conflict",
         /// The input carries a hand-over (S2, S3).
         HandoverCarried = "handover_carried",
+        /// The approval or the answer fails the guards of G2 to G4 (G6).
+        GuardsFail = "guards_fail",
         /// The approval approves its gate, decision `approve` (G2, G3).
         DecisionApprove = "decision_approve",
         /// The gate is of the kind `question` (G4).
@@ -103,6 +109,57 @@ named! {
     }
 }
 
+impl SelectorId {
+    /// The named conditions the selector reads (section Named conditions).
+    #[must_use]
+    pub const fn conditions(self) -> &'static [ConditionId] {
+        match self {
+            Self::NoFailureAtMerge => &[ConditionId::RequiredCheckFailed],
+            Self::ChecksUndecidedOrUnpublished => &[
+                ConditionId::RequiredChecksGreen,
+                ConditionId::RequiredCheckFailed,
+                ConditionId::VerifiedHeadUnpublished,
+            ],
+            Self::PullRequestRecorded
+            | Self::DispatchIsOpen
+            | Self::AtPullRequest
+            | Self::Held
+            | Self::HeldPullRequestClosed
+            | Self::ReopensClosedPullRequest
+            | Self::TurnLimitReached
+            | Self::NoCoverageUnit
+            | Self::VerificationPassed
+            | Self::AttemptLimitsReached
+            | Self::RetriesExhausted
+            | Self::LensPendingOrAllCovered
+            | Self::LastLens
+            | Self::TallyUncovered
+            | Self::TallyNeedsValidation
+            | Self::ObservedHeadIsVerified
+            | Self::ReviewAtVerifiedHead
+            | Self::ObservedAtRecordedHead
+            | Self::CheckRunAtThePullRequest
+            | Self::HeadNotInHeads
+            | Self::MergeGateKept
+            | Self::ItemsConfirmedOrDropped
+            | Self::MergeGateApprovedOrWaived
+            | Self::MergedAtRecordedHead
+            | Self::ClosedByPullRequest
+            | Self::TierSmall
+            | Self::RefutesItem
+            | Self::StatusOrLaneConflict
+            | Self::HandoverCarried
+            | Self::GuardsFail
+            | Self::DecisionApprove
+            | Self::QuestionGate
+            | Self::GateClassWaived
+            | Self::SubjectGuardsHold
+            | Self::CounterReviewRecorded
+            | Self::MergeWaivable => &[],
+        }
+    }
+}
+
 /// One clause of the selection of a row: a selector or a named condition that holds or does
 /// not, or the selection of another row that does not apply ("not I4").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +174,8 @@ pub enum Select {
     Unless(ConditionId),
     /// The other row is not selected.
     NotRow(TransitionId),
+    /// The clauses apply to one input of the row only.
+    ForInput(InputKind, &'static [Select]),
 }
 
 impl Select {
@@ -125,7 +184,7 @@ impl Select {
     pub const fn condition(self) -> Option<ConditionId> {
         match self {
             Self::When(condition) | Self::Unless(condition) => Some(condition),
-            Self::Is(_) | Self::Not(_) | Self::NotRow(_) => None,
+            Self::Is(_) | Self::Not(_) | Self::NotRow(_) | Self::ForInput(..) => None,
         }
     }
 }

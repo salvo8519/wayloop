@@ -119,11 +119,17 @@ pub const fn confirmation(kind: EvidenceKind, phase: CyclePhase) -> Option<Confi
                 at: &[TransitionId::I10],
             })
         }
-        // The table names no row: the answer of the verifier is one of the checklist events of
-        // the result of its dispatch of `review`.
+        // The answer of the verifier is one of the checklist events of the result of its
+        // dispatch of `review`: the rows of a result at `review` that record them.
         (EvidenceKind::Requirement, false) => Some(Confirmation {
             source: ConfirmationSource::Agent,
-            at: &[],
+            at: &[
+                TransitionId::I13,
+                TransitionId::I14,
+                TransitionId::I27,
+                TransitionId::I38,
+                TransitionId::I52,
+            ],
         }),
     }
 }

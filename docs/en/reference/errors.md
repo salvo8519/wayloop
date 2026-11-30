@@ -41,6 +41,32 @@ page ([wayloop validate](validate.md#errors)).
 | `head_stale` | `stale` | `input_ignored` | The recorded head | None | A check run or a review names a head that the pull request had before; the conclusions of a check run are kept at that head |
 | `no_effect` | `state` | `input_ignored` | None | None | An observation that changes nothing |
 
+The guards of the state machine (`wayloop-core`, SPEC-0002 section Errors) also define codes
+that no event carries: a refusal is the refused outcome of the command it refuses, and nothing is
+recorded; a readiness code tells why an issue is not ready to be claimed. Each keeps one meaning:
+
+| Code | Reason | Severity | `expected` | `found` | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `dispatch_stale` | `stale` | refusal | The open dispatch, when one exists | None | A result names a dispatch that is not the open dispatch of its issue |
+| `step_mismatch` | `state` | refusal | The current state | None | A command for a step other than the current state of the issue |
+| `session_not_open` | `state` | refusal | None | None | A claim in a session that is not open |
+| `transition_not_allowed` | `state` | refusal, readiness | The states from which the transition is allowed | None | An input that no transition of the current state takes, or a claim of an issue that is `done` or `superseded` |
+| `issue_on_hold` | `state` | refusal, readiness | None | None | The issue has a hold: it is not ready, and no new dispatch starts |
+| `checkout_held` | `conflict` (SPEC-0003 R10) | readiness | None | `{holder, lease_ends_at}`: the holder of the checkout and the end of the lease of its session | The issue is checked out by another session |
+| `checkout_not_held` | `state` (SPEC-0003 R48) | refusal | None | The holder of the checkout of the issue, or of the session named; absent when the issue has no checkout | The sender does not hold the checkout or the session it acts on |
+| `lane_busy` | `conflict` | readiness | None | The issue that occupies the lane, an issue number | Another issue occupies the lane of the issue, or the lane the issue waits for |
+| `not_in_lane` | `missing` | readiness | None | None | The issue is in no lane, or its area is not an area of the recorded policy |
+| `awaiting_external` | `state` | readiness | None | None | The issue waits for a person or the tracker, not for an agent |
+| `task_not_approved` | `state` | readiness | The accepted statuses | None | The task is not `approved` or `implementing` |
+| `plan_not_approved` | `state` | readiness | The accepted statuses | None | The epic or the milestone of the task is not `approved` or `implementing` |
+| `specification_not_approved` | `state` | readiness | The accepted statuses | None | A specification the task cites is not `approved`, `implementing` or `done` |
+| `dependency_not_done` | `state` | readiness | `done` | None | A task the issue depends on is not `done` |
+| `dispatch_open` | `state` | refusal | None | The open dispatch | A dispatch is requested while one is open |
+| `verifier_not_independent` | `conflict` | refusal | None; the step the verifier ran in `pointers` | None | The agent named to check work is an agent that did that work |
+| `lens_not_expected` | `state` | refusal | The lens expected next | None | A dispatch of `review` for a lens other than the one expected next |
+| `head_not_observed` | `state` | refusal | `verified_head`, whose changed paths are not yet recorded | None | A dispatch of `review` before the changed paths at the verified head are recorded |
+| `handover_budget` | `length` (SPEC-0003 R12) | refusal | None; the budget in `message` | The measured size, in size tokens, an integer | A hand-over larger than its budget |
+
 Two codes of the checklists are defined with these contracts but are not carried by an event:
 `verify_checks_empty` refuses a policy whose `verify_checks` is absent or empty, with the reason
 `missing`; `entry_checklist_incomplete` is reported, with the reason `missing`, for an issue that

@@ -350,6 +350,11 @@ pub enum Guard {
     OfOutcomeRowExceptItems,
     /// The guards of readiness (R19), [`super::guards::READY`].
     Ready,
+    /// The guards of the removal of a hold, as the table Holds says (I32),
+    /// [`super::guards::HOLDS_TABLE`].
+    HoldsTable,
+    /// A guard that applies to one input of the row only.
+    ForInput(InputKind, GuardId),
     /// The subject guards of the kind of the gate (R15), [`super::guards::subject_guards`].
     Subject,
 }
@@ -590,29 +595,34 @@ const MERGE: Source = from(IssueStep::Merge);
 const DONE: Source = Source::Issue(IssueState::Done);
 const SUPERSEDED: Source = Source::Issue(IssueState::Superseded);
 
+/// The number of issue states.
+const STATES: usize = IssueState::ALL.len();
+
+/// Every issue state as a source, in the order of [`IssueState::ALL`].
+#[expect(
+    clippy::indexing_slicing,
+    reason = "evaluated when compiled: an index out of bounds does not compile"
+)]
+const fn every_state() -> [Source; STATES] {
+    let mut all = [OPEN; STATES];
+    let mut i = 0;
+    while i < STATES {
+        all[i] = Source::Issue(IssueState::ALL[i]);
+        i += 1;
+    }
+    all
+}
+
 /// Any state, in the order of the cycle.
-const ANY: &[Source] = &[
-    OPEN,
-    CLAIM,
-    REANALYSIS,
-    COUNTER_REVIEW,
-    CHECKLIST,
-    BUILD,
-    VERIFY,
-    REVIEW,
-    PULL_REQUEST,
-    MERGE,
-    DONE,
-    SUPERSEDED,
-];
-/// `N`: any non-terminal state, `ANY` without `done` and `superseded`.
-const N: &[Source] = ANY.split_at(10).0;
-/// `N` except `open`.
+const ANY: &[Source] = &every_state();
+/// `N`: any non-terminal state, `ANY` without the two terminal states, `done` and `superseded`.
+const N: &[Source] = ANY.split_at(STATES - 2).0;
+/// `N` except `open`, the first state.
 const N_EXCEPT_OPEN: &[Source] = N.split_at(1).1;
-/// `X`: any state from `claim` to `pull_request`, `N` without `open` and `merge`.
-const X: &[Source] = N_EXCEPT_OPEN.split_at(8).0;
-/// `N` other than `pull_request`: `N` without its ninth state.
-const N_EXCEPT_PULL_REQUEST: &[Source] = &without(N, 8);
+/// `X`: any state from `claim` to `pull_request`, `N` without `open` and `merge`, the last.
+const X: &[Source] = N_EXCEPT_OPEN.split_at(N_EXCEPT_OPEN.len() - 1).0;
+/// `N` other than `pull_request`, the state before `merge`.
+const N_EXCEPT_PULL_REQUEST: &[Source] = &without(N, N.len() - 2);
 
 /// The states of `states`, ten of them, other than the one at `index`, in their order.
 #[expect(
@@ -632,6 +642,7 @@ const fn without(states: &[Source], index: usize) -> [Source; 9] {
     }
     kept
 }
+
 /// The executor steps: the steps whose start counts a turn (table Issue states).
 const EXECUTOR_STEPS: &[Source] = &[REANALYSIS, COUNTER_REVIEW, CHECKLIST, BUILD, REVIEW];
 
@@ -807,6 +818,7 @@ pub const TRANSITIONS: &[Transition] = &[
         from: &[VERIFY],
         input: &[InputKind::Input(In::VerificationResult)],
         prefix: Prefix::Result,
+        selectors: &[Select::Is(Sel::VerificationPassed)],
         guards: &[
             Guard::Check(G::VerifiedHeadNotStale),
             Guard::Check(G::VerifiedHeadNotPending),
@@ -832,7 +844,10 @@ pub const TRANSITIONS: &[Transition] = &[
         from: &[VERIFY],
         input: &[InputKind::Input(In::VerificationResult)],
         prefix: Prefix::Result,
-        selectors: &[Select::Not(Sel::AttemptLimitsReached)],
+        selectors: &[
+            Select::Not(Sel::VerificationPassed),
+            Select::Not(Sel::AttemptLimitsReached),
+        ],
         to: &[to(IssueStep::Build)],
         effects: &[Effect::DispatchClosed, Effect::AttemptPlusOne],
         records: &[ev!(AttemptFailed)],
@@ -840,7 +855,7 @@ pub const TRANSITIONS: &[Transition] = &[
     },
     Transition {
         id: T::I12,
-        from: &[VERIFY, REVIEW, PULL_REQUEST, MERGE],
+        from: N,
         input: &[InputKind::AttemptEnded],
         selectors: &[Select::Is(Sel::AttemptLimitsReached)],
         guards: &[Guard::OfFailingRow],
@@ -861,7 +876,7 @@ pub const TRANSITIONS: &[Transition] = &[
         prefix: Prefix::ExecutorResult,
         selectors: &[Select::Is(Sel::LensPendingOrAllCovered)],
         guards: &[
-            Guard::Check(G::ResultSchemaValid),
+            Guard::OfRow(T::I6),
             Guard::Check(G::VotePerUnit),
             Guard::Check(G::VerdictCommitCurrent),
             Guard::Check(G::VerdictTreeClean),
@@ -1005,7 +1020,13 @@ pub const TRANSITIONS: &[Transition] = &[
             InputKind::Input(In::Approval),
             InputKind::Input(In::PullRequestReviewSubmitted),
         ],
-        selectors: &[Select::Not(Sel::AttemptLimitsReached)],
+        selectors: &[
+            Select::ForInput(
+                InputKind::Input(In::PullRequestReviewSubmitted),
+                &[Select::Is(Sel::ObservedAtRecordedHead)],
+            ),
+            Select::Not(Sel::AttemptLimitsReached),
+        ],
         guards: &[Guard::Check(G::ActorIsApprover)],
         to: &[to(IssueStep::Build)],
         effects: &[Effect::AttemptPlusOne],
@@ -1046,7 +1067,7 @@ pub const TRANSITIONS: &[Transition] = &[
         from: &[PULL_REQUEST],
         input: &[InputKind::Input(In::PullRequestSynchronized)],
         selectors: &[
-            Select::Is(Sel::DispatchOpen),
+            Select::Is(Sel::DispatchIsOpen),
             Select::Is(Sel::PullRequestRecorded),
             Select::Is(Sel::ObservedHeadIsVerified),
         ],
@@ -1057,7 +1078,7 @@ pub const TRANSITIONS: &[Transition] = &[
         from: &[PULL_REQUEST, MERGE],
         input: &[InputKind::Input(In::PullRequestSynchronized)],
         selectors: &[
-            Select::Not(Sel::DispatchOpen),
+            Select::Not(Sel::DispatchIsOpen),
             Select::Is(Sel::ObservedHeadIsVerified),
         ],
         guards: &[Guard::Check(G::NewHead)],
@@ -1159,7 +1180,7 @@ pub const TRANSITIONS: &[Transition] = &[
         from: EXECUTOR_STEPS,
         input: &[InputKind::StepResult(ResultOutcome::QuestionRaised)],
         prefix: Prefix::ExecutorResult,
-        selectors: &[Select::Is(Sel::DispatchOpen)],
+        selectors: &[Select::Is(Sel::DispatchIsOpen)],
         guards: &[
             Guard::Check(G::QuestionValid),
             Guard::Check(G::QuestionAboveThreshold),
@@ -1189,7 +1210,7 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         prefix: Prefix::Result,
         selectors: &[
-            Select::Is(Sel::DispatchOpen),
+            Select::Is(Sel::DispatchIsOpen),
             Select::Not(Sel::RetriesExhausted),
         ],
         effects: &[Effect::DispatchClosed, Effect::RetriesPlusOne],
@@ -1209,7 +1230,7 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         prefix: Prefix::Result,
         selectors: &[
-            Select::Is(Sel::DispatchOpen),
+            Select::Is(Sel::DispatchIsOpen),
             Select::Is(Sel::RetriesExhausted),
         ],
         effects: &[
@@ -1239,11 +1260,7 @@ pub const TRANSITIONS: &[Transition] = &[
         from: N,
         input: &[InputKind::LeaseEnded],
         effects: &[Effect::Released, Effect::DispatchCancelled],
-        records: &[
-            ev!(CheckoutReleased),
-            ev!(ArtifactStatusChanged),
-            ev!(SessionEnded),
-        ],
+        records: &[ev!(CheckoutReleased), ev!(ArtifactStatusChanged)],
         ..ROW
     },
     Transition {
@@ -1251,6 +1268,7 @@ pub const TRANSITIONS: &[Transition] = &[
         from: N,
         input: &[InputKind::HoldsInput],
         selectors: &[Select::Is(Sel::Held)],
+        guards: &[Guard::HoldsTable],
         to: &[Target::HoldsTarget, to(IssueStep::PullRequest)],
         effects: &[Effect::NamedHoldRemoved],
         records: &[
@@ -1349,8 +1367,31 @@ pub const TRANSITIONS: &[Transition] = &[
             InputKind::Input(In::PullRequestChecksCompleted),
             InputKind::Chained,
         ],
-        selectors: &[Select::Not(Sel::ObservedHeadIsVerified)],
-        guards: &[Guard::Check(G::NewHead)],
+        selectors: &[
+            Select::ForInput(
+                InputKind::Input(In::PullRequestOpened),
+                &[Select::Not(Sel::ObservedHeadIsVerified)],
+            ),
+            Select::ForInput(
+                InputKind::Input(In::PullRequestSynchronized),
+                &[Select::Not(Sel::ObservedHeadIsVerified)],
+            ),
+            Select::ForInput(
+                InputKind::Input(In::PullRequestChecksCompleted),
+                &[
+                    Select::Is(Sel::AtPullRequest),
+                    Select::Is(Sel::CheckRunAtThePullRequest),
+                    Select::When(C::MovedAfterVerify),
+                    Select::When(C::RequiredChecksGreen),
+                    Select::Unless(C::VerifiedHeadUnpublished),
+                ],
+            ),
+            Select::ForInput(InputKind::Chained, &[Select::When(C::MovedAfterVerify)]),
+        ],
+        guards: &[Guard::ForInput(
+            InputKind::Input(In::PullRequestSynchronized),
+            G::NewHead,
+        )],
         conditions: &[
             C::NewHead,
             C::MovedAfterVerify,
@@ -1368,8 +1409,8 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             Record::ObservedEvent,
-            ev!(IssueUnblocked),
             ev!(GateWithdrawn),
+            ev!(IssueUnblocked),
         ],
         ..ROW
     },
@@ -1405,7 +1446,10 @@ pub const TRANSITIONS: &[Transition] = &[
             InputKind::Input(In::PullRequestSynchronized),
         ],
         selectors: &[Select::Not(Sel::ObservedHeadIsVerified)],
-        guards: &[Guard::Check(G::NewHead)],
+        guards: &[Guard::ForInput(
+            InputKind::Input(In::PullRequestSynchronized),
+            G::NewHead,
+        )],
         conditions: &[C::NewHead],
         to: &[to(IssueStep::Verify)],
         effects: &[
@@ -1427,7 +1471,7 @@ pub const TRANSITIONS: &[Transition] = &[
         from: &[PULL_REQUEST],
         input: &[InputKind::StepResult(ResultOutcome::Completed)],
         prefix: Prefix::Result,
-        selectors: &[Select::Is(Sel::DispatchOpen)],
+        selectors: &[Select::Is(Sel::DispatchIsOpen)],
         guards: &[
             Guard::Check(G::ResultSchemaValid),
             Guard::Check(G::ResultHeadIsVerified),
@@ -1483,7 +1527,7 @@ pub const TRANSITIONS: &[Transition] = &[
         from: &[REVIEW],
         input: &[InputKind::Input(In::BranchChangesObserved)],
         selectors: &[
-            Select::Not(Sel::DispatchOpen),
+            Select::Not(Sel::DispatchIsOpen),
             Select::Is(Sel::ObservedHeadIsVerified),
             Select::Is(Sel::TierSmall),
         ],
@@ -1508,7 +1552,7 @@ pub const TRANSITIONS: &[Transition] = &[
         from: &[PULL_REQUEST],
         input: &[InputKind::Input(In::PullRequestChecksCompleted)],
         selectors: &[
-            Select::Is(Sel::DispatchOpen),
+            Select::Is(Sel::DispatchIsOpen),
             Select::Is(Sel::PullRequestRecorded),
             Select::Is(Sel::ObservedAtRecordedHead),
         ],
@@ -1550,7 +1594,10 @@ pub const TRANSITIONS: &[Transition] = &[
         from: &[COUNTER_REVIEW, CHECKLIST, BUILD, REVIEW],
         input: &[InputKind::StepResult(ResultOutcome::Any)],
         prefix: Prefix::ExecutorResult,
-        selectors: &[Select::Is(Sel::DispatchOpen), Select::Is(Sel::RefutesItem)],
+        selectors: &[
+            Select::Is(Sel::DispatchIsOpen),
+            Select::Is(Sel::RefutesItem),
+        ],
         guards: &[
             Guard::OfOutcomeRowExceptItems,
             Guard::Check(G::RefutationAdmitted),
@@ -1697,6 +1744,7 @@ pub const TRANSITIONS: &[Transition] = &[
         id: T::G1,
         from: &[Source::Gate(GatePhase::None)],
         input: &[InputKind::ApprovalState],
+        selectors: &[Select::NotRow(T::G7)],
         to: &[Target::Gate(GatePhase::Pending)],
         records: &[ev!(GateOpened)],
         ..ROW
@@ -1758,6 +1806,7 @@ pub const TRANSITIONS: &[Transition] = &[
         id: T::G6,
         from: &[GATE_PENDING],
         input: &[InputKind::Input(In::Approval), InputKind::Input(In::Answer)],
+        selectors: &[Select::Is(Sel::GuardsFail)],
         to: &[Target::Gate(GatePhase::Pending)],
         records: &[ev!(InputIgnored)],
         ..ROW
@@ -1778,7 +1827,6 @@ pub const TRANSITIONS: &[Transition] = &[
             Record::ResolutionEvents,
             Record::ApprovalRow,
         ],
-        before: Before::Rows(&[T::G1]),
         ..ROW
     },
 ];
