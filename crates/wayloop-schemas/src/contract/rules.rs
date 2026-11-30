@@ -172,7 +172,7 @@ pub fn at_least(schema: &mut Schema, member: &str, min: u64) {
 /// The member `member` of `schema` takes only `values`, each with its meaning, a part of the
 /// values of its enum, keeping its description: for a member whose contract accepts fewer
 /// values than its type, such as the waivable kinds of `gate_waived`. The derived schema of the
-/// member is replaced, as in [`constant`], since the subset allows only annotations beside a
+/// member is replaced, as in `constant`, since the subset allows only annotations beside a
 /// `$ref`; the generator writes the values as an `enum` with their meanings.
 pub fn only_values(schema: &mut Schema, member: &str, values: &[(&str, &str)]) {
     let Some(properties) = properties(schema) else {
