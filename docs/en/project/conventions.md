@@ -377,8 +377,11 @@ Problems are fixed where they appear, without the maintainer watching for them:
   the mutants of its own changed lines (CI job "Mutation testing of the changed lines",
   `just mutants --in-diff <file>` locally); above 40 mutants it tests one slice of about 40,
   chosen from the head commit, so the job stays within its timeout. The whole set is tested in weekly slices: the
-  maintenance workflow runs four slices in parallel, chosen by the week, so the cost of a week
-  stays fixed while the core grows and every mutant is tested once every twelve weeks. A mutant
+  maintenance workflow runs four new slices in parallel, chosen by the weeks counted from a
+  fixed Monday (not the ISO week, which restarts in January), so the cost of a week stays fixed
+  while the core grows and every mutant is tested once every twelve weeks. A slice that failed
+  is listed in the maintenance issue and runs again each week until it passes, so the issue
+  never closes over a surviving mutant. A mutant
   that survives means a change in the logic that no test notices; the summary of the job lists
   it and the maintenance issue points to the run.
 - **Failures**: a failure of CI or of the documentation on `main`, or of a scheduled workflow,
@@ -429,7 +432,7 @@ the table.
 | Security advisories | `maintenance.yml` `audit` | 10 minutes | Monday | New advisories on the locked Rust and Python dependencies | With the dependencies |
 | Links in documentation | `maintenance.yml` `links` | 10 minutes | Monday | Broken internal and external links | With the pages and their links |
 | Required checks match the ruleset | `maintenance.yml` `required-checks` | 5 minutes | Monday | Drift between `.github/required-checks.txt` and the ruleset of `main` | Constant |
-| Mutation testing of the pure crates (slice k of 4) | `maintenance.yml` `mutants` | 45 minutes per slice | Monday, 4 of 48 slices by ISO week | Logic of the core that no test notices, over the whole set in 12 weeks | Fixed per week (about 20 minutes of wall time); near the timeout, the number of slices rises (C2) |
+| Mutation testing of the pure crates (slice k) | `maintenance.yml` `mutant-slices` and `mutants` | 5 minutes to plan, 45 minutes per slice | Monday, 4 new of 48 slices by the weeks since a fixed Monday, plus the slices that failed before | Logic of the core that no test notices, over the whole set in 12 weeks | Fixed per week (about 20 minutes of wall time) plus the failed slices; near the timeout, the number of slices rises (C2) |
 | Roadmap and GitHub agree | `roadmap.yml` `drift` | 5 minutes | Daily, issue closed or reopened, push of the roadmap file | Drift between the roadmap file and the tracker | With the number of planned issues |
 | `just check` | Local | Not applicable | When the agent chooses; CI runs the same checks | Every check of the main gate that runs without GitHub | With the code |
 | Targeted recipes: `just style`, `i18n`, `python`, `process`, `rust`, `schemas`, `validate`, `dup`, `mutants --in-diff <file>` | Local | Not applicable | Before a pull request, those of what the change touches (C5) | The part of the main gate that the change can break | With the change, except `rust`, `validate` and `dup`, which grow with the code |

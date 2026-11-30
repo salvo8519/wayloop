@@ -17,6 +17,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # The number of slices of the weekly mutation testing (jobs mutant-slices, mutants, report).
+  SLICES: 48
 
 jobs:
   latest-deps:
@@ -144,22 +146,51 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --with pyyaml python scripts/required_checks.py remote --repo "$GITHUB_REPOSITORY"
 
+  mutant-slices:
+    # The slices of this run: four new ones by the week, plus every slice that failed in an
+    # earlier run and is still listed in the open maintenance issue, so that a surviving mutant
+    # is tested again until its slice passes; the issue never closes over it.
+    name: Mutation testing, slices of this run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: read
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # Weeks are counted from a fixed Monday, not by the ISO week, which restarts in
+          # January and would leave some slices untested for up to 17 weeks.
+          EPOCH: "2026-11-30"
+        run: |
+          weeks=$(( ($(date -u +%s) - $(date -u -d "$EPOCH" +%s)) / 604800 ))
+          rounds=$(( SLICES / 4 ))
+          new=$(for part in 0 1 2 3; do echo $(( (weeks % rounds) * 4 + part )); done)
+          failed=$(gh api "repos/$REPO/issues?state=open&labels=maintenance&per_page=20" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | .body' \
+            | sed -n 's/^Failing mutant slices: //p' | tr ' ' '\n' | sed -n 's#^\([0-9]\+\)/.*#\1#p')
+          shards=$(printf '%s\n' $new $failed | sort -n -u | paste -sd, -)
+          echo "shards=[$shards]" >> "$GITHUB_OUTPUT"
+
   mutants:
     # 1984 mutants on 2026-11-30, about 25 seconds each: the whole set takes hours and grows with
     # the core. The cost is held fixed instead: the set is cut in SLICES slices; each week four
-    # parallel jobs test four of them, chosen by the ISO week, so every mutant is tested once in
-    # SLICES / 4 weeks (12 today) and a week costs about 20 minutes of wall time whatever the size
-    # of the core. When a job nears its timeout, raise SLICES, not the timeout. Pull requests test
-    # the mutants of their own diff (ci.yml, job mutants).
-    name: Mutation testing of the pure crates (slice ${{ matrix.part }} of 4)
+    # parallel jobs test four new ones, so every mutant is tested once in SLICES / 4 weeks (12
+    # today) and a week costs about 20 minutes of wall time whatever the size of the core; a
+    # slice that failed runs again until it passes (job mutant-slices). When a job nears its
+    # timeout, raise SLICES, not the timeout. Pull requests test the mutants of their own diff
+    # (ci.yml, job mutants).
+    name: Mutation testing of the pure crates (slice ${{ matrix.shard }})
+    needs: mutant-slices
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3]
-    env:
-      SLICES: 48
+        shard: ${{ fromJSON(needs.mutant-slices.outputs.shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -181,23 +212,20 @@ jobs:
       - name: cargo mutants on one slice of the pure crates (just mutants)
         id: run
         env:
-          PART: ${{ matrix.part }}
+          SHARD: ${{ matrix.shard }}
         run: |
-          week=$(date -u +%V)
-          shard=$(( (10#$week % (SLICES / 4)) * 4 + PART ))
-          echo "shard=$shard/$SLICES" >> "$GITHUB_OUTPUT"
           status=0
-          uv run --frozen --only-group dev just mutants --shard "$shard/$SLICES" || status=$?
+          uv run --frozen --only-group dev just mutants --shard "$SHARD/$SLICES" || status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
       - name: Surviving mutants in the summary
         env:
           STATUS: ${{ steps.run.outputs.status }}
-          SHARD: ${{ steps.run.outputs.shard }}
+          SHARD: ${{ matrix.shard }}
         run: |
           out=target/mutants/mutants.out
           cat "$out/missed.txt" "$out/timeout.txt" > survivors.txt 2>/dev/null || true
           {
-            echo "### Mutation testing, slice $SHARD"
+            echo "### Mutation testing, slice $SHARD/$SLICES"
             echo "Caught: $(wc -l < "$out/caught.txt"), surviving or timed out: $(wc -l < survivors.txt)."
             echo '```'
             cat survivors.txt
@@ -208,13 +236,14 @@ jobs:
 
   report:
     name: Open, update or close the maintenance issue
-    needs: [latest-deps, latest-toolchain, audit, links, required-checks, mutants]
+    needs: [latest-deps, latest-toolchain, audit, links, required-checks, mutant-slices, mutants]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       issues: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -228,6 +257,7 @@ jobs:
             audit=${{ needs.audit.result }},
             links=${{ needs.links.result }},
             required-checks=${{ needs.required-checks.result }},
+            mutant-slices=${{ needs.mutant-slices.result }},
             mutants=${{ needs.mutants.result }}
           RUST_FINDINGS: ${{ needs.latest-toolchain.outputs.findings }}
           RUST_LATEST: ${{ needs.latest-toolchain.outputs.version }}
@@ -242,12 +272,19 @@ jobs:
             | grep -v -E '^$|=(success|skipped)$' | paste -sd, -) || jobs=""
           {
             echo "Triage with the dependency policy (docs/en/project/dependencies.md)."
-            case "$RESULTS" in
-              *mutants=failure*)
-                echo
-                echo "Surviving mutants of the pure crates (cargo-mutants): the summary of each slice"
-                echo "in the log lists them; add a test that kills each one." ;;
-            esac
+            # The slices that failed in this run; the next run tests them again (job
+            # mutant-slices), so the issue closes only once each of them has passed.
+            failing=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion == "failure") | .name' \
+              | sed -n "s#^Mutation testing of the pure crates (slice \([0-9]\+\))\$#\1/$SLICES#p" \
+              | sort -t/ -n -u | paste -sd' ' -)
+            if [ -n "$failing" ]; then
+              echo
+              echo "Surviving mutants of the pure crates (cargo-mutants): the summary of each slice"
+              echo "in the log lists them; add a test that kills each one."
+              echo
+              echo "Failing mutant slices: $failing"
+            fi
             if [ -n "$RUST_FINDINGS" ]; then
               echo
               echo "Clippy findings with the newest stable Rust ($RUST_LATEST), not with the pinned"
