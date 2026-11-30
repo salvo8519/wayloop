@@ -213,7 +213,10 @@ Un campo facoltativo non fornito è omesso dalla forma JSON; una lista fornita v
 `[]`, perché assente significa non fornito e `[]` significa nessuno (ADR 0009, C2); `related` è
 omesso quando non c'è un altro luogo, mai scritto `[]`. Il report degli errori,
 `wayloop_core::ErrorReport`, elenca in `errors` tutti gli errori trovati in un solo passaggio, nell'ordine in cui sono stati trovati, e ripete il primo al livello superiore,
-così `errors[0]` è sempre uguale al livello superiore. `Error` ed `ErrorReport` implementano
+così `errors[0]` è sempre uguale al livello superiore. Elenca al massimo 100 errori, i primi
+trovati; quando ne sono stati trovati di più, il membro `errors_omitted` dà il numero degli
+altri, da 1, ed è assente altrimenti, così che un input di qualsiasi dimensione dia un report di
+dimensione limitata. `Error` ed `ErrorReport` implementano
 `Display` e `std::error::Error`. Un codice è una costante del tipo `Code`, così un solo punto elenca tutti
 i codici del motore; i codici arrivano con la specifica di ogni comando.
 

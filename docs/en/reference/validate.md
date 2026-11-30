@@ -698,8 +698,11 @@ does not know and accepts enum values it does not know.
 
 ## Errors
 
-Every error found is listed in `error.errors`; the first one is repeated at the top level of
-`error`. The order is fixed:
+Every error found is listed in `error.errors`, up to 100; the first one is repeated at the top
+level of `error`. When more than 100 errors are found, `error.errors` lists the first 100 in
+the order below and `error.errors_omitted` gives the number of the others, from 1; it is absent
+when every error is listed. Correcting the errors listed and running the command again shows
+the next ones. The order is fixed:
 
 1. The errors of the input itself (code `command_input`) come first and stop the command: no
    document is checked. They follow the schema pass of the input schema, then the entries in

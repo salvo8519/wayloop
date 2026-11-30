@@ -195,12 +195,18 @@
           "type": "integer"
         },
         "errors": {
-          "description": "Every error, in the order found; the first equals the members of the report.",
+          "description": "The errors, in the order found, at most 100; the first equals the members of the report.",
           "items": {
             "$ref": "#/$defs/Error"
           },
+          "maxItems": 100,
           "minItems": 1,
           "type": "array"
+        },
+        "errors_omitted": {
+          "description": "The number of further errors found and not listed, from 1, given only when `errors` lists 100; absent when every error is listed (#416).",
+          "minimum": 1,
+          "type": "integer"
         },
         "expected": {
           "description": "The values accepted at `pointer`, never a pattern; `[]` when no value is accepted; absent when not given.",

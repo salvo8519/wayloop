@@ -200,7 +200,9 @@ written `[]`, because absent means not given and `[]` means none (ADR 0009, C2);
 left out when there is no other place, never written `[]`. The error report,
 `wayloop_core::ErrorReport`, lists every error found in one pass in `errors`, in the order
 found, and repeats the first one at the top level, so `errors[0]` always equals the top
-level. `Error` and `ErrorReport` implement `Display` and `std::error::Error`. A code is a constant of the type
+level. It lists at most 100 errors, the first ones found; when more were found, the member
+`errors_omitted` gives the number of the others, from 1, and is absent otherwise, so that an
+input of any size gives a report of bounded size. `Error` and `ErrorReport` implement `Display` and `std::error::Error`. A code is a constant of the type
 `Code`, so that one place lists every code of the engine; the codes themselves come with the
 specification of each command.
 

@@ -1,0 +1,442 @@
+{
+  "description": "A set whose errors are more than the 100 an error report lists: the first 100 are listed in the order found, and the 3 others are counted in errors_omitted.",
+  "covers": [
+    "SPEC-0001 R1"
+  ],
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      },
+      {
+        "format": "document",
+        "document": {}
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/error/code": "artifact_schema",
+      "/error/pointer": "/kind",
+      "/error/reason": "missing",
+      "/error/document": 0,
+      "/error/errors/99/document": 99,
+      "/error/errors_omitted": 3,
+      "/meta/input_hash": "bf2196e7d4a1fc5c82ffcef21efb1a817a297f29338e58fc1c4f7a7c41b36fa1"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 100
+    }
+  }
+}

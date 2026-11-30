@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 4e1cdd35caa1
+source_hash: c24267e036c1
 ---
 # wayloop validate
 
@@ -730,8 +730,11 @@ che non conosce e accetta i valori di enum che non conosce.
 
 ## Errori
 
-Ogni errore trovato è elencato in `error.errors`; il primo è ripetuto al livello superiore di
-`error`. L'ordine è fisso:
+Ogni errore trovato è elencato in `error.errors`, fino a 100; il primo è ripetuto al livello
+superiore di `error`. Quando si trovano più di 100 errori, `error.errors` elenca i primi 100
+nell'ordine sotto ed `error.errors_omitted` dà il numero degli altri, da 1; è assente quando
+ogni errore è elencato. Correggendo gli errori elencati ed eseguendo di nuovo il comando si
+vedono i successivi. L'ordine è fisso:
 
 1. Gli errori dell'input stesso (codice `command_input`) vengono per primi e fermano il comando:
    nessun documento viene controllato. Seguono il passaggio dello schema di input, poi le voci
