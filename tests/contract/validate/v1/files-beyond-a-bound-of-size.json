@@ -1,0 +1,83 @@
+{
+  "description": "Files not loaded for a bound of size are refused with length. After the first file refused for the bound of the set, the runtime refuses every later file for it, marked set; they give one error, at the first of them, whose message counts the others, not one error per file.",
+  "covers": [
+    "SPEC-0001 R12"
+  ],
+  "input": {
+    "documents": [
+      {
+        "format": "unreadable",
+        "origin": {
+          "file": "plan/briefs/BRIEF-0001.yaml"
+        },
+        "error": {
+          "line": 1,
+          "message": "not loaded",
+          "bound": "file"
+        }
+      },
+      {
+        "format": "unreadable",
+        "origin": {
+          "file": "plan/briefs/BRIEF-0002.yaml"
+        },
+        "error": {
+          "line": 1,
+          "message": "not loaded",
+          "bound": "set"
+        }
+      },
+      {
+        "format": "unreadable",
+        "origin": {
+          "file": "plan/briefs/BRIEF-0003.yaml"
+        },
+        "error": {
+          "line": 1,
+          "message": "not loaded",
+          "bound": "set"
+        }
+      },
+      {
+        "format": "unreadable",
+        "origin": {
+          "file": "plan/briefs/BRIEF-0004.yaml"
+        },
+        "error": {
+          "line": 1,
+          "message": "not loaded",
+          "bound": "set"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/error/code": "artifact_schema",
+      "/error/pointer": "",
+      "/error/reason": "length",
+      "/error/document": 0,
+      "/error/source": {
+        "file": "plan/briefs/BRIEF-0001.yaml",
+        "line": 1
+      },
+      "/error/errors/1/document": 1,
+      "/error/errors/1/reason": "length",
+      "/meta/input_hash": "e5884918597ba60628752138432c3c4d62220f837867d0ba7efff0d4d9298fa0",
+      "/error/errors/1/source": {
+        "file": "plan/briefs/BRIEF-0002.yaml",
+        "line": 1
+      },
+      "/error/errors_omitted": 0
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 2
+    }
+  }
+}

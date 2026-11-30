@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: b63e76057cb7
+source_hash: b5d951751b3f
 ---
 # Architettura
 
@@ -213,7 +213,10 @@ Un campo facoltativo non fornito è omesso dalla forma JSON; una lista fornita v
 `[]`, perché assente significa non fornito e `[]` significa nessuno (ADR 0009, C2); `related` è
 omesso quando non c'è un altro luogo, mai scritto `[]`. Il report degli errori,
 `wayloop_core::ErrorReport`, elenca in `errors` tutti gli errori trovati in un solo passaggio, nell'ordine in cui sono stati trovati, e ripete il primo al livello superiore,
-così `errors[0]` è sempre uguale al livello superiore. `Error` ed `ErrorReport` implementano
+così `errors[0]` è sempre uguale al livello superiore. Elenca al massimo 100 errori, i primi
+trovati; il membro `errors_omitted`, sempre presente, dà il numero degli altri, 0 quando ogni
+errore è elencato, così che un input di qualsiasi dimensione dia un report di dimensione
+limitata (ADR 0009, emendato il 2026-11-30). `Error` ed `ErrorReport` implementano
 `Display` e `std::error::Error`. Un codice è una costante del tipo `Code`, così un solo punto elenca tutti
 i codici del motore; i codici arrivano con la specifica di ogni comando.
 

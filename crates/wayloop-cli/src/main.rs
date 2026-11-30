@@ -5,8 +5,9 @@
 //! artifacts of the project in the current folder with `wayloop-runtime`: every artifact at the
 //! locations of the core, or the files named, as one set, with the statuses of the stored
 //! artifacts at the git reference `--base`, by default the default branch (SPEC-0001 R13,
-//! R19). `wayloop validate --input <file|->` reads the
-//! canonical input as JSON instead. Either way the input goes to the entry point of the core
+//! R19). `wayloop validate --input <file|->` reads the canonical input as JSON instead, from a
+//! regular file or standard input, at most one byte beyond the bound of an input of the core,
+//! which refuses a longer one (#416). Either way the input goes to the entry point of the core
 //! with the requested version in the context, and the command line prints the envelope exactly
 //! as the core writes it and exits with the exit code of the envelope. A command line that is
 //! not understood, a path named outside the project included (exit code 2), and an input or a
@@ -29,11 +30,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use serde_json::Value;
-use wayloop_core::artifacts::locations::{self, Refused};
+use wayloop_core::artifacts::locations::{self, MAX_INPUT_BYTES, Refused};
 use wayloop_core::{
-    Command, Context, Envelope, Reason, envelope_json, input_unreadable, run_json, usage_error,
+    Command, Context, Envelope, Reason, envelope_json, input_unreadable, is_default_ignorable,
+    run_json, usage_error,
 };
 use wayloop_runtime::project::{self, LoadError};
+use wayloop_runtime::regular::{FinalLink, open_regular};
 
 /// The usage line, for a person, on standard error.
 const USAGE_LINE: &str = "Commands: version, steps, \
@@ -41,8 +44,8 @@ const USAGE_LINE: &str = "Commands: version, steps, \
      validate --input <file|-> [--command-version <n>].";
 
 /// The options of `validate`, for a person.
-const VALIDATE_OPTIONS: &str = "The options are --input <file|->, --base <ref> and --command-version <n>, each once; paths \
-     and --base without --input.";
+const VALIDATE_OPTIONS: &str = "The options are --input <file|->, --base <ref> and \
+     --command-version <n>, each once; paths and --base without --input.";
 
 /// What a run did: its exit code and a message for a person, if any, for standard error.
 #[derive(Debug)]
@@ -96,27 +99,21 @@ fn main() -> ExitCode {
     code
 }
 
-/// `text` with its control characters and its invisible format characters (zero-width
-/// spaces and joiners, marks and overrides of direction) escaped as Rust writes them (a line
-/// break as `\n`, an escape as `\u{1b}`), so that a path or a name read from the project can
-/// neither move the cursor nor show other text than it holds.
+/// `text` with its control characters and the characters ignorable by default (zero-width
+/// spaces and joiners, marks, embeddings, overrides and isolates of direction, and the others
+/// of the one list of the core) escaped as Rust writes them (a line break as `\n`, an escape as
+/// `\u{1b}`), so that a path or a name read from the project can neither move the cursor nor
+/// show other text than it holds.
 fn printable(text: &str) -> String {
     text.chars()
         .map(|c| {
-            if c.is_control() || is_invisible_format(c) {
+            if c.is_control() || is_default_ignorable(c) {
                 c.escape_default().to_string()
             } else {
                 c.to_string()
             }
         })
         .collect()
-}
-
-/// Whether `c` changes how text is shown without showing itself: zero-width characters and
-/// marks of direction (U+200B to U+200F), embeddings and overrides of direction (U+202A to
-/// U+202E) and isolates (U+2066 to U+2069).
-fn is_invisible_format(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Runs one command, reading standard input from `stdin`, and writes its JSON result to `out`.
@@ -212,11 +209,17 @@ fn from_input(
     stdin: &mut impl Read,
     out: &mut impl Write,
 ) -> Result<Ran, Failure> {
+    // One byte beyond the bound of the core, which then refuses the input (#416).
+    let limit = u64::try_from(MAX_INPUT_BYTES)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
     let mut bytes = Vec::new();
     let read = if path == "-" {
-        stdin.read_to_end(&mut bytes).map(|_| ())
+        stdin.take(limit).read_to_end(&mut bytes).map(|_| ())
     } else {
-        std::fs::read(path).map(|content| bytes = content)
+        // A file a person names may be a link: it is followed.
+        open_regular(Path::new(path), FinalLink::Follow)
+            .and_then(|file| file.take(limit).read_to_end(&mut bytes).map(|_| ()))
     };
     if let Err(error) = read {
         return unreadable(
@@ -495,6 +498,36 @@ mod tests {
     }
 
     #[test]
+    fn an_input_beyond_its_bound_is_read_only_up_to_the_bound_and_refused() {
+        // #416: standard input is read through `take`, one byte beyond the bound of the core,
+        // which refuses it with `length` at the root.
+        use wayloop_core::artifacts::locations::MAX_INPUT_BYTES;
+        let mut stdin = vec![b' '; MAX_INPUT_BYTES + 4096];
+        stdin[0] = b'{';
+        let mut source = &stdin[..];
+        let args = vec!["validate".to_owned(), "--input".to_owned(), "-".to_owned()];
+        let mut out = Vec::new();
+        let ran = run(&args, &mut source, &mut out).unwrap();
+        assert_eq!(ran.code, ExitCode::from(1));
+        // What was not read is left in the source.
+        assert_eq!(source.len(), 4095);
+        let value: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(value["error"]["code"], "command_input");
+        assert_eq!(value["error"]["reason"], "length");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_input_that_is_not_a_regular_file_is_not_read() {
+        // #416: a device or a pipe could block or never end; it is opened without blocking and
+        // refused before any byte is read.
+        let (value, code) = envelope(&["validate", "--input", "/dev/null"], b"");
+        assert_eq!(code, ExitCode::from(3));
+        assert_eq!(value["error"]["code"], "input_unreadable");
+        assert_eq!(value["error"]["reason"], "state");
+    }
+
+    #[test]
     fn control_characters_are_escaped_for_standard_error() {
         assert_eq!(
             super::printable("plan/\u{1b}[2Jx\n.yaml: é"),
@@ -514,9 +547,18 @@ mod tests {
         ] {
             assert_eq!(super::printable(&format!("a{c}b")), format!("a{written}b"));
         }
+        // The other characters ignorable by default are escaped too, from the one list of the
+        // core (#416).
+        for (c, written) in [
+            ('\u{ad}', "\\u{ad}"),
+            ('\u{2065}', "\\u{2065}"),
+            ('\u{feff}', "\\u{feff}"),
+        ] {
+            assert_eq!(super::printable(&format!("a{c}b")), format!("a{written}b"));
+        }
         // Their neighbours are shown as they are.
         for c in [
-            '\u{200a}', '\u{2010}', '\u{2029}', '\u{202f}', '\u{2065}', '\u{206a}',
+            '\u{200a}', '\u{2010}', '\u{2029}', '\u{202f}', '\u{2070}', '\u{fe10}',
         ] {
             let text = format!("a{c}b");
             assert_eq!(super::printable(&text), text, "{c:?}");

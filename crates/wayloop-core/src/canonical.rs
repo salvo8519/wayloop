@@ -36,6 +36,21 @@ enum Step<'a> {
 /// The canonical JSON text of `value` (RFC 8785).
 #[must_use]
 pub fn canonical_json(value: &Value) -> String {
+    write_canonical(value, false)
+}
+
+/// The canonical JSON text of `value` without the members of objects set to null, at any depth;
+/// elements of arrays are kept, even when null: the text that `meta.input_hash` hashes
+/// (SPEC-0004 R11). It equals [`canonical_json`] of the value without those members, written
+/// without building that value and without recursion, so a value of any depth is hashed.
+#[must_use]
+pub(crate) fn canonical_json_without_null_members(value: &Value) -> String {
+    write_canonical(value, true)
+}
+
+/// The canonical JSON text of `value`, leaving out the members set to null when
+/// `skip_null_members`.
+fn write_canonical(value: &Value, skip_null_members: bool) -> String {
     let mut out = String::new();
     let mut steps = vec![Step::Value(value)];
     while let Some(step) = steps.pop() {
@@ -63,7 +78,10 @@ pub fn canonical_json(value: &Value) -> String {
             Step::Value(Value::Object(members)) => {
                 out.push('{');
                 steps.push(Step::Text("}"));
-                let mut members: Vec<(&String, &Value)> = members.iter().collect();
+                let mut members: Vec<(&String, &Value)> = members
+                    .iter()
+                    .filter(|(_, member)| !(skip_null_members && member.is_null()))
+                    .collect();
                 members.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
                 for (index, (key, item)) in members.into_iter().enumerate().rev() {
                     steps.push(Step::Value(item));

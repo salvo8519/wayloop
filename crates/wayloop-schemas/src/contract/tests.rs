@@ -175,13 +175,31 @@ fn a_flattened_struct_merges_its_members_into_one_object() {
     assert_eq!(
         members,
         [
-            "code", "document", "errors", "expected", "fix", "found", "message", "pointer",
-            "pointers", "reason", "related", "source"
+            "code",
+            "document",
+            "errors",
+            "errors_omitted",
+            "expected",
+            "fix",
+            "found",
+            "message",
+            "pointer",
+            "pointers",
+            "reason",
+            "related",
+            "source"
         ]
     );
     assert_eq!(
         schema["required"],
-        json!(["code", "message", "pointer", "reason", "errors"])
+        json!([
+            "code",
+            "message",
+            "pointer",
+            "reason",
+            "errors",
+            "errors_omitted"
+        ])
     );
     assert_eq!(schema["properties"]["errors"]["minItems"], 1);
 }

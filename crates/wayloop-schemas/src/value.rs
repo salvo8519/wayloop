@@ -713,6 +713,12 @@ crate::positive_integer! {
     pub struct SchemaVersion;
 }
 
+crate::count_integer! {
+    /// A number of errors, from 0: the errors found and not listed by an error report or by a
+    /// rejected result.
+    pub struct ErrorCount;
+}
+
 /// The schema of a string of at least one character, with its `description`.
 #[doc(hidden)]
 #[must_use]

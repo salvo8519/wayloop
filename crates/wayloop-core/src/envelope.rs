@@ -13,7 +13,7 @@ use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::{DefaultApplied, Envelope, Meta};
 
 use crate::VERSION;
-use crate::canonical::canonical_json;
+use crate::canonical::canonical_json_without_null_members;
 use crate::sha256::sha256;
 
 /// `meta.input_hash` of `input`: the SHA-256 of the canonical JSON (RFC 8785) of the input
@@ -23,11 +23,15 @@ use crate::sha256::sha256;
 /// order of its keys.
 #[must_use]
 pub fn input_hash(input: &Value) -> Sha256 {
-    Sha256::from_digest(&sha256(canonical_json(&without_nulls(input)).as_bytes()))
+    Sha256::from_digest(&sha256(
+        canonical_json_without_null_members(input).as_bytes(),
+    ))
 }
 
 /// `value` without the members of objects set to null, at any depth; elements of arrays are
-/// kept. The recursion follows the input, whose depth the JSON parser bounds.
+/// kept. The recursion follows the value: call it only on a value whose depth is bounded, such
+/// as an input that passed the bounds of the entry point (at most
+/// [`MAX_INPUT_NESTING`](crate::artifacts::locations::MAX_INPUT_NESTING) levels, #416).
 pub(crate) fn without_nulls(value: &Value) -> Value {
     match value {
         Value::Object(members) => Value::Object(
@@ -214,6 +218,22 @@ mod tests {
             let canonical = canonical_json(&original);
             let read_back: Value = serde_json::from_str(&canonical).unwrap();
             assert_eq!(canonical_json(&read_back), canonical);
+        }
+    }
+
+    #[test]
+    fn the_text_hashed_leaves_out_the_members_set_to_null_as_without_nulls_does() {
+        // #416: the hash is written without building the value without nulls and without
+        // recursion; it equals the canonical JSON of that value.
+        use crate::canonical::canonical_json_without_null_members;
+        let mut random = SplitMix64(0x0416_0416_0416_0416);
+        for _ in 0..500 {
+            let original = value(&mut random, 4);
+            assert_eq!(
+                canonical_json_without_null_members(&original),
+                canonical_json(&super::without_nulls(&original)),
+                "{original}"
+            );
         }
     }
 

@@ -42,11 +42,11 @@ use std::collections::BTreeMap;
 use saphyr_parser::{Event, Parser, ScalarStyle, Tag};
 use serde_json::{Map, Number, Value};
 use wayloop_core::Pointer;
-use wayloop_core::artifacts::locations::{MAX_NESTING, VALUE_COST_BYTES};
-use wayloop_schemas::validate::{Lines, ParseError};
+use wayloop_core::artifacts::locations::{MAX_NESTING, VALUE_COST_BYTES, counted_bytes};
+use wayloop_schemas::validate::{Lines, ParseError, ReadBound};
 use wayloop_schemas::value::Line;
 
-use crate::refusal::{fault, line, quoted};
+use crate::refusal::{beyond_bound, fault, line, quoted};
 
 /// A parsed YAML file: its document, the line of each of its values, and its bytes as counted.
 #[derive(Debug, Clone, PartialEq)]
@@ -191,7 +191,7 @@ impl Builder {
     /// Refuses, at line `at`, more counted bytes than the room.
     fn within_room(&self, at: usize) -> Result<(), ParseError> {
         if self.bytes() > self.room {
-            return Err(fault(
+            return Err(beyond_bound(
                 at,
                 format!(
                     "the document would take more than {} counted bytes, an estimate of its \
@@ -199,6 +199,7 @@ impl Builder {
                      each value and line, and the values its aliases and anchors repeat",
                     self.room
                 ),
+                ReadBound::Document,
             ));
         }
         Ok(())
@@ -235,7 +236,7 @@ impl Builder {
             },
         };
         // An entry of the lines: its pointer and its fixed cost, as a value has.
-        let bytes = pointer.as_str().len().saturating_add(VALUE_COST_BYTES);
+        let bytes = counted_bytes(1, pointer.as_str().len());
         self.count(Cost { values: 0, bytes }, at)?;
         self.lines.insert(pointer.clone(), line(line_of));
         Ok(pointer)
@@ -434,8 +435,7 @@ impl Builder {
 
 /// The counted bytes of `cost`: its bytes and the fixed cost of its values.
 fn memory(cost: Cost) -> usize {
-    cost.bytes
-        .saturating_add(cost.values.saturating_mul(VALUE_COST_BYTES))
+    counted_bytes(cost.values, cost.bytes)
 }
 
 /// The type of a JSON value, for a message.

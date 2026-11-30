@@ -21,9 +21,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::Format;
-use crate::contract::rules;
+use crate::contract::rules::{self, REPORT_ERRORS_MAX};
 use crate::hash::CommitSha;
-use crate::value::{CommonDirPath, IssueNumber, Line, MilestoneNumber, ProjectPath};
+use crate::value::{CommonDirPath, ErrorCount, IssueNumber, Line, MilestoneNumber, ProjectPath};
 
 crate::contract_enum! {
     /// Why the engine refused an input, or `internal` when it failed to compute the result: the
@@ -48,7 +48,8 @@ crate::contract_enum! {
         Requires = "requires",
         /// A number is outside its accepted range.
         Range = "range",
-        /// A string or a list is too short or too long.
+        /// A string, a list, a file or an input is too short or too long, in characters, items,
+        /// bytes or levels of nesting.
         Length = "length",
         /// The current state or the environment does not allow the command, for example an
         /// input that cannot be read.
@@ -133,21 +134,46 @@ impl Pointer {
         let mut text =
             String::with_capacity(self.0.len().saturating_add(token.len()).saturating_add(1));
         text.push_str(&self.0);
-        text.push('/');
-        for c in token.chars() {
-            match c {
-                '~' => text.push_str("~0"),
-                '/' => text.push_str("~1"),
-                other => text.push(other),
-            }
-        }
-        Self(text)
+        let mut joined = Self(text);
+        joined.push(token);
+        joined
     }
 
     /// The pointer to the element `index` of the array at this pointer.
     #[must_use]
     pub fn join_index(&self, index: usize) -> Self {
-        Self(format!("{}/{index}", self.0))
+        let mut joined = self.clone();
+        joined.push_index(index);
+        joined
+    }
+
+    /// Appends `token` as one reference token, as [`Pointer::join`] does, in place: a pointer
+    /// built token by token costs its own length, not the length of every pointer above it.
+    pub fn push(&mut self, token: &str) {
+        self.0.reserve(token.len().saturating_add(1));
+        self.0.push('/');
+        for c in token.chars() {
+            match c {
+                '~' => self.0.push_str("~0"),
+                '/' => self.0.push_str("~1"),
+                other => self.0.push(other),
+            }
+        }
+    }
+
+    /// Appends the element `index`, as [`Pointer::join_index`] does, in place.
+    pub fn push_index(&mut self, index: usize) {
+        use core::fmt::Write as _;
+        // Writing to a `String` cannot fail.
+        let _ = write!(self.0, "/{index}");
+    }
+
+    /// Removes the last reference token, the one appended last by [`Pointer::push`] or
+    /// [`Pointer::push_index`], in place; at the root it changes nothing. It costs the length
+    /// of that token: an escaped token holds no `/`, so the last `/` starts it (RFC 6901).
+    pub fn pop(&mut self) {
+        let start = self.0.rfind('/').unwrap_or(0);
+        self.0.truncate(start);
     }
 
     /// The pointer as written.
@@ -513,6 +539,14 @@ impl Error {
         )
     }
 
+    /// The error with `message` in place of its message: the wording is not part of the
+    /// contract, so a caller that knows the form the input was written in may say it better.
+    #[must_use]
+    pub fn with_message(mut self, message: impl Into<String>) -> Self {
+        self.message = message.into();
+        self
+    }
+
     /// The error with the pointers of the other parts of the input involved, such as both
     /// sides of a conflict.
     #[must_use]
@@ -745,24 +779,29 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Every error found in one pass (ADR 0009 C3). It serialises as the first error, with all
-/// the errors in `errors`, so that `errors[0]` equals the top level by construction.
+/// Every error found in one pass (ADR 0009 C3), listed up to [`REPORT_ERRORS_MAX`]. It
+/// serialises as the first error, with the errors listed in `errors`, so that `errors[0]` equals
+/// the top level by construction, and the number of the others in `errors_omitted`, always
+/// written, 0 when every error is listed (#416, decided by the maintainer on 2026-11-30).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorReport {
     first: Error,
     rest: Vec<Error>,
+    /// The errors found beyond [`REPORT_ERRORS_MAX`], counted and not listed.
+    omitted: ErrorCount,
 }
 
 impl ErrorReport {
-    /// The report of `errors`, in the order they were found; `None` when there is none.
+    /// The report of `errors`, in the order they were found; `None` when there is none. The
+    /// first [`REPORT_ERRORS_MAX`] are listed and the others counted, so the report stays
+    /// bounded whatever the input (#416).
     #[must_use]
     pub fn from_errors(errors: impl IntoIterator<Item = Error>) -> Option<Self> {
-        let mut errors = errors.into_iter();
-        let first = errors.next()?;
-        Some(Self {
-            first,
-            rest: errors.collect(),
-        })
+        let mut kept = KeptErrors::default();
+        for error in errors {
+            kept.push(error);
+        }
+        kept.into_report()
     }
 
     /// The report of one error.
@@ -771,7 +810,15 @@ impl ErrorReport {
         Self {
             first: error,
             rest: Vec::new(),
+            omitted: ErrorCount::default(),
         }
+    }
+
+    /// The number of errors found beyond [`REPORT_ERRORS_MAX`], not listed; 0 when every error
+    /// is listed.
+    #[must_use]
+    pub const fn omitted(&self) -> ErrorCount {
+        self.omitted
     }
 
     /// The first error, repeated at the top level.
@@ -786,6 +833,62 @@ impl ErrorReport {
     }
 }
 
+/// The errors of a report while they are found: the first [`REPORT_ERRORS_MAX`] are kept and
+/// the others only counted, so that the memory of a reader stays bounded whatever the input
+/// (#416). It is the one place of the rule, and it builds only reports that read back: errors
+/// are counted as omitted only once the list is full.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeptErrors {
+    kept: Vec<Error>,
+    /// The errors found after the list was full, counted and not kept.
+    unkept: u64,
+}
+
+impl KeptErrors {
+    /// Whether [`REPORT_ERRORS_MAX`] errors are kept, so that a further error is only counted.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.kept.len() >= REPORT_ERRORS_MAX
+    }
+
+    /// Keeps `error` while the list is not full; counts it once it is.
+    pub fn push(&mut self, error: Error) {
+        if self.is_full() {
+            self.unkept = self.unkept.saturating_add(1);
+        } else {
+            self.kept.push(error);
+        }
+    }
+
+    /// Counts an error once the list is full, without building it; otherwise keeps the error
+    /// `build` gives, so that a reader writes the pointer of an error only when it is kept.
+    ///
+    /// # Errors
+    ///
+    /// The failure of `build`; the error is then neither kept nor counted.
+    pub fn push_with<E>(&mut self, build: impl FnOnce() -> Result<Error, E>) -> Result<(), E> {
+        if self.is_full() {
+            self.unkept = self.unkept.saturating_add(1);
+        } else {
+            self.kept.push(build()?);
+        }
+        Ok(())
+    }
+
+    /// The report of the errors, in the order they were found, with the errors counted beyond
+    /// the list in `errors_omitted`; `None` when there is none.
+    #[must_use]
+    pub fn into_report(self) -> Option<ErrorReport> {
+        let mut kept = self.kept.into_iter();
+        let first = kept.next()?;
+        Some(ErrorReport {
+            first,
+            rest: kept.collect(),
+            omitted: ErrorCount::new(self.unkept),
+        })
+    }
+}
+
 /// Every error found in one pass (ADR 0009 C3): the members of the first error, and every
 /// error, the first included, in `errors`.
 // The schema of `ErrorReport`, in the shape its serialiser writes, and the form it is read
@@ -795,9 +898,12 @@ impl ErrorReport {
 struct ErrorReportForm {
     #[serde(flatten)]
     first: Error,
-    /// Every error, in the order found; the first equals the members of the report.
-    #[schemars(length(min = 1))]
+    /// The errors, in the order found, at most 100; the first equals the members of the report.
+    #[schemars(length(min = 1, max = REPORT_ERRORS_MAX))]
     errors: Vec<Error>,
+    /// The number of further errors found and not listed, from 0; above 0 only when `errors`
+    /// lists 100; 0 when every error is listed (#416, decided by the maintainer on 2026-11-30).
+    errors_omitted: ErrorCount,
 }
 
 impl JsonSchema for ErrorReport {
@@ -815,11 +921,25 @@ impl JsonSchema for ErrorReport {
 impl<'de> Deserialize<'de> for ErrorReport {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let form = ErrorReportForm::deserialize(deserializer)?;
+        let omitted = form.errors_omitted;
+        if form.errors.len() > REPORT_ERRORS_MAX {
+            return Err(D::Error::invalid_length(
+                form.errors.len(),
+                &"at most the errors a report lists",
+            ));
+        }
+        if omitted.get() > 0 && form.errors.len() != REPORT_ERRORS_MAX {
+            return Err(D::Error::custom(
+                "`errors_omitted` is above 0 only when `errors` lists the most errors a report \
+                 lists",
+            ));
+        }
         let mut errors = form.errors.into_iter();
         match errors.next() {
             Some(first) if first == form.first => Ok(Self {
                 first,
                 rest: errors.collect(),
+                omitted,
             }),
             Some(_) => Err(D::Error::custom(
                 "the first error of `errors` differs from the members of the report",
@@ -836,6 +956,7 @@ impl Serialize for ErrorReport {
             #[serde(flatten)]
             top: &'a Error,
             errors: Errors<'a>,
+            errors_omitted: ErrorCount,
         }
 
         struct Errors<'a>(&'a ErrorReport);
@@ -849,6 +970,7 @@ impl Serialize for ErrorReport {
         Wire {
             top: &self.first,
             errors: Errors(self),
+            errors_omitted: self.omitted,
         }
         .serialize(serializer)
     }
@@ -861,6 +983,9 @@ impl fmt::Display for ErrorReport {
         for error in &self.rest {
             write!(f, "\n{error}")?;
         }
+        if self.omitted.get() > 0 {
+            write!(f, "\n{} more errors are not listed.", self.omitted)?;
+        }
         Ok(())
     }
 }
@@ -869,7 +994,9 @@ impl std::error::Error for ErrorReport {}
 
 #[cfg(test)]
 mod tests {
-    use super::{Code, Error, ErrorReport, Found, FoundCode, Pointer, Reason, Related, Source};
+    use super::{
+        Code, Error, ErrorReport, Found, FoundCode, KeptErrors, Pointer, Reason, Related, Source,
+    };
     use crate::fixtures::{INVALID_INPUT, at, number, unknown_then_missing};
     use crate::hash::{DispatchRef, Sha256};
     use crate::tokens::SizeTokens;
@@ -954,7 +1081,13 @@ mod tests {
         assert_eq!(root.join_index(12).as_str(), "/12");
         // Every pointer built this way is one that parse accepts as written.
         let built = root.join("x~/y").join_index(3).join("");
-        assert_eq!(Pointer::parse(built.as_str()), Some(built));
+        assert_eq!(Pointer::parse(built.as_str()), Some(built.clone()));
+        // Pushing in place writes what joining writes.
+        let mut pushed = Pointer::root();
+        pushed.push("x~/y");
+        pushed.push_index(3);
+        pushed.push("");
+        assert_eq!(pushed, built);
     }
 
     #[test]
@@ -1412,10 +1545,12 @@ mod tests {
                         "reason": "missing",
                     },
                 ],
+                "errors_omitted": 0,
             })
         );
         let mut top = value.as_object().unwrap().clone();
         top.remove("errors");
+        top.remove("errors_omitted");
         assert_eq!(serde_json::Value::Object(top), value["errors"][0]);
     }
 
@@ -1441,7 +1576,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_string(&report).unwrap(),
-            format!("{{{error},\"errors\":[{{{error}}}]}}")
+            format!("{{{error},\"errors\":[{{{error}}}],\"errors_omitted\":0}}")
         );
     }
 
@@ -1516,6 +1651,150 @@ mod tests {
         ] {
             assert!(read(wrong.clone()).is_err(), "{wrong}");
         }
+    }
+
+    /// `count` errors, each at its own pointer.
+    fn numbered_errors(count: usize) -> Vec<Error> {
+        (0..count)
+            .map(|i| {
+                Error::new(
+                    Code::new("invalid_input"),
+                    "Missing.",
+                    Pointer::root().join_index(i),
+                    Reason::Missing,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_report_lists_at_most_its_cap_and_counts_the_others() {
+        // #416: at most `REPORT_ERRORS_MAX` errors, the first ones in the order found; the
+        // others are counted in `errors_omitted`, always written, 0 when none is left out
+        // (decided by the maintainer on 2026-11-30).
+        use crate::contract::rules::REPORT_ERRORS_MAX;
+        let full = ErrorReport::from_errors(numbered_errors(REPORT_ERRORS_MAX)).unwrap();
+        assert_eq!(full.errors().count(), REPORT_ERRORS_MAX);
+        assert_eq!(full.omitted().get(), 0);
+        let written = serde_json::to_value(&full).unwrap();
+        assert_eq!(written["errors_omitted"], json!(0), "{written}");
+        assert_eq!(
+            serde_json::from_value::<ErrorReport>(written.clone()).unwrap(),
+            full
+        );
+        // The member is required: a report without it is refused.
+        let mut without = written;
+        without.as_object_mut().unwrap().remove("errors_omitted");
+        assert!(serde_json::from_value::<ErrorReport>(without).is_err());
+        let over = ErrorReport::from_errors(numbered_errors(REPORT_ERRORS_MAX + 7)).unwrap();
+        assert_eq!(over.errors().count(), REPORT_ERRORS_MAX);
+        assert_eq!(over.omitted().get(), 7);
+        assert_eq!(
+            over.errors().last().unwrap().pointer().to_string(),
+            format!("/{}", REPORT_ERRORS_MAX - 1)
+        );
+        let written = serde_json::to_value(&over).unwrap();
+        assert_eq!(written["errors_omitted"], json!(7));
+        assert_eq!(
+            serde_json::from_value::<ErrorReport>(written.clone()).unwrap(),
+            over
+        );
+        assert!(over.to_string().ends_with("7 more errors are not listed."));
+        // A reader that keeps the first errors and only counts the others gives the same
+        // report, without building the errors it does not keep.
+        let mut kept = KeptErrors::default();
+        for error in numbered_errors(REPORT_ERRORS_MAX) {
+            kept.push(error);
+        }
+        assert!(kept.is_full());
+        for _ in 0..7 {
+            // Were the error built, its failure would be given back and `unwrap` would fail.
+            kept.push_with(|| Err::<Error, _>("built when full"))
+                .unwrap();
+        }
+        assert_eq!(kept.into_report().unwrap(), over);
+        // Errors are omitted only from a full list, and a list is never longer than its bound.
+        let mut short = written.clone();
+        short["errors"].as_array_mut().unwrap().pop();
+        assert!(serde_json::from_value::<ErrorReport>(short).is_err());
+        let mut long = written;
+        let extra = long["errors"][1].clone();
+        long["errors"].as_array_mut().unwrap().push(extra);
+        let refused = serde_json::from_value::<ErrorReport>(long)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("at most"), "{refused}");
+        // The descriptions state the bound of the constant.
+        let schema = crate::contract::schema_for::<ErrorReport>(crate::contract::Direction::Output)
+            .unwrap()
+            .to_string();
+        assert!(schema.contains(&format!("at most {REPORT_ERRORS_MAX};")));
+        assert!(schema.contains(&format!("`errors` lists {REPORT_ERRORS_MAX};")));
+    }
+
+    #[test]
+    fn pop_removes_the_token_pushed_last() {
+        let mut at = Pointer::root();
+        at.pop();
+        assert_eq!(at.as_str(), "");
+        at.push("a/b~");
+        at.push_index(12);
+        at.push("");
+        assert_eq!(at.as_str(), "/a~1b~0/12/");
+        at.pop();
+        assert_eq!(at.as_str(), "/a~1b~0/12");
+        at.pop();
+        assert_eq!(at.as_str(), "/a~1b~0");
+        at.pop();
+        assert_eq!(at, Pointer::root());
+    }
+
+    #[test]
+    fn no_sequence_of_pushes_gives_a_report_its_reader_refuses() {
+        // #420, review: a collector of errors builds only reports that read back as they were
+        // written, whatever the number of errors pushed, and whether each was pushed or
+        // built on demand.
+        use crate::contract::rules::REPORT_ERRORS_MAX;
+        assert!(KeptErrors::default().into_report().is_none());
+        for count in 1..=2 * REPORT_ERRORS_MAX + 1 {
+            let mut kept = KeptErrors::default();
+            for (i, error) in numbered_errors(count).into_iter().enumerate() {
+                if i % 2 == 0 {
+                    kept.push(error);
+                } else {
+                    kept.push_with(|| Ok::<_, ()>(error)).unwrap();
+                }
+            }
+            assert_eq!(kept.is_full(), count >= REPORT_ERRORS_MAX, "{count}");
+            let report = kept.into_report().unwrap();
+            assert_eq!(
+                report.errors().count(),
+                count.min(REPORT_ERRORS_MAX),
+                "{count}"
+            );
+            assert_eq!(
+                report.omitted().get(),
+                u64::try_from(count.saturating_sub(REPORT_ERRORS_MAX)).unwrap(),
+                "{count}"
+            );
+            let written = serde_json::to_value(&report).unwrap();
+            assert_eq!(
+                serde_json::from_value::<ErrorReport>(written).unwrap(),
+                report,
+                "{count}"
+            );
+            assert_eq!(
+                ErrorReport::from_errors(numbered_errors(count)).unwrap(),
+                report
+            );
+        }
+        // An error that cannot be built is not counted, and its failure is given back.
+        let mut kept = KeptErrors::default();
+        assert_eq!(
+            kept.push_with(|| Err::<Error, _>("no room")),
+            Err("no room")
+        );
+        assert!(kept.into_report().is_none());
     }
 
     #[test]

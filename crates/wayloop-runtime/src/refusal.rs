@@ -1,9 +1,10 @@
-//! What the runtime reports for a file it does not load: the line of the fault and a message
-//! for a person, which the core reports as a `syntax` error of the file (SPEC-0001 R12).
+//! What the runtime reports for a file it does not load: the line of the fault, a message for a
+//! person and the bound of size it passed, if any, which the core reports as a `syntax` error of
+//! the file, or a `length` error for a bound of size (SPEC-0001 R12; #416).
 
 use core::num::NonZeroU64;
 
-use wayloop_schemas::validate::ParseError;
+use wayloop_schemas::validate::{ParseError, ReadBound};
 use wayloop_schemas::value::Line;
 
 /// User text as a message quotes it, cut at the one bound of the core.
@@ -20,6 +21,15 @@ pub(crate) fn fault(at: usize, message: impl Into<String>) -> ParseError {
     ParseError {
         line: line(at),
         message: message.into(),
+        bound: None,
+    }
+}
+
+/// A refusal at line `at` for the bound of size `bound`, with `message` for a person.
+pub(crate) fn beyond_bound(at: usize, message: impl Into<String>, bound: ReadBound) -> ParseError {
+    ParseError {
+        bound: Some(bound),
+        ..fault(at, message)
     }
 }
 

@@ -100,7 +100,9 @@ fn carried(entry: &Value) -> Option<String> {
     if let Some(id) = entry["document"]["id"].as_str() {
         return Some(id.to_owned());
     }
-    let title = entry["text"].as_str()?.lines().next()?.strip_prefix("# ")?;
+    let text = entry["text"].as_str()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let title = text.lines().next()?.strip_prefix("# ")?;
     Some(title.split(':').next()?.to_owned())
 }
 
@@ -2159,6 +2161,55 @@ fn an_unreadable_entry_is_a_syntax_error_at_the_line_of_the_parser() {
     assert!(error.message().contains("found a tab"));
 }
 
+/// An unreadable entry of the file `n` refused for `bound`.
+fn beyond(n: usize, bound: &str) -> Value {
+    json!({"format": "unreadable", "origin": {"file": format!("plan/briefs/BRIEF-{n:04}.yaml")},
+           "error": {"line": 1, "message": "not loaded", "bound": bound}})
+}
+
+#[test]
+fn a_file_beyond_a_bound_of_its_size_is_refused_with_length() {
+    // #416, item 4: a size is a length, not a syntax.
+    for bound in ["file", "document"] {
+        let validation = validate(&read(linked(vec![beyond(2, bound)])));
+        let [error] = &validation.errors[..] else {
+            panic!("{:?}", validation.errors);
+        };
+        assert_eq!(*error.code(), codes::ARTIFACT_SCHEMA);
+        assert_eq!(error.pointer(), &Pointer::root());
+        assert_eq!(error.reason(), Reason::Length, "{bound}");
+        assert!(error.message().contains("not loaded"), "{bound}");
+    }
+}
+
+#[test]
+fn the_files_beyond_the_bound_of_the_set_are_one_error() {
+    // #416, item 3: once the bytes of the set are taken, the runtime refuses every later file
+    // for the set; the files not loaded give one error, at the first of them, which counts the
+    // others, not one error per file.
+    let validation = validate(&read(linked(vec![
+        entry(brief()),
+        beyond(2, "file"),
+        beyond(3, "set"),
+        beyond(4, "set"),
+        beyond(5, "set"),
+    ])));
+    let found: Vec<(Option<u64>, Reason)> = validation
+        .errors
+        .iter()
+        .map(|e| (e.document(), e.reason()))
+        .collect();
+    assert_eq!(
+        found,
+        [(Some(1), Reason::Length), (Some(2), Reason::Length)]
+    );
+    let message = validation.errors[1].message();
+    assert!(
+        message.contains("this file and the 2 files after it, marked `set`"),
+        "{message}"
+    );
+}
+
 #[test]
 fn an_unreadable_entry_needs_a_file_origin() {
     // Only a file can fail to parse (review R1).
@@ -2805,6 +2856,22 @@ fn a_kind_naming_an_input_is_not_an_artifact_type() {
         let expected: Vec<Value> = kinds::kinds().into_iter().map(Value::from).collect();
         assert_eq!(validation.errors[0].expected(), Some(&expected[..]));
     }
+}
+
+#[test]
+fn a_misspelt_kind_gets_the_closest_type_as_fix() {
+    // #416: as for a misspelt key, the closest type when one is close enough.
+    let fix = |name: &str| {
+        let validation = validate(&read(linked(vec![entry(with(
+            brief(),
+            "kind",
+            json!(name),
+        ))])));
+        validation.errors[0].fix().cloned()
+    };
+    assert_eq!(fix("brie"), Some(json!("brief")));
+    assert_eq!(fix("Task"), Some(json!("task")));
+    assert_eq!(fix("pull_request"), None);
 }
 
 #[test]

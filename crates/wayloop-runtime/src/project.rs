@@ -16,16 +16,20 @@
 //! - [`project_input`] loads the files: it resolves the root and every file through their
 //!   links and refuses, with [`LoadError::Refused`], a file whose resolved path is not inside
 //!   the resolved root or does not have the extension of its path, so that a link cannot turn
-//!   another file into an artifact. It refuses a path that is not a regular file (a folder, a pipe, a device) as an
-//!   error of the environment before opening it, so that a read never blocks. It reads at most
+//!   another file into an artifact. It opens each file without following a final symbolic
+//!   link on Unix, checks its type on the open handle and refuses one that is not a regular
+//!   file (a folder, a pipe, a device) as an error of the environment before reading a byte,
+//!   so that a read never blocks ([`crate::regular`]). It reads at most
 //!   [`MAX_FILE_BYTES`] of a file and counts at most [`MAX_PROJECT_BYTES`] for the whole set:
 //!   the bytes read and the counted bytes of every document built, an estimate of their
 //!   memory (see [`locations::VALUE_COST_BYTES`]). It builds one entry of `documents` per
 //!   file, in the order given: a YAML file as a `document` with the line of each value, a
 //!   Markdown file as `markdown` text. A file that is larger than its bound, would exceed the
 //!   bound of the set or of a document, is not UTF-8 or does not parse becomes an `unreadable`
-//!   entry with the line of the fault and a message, which the core reports as a `syntax`
-//!   error of the file (R12); it is never loaded and never aborts the run.
+//!   entry with the line of the fault, a message and the bound of size it passed, if any, which
+//!   the core reports as a `syntax` error of the file, or as a `length` error for a bound of
+//!   size, once for all the files beyond the bound of the set (R12; #416); it is never loaded
+//!   and never aborts the run.
 //! - [`base`] reads the statuses of the stored artifacts at a git reference, by default the
 //!   default branch, for the checks of transitions and initial statuses (SPEC-0001 R13, R19).
 //! - [`adrs`] lists the files of the folder of the ADRs that the core names, as a location is
@@ -42,25 +46,29 @@
 //! The entries carry the path of their file as their origin, so every error of the core gives
 //! the file and the line of the faulty value in `source` (R12).
 //!
-//! A file is resolved, checked and then opened: a link changed between those steps by another
-//! process is not detected; the project is assumed not to change while it is read.
+//! A file is resolved, checked and then opened. A link put in place of the file itself between
+//! those steps is refused when it is opened on Unix; a folder above it changed by another
+//! process in between is not detected, and neither is a final link on other platforms: the
+//! project is assumed not to change while it is read.
 
 use std::fmt;
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Component, Path, PathBuf};
 
+use crate::regular::FinalLink;
+
 use wayloop_core::artifacts::locations::{
     self, ADR_DEPTH, ADR_FOLDER, LOCATIONS, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_LISTED,
     MAX_PROJECT_BYTES, ROADMAP_FILE, Refused, Stored, StoredFile,
 };
 use wayloop_schemas::validate::{
-    ArtifactFolder, DocumentEntry, EntryFormat, FreeDocument, Origin, ParseError, RoadmapFault,
-    RoadmapUnreadable, ValidateInput,
+    ArtifactFolder, DocumentEntry, EntryFormat, FreeDocument, Origin, ParseError, ReadBound,
+    RoadmapFault, RoadmapUnreadable, ValidateInput,
 };
 use wayloop_schemas::value::{AdrNumber, MilestoneId, ProjectPath};
 
-use crate::refusal::fault;
+use crate::refusal::{beyond_bound, fault};
 use crate::yaml;
 
 mod base;
@@ -249,10 +257,12 @@ impl Roadmap {
 /// A file that exists but is not read is never an error: it is [`Roadmap::Unreadable`], with
 /// the fault [`RoadmapFault::Link`] when it, or a folder above it, is a symbolic link,
 /// [`RoadmapFault::NotAFile`] when something else is in their place,
-/// [`RoadmapFault::Read`] with the error of the platform when it cannot be read, and
-/// [`RoadmapFault::Syntax`] with the line and the message of the fault when it is beyond its
-/// bound, is not UTF-8, is not valid YAML, is empty, holds several documents or has a root that
-/// is not a mapping.
+/// [`RoadmapFault::Read`] with the error of the platform when it cannot be read,
+/// [`RoadmapFault::Length`] with the message of the bound, and no line, when it is larger than
+/// its bound or its document would take more than its counted bytes (#416, decided by the
+/// maintainer on 2026-11-30), and [`RoadmapFault::Syntax`] with the line and the message of the
+/// fault when it is not UTF-8, is not valid YAML, is empty, holds several documents or has a
+/// root that is not a mapping.
 #[must_use]
 pub fn roadmap(root: &Path) -> Roadmap {
     let unreadable = |fault, line, message| {
@@ -276,6 +286,10 @@ pub fn roadmap(root: &Path) -> Roadmap {
     };
     match text(content).and_then(|text| yaml::parse(&text, MAX_DOCUMENT_BYTES)) {
         Ok(parsed) => Roadmap::Milestones(locations::roadmap_milestones(&parsed.document)),
+        // A bound of size is a length, which has no line (SPEC-0001 R28).
+        Err(fault) if fault.bound.is_some() => {
+            unreadable(RoadmapFault::Length, None, Some(fault.message))
+        }
         Err(fault) => unreadable(RoadmapFault::Syntax, Some(fault.line), Some(fault.message)),
     }
 }
@@ -479,17 +493,35 @@ impl Content {
 }
 
 /// The counted bytes of one set, read from the working tree or from git: the bytes kept of each
-/// file and of each document built, within a total (see [`locations::VALUE_COST_BYTES`]).
+/// file and of each document built, within a total (see [`locations::VALUE_COST_BYTES`]). Once
+/// a file is refused for the total, every later file is refused for it too, so that the files
+/// not loaded for the set are the last ones, counted together by the core (#416).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Budget {
     total: usize,
     used: usize,
+    /// Whether a file was refused for the total.
+    spent: bool,
 }
 
 impl Budget {
     /// A budget of `total` counted bytes, none used.
     pub(crate) const fn new(total: usize) -> Self {
-        Self { total, used: 0 }
+        Self {
+            total,
+            used: 0,
+            spent: false,
+        }
+    }
+
+    /// The content every file is refused as once a file was refused for the total; `None`
+    /// before.
+    const fn spent(&self) -> Option<Content> {
+        if self.spent {
+            Some(Content::BeyondTheSet(self.total))
+        } else {
+            None
+        }
     }
 
     /// The counted bytes left.
@@ -497,10 +529,13 @@ impl Budget {
         self.total.saturating_sub(self.used)
     }
 
-    /// The content that a file of `size` bytes is refused as, before it is read: larger than
-    /// [`MAX_FILE_BYTES`], or than the bytes left; `None` when it may be kept.
+    /// The content that a file of `size` bytes is refused as, before it is read: beyond the set
+    /// once a file was refused for it, larger than [`MAX_FILE_BYTES`], or than the bytes left;
+    /// `None` when it may be kept.
     pub(crate) const fn refusal(&self, size: usize) -> Option<Content> {
-        if size > MAX_FILE_BYTES {
+        if self.spent {
+            self.spent()
+        } else if size > MAX_FILE_BYTES {
             Some(Content::TooLarge)
         } else if size > self.room() {
             Some(Content::BeyondTheSet(self.total))
@@ -510,27 +545,30 @@ impl Budget {
     }
 
     /// The entry of `file` with its `content`, whose document may take the bytes left (and at
-    /// most [`MAX_DOCUMENT_BYTES`]); the bytes kept and the bytes of the document are counted.
+    /// most [`MAX_DOCUMENT_BYTES`]); the bytes kept and the bytes of the document are counted,
+    /// and an entry refused for the set spends the budget.
     pub(crate) fn entry(&mut self, file: StoredFile, content: Content) -> DocumentEntry {
         self.used = self.used.saturating_add(content.bytes());
         let (entry, built) = entry(file, content, self.room());
         self.used = self.used.saturating_add(built);
+        let bound = entry.error.as_ref().and_then(|error| error.bound);
+        self.spent |= bound == Some(ReadBound::Set);
         entry
     }
 }
 
 /// The content of the regular file at `path`, reading at most one byte beyond the smaller of
-/// [`MAX_FILE_BYTES`] and the bytes left of `budget`; a path that is not a regular file is
-/// refused before it is opened.
+/// [`MAX_FILE_BYTES`] and the bytes left of `budget`, and nothing once `budget` is spent; a path
+/// that is not a regular file is refused before any byte is read, and a path whose last
+/// component is a symbolic link is not followed on Unix
+/// ([`open_regular`](crate::regular::open_regular) with [`FinalLink::Refuse`]): both callers
+/// pass a path of the project already checked to be no link.
 fn read(path: &Path, budget: &Budget) -> io::Result<Content> {
-    if !fs::metadata(path)?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a regular file",
-        ));
+    let mut file = crate::regular::open_regular(path, FinalLink::Refuse)?;
+    if let Some(refused) = budget.spent() {
+        return Ok(refused);
     }
     let limit = MAX_FILE_BYTES.min(budget.room());
-    let mut file = fs::File::open(path)?;
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 8192];
     while bytes.len() <= limit {
@@ -584,7 +622,14 @@ pub(crate) fn entry(file: StoredFile, content: Content, room: usize) -> (Documen
                 };
                 (entry, parsed.bytes)
             }
-            Err(error) => (unreadable(empty, error), 0),
+            // A document beyond the bytes left of the set, when they are fewer than those of
+            // a document, passed the bound of the set (#416).
+            Err(mut error) => {
+                if error.bound == Some(ReadBound::Document) && room < MAX_DOCUMENT_BYTES {
+                    error.bound = Some(ReadBound::Set);
+                }
+                (unreadable(empty, error), 0)
+            }
         },
     }
 }
@@ -605,14 +650,14 @@ fn text(content: Content) -> Result<String, ParseError> {
         Content::TooLarge => {
             let message =
                 format!("the file is larger than {MAX_FILE_BYTES} bytes and was not loaded");
-            return Err(fault(1, message));
+            return Err(beyond_bound(1, message, ReadBound::File));
         }
         Content::BeyondTheSet(budget) => {
             let message = format!(
                 "the files of the set take more than {budget} counted bytes, an estimate of \
                  their memory; this one was not loaded"
             );
-            return Err(fault(1, message));
+            return Err(beyond_bound(1, message, ReadBound::Set));
         }
     };
     String::from_utf8(bytes).map_err(|e| {

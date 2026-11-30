@@ -153,12 +153,18 @@
           "type": "integer"
         },
         "errors": {
-          "description": "Every error, in the order found; the first equals the members of the report.",
+          "description": "The errors, in the order found, at most 100; the first equals the members of the report.",
           "items": {
             "$ref": "#/$defs/Error"
           },
+          "maxItems": 100,
           "minItems": 1,
           "type": "array"
+        },
+        "errors_omitted": {
+          "description": "The number of further errors found and not listed, from 0; above 0 only when `errors` lists 100; 0 when every error is listed (#416, decided by the maintainer on 2026-11-30).",
+          "minimum": 0,
+          "type": "integer"
         },
         "expected": {
           "description": "The values accepted at `pointer`, never a pattern; `[]` when no value is accepted; absent when not given.",
@@ -210,7 +216,8 @@
         "message",
         "pointer",
         "reason",
-        "errors"
+        "errors",
+        "errors_omitted"
       ],
       "type": "object"
     },
@@ -292,7 +299,7 @@
       "type": "string"
     },
     "Reason": {
-      "description": "Why the engine refused an input, or `internal` when it failed to compute the result: the documented enum of ADR 0009 C3 and its amendment of 2026-11-20. It serialises as its identifier; clients accept values they do not know (C5).\n\n- `syntax`: The input is not well-formed.\n- `missing`: A required field, or a file or folder of the project, is absent.\n- `unknown_field`: A field is not part of the schema.\n- `duplicate`: A value that must be unique appears more than once.\n- `type`: A value has the wrong type.\n- `enum`: A value is not one of the accepted values.\n- `conflict`: Two values contradict each other.\n- `requires`: A field is given without another field it requires.\n- `range`: A number is outside its accepted range.\n- `length`: A string or a list is too short or too long.\n- `state`: The current state or the environment does not allow the command, for example an input that cannot be read.\n- `stale`: The expected revision is older than the state (ADR 0009 C6).\n- `internal`: The engine could not compute the result: the input may be valid (ADR 0009 C3, amended on 2026-11-20). The command exits with code 5, not 1 (C7).",
+      "description": "Why the engine refused an input, or `internal` when it failed to compute the result: the documented enum of ADR 0009 C3 and its amendment of 2026-11-20. It serialises as its identifier; clients accept values they do not know (C5).\n\n- `syntax`: The input is not well-formed.\n- `missing`: A required field, or a file or folder of the project, is absent.\n- `unknown_field`: A field is not part of the schema.\n- `duplicate`: A value that must be unique appears more than once.\n- `type`: A value has the wrong type.\n- `enum`: A value is not one of the accepted values.\n- `conflict`: Two values contradict each other.\n- `requires`: A field is given without another field it requires.\n- `range`: A number is outside its accepted range.\n- `length`: A string, a list, a file or an input is too short or too long, in characters, items, bytes or levels of nesting.\n- `state`: The current state or the environment does not allow the command, for example an input that cannot be read.\n- `stale`: The expected revision is older than the state (ADR 0009 C6).\n- `internal`: The engine could not compute the result: the input may be valid (ADR 0009 C3, amended on 2026-11-20). The command exits with code 5, not 1 (C7).",
       "enum": [
         "syntax",
         "missing",

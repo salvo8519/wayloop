@@ -152,16 +152,36 @@ pub struct ParseError {
     pub line: Line,
     /// Message of the parser, for a person.
     pub message: String,
+    /// The bound of size the file was not loaded for; absent when the fault is of its text
+    /// (#416).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bound: Option<ReadBound>,
+}
+
+crate::contract_enum! {
+    /// The bound of size of the runtime that a file of the set was not loaded for (#416).
+    pub enum ReadBound {
+        /// The file is larger than the bound of one file.
+        File = "file",
+        /// Its document would take more than the counted bytes of one document.
+        Document = "document",
+        /// The files read before it took the counted bytes of the set, or a file before it was
+        /// refused for them, so it was not loaded.
+        Set = "set",
+    }
 }
 
 crate::contract_enum! {
     /// Why the roadmap file of the project was not read (#229, decided by the maintainer on
     /// 2026-11-29).
     pub enum RoadmapFault {
-        /// The file is not one YAML document whose root is a mapping, within the bounds of one
-        /// file and one document: larger than its bound, not UTF-8, not valid YAML, empty,
-        /// several documents, another root, or a document beyond its bound. `line` gives where.
+        /// The file is not one YAML document whose root is a mapping: not UTF-8, not valid
+        /// YAML, empty, several documents or another root. `line` gives where.
         Syntax = "syntax",
+        /// The file is larger than the bound of one file, or its document would take more than
+        /// the counted bytes of one document, so it was not loaded (#416, decided by the
+        /// maintainer on 2026-11-30, replacing `syntax` for these bounds). No `line` applies.
+        Length = "length",
         /// The file, or a folder above it, is a symbolic link, which is not followed.
         Link = "link",
         /// Something else is in its place: a folder or a special file for the file, a file for

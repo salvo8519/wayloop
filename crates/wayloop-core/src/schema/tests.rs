@@ -538,6 +538,28 @@ fn an_unknown_key_far_from_every_known_key_has_no_fix() {
 }
 
 #[test]
+fn the_message_of_an_unknown_key_quotes_it_within_the_bound() {
+    // #416: a key of 1 MiB is quoted within `QUOTED_CHARS` characters, not copied whole; the
+    // pointer keeps the whole key, since it locates the member.
+    use crate::artifacts::locations::{QUOTED_CHARS, quoted};
+    let key = "z".repeat(1 << 20);
+    let errors = check(&brief(), &with(valid_brief(), &key, json!(1)));
+    let error = only(&errors);
+    assert_eq!(
+        error.message(),
+        format!("Unknown field `{}`.", quoted(&key))
+    );
+    assert!(
+        error.message().len() < QUOTED_CHARS + 40,
+        "{}",
+        error.message().len()
+    );
+    assert_eq!(error.pointer().as_str().len(), key.len() + 1);
+    let short = check(&brief(), &with(valid_brief(), "zzzz", json!(1)));
+    assert_eq!(only(&short).message(), "Unknown field `zzzz`.");
+}
+
+#[test]
 fn the_fix_never_names_a_key_already_present() {
     // `titles` is one edit from `title`, which the document already has.
     let errors = check(&brief(), &with(valid_brief(), "titles", json!("x")));
@@ -777,6 +799,29 @@ fn enum_maps_to_enum_with_the_accepted_values_in_expected() {
         error.expected(),
         Some(&[json!("draft"), json!("approved"), json!("superseded")][..])
     );
+}
+
+#[test]
+fn a_misspelt_enum_value_gets_the_closest_value_as_fix() {
+    // #416: as for a misspelt key, the closest accepted value when one is close enough.
+    let fix = |value: Value| {
+        let errors = check(&brief(), &with(valid_brief(), "status", value));
+        only(&errors).fix().cloned()
+    };
+    assert_eq!(fix(json!("approve")), Some(json!("approved")));
+    assert_eq!(fix(json!("Draft")), Some(json!("draft")));
+    assert_eq!(fix(json!("implementing")), None);
+    assert_eq!(fix(json!("")), None);
+    // A value that is not a string gets the type error, never a fix.
+    let schema = json!({"enum": ["one", 1]});
+    assert_eq!(only(&check(&schema, &json!(2))).fix(), None);
+    assert_eq!(
+        only(&check(&schema, &json!("ones"))).fix(),
+        Some(&json!("one"))
+    );
+    // A const is the one accepted value: its fix when the value is close.
+    let errors = check(&brief(), &with(valid_brief(), "kind", json!("brif")));
+    assert_eq!(only(&errors).fix(), Some(&json!("brief")));
 }
 
 #[test]
@@ -2260,4 +2305,60 @@ fn a_definition_measured_once_is_bounded_where_it_is_used_again() {
         refused(&schema(MAX_DEPTH - 11)),
         LoadError::TooDeep { .. }
     ));
+}
+
+/// The errors of `document` against `schema` and the bytes of the pointers the checker wrote.
+fn checked_with_work(schema: &Value, document: &Value) -> (Vec<Error>, usize) {
+    let loaded = Schema::load(schema).unwrap();
+    let mut checker = super::check::Checker {
+        schema: &loaded.compiled,
+        code: CODE,
+        errors: Vec::new(),
+        naming: false,
+        written: 0,
+    };
+    let mut pointer = Pointer::root();
+    checker.check(loaded.compiled.root, document, &mut pointer);
+    assert_eq!(
+        pointer,
+        Pointer::root(),
+        "the pointer is given back as it was"
+    );
+    (checker.errors, checker.written)
+}
+
+#[test]
+fn a_long_key_above_many_checked_values_is_written_once() {
+    // #420, review: the checker walks one pointer and copies it only for an error, so a key of
+    // 1 MiB above 16,000 checked values, or above 4,000 checked members, costs its bytes once,
+    // not once per value.
+    let key = "k".repeat(1 << 20);
+    let schema = json!({
+        "type": "object",
+        "additionalProperties": {
+            "type": "array",
+            "items": {"type": "object", "additionalProperties": {"type": "integer"}}
+        }
+    });
+    let members: serde_json::Map<String, Value> =
+        (0..4_000).map(|i| (format!("m{i}"), json!(0))).collect();
+    let mut items = vec![json!({}); 16_000];
+    items[0] = Value::Object(members);
+    let document = json!({ key.clone(): items });
+    let (errors, written) = checked_with_work(&schema, &document);
+    assert_eq!(errors, []);
+    let indices: usize = (0..16_000).map(|i: usize| 1 + i.to_string().len()).sum();
+    let names: usize = (0..4_000).map(|i: usize| 2 + i.to_string().len()).sum();
+    assert_eq!(written, 1 + key.len() + indices + names);
+    // One error copies the pointer once, for the error alone.
+    items = vec![json!({}); 16_000];
+    items[9] = json!({"m": "x"});
+    let document = json!({ key.clone(): items });
+    let (errors, written) = checked_with_work(&schema, &document);
+    let pointer = format!("/{key}/9/m");
+    assert_eq!(found(&errors), [(pointer.clone(), Reason::Type)]);
+    assert_eq!(
+        written,
+        1 + key.len() + indices + "/m".len() + pointer.len()
+    );
 }

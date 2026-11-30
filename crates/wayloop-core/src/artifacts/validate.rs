@@ -22,20 +22,22 @@ use wayloop_schemas::artifact::ArtifactKind;
 use wayloop_schemas::contract::rules::{ID, KIND, STATUS};
 use wayloop_schemas::contract::{Part, VALIDATE};
 use wayloop_schemas::validate::{
-    ArtifactFolder, DocumentSummary, InputKind, Origin, Policy, RoadmapFault, RoadmapUnreadable,
-    ValidateData, Waiver,
+    ArtifactFolder, DocumentSummary, InputKind, Origin, Policy, ReadBound, RoadmapFault,
+    RoadmapUnreadable, ValidateData, Waiver,
 };
-use wayloop_schemas::value::ProjectPath;
+use wayloop_schemas::value::{Line, ProjectPath};
 use wayloop_schemas::{DefaultApplied, Diagnostics, ErrorReport, NotDone, NotDoneReason, Outcome};
 
 use super::identifiers::{self, Indexed};
 use super::input::{self, Body, Entry, Input, Place};
 use super::kinds::{self, Checked, Kind, Loaded};
+use super::locations::MAX_PROJECT_BYTES;
 use super::naming::{self, Named, Pointers};
 use super::titles::{self, Titled};
 use super::{areas, links, parts, statuses};
 use super::{checks, codes, markdown};
 use crate::command::COMMAND_INPUT;
+use crate::schema::closest::closest;
 use crate::{Check, Error, Pointer, Reason};
 
 /// What validating a set gave.
@@ -119,26 +121,23 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
     // The index of the naming stage: the pull requests and the commits (R11).
     let mut named: Vec<Named<'_>> = Vec::new();
     let pointers = Pointers::new();
+    let mut beyond_set = BeyondSet::of(&input.documents);
     let id = identifiers::id_pointer();
     let title = crate::naming::titles::pointer();
     // The position counts in u64, the type of `document`, so it needs no conversion.
-    for ((document, entry), normalisation) in (0_u64..).zip(&entries).zip(normalisations) {
+    for ((document, entry), mut normalisation) in (0_u64..).zip(&entries).zip(normalisations) {
         let first = validation.errors.len();
         let first_default = validation.defaults_applied.len();
-        validation.errors.extend(normalisation.errors);
+        validation.errors.append(&mut normalisation.errors);
         validation
             .defaults_applied
-            .extend(normalisation.defaults_applied);
+            .append(&mut normalisation.defaults_applied);
         let checked_from = validation.errors.len();
-        let (summary, read) = check_entry(entry, kinds, &mut validation);
-        // An error of the schema at a member the normalisation withheld is not reported twice.
+        let (summary, read) = check_entry(entry, kinds, &mut validation, &mut beyond_set);
         let checked = validation.errors.split_off(checked_from);
-        let withheld = &normalisation.withheld;
-        validation.errors.extend(
-            checked
-                .into_iter()
-                .filter(|e| !withheld.contains(e.pointer())),
-        );
+        validation
+            .errors
+            .extend(schema_errors(checked, entry, &normalisation));
         let found = validation.errors.get_mut(first..).unwrap_or_default();
         let id_refused = found.iter().any(|error| *error.pointer() == id);
         let title_refused = found.iter().any(|error| *error.pointer() == title);
@@ -185,6 +184,28 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
     );
     validation.not_done = not_done.into_iter().collect();
     validation
+}
+
+/// The errors of the schema `checked` of `entry`, normalised as `normalisation` says: an error at
+/// a member the normalisation withheld is not reported twice, and an error of a specification
+/// read from Markdown names its place there (#416).
+fn schema_errors(
+    checked: Vec<Error>,
+    entry: &Entry,
+    normalisation: &markdown::Normalised,
+) -> Vec<Error> {
+    let from_markdown = normalisation
+        .markdown
+        .then(|| entry.body.document())
+        .flatten();
+    checked
+        .into_iter()
+        .filter(|e| !normalisation.withheld.contains(e.pointer()))
+        .map(|e| match from_markdown {
+            Some(document) => markdown::told(e, document),
+            None => e,
+        })
+        .collect()
 }
 
 /// The stages across the set, on the artifacts of `index`, the titles of `titled` and the
@@ -314,6 +335,10 @@ fn roadmap_unreadable(unreadable: &RoadmapUnreadable, resolve: bool) -> Error {
     let file = super::locations::ROADMAP_FILE;
     let (what, reason) = match unreadable.fault {
         RoadmapFault::Syntax => (" is not a YAML document the engine reads", Reason::Syntax),
+        RoadmapFault::Length => (
+            " is beyond a bound of size and was not loaded",
+            Reason::Length,
+        ),
         RoadmapFault::Link => (
             ", or a folder above it, is a symbolic link, which is not followed",
             Reason::State,
@@ -356,33 +381,105 @@ fn no_schema(what: &str, id: &str) -> Error {
     ))
 }
 
+/// The files of the set not loaded because the files read before them took the bound of the
+/// set: how many, and whether their one error is reported already (#416). The runtime refuses
+/// every file after the first one refused for the set, so they are the last ones of the set.
+#[derive(Debug, Clone, Copy, Default)]
+struct BeyondSet {
+    count: usize,
+    reported: bool,
+}
+
+impl BeyondSet {
+    /// The files of `entries` not loaded for the bound of the set.
+    fn of<'e>(entries: impl IntoIterator<Item = &'e Entry>) -> Self {
+        let count = entries
+            .into_iter()
+            .filter(|e| {
+                matches!(
+                    e.body,
+                    Body::Unreadable {
+                        bound: Some(ReadBound::Set),
+                        ..
+                    }
+                )
+            })
+            .count();
+        Self {
+            count,
+            reported: false,
+        }
+    }
+
+    /// The error of the unreadable `entry`, whose parser stopped at `line` with `message`, for
+    /// the bound of size `bound` if any: `syntax` for a fault of its text, `length` for a bound
+    /// of size, and for the bound of the set one error only, at the first entry, which counts
+    /// them all (#416); `None` for every later entry beyond the bound of the set.
+    fn unreadable(
+        &mut self,
+        entry: &Entry,
+        line: Line,
+        message: &str,
+        bound: Option<ReadBound>,
+    ) -> Option<Error> {
+        if bound == Some(ReadBound::Set) && core::mem::replace(&mut self.reported, true) {
+            return None;
+        }
+        let (text, reason) = match bound {
+            None => (
+                format!("The file could not be parsed: {message}"),
+                Reason::Syntax,
+            ),
+            Some(ReadBound::Set) => {
+                let after = self.count.saturating_sub(1);
+                let files = if after == 1 { "file" } else { "files" };
+                let message = format!(
+                    "The files of the set take more than {MAX_PROJECT_BYTES} counted bytes, an \
+                     estimate of their memory: this file and the {after} {files} after it, \
+                     marked `set`, were not loaded; validate a smaller set."
+                );
+                (message, Reason::Length)
+            }
+            Some(ReadBound::File | ReadBound::Document) => (
+                format!("The file was not loaded: {message}"),
+                Reason::Length,
+            ),
+        };
+        let mut error = Error::new(codes::ARTIFACT_SCHEMA, text, Pointer::root(), reason);
+        // The parser gives the line itself; the input refuses an unreadable entry without a
+        // file origin.
+        if let Some(Place::File(file)) = &entry.origin {
+            error = error.with_location(crate::Source::File {
+                file: file.clone(),
+                line: Some(line),
+            });
+        }
+        Some(error)
+    }
+}
+
 /// What checking one entry gave: its summary and, for an artifact that passed its schema, the
 /// document read into its contract type, which the checks across the set read.
 type Summarised = (DocumentSummary, Option<Map<String, Value>>);
 
 /// Checks one entry, adding what it found to `validation`, and gives its summary with the
 /// document read into its contract type when it is an artifact that passed its schema.
-fn check_entry(entry: &Entry, kinds: &[Loaded], validation: &mut Validation) -> Summarised {
+fn check_entry(
+    entry: &Entry,
+    kinds: &[Loaded],
+    validation: &mut Validation,
+    beyond_set: &mut BeyondSet,
+) -> Summarised {
     let origin = entry.given.clone();
     let located = |error: Error| entry.locate(error);
     match &entry.body {
-        Body::Unreadable { line, message } => {
-            let text = format!("The file could not be parsed: {message}");
-            let mut error = Error::new(
-                codes::ARTIFACT_SCHEMA,
-                text,
-                Pointer::root(),
-                Reason::Syntax,
-            );
-            // The parser gives the line itself; the input refuses an unreadable entry without
-            // a file origin.
-            if let Some(Place::File(file)) = &entry.origin {
-                error = error.with_location(crate::Source::File {
-                    file: file.clone(),
-                    line: Some(*line),
-                });
-            }
-            validation.errors.push(error);
+        Body::Unreadable {
+            line,
+            message,
+            bound,
+        } => {
+            let error = beyond_set.unreadable(entry, *line, message, *bound);
+            validation.errors.extend(error);
             (summary(None, None, origin), None)
         }
         Body::Markdown { .. } => {
@@ -443,10 +540,14 @@ fn check_entry(entry: &Entry, kinds: &[Loaded], validation: &mut Validation) -> 
                 validation.failures.push(no_schema("artifact type", kind));
             } else {
                 let message = format!("The type `{kind}` is not an artifact type.");
-                validation.errors.push(located(
-                    Error::new(codes::ARTIFACT_SCHEMA, message, at, Reason::Enum)
-                        .with_expected(kinds::kinds()),
-                ));
+                let types = kinds::kinds();
+                let mut error = Error::new(codes::ARTIFACT_SCHEMA, message, at, Reason::Enum)
+                    .with_expected(types.iter().copied());
+                // The closest type, as for a misspelt key (#416).
+                if let Some(fix) = closest(kind, types.iter().copied()) {
+                    error = error.with_fix(fix);
+                }
+                validation.errors.push(located(error));
             }
             (summary(Some(document), None, origin), None)
         }

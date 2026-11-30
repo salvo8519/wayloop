@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 8047d4d93e9d
+source_hash: 0ab3effd05b3
 ---
 # wayloop validate
 
@@ -80,11 +80,13 @@ esiste, né la cartella `roadmap`, `milestones` non è dato. Il file è letto da
 contato nei 32 MiB di byte contati dell'insieme. Un file della roadmap che esiste ma non è letto
 non ferma mai il comando e non è mai ignorato: il comando non dà `milestones` e dà invece
 `roadmap_unreadable`, che il motore segnala con l'avviso `roadmap_unreadable`. Il suo difetto è
-`syntax`, con la riga del difetto, quando il file supera 1 MiB, non è UTF-8, è vuoto, contiene
-più di un documento YAML, contiene un documento che non è una mappa, o viola un'altra regola dei
-file YAML qui sotto: non è YAML valido, dà una chiave due volte nella stessa mappa, contiene un
-numero che JSON non può contenere o un tag fuori dallo schema core, annida valori oltre 64
-livelli, o occuperebbe più di 8 MiB di byte contati una volta analizzato. È `link` quando il
+`syntax`, con la riga del difetto, quando il file non è UTF-8, è vuoto, contiene più di un
+documento YAML, contiene un documento che non è una mappa, o viola un'altra regola dei file YAML
+qui sotto: non è YAML valido, dà una chiave due volte nella stessa mappa, contiene un numero che
+JSON non può contenere o un tag fuori dallo schema core, o annida valori oltre 64 livelli. È
+`length`, senza riga, quando il file supera 1 MiB o occuperebbe più di 8 MiB di byte contati
+una volta analizzato, e l'avviso ha allora il motivo `length`, come un file dell'insieme oltre
+la sua dimensione. È `link` quando il
 file, o la cartella `roadmap`, è un link simbolico, che non viene seguito; `not_a_file` quando
 al loro posto c'è altro, come una cartella di nome `roadmap.yaml` o un file di nome `roadmap`; e
 `read` quando la piattaforma non lascia leggere il file, per esempio per mancanza di permessi.
@@ -96,12 +98,17 @@ I file YAML sono letti con lo schema core di YAML 1.2: `no`, `on`, `yes` e le da
 rifiutato, come voce `unreadable` con la riga del difetto (codice `artifact_schema`, motivo
 `syntax`), quando non è YAML valido, dà una chiave due volte nella stessa mappa, contiene più di
 un documento o un documento che non è una mappa, contiene un numero che JSON non può contenere
-(`.inf`, `.nan`, `1e400`) o un tag fuori dallo schema core, non è UTF-8, supera 1 MiB, annida
-valori oltre 64 livelli, o occuperebbe più di 8 MiB di byte contati una volta analizzato. I
-byte contati sono una stima della memoria: il testo del file, i puntatori delle sue righe, 128
+(`.inf`, `.nan`, `1e400`) o un tag fuori dallo schema core, non è UTF-8, o annida valori oltre
+64 livelli. Un file è rifiutato come voce `unreadable` anche con il motivo `length`, poiché il
+suo difetto è la dimensione, quando supera 1 MiB o occuperebbe più di 8 MiB di byte contati una
+volta analizzato. I byte contati sono una stima della memoria: il testo del file, i puntatori delle sue righe, 128
 byte fissi per ogni valore e ogni riga, ogni valore ripetuto dai suoi alias e ogni copia tenuta
 per un'ancora. Tutti i file di un insieme possono occupare al massimo 32 MiB di byte contati,
-tra byte letti e documenti costruiti; un file oltre questo limite è rifiutato allo stesso modo.
+tra byte letti e documenti costruiti. Quando un file supera questo limite, né esso né alcun file
+successivo dell'insieme viene caricato, anche uno piccolo che entrerebbe in ciò che resta, e
+ciascuno è marcato `set`; danno insieme un solo errore, con il motivo `length`, sul primo di
+essi, il cui messaggio conta gli altri ("this file and the N-1 files after it, marked `set`,
+were not loaded"): l'insieme è rifiutato una volta, non una volta per file.
 Un file così non viene caricato, quindi una alias bomb o un valore grande ripetuto dagli alias è
 rifiutato prima di essere costruito, e l'envelope viene sempre stampato. Un messaggio cita al
 massimo 80 caratteri di una chiave o di un valore.
@@ -126,8 +133,12 @@ un input che non può essere letto, con il motivo `missing`; ogni altro errore d
 commit che contiene più di 10.000 artefatti salvati, con il motivo `state` (codice di uscita 3).
 Il riferimento è nominato solo sullo standard error.
 
-`--input` indica un file che contiene l'input canonico in JSON, oppure `-` per lo standard
-input; non accetta percorsi né `--base`. `--command-version` richiede una versione del comando;
+`--input` indica un file regolare che contiene l'input canonico in JSON, oppure `-` per lo
+standard input; non accetta percorsi né `--base`. Un percorso che non è un file regolare (una
+cartella, una pipe, un dispositivo) non può essere letto (codice di uscita 3): viene aperto
+senza attendere su una pipe e rifiutato prima di leggerne un byte. Il comando legge al massimo
+un byte oltre il limite di un input, 64 MiB, così che un input più grande sia rifiutato senza
+essere letto per intero (vedi Input). `--command-version` richiede una versione del comando;
 senza, viene eseguita la versione corrente, e `meta.defaults_applied` lo dice. Il comando stampa
 un envelope su una riga dello standard output, esattamente come il motore l'ha scritto, ed esce
 con il codice di uscita dell'envelope. Stampa un envelope anche quando la riga di comando non è
@@ -151,7 +162,7 @@ letto; il messaggio per una persona, con il percorso, va sullo standard error.
 | `statuses` | Lo stato di ogni artefatto rispetto al suo stato sul branch predefinito, in `base`: un cambiamento che il suo tipo ammette, e un artefatto nuovo in uno stato iniziale del suo tipo (vedi Stati rispetto al branch predefinito più sotto); solo con `base` |
 | `parts` | Nessun identificativo di parte è dato due volte nella sua lista, un dissenso nomina una decisione del suo verbale, una raccomandazione o una risposta è una delle opzioni della sua domanda, un task non dipende da sé stesso, né da un task sostituito, né da un ciclo, una modifica a delta ha al più un'operazione per requisito e nessun membro che il suo `op` rifiuta, e né un task né un criterio di accettazione è verificato da `none` accanto a una tecnica (vedi Parti più sotto) |
 | `adr_citations` | Ogni citazione `ADR <NNNN>` in `related` di una specifica viva indica un ADR di `adrs`; solo con `adrs` |
-| `title_format` | Il titolo di ogni epic e di ogni task non ha un prefisso di tipo, né un tag tra parentesi quadre all'inizio o alla fine, né un punto finale (vedi Titoli di epic e task più sotto) |
+| `title_format` | Il titolo di ogni epic e di ogni task non ha un prefisso di tipo, né un tag tra parentesi quadre all'inizio o alla fine, né un punto finale, né un controllo del testo bidirezionale (vedi Titoli di epic e task più sotto) |
 | `title_duplicate` | Due titoli di epic e task, in qualunque stato tranne `superseded`, non sono mai uguali dopo la normalizzazione |
 | `areas` | L'`area` di ogni epic e di ogni task è un'area della policy (vedi Aree di epic e task più sotto) |
 | `branch_name` | Il `branch` di ogni pull request segue la grammatica dei branch, con un tipo della policy (vedi Branch e intestazioni dei commit più sotto) |
@@ -352,7 +363,8 @@ modello `specs/_templates/spec.md`. Ogni file Markdown indicato sulla riga di co
 come specifica viva, ovunque si trovi; fuori da una cartella `specs/<NNNN>-<capability>/` non
 ha `capability`, che è quindi rifiutata con il motivo `missing`. Il motore legge il file riga
 per riga, senza un parser Markdown, nel modello di documento del tipo `specification`, poi
-applica lo schema; ogni errore riporta in `source` la riga da cui il valore è stato letto. La
+applica lo schema; un byte order mark all'inizio del testo, che alcuni editor scrivono, viene
+saltato; ogni errore riporta in `source` la riga da cui il valore è stato letto. La
 forma non riporta `kind` e `schema_version`: sono scritti come `specification` e la versione
 corrente, ed elencati in `meta.defaults_applied` con l'indice del documento in `document`, i
 puntatori `/kind` e `/schema_version` e il motivo `implied_by_form`. Titoli di sezione, righe
@@ -383,13 +395,17 @@ riga vuota; le righe che lo seguono, e una riga rientrata dopo una riga vuota, l
 sono unite con uno spazio. Un paragrafo in una sezione letta come elenco è una voce, quindi un
 requisito scritto senza il suo `**R<k>**` è rifiutato al suo `id`. Un blocco delimitato si apre
 con tre o più backtick o tilde e si chiude solo con una sequenza dello stesso carattere almeno
-altrettanto lunga, seguita solo da spazi; una riga al suo interno non è mai un titolo, un
+altrettanto lunga, seguita solo da spazi o tabulazioni; una riga al suo interno non è mai un titolo, un
 titolo di sezione, una riga di intestazione, un elemento di elenco o un marcatore di Scope.
 
 Una sezione il cui titolo non è nella tabella, compreso un titolo tradotto come `## Requisiti`,
 è conservata in `extra_sections`; un membro obbligatorio la cui sezione manca è quindi
 rifiutato con il motivo `missing`, per esempio in `/requirements`. Una sezione presente ma
-vuota dà un valore vuoto, che lo schema rifiuta quando il membro ne richiede uno.
+vuota dà un valore vuoto, che lo schema rifiuta quando il membro ne richiede uno. Il messaggio
+di un errore così nomina il luogo del membro nella forma Markdown, non un campo: la sezione, per
+esempio `## Requirements (EARS)`, il paragrafo `**In scope:**` di Scope, la riga di
+intestazione, la riga del titolo per `id` e `title`, o la cartella
+`specs/<NNNN>-<capability>/` per `capability`.
 
 Le parole di verifica sono riconosciute senza distinguere maiuscole e minuscole nel testo dopo
 `Verification:` fino al primo punto, nell'ordine in cui compaiono; le altre parole sono
@@ -491,6 +507,7 @@ errori e rientra in quella lunghezza, qualunque siano i suoi altri errori.
 | Nessun prefisso di tipo: un `<word>:`, `<word>(<anything>):`, `<word>!:` o `<word>(<anything>)!:` iniziale dove `<word>` è un tipo della policy, senza distinzione tra maiuscole e minuscole | `feat(core)!: Record time entries` | `Record time entries` |
 | Nessun tag tra parentesi quadre `[...]` all'inizio o alla fine, chiuso dalla parentesi corrispondente, contando quelle annidate; un gruppo non bilanciato non è un tag | `[EPIC] Monthly export of time entries` | `Monthly export of time entries` |
 | Nessun punto finale | `Monthly export of time entries.` | `Monthly export of time entries` |
+| Nessun controllo del testo bidirezionale (U+061C, U+200E, U+200F, da U+202A a U+202E, da U+2066 a U+2069), che può mostrare il titolo in un ordine diverso da quello in cui è memorizzato | `Monthly export of time entries` e U+202E | `Monthly export of time entries` |
 
 Una parola che non è un tipo della policy non è un prefisso: `wayloop init creates a project
 structure that validates` è accettato. Ogni regola violata è un errore `title_format`,
@@ -498,10 +515,13 @@ nell'ordine della tabella, e ogni `fix` è il titolo con tutte le regole applica
 anche una regola che emerge togliendone un'altra: `[EPIC] feat: Export.` dà tre errori il cui
 `fix` è `Export`. Quando del titolo non resta nulla, l'errore non ha `fix`.
 
-Due titoli sono uguali quando lo sono dopo la normalizzazione Unicode NFC, il case folding, di
-nuovo la normalizzazione NFC, la rimozione degli spazi iniziali e finali e la riduzione di ogni
-sequenza di spazi bianchi a un solo spazio: `Export of the café entries` e ` EXPORT of the  CAFÉ
-entries` sono un solo titolo. I titoli di epic e task sono confrontati tra loro, in ogni stato
+Due titoli sono uguali quando lo sono dopo l'esclusione dei caratteri ignorabili per default (la
+proprietà Unicode `Default_Ignorable_Code_Point`, come lo spazio a larghezza zero U+200B e il
+trattino morbido U+00AD), la normalizzazione Unicode NFKC, il case folding, di nuovo la
+normalizzazione NFKC, di nuovo l'esclusione di quei caratteri, la rimozione degli spazi iniziali
+e finali e la riduzione di ogni sequenza di spazi bianchi a un solo spazio: `Export of the café
+entries` e ` EXPORT of the  CAFÉ entries` sono un solo titolo, e lo sono un titolo scritto con
+lettere a larghezza piena, come `Ｅxport`, e lo stesso titolo in lettere normali. I titoli di epic e task sono confrontati tra loro, in ogni stato
 tranne `superseded`. Il case folding è quello completo di Unicode: la s tedesca `ß` equivale a
 `ss`, e il sigma finale al sigma.
 
@@ -566,7 +586,8 @@ della sua intestazione e mai per il suo autore: un'intestazione che inizia con `
 non ha questa esenzione.
 
 Un nome di branch prodotto è `<type>/<issue>-<slug>`: lo slug è il titolo confrontato come lo
-sono i titoli (Unicode NFC, case folding, di nuovo NFC), senza accenti, con ogni sequenza di
+sono i titoli (senza i caratteri ignorabili per default, Unicode NFKC, case folding, di nuovo
+NFKC), senza accenti, con ogni sequenza di
 altri caratteri trasformata in un solo trattino, troncato dopo cinque parole e poi alle parole
 intere che stanno in 100 caratteri (la prima parola troncata quando nessuna ci sta intera), e
 `work` quando non resta nulla: `Città di Salerno` dà `citta-di-salerno`, `Straße` dà
@@ -635,7 +656,7 @@ un membro assente. Lo schema di input è chiuso: un membro che non elenca è rif
 | `policy` | oggetto `{types, scopes, areas}`: al massimo 32 tipi, 256 scope e 256 aree, ciascuno un nome della policy, una parola minuscola di lettere ASCII, cifre e trattini che inizia con una lettera, di al massimo 32 caratteri (formato `policy-name`) | no | La parte della policy del progetto che il modello legge. I controlli `title_format` e `branch_name` ne leggono i `types`, il controllo `commit_header` i `types` e gli `scopes`, il controllo `areas` le `areas`. Assente: vale la policy predefinita, la policy del repository di Wayloop, e `meta.defaults_applied` la elenca quando l'insieme contiene un epic, un task, una pull request o un commit, i cui controlli la leggono. Una policy con più nomi, o con un nome fuori dalla sua forma o più lungo di 32 caratteri, è rifiutata come input del comando (`command_input`), nella lista o nel nome, e nessun controllo dei documenti viene eseguito |
 | `adrs` | lista di interi da 1 | no | Numeri degli ADR del progetto, per il controllo `adr_citations`. Assente: le citazioni non sono controllate, e il controllo non è eseguito. La riga di comando lo compila dai nomi dei file di `docs/en/project/adr/` quando quella cartella esiste |
 | `milestones` | lista di identificativi di milestone, come `M0` | no | Identificativi delle milestone elencate nel file della roadmap, per il controllo `links`: un collegamento a una di esse si risolve quando nessun artefatto dell'insieme lo porta. Il loro ordine e un identificativo ripetuto non hanno significato. Assente: i collegamenti alle milestone si risolvono solo sull'insieme. La riga di comando lo compila da `roadmap/roadmap.yaml` quando quel file esiste ed è letto |
-| `roadmap_unreadable` | oggetto `{fault, line, message}` | no | Il file della roadmap esiste ma non è stato letto, e perché: `fault` è `syntax` (il file non è un solo documento YAML la cui radice è una mappa, entro i suoi limiti), `link` (il file, o una cartella sopra di esso, è un link simbolico), `not_a_file` (al loro posto c'è altro) o `read` (la piattaforma non ha lasciato leggerlo); `line`, un intero da 1, è la riga del difetto, data solo con il difetto `syntax` e assente quando nessuna riga si applica: accanto a un altro difetto è rifiutata come input del comando (`command_input`, `conflict` in `/roadmap_unreadable/line`, senza `fix`); `message` è ciò che hanno riportato il parser o la piattaforma, per una persona, che l'avviso cita, al massimo 80 caratteri. Dà l'avviso `roadmap_unreadable`. Le milestone date accanto a esso si risolvono comunque; la riga di comando non dà mai entrambi. Assente: nulla da segnalare |
+| `roadmap_unreadable` | oggetto `{fault, line, message}` | no | Il file della roadmap esiste ma non è stato letto, e perché: `fault` è `syntax` (il file non è un solo documento YAML la cui radice è una mappa), `length` (il file supera 1 MiB o il suo documento occuperebbe più di 8 MiB di byte contati), `link` (il file, o una cartella sopra di esso, è un link simbolico), `not_a_file` (al loro posto c'è altro) o `read` (la piattaforma non ha lasciato leggerlo); `line`, un intero da 1, è la riga del difetto, data solo con il difetto `syntax` e assente quando nessuna riga si applica: accanto a un altro difetto è rifiutata come input del comando (`command_input`, `conflict` in `/roadmap_unreadable/line`, senza `fix`); `message` è ciò che hanno riportato il parser o la piattaforma, per una persona, che l'avviso cita, al massimo 80 caratteri. Dà l'avviso `roadmap_unreadable`. Le milestone date accanto a esso si risolvono comunque; la riga di comando non dà mai entrambi. Assente: nulla da segnalare |
 | `locations` | lista di `plan_briefs`, `plan_council`, `plan_items`, `specs`, per le cartelle `plan/briefs`, `plan/council`, `plan/items` e `specs` | no | Le cartelle delle posizioni che esistono nel progetto, quando i documenti vi sono stati scoperti; il loro ordine e una cartella ripetuta non hanno significato, non sono confrontate con le origini `file` dei documenti, e `[]` significa nessuna, e dà l'avviso `artifact_location_missing`. Assente: i documenti sono stati indicati per nome o inviati direttamente, e il controllo `artifact_locations` non è eseguito |
 | `language` | tag BCP 47, per esempio `it` o `en-GB` | no | La lingua del progetto. Nessun controllo di questa versione la legge, quindi quando è assente nessun default viene applicato né riportato; un controllo che ne ha bisogno elenca il default in `meta.defaults_applied` |
 
@@ -647,7 +668,7 @@ Una voce di `documents`:
 | `document` | oggetto | con `document` | Il documento |
 | `lines` | oggetto | no; solo con `document` e un'origine `file` | La riga, da 1, di ogni valore del documento, indicizzata dal suo puntatore RFC 6901 nel documento; lo schema dichiara entrambe le regole: chiavi nel formato `json-pointer`, valori interi da 1. Una riga impostata a null non è data, come ogni membro (ADR 0009 C2); un validatore del semplice draft 2020-12 la rifiuta |
 | `text` | stringa | con `markdown` | Il contenuto del file |
-| `error` | oggetto `{line, message}` | con `unreadable` | Dove il parser si è fermato, dalla riga 1, e il suo messaggio |
+| `error` | oggetto `{line, message, bound}` | con `unreadable` | Dove il parser si è fermato, dalla riga 1, e il suo messaggio; `bound`, facoltativo, è il limite di dimensione per cui il file non è stato caricato: `file` (più grande del limite di un file), `document` (il suo documento oltre i byte contati di un documento) o `set` (i file letti prima hanno occupato i byte contati dell'insieme, o un file precedente è stato rifiutato per essi). Con `bound` l'errore ha il motivo `length`, e le voci con `set` danno insieme un solo errore, sulla prima di esse; assente: un difetto del testo, il motivo `syntax` |
 | `input_kind` | `pull_request`, `commit` o `handover_input` | no; solo con `document` | Il tipo di un input, che non ha un membro `kind` |
 | `origin` | oggetto, esattamente uno tra `{file}`, `{issue}`, `{milestone}` | no; `{file}` con `unreadable` | Dove il documento è stato letto; assente per un documento inviato direttamente |
 
@@ -668,6 +689,22 @@ Il testo JSON dell'input non deve ripetere una chiave nello stesso oggetto: i pa
 tengono uno dei due valori, quindi il motore rifiuta il testo con il motivo `duplicate` invece di
 scegliere. Un numero oltre l'intervallo di un double, come `1e400`, è rifiutato con il motivo
 `range`.
+
+Un input è al massimo di 64 MiB, il doppio dei 32 MiB di un insieme, così che vi entrino sia i
+documenti di un insieme sia gli stati della sua base. Un testo JSON è al massimo di 64 MiB di
+byte e, una volta analizzato, come un input passato come valore (la riga di comando che legge un
+progetto), occupa al massimo 64 MiB di byte contati: il testo di ogni stringa e di ogni chiave e
+128 byte fissi per ogni valore, come si conta un documento di un progetto. I byte sono contati
+mentre il testo viene letto, così la lettura si ferma al limite. Il puntatore di ogni chiave
+ripetuta che il report elenca, e di un numero oltre l'intervallo di un double, conta verso lo
+stesso limite: 128 byte più i byte del puntatore, come si contano i puntatori delle righe di un
+documento. Il report elenca le prime 100 chiavi ripetute e conta le altre in `errors_omitted`. I
+suoi valori sono annidati meno di 128 livelli, con la radice al livello 1 e ogni array o oggetto
+che ne aggiunge uno. Un input oltre uno dei due limiti è rifiutato come input del comando
+(`command_input`, motivo `length`, alla radice) prima di essere controllato. Un limite superato
+durante la lettura, anche dal puntatore di un errore, rifiuta l'input con il solo `length`, al
+posto di `range` e delle chiavi ripetute trovate fino a quel punto. Quando `--command-version`
+indica una versione che il motore non esegue, lo stesso report elenca prima la versione.
 
 ## Output
 
@@ -720,8 +757,11 @@ che non conosce e accetta i valori di enum che non conosce.
 
 ## Errori
 
-Ogni errore trovato è elencato in `error.errors`; il primo è ripetuto al livello superiore di
-`error`. L'ordine è fisso:
+Ogni errore trovato è elencato in `error.errors`, fino a 100; il primo è ripetuto al livello
+superiore di `error`. Quando si trovano più di 100 errori, `error.errors` elenca i primi 100
+nell'ordine sotto. `error.errors_omitted` è sempre presente: dà il numero degli altri, ed è 0
+quando ogni errore è elencato. Correggendo gli errori elencati ed eseguendo di nuovo il comando si
+vedono i successivi. L'ordine è fisso:
 
 1. Gli errori dell'input stesso (codice `command_input`) vengono per primi e fermano il comando:
    nessun documento viene controllato. Seguono il passaggio dello schema di input, poi le voci
@@ -770,8 +810,8 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 
 | Codice | Motivi | Codice di uscita | Significato |
 | --- | --- | --- | --- |
-| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | L'input canonico è rifiutato: non è JSON, ripete una chiave, contiene un numero oltre un double, o viola il suo schema o una regola della sezione Input; oppure `--command-version` richiede una versione che il motore non esegue (`enum`, le versioni note in `expected`) |
-| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`) e `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) |
+| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | L'input canonico è rifiutato: supera 64 MiB o è annidato a 128 livelli (`length`, alla radice), non è JSON, ripete una chiave, contiene un numero oltre un double, o viola il suo schema o una regola della sezione Input; oppure `--command-version` richiede una versione che il motore non esegue (`enum`, le versioni note in `expected`) |
+| `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), un file non caricato per un limite di dimensione (`length`, allo stesso modo; un solo errore per tutti i file oltre il limite dell'insieme), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`) e `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) |
 | `area_outside_policy` | `enum` | 1 | L'`area` di un epic o di un task non è un'area della policy, o della policy predefinita senza `policy`; `expected` elenca le aree; vedi Aree di epic e task |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | Un input di passaggio di mano viola il suo schema, per esempio impostando un membro che solo il motore imposta (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | Lo `schema_version` non è una versione del tipo o dell'input; `expected` elenca le versioni note |
@@ -784,7 +824,7 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 | `transition_refused` | `state` | 1 | Lo stato di un artefatto è cambiato rispetto al suo stato in `base` in un modo che il suo tipo non ammette; `expected` elenca gli stati che può raggiungere, nessuno da uno stato terminale; vedi Stati rispetto al branch predefinito |
 | `initial_status` | `state` | 1 | Un artefatto che `base` non dà è creato in uno stato che non è uno stato iniziale del suo tipo; `expected` elenca gli stati iniziali |
 | `delta_conflict` | `conflict` | 1 | Due o più operazioni di una modifica a delta sullo stesso requisito: ognuna dopo la prima è rifiutata, con la prima in `pointers` |
-| `title_format` | `syntax` | 1 | Il titolo di un epic o di un task ha un prefisso di tipo, un tag tra parentesi quadre all'inizio o alla fine, o un punto finale: un errore per regola in `/title`, ciascuno con `fix` il titolo con tutte le regole applicate, quando ne resta qualcosa |
+| `title_format` | `syntax` | 1 | Il titolo di un epic o di un task ha un prefisso di tipo, un tag tra parentesi quadre all'inizio o alla fine, un punto finale, o un controllo del testo bidirezionale: un errore per regola in `/title`, ciascuno con `fix` il titolo con tutte le regole applicate, quando ne resta qualcosa |
 | `title_duplicate` | `duplicate` | 1 | Due o più titoli di epic o task, in qualunque stato tranne `superseded`, sono uguali dopo la normalizzazione: ciascuno è rifiutato in `/title`, e nomina un altro in `related`, il primo il secondo, ogni successivo il primo |
 | `branch_name` | `syntax`, `length`, `enum` | 1 | Il `branch` di una pull request viola la grammatica dei branch: la sua forma o un numero di issue fuori dal suo intervallo (`syntax`), uno slug di più di cinque parole o un nome di più di 100 caratteri (`length`), o un tipo fuori dalla policy (`enum`, con i tipi in `expected`); vedi Branch e intestazioni dei commit |
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | L'`header` di un commit o il `title` di una pull request viola la grammatica delle intestazioni: la sua forma o il suo oggetto (`syntax`), nessuno scope (`missing`), un tipo o uno scope fuori dalla policy (`enum`), più di 72 caratteri (`length`); o un commit segnala una modifica incompatibile senza il suo paragrafo o footer (`requires` in `/body`); un'intestazione scritta da git è esente; vedi Branch e intestazioni dei commit |
@@ -805,10 +845,16 @@ poi `roadmap_unreadable`.
 | `link_broken_terminal` | `missing`, `state` | Il membro del collegamento | Un collegamento di un artefatto in stato `done` o `superseded`, o di un record di passaggio di mano, è interrotto, come direbbero `link_missing` o `link_superseded` per un altro artefatto, con gli stessi `expected`, `fix` e `related` |
 | `adr_citation_missing` | `missing` | `/related/<i>` | Una specifica viva cita un ADR il cui numero non è in `adrs` |
 | `artifact_location_missing` | `missing` | `/locations` | Nel progetto in cui i documenti sono stati scoperti non esiste alcuna cartella di una posizione, per esempio perché il comando è stato eseguito in una sottocartella del progetto |
-| `roadmap_unreadable` | `syntax`, `state` | `/roadmap_unreadable` | Il file della roadmap esiste ma non è stato letto: `syntax` per il difetto `syntax`, `state` per `link`, `not_a_file` e `read`. `source` è il file `roadmap/roadmap.yaml` con la riga del difetto quando è data; non c'è `fix`, perché nessun valore scritto nel membro rende il file leggibile. Il messaggio cita il `message` dell'input, al massimo 80 caratteri. I collegamenti alle milestone si risolvono solo sull'insieme, a meno che sia dato `milestones`, quindi un collegamento a una milestone che solo il file conterrebbe riceve `link_missing` |
+| `roadmap_unreadable` | `syntax`, `length`, `state` | `/roadmap_unreadable` | Il file della roadmap esiste ma non è stato letto: `syntax` per il difetto `syntax`, `length` per il difetto `length`, `state` per `link`, `not_a_file` e `read`. `source` è il file `roadmap/roadmap.yaml` con la riga del difetto quando è data; non c'è `fix`, perché nessun valore scritto nel membro rende il file leggibile. Il messaggio cita il `message` dell'input, al massimo 80 caratteri. I collegamenti alle milestone si risolvono solo sull'insieme, a meno che sia dato `milestones`, quindi un collegamento a una milestone che solo il file conterrebbe riceve `link_missing` |
 
 Un membro sconosciuto riceve in `fix` il membro più vicino, quando ce n'è uno vicino: per
-esempio `problem` per `problema`.
+esempio `problem` per `problema`. Un testo che non è uno dei valori accettati da un membro
+(`enum`) riceve allo stesso modo il valore accettato più vicino, mentre `expected` li elenca
+tutti: `approved` per lo stato `approve`, `brief` per il tipo `brie`. Un valore è vicino quando
+basta inserire, togliere, sostituire o scambiare con un vicino al massimo un terzo dei suoi
+caratteri per raggiungerlo, e una chiave o un valore di più di 64 caratteri non riceve correzione.
+Un'area fuori dalla policy, e un tipo o uno scope di un branch o di un header, non ricevono
+questa correzione: i loro elenchi vengono dalla policy dell'input.
 
 ## Codici di uscita
 

@@ -122,7 +122,7 @@ use wayloop_schemas::contract::{ContractError, Direction, Registered};
 use crate::{Code, Error, Pointer};
 
 mod check;
-mod closest;
+pub(crate) mod closest;
 pub(crate) mod format;
 mod load;
 
@@ -265,8 +265,10 @@ impl Schema {
             code,
             errors: Vec::new(),
             naming: false,
+            #[cfg(test)]
+            written: 0,
         };
-        checker.check(self.compiled.root, document, &Pointer::root());
+        checker.check(self.compiled.root, document, &mut Pointer::root());
         checker.errors
     }
 }

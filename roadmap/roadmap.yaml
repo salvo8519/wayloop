@@ -134,6 +134,7 @@ milestones:
           - { issue: 320, title: "Validate reports a project without any artifact location", status: done }
           - { issue: 344, title: "Read the ADR list of the project for wayloop validate", spec: "0001", status: done }
           - { issue: 364, title: "One error per value when a string fails its length and its format", spec: "0001", status: done }
+          - { issue: 416, title: "Validate stays bounded on oversized and adversarial input", spec: "0001", status: done }
           - { issue: 423, title: "The schema checker collects errors within the report cap", spec: "0001", status: open }
       - title: "Agent process"
         issue: 19

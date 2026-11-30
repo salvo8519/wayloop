@@ -61,7 +61,7 @@ pub use envelope::{
     INPUT_UNREADABLE, INTERNAL_ERROR, Meta, NotDone, NotDoneReason, Outcome, USAGE,
 };
 pub use error::{
-    Code, Error, ErrorReport, Found, FoundCode, HEAD_UNCHANGED, Pointer, RESULT_HEAD_MISMATCH,
-    Reason, Related, Source,
+    Code, Error, ErrorReport, Found, FoundCode, HEAD_UNCHANGED, KeptErrors, Pointer,
+    RESULT_HEAD_MISMATCH, Reason, Related, Source,
 };
 pub use format::{ARTIFACT_ID_FORMATS, CURRENCY_CHARS, Format, POLICY_NAME_MAX_CHARS, UUID_CHARS};

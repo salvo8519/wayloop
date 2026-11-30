@@ -71,11 +71,6 @@ crate::count_integer! {
     pub struct ByteCount;
 }
 
-crate::count_integer! {
-    /// A number of errors, from 0.
-    pub struct ErrorCount;
-}
-
 crate::positive_integer! {
     /// The occurrence of an act on a pull request, from 1: the first close, the second close.
     pub struct Occurrence;

@@ -4,7 +4,8 @@ Status: Accepted · 2026-11-25 (milestone M0 · Foundations; decided by the main
 
 ## Context
 
-SPEC-0001 R8 refuses two epic or task titles that are equal after Unicode NFC normalisation,
+SPEC-0001 R8 refuses two epic or task titles that are equal after Unicode NFC normalisation
+(NFKC since the amendment of 2026-11-30),
 case folding, trimming and collapsing white space, and R11 builds the slug of a branch by
 canonical decomposition, dropping combining marks. Both rules are decision logic, so they live
 in `wayloop-core`, which performs no I/O and may depend only on the crates of its reviewed
@@ -53,10 +54,22 @@ maintainer on 2026-11-19 (D4):
 5. Only the naming rules call these crates (`crates/wayloop-core/src/naming/`). A rule that
    needs them names the Unicode operation it applies, so that a change of crate keeps the rule.
 
+## Amendments
+
+- 2026-11-30, decided by the maintainer with #416: the core reads two binary properties of
+  Unicode 16.0.0 that neither crate exposes, `Default_Ignorable_Code_Point` (left out of titles
+  before they are compared, and escaped by the command line) and `Bidi_Control` (refused in a
+  title, `title_format` with the reason `syntax`). Their ranges are written in the core
+  (`crates/wayloop-core/src/naming/unicode.rs`) as a deliberate copy, kept equal by a test to the
+  same properties of the `regex` crate, a development dependency only, which never reaches the
+  core at run time. R8 compares titles under NFKC instead of NFC, so that compatibility forms
+  of the same text (full-width letters, ligatures) are found equal.
+
 ## Consequences
 
-- R8 and R11 follow Unicode, not an approximation, and the core keeps no Unicode table of its
-  own.
+- R8 and R11 follow Unicode, not an approximation. The core keeps no Unicode table of its own
+  beyond the ranges of the two binary properties of the amendment of 2026-11-30, a deliberate
+  copy checked against the `regex` crate by a test.
 - Two risks are accepted and watched:
   - `caseless` had no release in the 23 months before this record. Its folding table is
     complete for Unicode 16.0.0 and the folding of a character rarely changes between versions,
