@@ -51,6 +51,13 @@
         "to": {
           "$ref": "#/$defs/Status",
           "description": "Its status after, never `from`."
+        },
+        "waiver": {
+          "description": "The waiver that lets the engine take a transition of a person, by the hash of its `gate_waived` event: present exactly when the actor of the header is the engine and the transition is a transition of a person of SPEC-0001; absent otherwise, and never beside `by` (ADR 0032 D6; #372).",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
         }
       },
       "required": [

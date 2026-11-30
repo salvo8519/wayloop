@@ -197,6 +197,7 @@ milestones:
           - { issue: 393, title: "Contracts of verifiable checklists", spec: "0002", status: open }
           - { issue: 395, title: "The run ends with a report when nothing is ready", spec: "0006", status: open }
           - { issue: 396, title: "Partial removal of holds is recorded", spec: "0002", status: open }
+          - { issue: 415, title: "Contracts of the autonomy profiles", spec: "0002", status: done }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]

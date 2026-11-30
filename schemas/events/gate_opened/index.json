@@ -5,7 +5,7 @@
     "1": {
       "file": "events/gate_opened/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "97b9ecee5ed5a55cd358dfe95337ca7fc68f9ee46c25da8b59d16abd07380796"
+      "sha256": "6ff0e418502bb343d238e00f3d38605e421cffc8467291ca241ecbf9d5621132"
     }
   }
 }

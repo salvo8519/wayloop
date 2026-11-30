@@ -30,6 +30,15 @@
       ],
       "type": "string"
     },
+    "AutonomyProfile": {
+      "description": "The autonomy profile of the recorded policy, `autonomy_profile` (SPEC-0002, Autonomy profiles, R60; ADR 0032 D1), from the narrowest to the widest: a move to a later value loosens the policy, a move to an earlier one tightens it. It serialises as its identifier.\n\n- `supervised`: Every gate class is a person gate, unless an override waives it.\n- `critical`: A person gate where the loop needs a decision it cannot take from evidence: the questions, and the merge of the tier `contract`; the other gate classes are waived.\n- `delegated`: Every gate class outside the floor (R61) is waived.",
+      "enum": [
+        "supervised",
+        "critical",
+        "delegated"
+      ],
+      "type": "string"
+    },
     "BudgetsChange": {
       "additionalProperties": false,
       "description": "The budgets that a configuration gate proposes, each absent when not proposed.",
@@ -78,9 +87,20 @@
           },
           "type": "array"
         },
+        "autonomy_profile": {
+          "$ref": "#/$defs/AutonomyProfile",
+          "description": "The autonomy profile, which sets the default of every gate class (R60; ADR 0032)."
+        },
         "budgets": {
           "$ref": "#/$defs/BudgetsChange",
           "description": "The token budgets of the steps, in provider tokens."
+        },
+        "kept_gates": {
+          "description": "The overrides that add gate classes to the person gates of the profile, by kind, sorted by kind in code point order, each kind once; `[]` adds none (R52, R60).",
+          "items": {
+            "$ref": "#/$defs/WaivedGate"
+          },
+          "type": "array"
         },
         "ledger_budgets": {
           "$ref": "#/$defs/LedgerBudgetsChange",
@@ -111,6 +131,15 @@
           },
           "type": "array"
         },
+        "security_sensitive_paths": {
+          "description": "The prefixes of the security-sensitive paths, sorted by code point, each once; the project file `wayloop.toml` is always among them (R52). The merge of a change whose changed paths match one is a person gate in every profile (R61, R66).",
+          "items": {
+            "description": "A prefix of paths of the project that the policy marks as security-sensitive (SPEC-0002 R66; SPEC-0021): a changed path matches it when the path begins with it, for example `.github/` or `wayloop.toml`; of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
         "skips": {
           "description": "The steps skipped for each tier, sorted by tier in code point order, each tier once.",
           "items": {
@@ -119,7 +148,7 @@
           "type": "array"
         },
         "waived_gates": {
-          "description": "The gates the policy waives, by kind, sorted by kind in code point order, each kind once; `[]` waives none (R17, R52).",
+          "description": "The overrides that remove gate classes from the person gates of the profile, by kind, sorted by kind in code point order, each kind once; `[]` removes none (R17, R52, R60).",
           "items": {
             "$ref": "#/$defs/WaivedGate"
           },
@@ -303,6 +332,11 @@
           "description": "The most turns of an issue, from 1.",
           "minimum": 1,
           "type": "integer"
+        },
+        "waived_roadmap_changes": {
+          "description": "The most gates of kind `roadmap_change` waived in one active sprint, a count of changes from 0; 0 waives none, and the next one opens a person gate (R67).",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"
@@ -481,16 +515,40 @@
               "tiers"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "question"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "categories"
+            ]
+          }
         }
       ],
-      "description": "The gates of one kind that the policy waives (SPEC-0002 R17, R52; ADR 0032): a gate class is a kind of gate, refined by tier for `merge`. The policy is flat, so that the profile of ADR 0032 and its overrides can sit at its root within the four levels of objects of ADR 0009 C4 (#356, decided by the maintainer on 2026-11-28).",
+      "description": "An override of the autonomy profile of the policy, for the gate classes of one kind: an entry of `waived_gates`, which removes them from the person gates, or of `kept_gates`, which adds them (SPEC-0002 R17, R52, R60; ADR 0032 D1). A gate class is a gate kind, refined by tier for `merge` and by category for `question`. The policy is flat, so that the profile and its overrides sit at its root within the four levels of objects of ADR 0009 C4 (#356 and #372, decided by the maintainer on 2026-11-28). While the constant `ENABLED_AUTONOMY_PROFILES` of `wayloop-core` enables only `supervised` (R65), the only entry of `waived_gates` accepted is `merge` of the tier `small`; the engine refuses any other with `policy_waiver_not_allowed`, and an entry that names a gate class of the floor (R61) with `policy_floor_not_waivable` (R52).",
       "properties": {
+        "categories": {
+          "description": "The categories of the questions the entry names, sorted by code point, each once; required when `kind` is `question`, absent otherwise.",
+          "items": {
+            "$ref": "#/$defs/QuestionCategory"
+          },
+          "type": "array"
+        },
         "kind": {
           "$ref": "#/$defs/GateKind",
-          "description": "The kind of the gates waived; in this version only `merge` is accepted, any other kind is refused with `policy_waiver_not_allowed` (R52)."
+          "description": "The kind of the gates."
         },
         "tiers": {
-          "description": "The risk tiers whose gates of `kind` are waived, sorted by code point, each once; required when `kind` is `merge`, absent otherwise. In this version only `small` is accepted (R52).",
+          "description": "The risk tiers of the merge gates the entry names, sorted by code point, each once; required when `kind` is `merge`, absent otherwise.",
           "items": {
             "$ref": "#/$defs/RiskTier"
           },

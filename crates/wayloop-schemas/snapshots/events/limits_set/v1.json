@@ -124,6 +124,11 @@
           "description": "The most turns of an issue, from 1.",
           "minimum": 1,
           "type": "integer"
+        },
+        "waived_roadmap_changes": {
+          "description": "The most gates of kind `roadmap_change` waived in one active sprint, a count of changes from 0; 0 waives none, and the next one opens a person gate (R67).",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -131,7 +136,8 @@
         "attempts",
         "same_failure",
         "executor_retries",
-        "lease_minutes"
+        "lease_minutes",
+        "waived_roadmap_changes"
       ],
       "type": "object"
     },

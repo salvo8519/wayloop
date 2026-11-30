@@ -163,6 +163,48 @@ crate::contract_enum! {
         ReconciliationRequired = "reconciliation_required",
         /// A person stopped the issue (I33, or the answer `stop`).
         StoppedByPerson = "stopped_by_person",
+        /// A question `repeated_failure` was waived with the resolution `stop` (G7, R62);
+        /// removed by an approver, with the effect of the answer `retry`.
+        StoppedByPolicy = "stopped_by_policy",
+        /// A question `invalid_tracker_block` that names the issue was waived with the
+        /// resolution `no_answer` (G7, R62); removed by a later valid `plan_observed` of the
+        /// item or by an approver.
+        AwaitingValidBlock = "awaiting_valid_block",
+    }
+}
+
+crate::contract_enum! {
+    /// The autonomy profile of the recorded policy, `autonomy_profile` (SPEC-0002, Autonomy
+    /// profiles, R60; ADR 0032 D1), from the narrowest to the widest: a move to a later value
+    /// loosens the policy, a move to an earlier one tightens it. It serialises as its
+    /// identifier.
+    pub enum AutonomyProfile {
+        /// Every gate class is a person gate, unless an override waives it.
+        Supervised = "supervised",
+        /// A person gate where the loop needs a decision it cannot take from evidence: the
+        /// questions, and the merge of the tier `contract`; the other gate classes are waived.
+        Critical = "critical",
+        /// Every gate class outside the floor (R61) is waived.
+        Delegated = "delegated",
+    }
+}
+
+crate::contract_enum! {
+    /// The fixed resolution of a waived question, `waived_resolution` (SPEC-0002 R62, table
+    /// Resolution of a waived question), recorded in `gate_waived`. It serialises as its
+    /// identifier.
+    pub enum WaivedResolution {
+        /// The recommendation of the question reaches the next brief; for `decision`,
+        /// `methodology_choice`, `broken_plan` and `outside_worktree`.
+        RecommendationTaken = "recommendation_taken",
+        /// The issue is held with `stopped_by_policy`; for `repeated_failure`.
+        Stop = "stop",
+        /// The tally is read as `uncovered` and the issue returns to `build`; for
+        /// `needs_validation` raised by a tally (I38).
+        Uncovered = "uncovered",
+        /// No answer: an issue that the block names is held with `awaiting_valid_block`; for
+        /// `invalid_tracker_block`.
+        NoAnswer = "no_answer",
     }
 }
 
@@ -569,9 +611,9 @@ composed_enum!(Step, STEP_COUNT, step_doc!());
 #[cfg(test)]
 mod tests {
     use super::{
-        ActionKind, GateKind, GateState, HeldStop, HoldReason, Integrity, IssueState,
-        OwnStopReason, Phase, ProjectStep, QuestionCategory, ReconciliationCode, Resolution,
-        RiskTier, Step, StopReason,
+        ActionKind, AutonomyProfile, GateKind, GateState, HeldStop, HoldReason, Integrity,
+        IssueState, OwnStopReason, Phase, ProjectStep, QuestionCategory, ReconciliationCode,
+        Resolution, RiskTier, Step, StopReason, WaivedResolution,
     };
     use crate::IssueStep;
     use schemars::JsonSchema;
@@ -679,6 +721,8 @@ mod tests {
                 "pull_request_closed",
                 "reconciliation_required",
                 "stopped_by_person",
+                "stopped_by_policy",
+                "awaiting_valid_block",
             ]
         );
         assert_eq!(
@@ -745,6 +789,33 @@ mod tests {
             ids(&Phase::ALL),
             ["delivery", "planning", "council", "complete", "intake"]
         );
+        // SPEC-0002, Autonomy profiles: from the narrowest profile to the widest (R60).
+        assert_eq!(
+            ids(&AutonomyProfile::ALL),
+            ["supervised", "critical", "delegated"]
+        );
+        assert!(
+            AutonomyProfile::Supervised < AutonomyProfile::Critical
+                && AutonomyProfile::Critical < AutonomyProfile::Delegated
+        );
+        // SPEC-0002 R62, table Resolution of a waived question.
+        assert_eq!(
+            ids(&WaivedResolution::ALL),
+            ["recommendation_taken", "stop", "uncovered", "no_answer"]
+        );
+    }
+
+    #[test]
+    fn the_holds_of_a_waived_question_are_stop_reasons_of_their_own() {
+        // SPEC-0002, Stop reasons: a hold that a waived question leaves reports the stop reason
+        // of its hold reason, as every hold does (R62; #372).
+        for reason in [HoldReason::StoppedByPolicy, HoldReason::AwaitingValidBlock] {
+            let held = HeldStop::new(reason).unwrap();
+            assert_eq!(
+                StopReason::from_id(reason.id()),
+                Some(StopReason::Hold(held))
+            );
+        }
     }
 
     #[test]

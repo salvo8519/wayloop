@@ -816,6 +816,13 @@ non_empty_text! {
 }
 
 non_empty_text! {
+    /// A prefix of paths of the project that the policy marks as security-sensitive (SPEC-0002
+    /// R66; SPEC-0021): a changed path matches it when the path begins with it, for example
+    /// `.github/` or `wayloop.toml`; of at least one character.
+    pub struct PathPrefix;
+}
+
+non_empty_text! {
     /// The identifier of a sprint, as the plan names it, for example `S03`; of at least one
     /// character.
     pub struct SprintId;

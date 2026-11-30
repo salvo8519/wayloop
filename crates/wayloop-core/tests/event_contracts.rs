@@ -1,5 +1,5 @@
 //! The contracts of the kinds of event of the slice (plan of SPEC-0002, Event kinds registered
-//! by 0.1.0; SPEC-0003, Payloads and Contracts of the ledger; task T2b):
+//! by 0.1.0; SPEC-0003, Payloads and Contracts of the ledger; tasks T2b and T2c):
 //!
 //! - 44 kinds are registered, none of the catalogue outside the slice; that they are the kinds
 //!   the plan lists is checked against `plan.md` by `tests/process/test_event_kinds.py`, since a
@@ -11,6 +11,10 @@
 //! - the rules the specifications state for some members: the sorted checks of AC46, the
 //!   reasons of `checkout_released`, `model_turns`, the head of the result of `pull_request`, the
 //!   conditional members, and the shape of `found` of `result_head_mismatch`;
+//! - the members of the autonomy profiles (ADR 0032; task T2c): the overrides with their tiers
+//!   and categories, the members of `gate_waived` by kind, never the kind `configuration`, the
+//!   `waiver` of `artifact_status_changed` never beside `by`, the holds of a waived question
+//!   without a gate, and `limits.waived_roadmap_changes` from 0;
 //! - every member a payload requires is reported `missing` when left out;
 //! - each rule that the subset cannot state is refused by the type with the reason `conflict`
 //!   (ADR 0030 G1, as amended on 2026-11-28), one case per rule. The first clause of AC46, on
@@ -35,6 +39,7 @@ const GATE: &str = "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d
 const HEAD: &str = "3f1c2a9b7d4e5f60718293a4b5c6d7e8f9012345";
 const PREVIOUS_HEAD: &str = "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3";
 const MERGE: &str = "c0ffee1234567890abcdef1234567890abcdef12";
+const WAIVER: &str = "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
 
 /// A payload of every kind, with every member its type can carry; the conditional members
 /// given where their condition holds.
@@ -42,7 +47,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
     let file = json!({"file": format!("wayloop/blobs/{HASH}"), "sha256": HASH});
     let limits = json!({
         "turns_per_issue": 20, "attempts": 3, "same_failure": 2, "executor_retries": 0,
-        "lease_minutes": 120
+        "lease_minutes": 120, "waived_roadmap_changes": 0
     });
     let budgets = json!({"council": 1, "planning": 500_000, "sprint": 3_000_000, "milestone": 0});
     let ledger_budgets =
@@ -58,6 +63,10 @@ fn payloads() -> Vec<(&'static str, Value)> {
         (
             "artifact_status_changed",
             json!({"artifact": "TASK-0001", "from": "approved", "to": "implementing", "by": "@example-owner"}),
+        ),
+        (
+            "artifact_status_changed",
+            json!({"artifact": "SPEC-0009", "from": "draft", "to": "approved", "waiver": WAIVER}),
         ),
         (
             "attempt_failed",
@@ -140,13 +149,16 @@ fn payloads() -> Vec<(&'static str, Value)> {
                 "proposal": file,
                 "configuration": {
                     "approvers": ["@a-person", "@example-owner"],
-                    "limits": {"lease_minutes": 240},
+                    "limits": {"lease_minutes": 240, "waived_roadmap_changes": 5},
                     "budgets": {"sprint": 4_000_000},
                     "ledger_budgets": {"issue": 2500},
                     "project_name": "wayloop", "areas": areas,
                     "path_tiers": [{"pattern": "schemas/**", "tier": "contract"}],
                     "skips": [{"tier": "small", "steps": ["counter_review"]}],
+                    "autonomy_profile": "delegated",
                     "waived_gates": [{"kind": "merge", "tiers": ["small"]}],
+                    "kept_gates": [{"kind": "question", "categories": ["decision", "repeated_failure"]}],
+                    "security_sensitive_paths": [".github/", "scripts/", "wayloop.toml"],
                     "required_checks": ["rust"]
                 }
             }),
@@ -168,11 +180,38 @@ fn payloads() -> Vec<(&'static str, Value)> {
         ),
         (
             "gate_waived",
-            json!({"kind": "merge", "tier": "small", "policy_revision": HASH, "policy_approved_by": "@example-owner"}),
+            json!({
+                "kind": "merge", "tier": "small", "profile": "supervised", "critical": false,
+                "policy_revision": HASH, "policy_approved_by": "@example-owner"
+            }),
         ),
         (
             "gate_waived",
-            json!({"kind": "specification", "subject": "SPEC-0009", "policy_revision": HASH, "policy_approved_by": "@example-owner"}),
+            json!({
+                "kind": "specification", "subject": "SPEC-0009", "profile": "critical",
+                "critical": false, "policy_revision": HASH, "policy_approved_by": "@example-owner"
+            }),
+        ),
+        (
+            "gate_waived",
+            json!({
+                "kind": "roadmap_change", "subject": "COUNCIL-0001", "proposal": file,
+                "profile": "delegated", "critical": false, "policy_revision": HASH,
+                "policy_approved_by": "@example-owner"
+            }),
+        ),
+        (
+            "gate_waived",
+            json!({
+                "kind": "question",
+                "question": {
+                    "category": "decision", "text": "Which cache?",
+                    "options": ["Memory, no cost.", "Disk, one migration."],
+                    "recommendation": "Memory, no cost."
+                },
+                "resolution": "recommendation_taken", "profile": "delegated", "critical": true,
+                "policy_revision": HASH, "policy_approved_by": "@example-owner"
+            }),
         ),
         (
             "gate_withdrawn",
@@ -187,6 +226,8 @@ fn payloads() -> Vec<(&'static str, Value)> {
             json!({"input": "pull_request_synchronized", "code": "head_unchanged", "pointer": "/head_sha", "expected": [HEAD]}),
         ),
         ("issue_blocked", json!({"reason": "question", "gate": GATE})),
+        ("issue_blocked", json!({"reason": "stopped_by_policy"})),
+        ("issue_blocked", json!({"reason": "awaiting_valid_block"})),
         (
             "issue_done",
             json!({"pull_request": 31, "merge_commit": MERGE}),
@@ -239,7 +280,10 @@ fn payloads() -> Vec<(&'static str, Value)> {
             "policy_set",
             json!({
                 "policy_revision": HASH, "project_name": "wayloop", "areas": areas,
-                "path_tiers": [], "skips": [], "waived_gates": [{"kind": "merge", "tiers": ["small"]}],
+                "path_tiers": [], "skips": [], "autonomy_profile": "supervised",
+                "waived_gates": [{"kind": "merge", "tiers": ["small"]}],
+                "kept_gates": [{"kind": "merge", "tiers": ["contract", "substantial"]}],
+                "security_sensitive_paths": [".github/", "wayloop.toml"],
                 "required_checks": ["docs", "rust"], "approved_by": "@example-owner", "gate": GATE
             }),
         ),
@@ -758,7 +802,7 @@ fn the_conditional_members_of_the_payloads_are_required_with_their_condition() {
     let none = event(
         "limits_set",
         json!({
-            "approvers": [], "limits": {"turns_per_issue": 1, "attempts": 1, "same_failure": 1, "executor_retries": 0, "lease_minutes": 1},
+            "approvers": [], "limits": {"turns_per_issue": 1, "attempts": 1, "same_failure": 1, "executor_retries": 0, "lease_minutes": 1, "waived_roadmap_changes": 0},
             "budgets": {"council": 1, "planning": 1, "sprint": 1, "milestone": 1},
             "ledger_budgets": {"handover": 1, "session": 1, "issue": 1, "milestone": 1},
             "approved_by": "@example-owner"
@@ -897,8 +941,10 @@ fn machine_rule_cases() -> Vec<RuleCase> {
             "policy_set",
             json!({
                 "policy_revision": HASH, "project_name": "wayloop", "areas": [], "path_tiers": [],
-                "skips": [], "waived_gates": [{"kind": "specification", "tiers": ["small"]}],
-                "required_checks": [], "approved_by": "@example-owner"
+                "skips": [], "autonomy_profile": "supervised",
+                "waived_gates": [{"kind": "specification", "tiers": ["small"]}], "kept_gates": [],
+                "security_sensitive_paths": ["wayloop.toml"], "required_checks": [],
+                "approved_by": "@example-owner"
             }),
             true,
         ),
@@ -965,18 +1011,128 @@ fn gate_rule_cases() -> Vec<RuleCase> {
         ),
         (
             "gate_waived",
-            json!({"kind": "specification", "subject": "SPEC-0001", "tier": "small", "policy_revision": HASH, "policy_approved_by": "@a"}),
+            json!({"kind": "specification", "subject": "SPEC-0001", "tier": "small", "profile": "supervised", "critical": false, "policy_revision": HASH, "policy_approved_by": "@a"}),
             true,
         ),
         (
             "gate_waived",
-            json!({"kind": "merge", "subject": "TASK-0001", "tier": "small", "policy_revision": HASH, "policy_approved_by": "@a"}),
+            json!({"kind": "merge", "subject": "TASK-0001", "tier": "small", "profile": "supervised", "critical": false, "policy_revision": HASH, "policy_approved_by": "@a"}),
             true,
         ),
         (
             "gate_waived",
-            json!({"kind": "merge", "tier": "small", "policy_revision": HASH, "policy_approved_by": "@a"}),
+            json!({"kind": "merge", "tier": "small", "profile": "supervised", "critical": false, "policy_revision": HASH, "policy_approved_by": "@a"}),
             false,
+        ),
+    ]
+}
+
+/// A `policy_set` whose only override is `entry`, in the list `list`.
+fn policy_with(list: &str, entry: Value) -> Value {
+    let mut payload = json!({
+        "policy_revision": HASH, "project_name": "wayloop", "areas": [], "path_tiers": [],
+        "skips": [], "autonomy_profile": "supervised", "waived_gates": [], "kept_gates": [],
+        "security_sensitive_paths": ["wayloop.toml"], "required_checks": [],
+        "approved_by": "@example-owner"
+    });
+    payload[list] = Value::Array(vec![entry]);
+    payload
+}
+
+/// A `gate_waived` of `kind` under the profile `delegated`, with the members `extra`.
+fn waived(kind: &str, extra: Value) -> Value {
+    let mut payload = json!({
+        "kind": kind, "profile": "delegated", "critical": false, "policy_revision": HASH,
+        "policy_approved_by": "@example-owner"
+    });
+    let Value::Object(members) = extra else {
+        panic!("the members of a waived gate are an object")
+    };
+    for (member, value) in members {
+        payload[member] = value;
+    }
+    payload
+}
+
+/// One case per rule of the members of the autonomy profiles (ADR 0032; #372, task T2c).
+fn autonomy_rule_cases() -> Vec<RuleCase> {
+    let question = json!({"category": "decision", "text": "Which?", "options": ["A."], "recommendation": "A."});
+    let file = json!({"file": format!("wayloop/blobs/{HASH}"), "sha256": HASH});
+    vec![
+        // `categories` is given only for the kind `question`, in both lists of overrides and in
+        // a configuration gate.
+        (
+            "policy_set",
+            policy_with(
+                "waived_gates",
+                json!({"kind": "merge", "tiers": ["small"], "categories": ["decision"]}),
+            ),
+            true,
+        ),
+        (
+            "policy_set",
+            policy_with(
+                "kept_gates",
+                json!({"kind": "brief", "categories": ["decision"]}),
+            ),
+            true,
+        ),
+        (
+            "policy_set",
+            policy_with("kept_gates", json!({"kind": "roadmap", "tiers": ["small"]})),
+            true,
+        ),
+        (
+            "gate_opened",
+            json!({
+                "kind": "configuration", "subject": "configuration",
+                "configuration": {"kept_gates": [{"kind": "specification", "categories": ["decision"]}]}
+            }),
+            true,
+        ),
+        // A waived gate of a kind other than `question` carries no question and no resolution.
+        (
+            "gate_waived",
+            waived("merge", json!({"tier": "small", "question": question})),
+            true,
+        ),
+        (
+            "gate_waived",
+            waived("merge", json!({"tier": "small", "resolution": "stop"})),
+            true,
+        ),
+        // A proposal only for `roadmap` and `roadmap_change`.
+        (
+            "gate_waived",
+            waived(
+                "specification",
+                json!({"subject": "SPEC-0009", "proposal": file}),
+            ),
+            true,
+        ),
+        // The kind `configuration` is in the floor: never waived (R61; #372, review of #375,
+        // item 11).
+        (
+            "gate_waived",
+            waived("configuration", json!({"subject": "configuration"})),
+            true,
+        ),
+        // A transition of a person, or one the engine takes under a waiver, never both.
+        (
+            "artifact_status_changed",
+            json!({"artifact": "SPEC-0009", "from": "draft", "to": "approved", "by": "@example-owner", "waiver": WAIVER}),
+            true,
+        ),
+        // The holds that a waived question leaves carry no gate.
+        (
+            "issue_blocked",
+            json!({"reason": "stopped_by_policy", "gate": GATE}),
+            true,
+        ),
+        (
+            "issue_blocked",
+            json!({"reason": "awaiting_valid_block", "gate": GATE}),
+            true,
         ),
     ]
 }
@@ -1066,6 +1222,7 @@ fn each_rule_the_subset_cannot_state_is_refused_by_the_type_with_conflict() {
         .into_iter()
         .chain(machine_rule_cases())
         .chain(gate_rule_cases())
+        .chain(autonomy_rule_cases())
         .chain(step_rule_cases())
         .chain(plan_item_rule_cases());
     for (kind, payload, with_issue) in cases {
@@ -1117,5 +1274,110 @@ fn a_review_that_failed_names_at_least_one_uncovered_unit() {
     assert_eq!(
         found(&errors(&contract("attempt_failed"), &document)),
         [("/payload/uncovered_units".to_owned(), Reason::Length)]
+    );
+}
+
+#[test]
+fn the_members_of_the_autonomy_profiles_are_required_with_their_condition() {
+    // ADR 0032; SPEC-0002, Events, as amended by #372 (task T2c).
+    let question =
+        json!({"category": "repeated_failure", "text": "Retry?", "options": ["retry", "stop"]});
+    let cases = [
+        // `categories` is required for an override of the kind `question`, as `tiers` is for
+        // `merge`.
+        (
+            "policy_set",
+            policy_with("waived_gates", json!({"kind": "question"})),
+            "/payload/waived_gates/0/categories",
+        ),
+        (
+            "policy_set",
+            policy_with("kept_gates", json!({"kind": "question"})),
+            "/payload/kept_gates/0/categories",
+        ),
+        (
+            "policy_set",
+            policy_with("kept_gates", json!({"kind": "merge"})),
+            "/payload/kept_gates/0/tiers",
+        ),
+        // A waived question carries its question and its resolution.
+        (
+            "gate_waived",
+            waived("question", json!({"resolution": "stop"})),
+            "/payload/question",
+        ),
+        (
+            "gate_waived",
+            waived("question", json!({"question": question})),
+            "/payload/resolution",
+        ),
+        // A waived roadmap or roadmap change carries its proposal.
+        (
+            "gate_waived",
+            waived("roadmap", json!({"subject": "COUNCIL-0001"})),
+            "/payload/proposal",
+        ),
+        (
+            "gate_waived",
+            waived("roadmap_change", json!({"subject": "COUNCIL-0001"})),
+            "/payload/proposal",
+        ),
+    ];
+    for (kind, payload, pointer) in cases {
+        let document = event(kind, payload);
+        assert_eq!(
+            found(&errors(&contract(kind), &document)),
+            [(pointer.to_owned(), Reason::Requires)],
+            "{kind}: {document}"
+        );
+    }
+    // A waived question whose members are given is accepted and reads back.
+    let contract = contract("gate_waived");
+    let document = event(
+        "gate_waived",
+        waived(
+            "question",
+            json!({"question": question, "resolution": "stop", "critical": true}),
+        ),
+    );
+    assert_eq!(errors(&contract, &document), []);
+    assert_eq!(
+        (contract.files[0].registered.reread)(&document).unwrap(),
+        document
+    );
+    // The profile and the resolution take only their values.
+    for (member, value) in [("profile", "autonomous"), ("resolution", "retry")] {
+        let mut payload = waived(
+            "question",
+            json!({"question": question, "resolution": "stop"}),
+        );
+        payload[member] = json!(value);
+        assert_eq!(
+            found(&errors(&contract, &event("gate_waived", payload))),
+            [(format!("/payload/{member}"), Reason::Enum)],
+            "{member}"
+        );
+    }
+}
+
+#[test]
+fn no_roadmap_change_is_waived_at_the_limit_0() {
+    // SPEC-0002, Limits and budgets: `limits.waived_roadmap_changes` is a count from 0, and 0
+    // waives none (R67; #372, M3).
+    let contract = contract("limits_set");
+    let mut payload = payloads()
+        .into_iter()
+        .find(|(kind, _)| *kind == "limits_set")
+        .unwrap()
+        .1;
+    assert_eq!(payload["limits"]["waived_roadmap_changes"], 0);
+    assert_eq!(errors(&contract, &event("limits_set", payload.clone())), []);
+    payload["limits"]["waived_roadmap_changes"] = json!(-1);
+    assert_eq!(
+        found(&errors(&contract, &event("limits_set", payload))),
+        [(
+            "/payload/limits/waived_roadmap_changes".to_owned(),
+            Reason::Range
+        )]
     );
 }
