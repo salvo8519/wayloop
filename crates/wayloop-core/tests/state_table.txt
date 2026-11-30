@@ -1,0 +1,163 @@
+# A copy of the tables of specs/0002-state-machine/spec.md, in the text form of
+# tests/process/test_state_table.py, which keeps it equal to the specification. The test
+# state_table.rs keeps the table of the core equal to it (task T14: AC54, AC55). A test of the core
+# reads no file outside its crate: this copy is the specification for that test. When the
+# specification changes, write the lines that the process test prints for it here, then change
+# the table of the core until both tests pass.
+row G1 | from gate:none | input approval_state | guards - | before - | to gate:pending | holds - | attempt no | records gate_opened
+row G2 | from gate:pending | input approval | guards actor_not_authorised subject_invalid question_unanswered subject_invalid proposal_hash_mismatch plan_changed proposal_hash_mismatch subject_invalid checks_not_green configuration_unchanged option_unknown | before - | to gate:resolved | holds - | attempt no | records approval_recorded gate_resolved artifact_status_changed
+row G3 | from gate:pending | input approval | guards actor_not_authorised | before - | to gate:resolved | holds - | attempt no | records approval_recorded gate_resolved artifact_status_changed
+row G4 | from gate:pending | input answer | guards actor_not_authorised option_unknown | before - | to gate:resolved | holds - | attempt no | records question_answered gate_resolved
+row G5 | from gate:pending | input withdrawal_trigger | guards - | before - | to gate:withdrawn | holds - | attempt no | records gate_withdrawn artifact_status_changed gate_opened
+row G6 | from gate:pending | input answer approval | guards - | before - | to gate:pending | holds - | attempt no | records input_ignored
+row G7 | from gate:none | input approval_state | guards - | before - | to gate:none | holds - | attempt no | records gate_waived resolution_events approval_row
+row S1 | from session:none | input session_start_requested | guards - | before - | to session:open | holds - | attempt no | records session_started
+row S2 | from session:open | input session_end_requested | guards checkout_not_held checkout_not_held handover_input handover_budget | before - | to session:ended | holds - | attempt no | records handover_recorded ruling_recorded checkout_released session_ended
+row S3 | from session:open | input session_end_requested | guards checkout_not_held handover_input | before - | to session:ended | holds - | attempt no | records session_ended
+row S4 | from session:open | input lease_renewal_requested | guards checkout_not_held checkout_not_held | before - | to session:open | holds - | attempt no | records lease_renewed
+row S5 | from session:abandoned session:open | input handover_submitted | guards checkout_not_held handover_input handover_budget | before - | to same | holds - | attempt no | records executor_call_recorded handover_recorded
+row S6 | from session:open | input lease_ended | guards - | before - | to session:abandoned | holds - | attempt no | records chain:I31 session_ended
+row I0 | from build checklist claim counter_review done merge open pull_request reanalysis review superseded verify | input any_observation | guards - | before all | to same | holds - | attempt no | records -
+row I1 | from open | input claim_requested | guards session_not_open awaiting_external transition_not_allowed task_not_approved plan_not_approved specification_not_approved dependency_not_done issue_on_hold checkout_held lane_busy not_in_lane entry_checklist_incomplete budget_exhausted | before - | to claim | holds - | attempt no | records checkout_acquired artifact_transitions
+row I2 | from build checklist claim counter_review merge pull_request reanalysis review verify | input claim_requested | guards session_not_open awaiting_external transition_not_allowed task_not_approved plan_not_approved specification_not_approved dependency_not_done issue_on_hold checkout_held lane_busy not_in_lane entry_checklist_incomplete budget_exhausted | before - | to build same | holds - | attempt no | records checkout_acquired artifact_status_changed
+row I3 | from build checklist claim counter_review pull_request reanalysis review verify | input step_requested | guards checkout_not_held step_mismatch dispatch_open issue_on_hold verifier_not_independent lens_not_expected verifier_not_independent head_not_observed budget_exhausted | before - | to same | holds - | attempt no | records step_started
+row I4 | from build checklist claim counter_review pull_request reanalysis review verify | input step_requested | guards checkout_not_held step_mismatch dispatch_open issue_on_hold verifier_not_independent lens_not_expected verifier_not_independent head_not_observed budget_exhausted | before - | to same | holds turn_limit | attempt no | records issue_blocked
+row I5 | from claim | input step_result | guards dispatch_stale result_kind_mismatch checkout_mismatch | before - | to reanalysis | holds - | attempt no | records step_completed
+row I6 | from reanalysis | input step_result | guards dispatch_stale result_kind_mismatch context_not_fresh checklist_item_invalid checklist_confirmation_missing result_schema checklist_items_unchecked | before - | to checklist counter_review | holds - | attempt no | records executor_call_recorded ruling_recorded checklist_events step_completed
+row I7 | from counter_review | input step_result | guards dispatch_stale result_kind_mismatch context_not_fresh checklist_item_invalid checklist_confirmation_missing result_schema objection_unruled | before - | to checklist | holds - | attempt no | records executor_call_recorded ruling_recorded checklist_events step_completed
+row I8 | from checklist | input step_result | guards dispatch_stale result_kind_mismatch context_not_fresh checklist_item_invalid checklist_confirmation_missing result_schema checklist_incomplete checklist_items_unchecked | before - | to build | holds - | attempt no | records executor_call_recorded ruling_recorded checklist_events step_completed
+row I9 | from build | input step_result | guards dispatch_stale result_kind_mismatch context_not_fresh checklist_item_invalid checklist_confirmation_missing result_schema checklist_items_unchecked | before - | to verify | holds - | attempt no | records executor_call_recorded ruling_recorded checklist_events step_completed
+row I10 | from verify | input verification_result | guards dispatch_stale result_kind_mismatch result_head_mismatch result_head_mismatch checks_incomplete | before - | to pull_request review | holds - | attempt no | records checklist_item_confirmed step_completed chain:I39
+row I11 | from verify | input verification_result | guards dispatch_stale result_kind_mismatch | before - | to build | holds - | attempt yes | records attempt_failed
+row I12 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input attempt_ended | guards failing_row | before - | to build | holds question | attempt no | records failing_row_through:attempt_failed gate_opened issue_blocked
+row I13 | from review | input step_result | guards dispatch_stale result_kind_mismatch context_not_fresh checklist_item_invalid checklist_confirmation_missing result_schema checklist_items_unchecked vote_missing verdict_commit_stale verdict_tree_dirty | before - | to pull_request review | holds - | attempt no | records executor_call_recorded ruling_recorded checklist_events coverage_verdict checklist_items_defined checklist_item_checked checklist_item_confirmed step_completed chain:I39
+row I14 | from review | input step_result | guards dispatch_stale result_kind_mismatch context_not_fresh checklist_item_invalid checklist_confirmation_missing result_schema checklist_items_unchecked vote_missing verdict_commit_stale verdict_tree_dirty | before - | to build | holds - | attempt yes | records executor_call_recorded ruling_recorded checklist_events coverage_verdict step_completed attempt_failed
+row I15 | from merge pull_request | input pull_request_opened | guards - | before - | to pull_request same | holds - | attempt no | records pull_request_opened chain:I12|I16|I17|I20|I54 issue_unblocked
+row I16 | from pull_request | input pull_request_checks_completed | guards - | before - | to merge | holds - | attempt no | records pull_request_checks_completed checklist_items_defined checklist_item_checked checklist_item_confirmed gate_opened
+row I17 | from pull_request | input pull_request_checks_completed | guards - | before - | to merge | holds - | attempt no | records pull_request_checks_completed checklist_events_of:I16 gate_waived
+row I18 | from merge | input pull_request_merged | guards - | before - | to done | holds - | attempt no | records pull_request_merged issue_done artifact_status_changed artifact_transitions artifact_status_changed coverage_stale issue_base_moved
+row I19 | from merge | input approval pull_request_review_submitted | guards actor_not_authorised | before - | to build | holds - | attempt yes | records pull_request_review_submitted approval_recorded gate_resolved attempt_failed
+row I20 | from merge pull_request | input pull_request_checks_completed | guards - | before - | to build | holds - | attempt yes | records pull_request_checks_completed gate_withdrawn attempt_failed
+row I21 | from pull_request | input pull_request_synchronized | guards head_unchanged | before - | to same | holds - | attempt no | records pull_request_synchronized
+row I22 | from merge pull_request | input pull_request_synchronized | guards head_unchanged | before - | to pull_request | holds - | attempt no | records pull_request_synchronized gate_withdrawn chain:I12|I16|I17|I20|I54
+row I23 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input pull_request_checks_completed pull_request_review_submitted | guards - | before - | to same | holds - | attempt no | records pull_request_checks_completed input_ignored
+row I24 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input pull_request_merged | guards - | before - | to done | holds - | attempt no | records pull_request_merged issue_done gate_bypassed gate_withdrawn checkout_released reconciliation_required artifact_status_changed coverage_stale issue_base_moved
+row I25 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input pull_request_closed | guards - | before - | to same | holds pull_request_closed | attempt no | records pull_request_closed gate_withdrawn checkout_released issue_blocked
+row I26 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input pull_request_reopened | guards - | before - | to pull_request same | holds - | attempt no | records pull_request_reopened moved_head_row step_completed chain:I12|I16|I17|I20|I39|I51|I54 issue_unblocked
+row I27 | from build checklist counter_review reanalysis review | input step_result | guards dispatch_stale result_kind_mismatch context_not_fresh checklist_item_invalid checklist_confirmation_missing question_invalid question_below_threshold question_limit | before - | to same | holds question | attempt no | records executor_call_recorded ruling_recorded checklist_events step_completed gate_opened issue_blocked
+row I28 | from build checklist claim counter_review pull_request reanalysis review verify | input executor_failure step_result | guards dispatch_stale result_kind_mismatch | before - | to same | holds - | attempt no | records executor_call_recorded result_rejected step_retried
+row I29 | from build checklist claim counter_review pull_request reanalysis review verify | input executor_failure step_result | guards dispatch_stale result_kind_mismatch | before - | to same | holds executor_failure | attempt no | records executor_call_recorded result_rejected step_failed issue_blocked
+row I30 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input session_end_requested | guards checkout_not_held checkout_not_held handover_input handover_budget | before - | to same | holds - | attempt no | records chain:S2
+row I31 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input lease_ended | guards - | before - | to same | holds - | attempt no | records checkout_released artifact_status_changed
+row I32 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input holds_input | guards actor_not_authorised | before - | to holds_target pull_request | holds - | attempt no | records approval_recorded step_completed issue_unblocked
+row I33 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input stop_requested | guards actor_not_authorised | before - | to same | holds stopped_by_person | attempt no | records issue_blocked
+row I34 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input status_change_requested | guards transition_refused actor_not_authorised | before - | to superseded | holds - | attempt no | records issue_superseded checkout_released gate_withdrawn
+row I35 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input issue_closed | guards - | before - | to same | holds reconciliation_required | attempt no | records reconciliation_required issue_blocked
+row I36 | from done superseded | input any_observation | guards - | before - | to same | holds - | attempt no | records reconciliation_required
+row I37 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input tracker_block_invalid | guards - | before - | to same | holds question | attempt no | records gate_opened issue_blocked
+row I38 | from review | input step_result | guards dispatch_stale result_kind_mismatch context_not_fresh checklist_item_invalid checklist_confirmation_missing result_schema checklist_items_unchecked vote_missing verdict_commit_stale verdict_tree_dirty | before - | to same | holds question | attempt no | records executor_call_recorded ruling_recorded checklist_events coverage_verdict step_completed gate_opened issue_blocked
+row I39 | from merge pull_request | input chained pull_request_checks_completed pull_request_opened pull_request_synchronized | guards head_unchanged | before - | to verify | holds - | attempt no | records observed_event gate_withdrawn issue_unblocked
+row I41 | from build checklist counter_review reanalysis review verify | input pull_request_synchronized | guards head_unchanged | before - | to same | holds - | attempt no | records pull_request_synchronized
+row I42 | from build checklist claim counter_review merge open reanalysis review verify | input pull_request_checks_completed | guards - | before - | to same | holds - | attempt no | records pull_request_checks_completed
+row I43 | from review | input branch_changes_observed pull_request_synchronized | guards head_unchanged | before - | to verify | holds - | attempt no | records observed_event gate_withdrawn issue_unblocked
+row I44 | from pull_request | input step_result | guards dispatch_stale result_kind_mismatch result_schema result_head_mismatch | before - | to same | holds - | attempt no | records step_completed checkout_released chain:I12|I16|I17|I20|I54 chain:I39
+row I45 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input issue_closed | guards - | before - | to same | holds - | attempt no | records input_ignored
+row I46 | from review | input step_requested | guards checkout_not_held step_mismatch dispatch_open issue_on_hold verifier_not_independent lens_not_expected verifier_not_independent head_not_observed budget_exhausted | before I4 | to same | holds question | attempt no | records gate_opened issue_blocked
+row I47 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input pull_request_checks_completed | guards - | before - | to same | holds - | attempt no | records pull_request_checks_completed
+row I48 | from review | input branch_changes_observed | guards - | before - | to pull_request | holds - | attempt no | records branch_changes_observed step_completed gate_withdrawn chain:I39 issue_unblocked
+row I49 | from pull_request | input pull_request_checks_completed | guards - | before - | to same | holds - | attempt no | records pull_request_checks_completed
+row I50 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input branch_changes_observed | guards - | before - | to same | holds - | attempt no | records branch_changes_observed issue_unblocked
+row I51 | from pull_request | input pull_request_checks_completed | guards - | before - | to same | holds - | attempt no | records pull_request_checks_completed
+row I52 | from build checklist counter_review review | input step_result | guards dispatch_stale result_kind_mismatch context_not_fresh checklist_item_invalid checklist_confirmation_missing outcome_row checklist_item_invalid | before I7 I8 I9 I13 I14 I27 I38 | to refuted_step | holds - | attempt yes | records executor_call_recorded ruling_recorded checklist_events step_completed attempt_failed
+row I53 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input branch_changes_observed | guards - | before I43 I48 I50 | to selected_row | holds question reconciliation_required | attempt no | records branch_changes_observed selected_row reconciliation_required issue_blocked gate_opened issue_blocked gate_waived resolution_events
+row I54 | from pull_request | input chained pull_request_checks_completed | guards - | before - | to same | holds reconciliation_required | attempt no | records pull_request_checks_completed reconciliation_required issue_blocked
+outside P1 P2 P3 P4 P5 P6 P7 P8 P9 P10 P11 P12 P13 P14 P15 P16 P17
+condition new_head | rows I21 I22 I26 I39 I41 I43 | errors head_unchanged | elsewhere R37
+condition stale_head | rows I10 I23 | errors head_stale result_head_mismatch | elsewhere R37; section The functions of the core
+condition at_verified_head | rows I16 I17 I44 I54 | errors - | elsewhere R38; notes on the table Issue transitions
+condition moved_after_verify | rows I10 I13 I16 I39 I44 I48 | errors result_head_mismatch | elsewhere R37; R38; section The functions of the core
+condition verified_head_unpublished | rows I12 I16 I20 I39 I51 | errors - | elsewhere R38; section The functions of the core
+condition required_checks_green | rows I16 I17 I39 I51 I54 | errors checks_not_green | elsewhere R38; R39; section Gates and approval states; the introduction and the notes of the table Issue transitions
+condition required_check_failed | rows I12 I20 I42 I51 | errors - | elsewhere notes on the table Issue transitions
+condition awaiting_required_checks | rows - | errors - | elsewhere R38; field `checks_wait`; section Stop reasons
+code actor_not_authorised | recorded
+code approver_duplicate | refusal
+code approvers_empty | refusal
+code area_paths_overlap | refusal
+code awaiting_external | readiness
+code budget_exhausted | readiness refusal
+code budget_missing | refusal
+code checklist_confirmation_missing | recorded
+code checklist_incomplete | recorded
+code checklist_item_invalid | recorded
+code checklist_items_unchecked | recorded
+code checkout_held | readiness
+code checkout_mismatch | recorded
+code checkout_not_held | refusal
+code checks_incomplete | recorded
+code checks_not_green | recorded
+code configuration_unchanged | recorded
+code context_not_fresh | recorded
+code dependency_not_done | readiness
+code dispatch_open | refusal
+code dispatch_stale | refusal
+code entry_checklist_incomplete | readiness
+code handover_budget | refusal
+code handover_input | refusal
+code head_not_observed | refusal
+code head_stale | recorded
+code head_unchanged | recorded
+code input_class | refusal
+code issue_on_hold | readiness refusal
+code lane_busy | readiness
+code lens_not_expected | refusal
+code limit_range | refusal
+code no_active_sprint | refusal
+code no_effect | recorded
+code not_in_lane | readiness
+code objection_unruled | recorded
+code option_unknown | recorded
+code plan_changed | recorded
+code plan_not_approved | readiness
+code policy_floor_not_waivable | refusal
+code policy_merge_gates_unordered | refusal
+code policy_override_conflict | refusal
+code policy_skip_not_allowed | refusal
+code policy_waiver_not_allowed | refusal
+code project_name_invalid | refusal
+code project_step_not_applicable | refusal
+code proposal_hash_mismatch | recorded
+code question_below_threshold | recorded
+code question_invalid | recorded
+code question_limit | recorded
+code question_unanswered | recorded
+code result_head_mismatch | recorded
+code result_kind_mismatch | recorded
+code result_schema | recorded
+code revision_stale | refusal
+code session_not_open | refusal
+code specification_not_approved | readiness
+code step_mismatch | refusal
+code subject_invalid | recorded
+code task_not_approved | readiness
+code transition_not_allowed | readiness refusal
+code transition_refused | recorded
+code verdict_commit_stale | recorded
+code verdict_tree_dirty | recorded
+code verifier_not_independent | refusal
+code verify_checks_empty | refusal
+code vote_missing | recorded
+profile brief council_report roadmap roadmap_change specification | person_gate waived waived
+profile merge:small | person_gate waived waived
+profile merge:substantial | person_gate waived waived
+profile merge:contract | person_gate person_gate waived_critical
+profile question:repeated_failure question:needs_validation question:decision question:methodology_choice question:broken_plan question:outside_worktree question:invalid_tracker_block question:lane_overlap | person_gate person_gate waived_critical
+profile question:rollback_blocked | person_gate person_gate waived_critical
+phase exploration | states reanalysis | left I6 | checked reanalysis
+phase analysis_and_planning | states counter_review checklist | left I8 | checked counter_review checklist
+phase development | states build verify | left I9 I10 | checked build
+phase review | states review pull_request merge | left I18 | checked engine
+evidence command | outside engine I10 | review engine I16 I17
+evidence file | outside engine I10 | review -
+evidence test | outside engine I10 | review -
+evidence requirement | outside agent I13 I14 I27 I38 I52 | review engine I13

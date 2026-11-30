@@ -1,0 +1,1832 @@
+//! The transition table of the slice (SPEC-0002 R54; plan rule 1; task T14): one constant
+//! table, [`TRANSITIONS`], one row per transition of the tables Issue transitions, Session
+//! transitions and Gate transitions, in that order. Each row holds its identifier, its source
+//! states, its input, the selectors that choose it among the rows of one source state and
+//! input, its guards in the order of the column Guard, the named conditions it cites, its
+//! targets with their effects, and the events it records in the order of the column Recorded,
+//! with the rows it chains (R54). `decide` takes the row, evaluates its guards and applies its
+//! effects, and never encodes a transition of its own.
+//!
+//! The rows are the specification as written. A column that names several outcomes holds them
+//! all: `to` lists every target a row can reach and `records` every event and chained row, each
+//! as the column writes it, in order; which of them applies is decided by the predicates of task
+//! T15. The project transitions are outside the slice and the retired row I40 is absent from the
+//! table ([`ABSENT`]); a retired row keeps its number, which is never reused (decided by the
+//! maintainer on 2026-11-28, final check 6).
+
+use wayloop_schemas::IssueStep;
+use wayloop_schemas::event::checklist::{
+    ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemsDefined,
+};
+use wayloop_schemas::event::kinds::{
+    CheckoutAcquired, CheckoutReleased, CoverageVerdict, ExecutorCallRecorded, HandoverRecorded,
+    LeaseRenewed, PullRequestChecksCompleted, PullRequestClosed, PullRequestMerged,
+    PullRequestOpened, PullRequestReopened, PullRequestReviewSubmitted, PullRequestSynchronized,
+    ResultRejected, RulingRecorded, SessionEnded, SessionStarted,
+};
+use wayloop_schemas::event::machine::{
+    ApprovalRecorded, ArtifactStatusChanged, AttemptFailed, BranchChangesObserved, GateBypassed,
+    GateOpened, GateResolved, GateWaived, GateWithdrawn, InputIgnored, InputName, IssueBlocked,
+    IssueDone, IssueUnblocked, QuestionAnswered, ReconciliationRequired, StepCompleted, StepFailed,
+    StepRetried, StepStarted,
+};
+use wayloop_schemas::event::{EventKind, Payload};
+use wayloop_schemas::state::{HoldReason, IssueState};
+
+use super::conditions::ConditionId;
+use super::guards::GuardId;
+use super::named;
+use super::selectors::{Select, SelectorId};
+
+named! {
+    /// The identifier of a row of the table (R54): `I<k>`, `S<k>` or `G<k>`. A retired row keeps
+    /// its number and has no identifier here.
+    pub enum TransitionId {
+        /// Any observation whose `external_id` is recorded.
+        I0 = "I0",
+        /// The first claim.
+        I1 = "I1",
+        /// A later claim.
+        I2 = "I2",
+        /// A dispatch of the current step.
+        I3 = "I3",
+        /// The limit of turns reached.
+        I4 = "I4",
+        /// The result of `claim`.
+        I5 = "I5",
+        /// The result of `reanalysis`.
+        I6 = "I6",
+        /// The result of `counter_review`.
+        I7 = "I7",
+        /// The result of `checklist`.
+        I8 = "I8",
+        /// The result of `build`.
+        I9 = "I9",
+        /// A passing verification.
+        I10 = "I10",
+        /// A failed verification within the limits.
+        I11 = "I11",
+        /// A failure that reaches the limits of R27.
+        I12 = "I12",
+        /// A vote of a lens.
+        I13 = "I13",
+        /// The last lens with a unit `uncovered`.
+        I14 = "I14",
+        /// The pull request opened.
+        I15 = "I15",
+        /// The checks green and the merge gate kept.
+        I16 = "I16",
+        /// The checks green and the merge gate waived.
+        I17 = "I17",
+        /// The merge after the gate.
+        I18 = "I18",
+        /// The merge gate rejected.
+        I19 = "I19",
+        /// A required check failed.
+        I20 = "I20",
+        /// The head pushed by the open step.
+        I21 = "I21",
+        /// `verified_head` pushed outside a step.
+        I22 = "I22",
+        /// A check run or a review at a stale head.
+        I23 = "I23",
+        /// A merge that bypassed the gate.
+        I24 = "I24",
+        /// The pull request closed.
+        I25 = "I25",
+        /// The pull request reopened.
+        I26 = "I26",
+        /// A question raised by an agent.
+        I27 = "I27",
+        /// A failure of the step within the retries.
+        I28 = "I28",
+        /// A failure of the step beyond the retries.
+        I29 = "I29",
+        /// The end of a session with a hand-over, for each issue.
+        I30 = "I30",
+        /// The end of a lease, for each issue.
+        I31 = "I31",
+        /// The removal of a hold.
+        I32 = "I32",
+        /// A stop by a person.
+        I33 = "I33",
+        /// The task superseded.
+        I34 = "I34",
+        /// The issue closed without its merge.
+        I35 = "I35",
+        /// An observation of a finished issue.
+        I36 = "I36",
+        /// An invalid block of the tracker.
+        I37 = "I37",
+        /// The last lens with a unit `needs_validation`.
+        I38 = "I38",
+        /// A head other than `verified_head`, back to `verify`.
+        I39 = "I39",
+        /// A new head before the pull request.
+        I41 = "I41",
+        /// A check run outside `pull_request`.
+        I42 = "I42",
+        /// The branch moved during `review`.
+        I43 = "I43",
+        /// The result of `pull_request`.
+        I44 = "I44",
+        /// The issue closed by its pull request.
+        I45 = "I45",
+        /// A review without a coverage unit.
+        I46 = "I46",
+        /// A check run at a head not yet observed.
+        I47 = "I47",
+        /// The changed paths at `verified_head` of the tier `small`.
+        I48 = "I48",
+        /// A check run while the step `pull_request` runs.
+        I49 = "I49",
+        /// The changed paths recorded.
+        I50 = "I50",
+        /// A check run that decides nothing yet.
+        I51 = "I51",
+        /// A result that refutes an item.
+        I52 = "I52",
+        /// A status change or a lane overlap of the changed paths.
+        I53 = "I53",
+        /// The checks green while an item is not confirmed.
+        I54 = "I54",
+        /// The start of a session.
+        S1 = "S1",
+        /// The end of a session with a hand-over.
+        S2 = "S2",
+        /// The end of a session without a hand-over.
+        S3 = "S3",
+        /// The renewal of a lease.
+        S4 = "S4",
+        /// A late hand-over.
+        S5 = "S5",
+        /// The end of a lease.
+        S6 = "S6",
+        /// A gate opened.
+        G1 = "G1",
+        /// A gate approved.
+        G2 = "G2",
+        /// A gate rejected.
+        G3 = "G3",
+        /// A question answered.
+        G4 = "G4",
+        /// A gate withdrawn.
+        G5 = "G5",
+        /// An approval or an answer that fails its guards.
+        G6 = "G6",
+        /// A gate waived under the policy.
+        G7 = "G7",
+    }
+}
+
+/// The rows of the tables of SPEC-0002 that the table does not hold, with the reason: the
+/// retired row I40, whose number is never reused, and the project transitions, outside the
+/// slice until R45 to R48 are built (plan rule 10, Table).
+pub const ABSENT: &[(&str, &str)] = &[
+    ("I40", RETIRED),
+    ("P1", OUTSIDE),
+    ("P2", OUTSIDE),
+    ("P3", OUTSIDE),
+    ("P4", OUTSIDE),
+    ("P5", OUTSIDE),
+    ("P6", OUTSIDE),
+    ("P7", OUTSIDE),
+    ("P8", OUTSIDE),
+    ("P9", OUTSIDE),
+    ("P10", OUTSIDE),
+    ("P11", OUTSIDE),
+    ("P12", OUTSIDE),
+    ("P13", OUTSIDE),
+    ("P14", OUTSIDE),
+    ("P15", OUTSIDE),
+    ("P16", OUTSIDE),
+    ("P17", OUTSIDE),
+];
+
+/// The reason of a retired row in [`ABSENT`].
+pub const RETIRED: &str = "retired";
+/// The reason of a row outside the slice in [`ABSENT`].
+pub const OUTSIDE: &str = "outside the slice";
+
+named! {
+    /// The state of a session (section Sessions): `none` before `session_started`.
+    pub enum SessionPhase {
+        /// No session yet.
+        None = "none",
+        /// Open.
+        Open = "open",
+        /// Ended.
+        Ended = "ended",
+        /// Ended as `abandoned`, at the end of its lease.
+        Abandoned = "abandoned",
+    }
+}
+
+named! {
+    /// The state of a gate (section Gates and approval states): `none` before `gate_opened`,
+    /// and after a waiver, which opens no gate.
+    pub enum GatePhase {
+        /// No gate.
+        None = "none",
+        /// Pending.
+        Pending = "pending",
+        /// Resolved.
+        Resolved = "resolved",
+        /// Withdrawn.
+        Withdrawn = "withdrawn",
+    }
+}
+
+/// A source state of a row: of an issue, a session or a gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// An `issue_state`.
+    Issue(IssueState),
+    /// A state of a session.
+    Session(SessionPhase),
+    /// A state of a gate.
+    Gate(GatePhase),
+}
+
+/// The outcomes of a `step_result` that a row takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResultOutcome {
+    /// Any outcome.
+    Any,
+    /// The outcome `completed`.
+    Completed,
+    /// The outcome `question_raised`.
+    QuestionRaised,
+    /// A result invalid or failing a guard of the row of its outcome (I28, I29).
+    Refused,
+}
+
+/// The input of a row: an input of the table Inputs, or a trigger that is no input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputKind {
+    /// An input of the table Inputs, other than `step_result`.
+    Input(InputName),
+    /// A `step_result` with the outcomes the row takes.
+    StepResult(ResultOutcome),
+    /// Any observation (I0, I36).
+    AnyObservation,
+    /// Due: the lease of the session ended (`due_events`; S6, I31).
+    LeaseEnded,
+    /// A subject reaches an approval state (G1, G7).
+    ApprovalState,
+    /// A trigger of a withdrawal (G5).
+    WithdrawalTrigger,
+    /// A failure that ends an attempt under R26 (I12).
+    AttemptEnded,
+    /// An input of the table Holds for a reason of the issue (I32).
+    HoldsInput,
+    /// Applied at once, or chained by another row (I39, I54).
+    Chained,
+}
+
+impl InputKind {
+    /// The name of the input in the specification: the input of the table Inputs, or the name
+    /// of the trigger.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Input(input) => input.id(),
+            Self::StepResult(_) => InputName::StepResult.id(),
+            Self::AnyObservation => "any_observation",
+            Self::LeaseEnded => "lease_ended",
+            Self::ApprovalState => "approval_state",
+            Self::WithdrawalTrigger => "withdrawal_trigger",
+            Self::AttemptEnded => "attempt_ended",
+            Self::HoldsInput => "holds_input",
+            Self::Chained => "chained",
+        }
+    }
+}
+
+/// The guards that every result row has before its own (section Issue transitions, the
+/// introduction of the table): written once, prepended to the guards of the row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prefix {
+    /// No guard before those of the row.
+    None,
+    /// A result row: the dispatch current (R21) and a kind and an outcome that the step of the
+    /// dispatch accepts (R18).
+    Result,
+    /// A result row of an executor step (I6 to I9, I13, I14, I27, I38, I52): those of a result,
+    /// then the context of the dispatch (R84), the items admitted (R68, R71) and, for a dispatch
+    /// of `review`, every item due answered (R70).
+    ExecutorResult,
+}
+
+impl Prefix {
+    /// The guards of the prefix, in their order.
+    #[must_use]
+    pub const fn guards(self) -> &'static [GuardId] {
+        match self {
+            Self::None => &[],
+            Self::Result => &[GuardId::DispatchCurrent, GuardId::ResultKindAccepted],
+            Self::ExecutorResult => &[
+                GuardId::DispatchCurrent,
+                GuardId::ResultKindAccepted,
+                GuardId::ContextFresh,
+                GuardId::ChecklistItemsAdmitted,
+                GuardId::ItemsDueAnswered,
+            ],
+        }
+    }
+}
+
+/// A guard of a row, as its column Guard writes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guard {
+    /// A named guard.
+    Check(GuardId),
+    /// The guards of another row ("The guards of I3", "As S2").
+    OfRow(TransitionId),
+    /// The guards of the failing row (I12).
+    OfFailingRow,
+    /// The guards of the row of the outcome of the result, the guard on the items excepted
+    /// (I52).
+    OfOutcomeRowExceptItems,
+    /// The guards of readiness (R19), [`super::guards::READY`].
+    Ready,
+    /// The guards of the removal of a hold, as the table Holds says (I32),
+    /// [`super::guards::HOLDS_TABLE`].
+    HoldsTable,
+    /// A guard that applies to one input of the row only.
+    ForInput(InputKind, GuardId),
+    /// The subject guards of the kind of the gate (R15), [`super::guards::subject_guards`].
+    Subject,
+}
+
+/// A target of a row: the state it leaves the issue, the session or the gate in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// The state does not change.
+    Same,
+    /// An `issue_state`.
+    Issue(IssueState),
+    /// The step that checked the earliest refuted item (I52).
+    RefutedStep,
+    /// The target of the table Holds, computed at the removal (I32).
+    HoldsTarget,
+    /// The state of the row that the observation selects without the selector of this row
+    /// (I53).
+    SelectedRow,
+    /// A state of a session.
+    Session(SessionPhase),
+    /// A state of a gate.
+    Gate(GatePhase),
+}
+
+/// An effect of a row on the state of its issue, its session or its gate, as its column To
+/// writes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// The issue is checked out.
+    CheckedOut,
+    /// The issue is no longer checked out.
+    Released,
+    /// A dispatch is opened.
+    DispatchOpened,
+    /// The dispatch is closed by its own result.
+    DispatchClosed,
+    /// The dispatch is closed by another input and kept in `cancelled_dispatches` (R75).
+    DispatchCancelled,
+    /// A hold of the reason is entered.
+    Hold(HoldReason),
+    /// The hold of the reason is removed.
+    HoldRemoved(HoldReason),
+    /// The hold that the input names is removed (I26, I32).
+    NamedHoldRemoved,
+    /// Every hold is cleared.
+    HoldsCleared,
+    /// `attempt` plus one.
+    AttemptPlusOne,
+    /// `retries` plus one.
+    RetriesPlusOne,
+    /// `agent_questions` plus one.
+    AgentQuestionsPlusOne,
+    /// `items_due` of the dispatch of `review` set (R70).
+    ItemsDueSet,
+    /// The counts of the passing checks reset in `failures` (R27).
+    FailuresReset,
+    /// The head of the pull request recorded, `checks` set for it as `seen_checks` says.
+    HeadRecorded,
+    /// `head_pending` set.
+    HeadPending,
+    /// `head_pending` cleared.
+    HeadPendingCleared,
+    /// `checks` updated by the run.
+    ChecksUpdated,
+    /// The conclusions kept in `pending_checks`.
+    PendingChecksKept,
+    /// The conclusions kept in `seen_checks` at their head (I23).
+    SeenChecksKept,
+    /// `verified_head` set.
+    VerifiedHeadSet,
+    /// `verified_head` cleared.
+    VerifiedHeadCleared,
+    /// The pull request recorded.
+    PullRequestRecorded,
+    /// The pull request cleared and kept in `closed_pull_request`.
+    PullRequestClosedKept,
+    /// `closed_pull_request` restored as the pull request.
+    ClosedPullRequestRestored,
+    /// `closed_pull_request` dropped.
+    ClosedPullRequestDropped,
+    /// `pull_request_step_completed` set.
+    PullRequestStepCompleted,
+    /// `pull_request_pass_completed` set.
+    PullRequestPassCompleted,
+    /// `pull_request_pass_completed` cleared when the issue moves to `pull_request`.
+    PullRequestPassCleared,
+    /// `changed_paths` recorded with their head.
+    ChangedPathsRecorded,
+    /// The items of R71 reopened (I52).
+    ItemsReopened,
+    /// The review step abandoned and `panel_repeated` cleared (I52).
+    ReviewAbandoned,
+    /// The resumption of R91 (I2).
+    BaseResumed,
+    /// A hold `reconciliation_required` (`pull_request_unlinked`) when the branch or the body
+    /// does not close the issue (I15).
+    UnlinkedHold,
+    /// The lease of the session extended (S4).
+    LeaseExtended,
+}
+
+/// An entry of the column Recorded: an event, or the events of another row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Record {
+    /// An event of the kind.
+    Event(EventKind),
+    /// The checklist events of the result (section Issue transitions).
+    ChecklistEvents,
+    /// The checklist events of another row (I17).
+    ChecklistEventsOf(TransitionId),
+    /// The events of the failing row up to the event of the kind, that event included (I12).
+    FailingRowThrough(EventKind),
+    /// The events of the row that the observation selects, other than its observed event (I53).
+    SelectedRow,
+    /// The events of the row of a moved head, other than its observed event (I26).
+    MovedHeadRow,
+    /// The events of the resolution of a waived question (G7, I53).
+    ResolutionEvents,
+    /// The events of the row of the approval of the kind (G7).
+    ApprovalRow,
+    /// The events of another row, chained: its effects applied and its events recorded except
+    /// its own observed event.
+    Chain(TransitionId),
+    /// The events of the one row of these that the state selects, chained.
+    ChainOneOf(&'static [TransitionId]),
+    /// The observed event (I39, I43).
+    ObservedEvent,
+    /// The artifact transitions of R43.
+    ArtifactTransitions,
+}
+
+/// The rows a row is evaluated before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Before {
+    /// No priority.
+    None,
+    /// Every other row (I0, R33).
+    All,
+    /// These rows, of the same source state and input.
+    Rows(&'static [TransitionId]),
+}
+
+/// A row of the table (R54).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transition {
+    /// Its identifier.
+    pub id: TransitionId,
+    /// Its source states, as in the column From.
+    pub from: &'static [Source],
+    /// Its inputs, as in the column Input.
+    pub input: &'static [InputKind],
+    /// The guards every result row has before its own.
+    pub prefix: Prefix,
+    /// The clauses that choose it among the rows of one source state and input; no code
+    /// (R55).
+    pub selectors: &'static [Select],
+    /// Its own guards, in the order of the column Guard; each with one code (R55).
+    pub guards: &'static [Guard],
+    /// The named conditions the row names, in any of its columns (section Named conditions,
+    /// column Cited by).
+    pub conditions: &'static [ConditionId],
+    /// Its targets, as in the column To.
+    pub to: &'static [Target],
+    /// Its effects, as in the column To.
+    pub effects: &'static [Effect],
+    /// The events it records and the rows it chains, in the order of the column Recorded.
+    pub records: &'static [Record],
+    /// The rows it is evaluated before.
+    pub before: Before,
+}
+
+impl Transition {
+    /// Every guard of the row, the prefix first, in order; a guard of another row is named by
+    /// its reference.
+    pub fn guards(&self) -> impl Iterator<Item = Guard> + '_ {
+        self.prefix
+            .guards()
+            .iter()
+            .map(|guard| Guard::Check(*guard))
+            .chain(self.guards.iter().copied())
+    }
+}
+
+/// The row of `id`.
+#[must_use]
+pub fn row(id: TransitionId) -> Option<&'static Transition> {
+    TRANSITIONS.iter().find(|row| row.id == id)
+}
+
+/// The kind of the event of the payload `P`.
+macro_rules! ev {
+    ($payload:ty) => {
+        Record::Event(<$payload as Payload>::KIND)
+    };
+}
+
+/// A kind of the catalogue of SPEC-0003 that the table records and that 0.1.0 does not register
+/// yet: each is replaced by the kind of its payload when its contract is added (SPEC-0003 R65),
+/// and a test of the core keeps each one out of the registry until then.
+pub mod pending {
+    use wayloop_schemas::event::EventKind;
+
+    /// The issue cycle ended by a superseded task (I34, R40).
+    pub const ISSUE_SUPERSEDED: EventKind = EventKind::new("issue_superseded");
+    /// A covered unit with a cited file that a merge changed (I18, I24, R51).
+    pub const COVERAGE_STALE: EventKind = EventKind::new("coverage_stale");
+    /// A merge or a push touched the lane of a released issue (I18, I24, R91; task T7b).
+    pub const ISSUE_BASE_MOVED: EventKind = EventKind::new("issue_base_moved");
+    /// Every kind of this module.
+    pub const ALL: [EventKind; 3] = [ISSUE_SUPERSEDED, COVERAGE_STALE, ISSUE_BASE_MOVED];
+}
+
+/// An issue state of a step.
+const fn at(step: IssueStep) -> IssueState {
+    IssueState::Step(step)
+}
+
+/// The source state of a step.
+const fn from(step: IssueStep) -> Source {
+    Source::Issue(at(step))
+}
+
+/// The target state of a step.
+const fn to(step: IssueStep) -> Target {
+    Target::Issue(at(step))
+}
+
+const OPEN: Source = Source::Issue(IssueState::Open);
+const CLAIM: Source = from(IssueStep::Claim);
+const REANALYSIS: Source = from(IssueStep::Reanalysis);
+const COUNTER_REVIEW: Source = from(IssueStep::CounterReview);
+const CHECKLIST: Source = from(IssueStep::Checklist);
+const BUILD: Source = from(IssueStep::Build);
+const VERIFY: Source = from(IssueStep::Verify);
+const REVIEW: Source = from(IssueStep::Review);
+const PULL_REQUEST: Source = from(IssueStep::PullRequest);
+const MERGE: Source = from(IssueStep::Merge);
+const DONE: Source = Source::Issue(IssueState::Done);
+const SUPERSEDED: Source = Source::Issue(IssueState::Superseded);
+
+/// The number of issue states.
+const STATES: usize = IssueState::ALL.len();
+
+/// Every issue state as a source, in the order of [`IssueState::ALL`].
+#[expect(
+    clippy::indexing_slicing,
+    reason = "evaluated when compiled: an index out of bounds does not compile"
+)]
+const fn every_state() -> [Source; STATES] {
+    let mut all = [OPEN; STATES];
+    let mut i = 0;
+    while i < STATES {
+        all[i] = Source::Issue(IssueState::ALL[i]);
+        i += 1;
+    }
+    all
+}
+
+/// Any state, in the order of the cycle.
+const ANY: &[Source] = &every_state();
+/// `N`: any non-terminal state, `ANY` without the two terminal states, `done` and `superseded`.
+const N: &[Source] = ANY.split_at(STATES - 2).0;
+/// `N` except `open`, the first state.
+const N_EXCEPT_OPEN: &[Source] = N.split_at(1).1;
+/// `X`: any state from `claim` to `pull_request`, `N` without `open` and `merge`, the last.
+const X: &[Source] = N_EXCEPT_OPEN.split_at(N_EXCEPT_OPEN.len() - 1).0;
+/// `N` other than `pull_request`, the state before `merge`.
+const N_EXCEPT_PULL_REQUEST: &[Source] = &without(N, N.len() - 2);
+
+/// The states of `states`, ten of them, other than the one at `index`, in their order.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "evaluated when compiled: an index out of bounds does not compile"
+)]
+const fn without(states: &[Source], index: usize) -> [Source; 9] {
+    let mut kept = [OPEN; 9];
+    let mut i = 0;
+    let mut k = 0;
+    while i < states.len() {
+        if i != index {
+            kept[k] = states[i];
+            k += 1;
+        }
+        i += 1;
+    }
+    kept
+}
+
+/// The executor steps: the steps whose start counts a turn (table Issue states).
+const EXECUTOR_STEPS: &[Source] = &[REANALYSIS, COUNTER_REVIEW, CHECKLIST, BUILD, REVIEW];
+
+const SAME: &[Target] = &[Target::Same];
+
+const SESSION_OPEN: Source = Source::Session(SessionPhase::Open);
+const GATE_PENDING: Source = Source::Gate(GatePhase::Pending);
+
+/// The empty row: the defaults of every row of the table, each overridden by the rows that set
+/// it.
+const ROW: Transition = Transition {
+    id: TransitionId::I0,
+    from: &[],
+    input: &[],
+    prefix: Prefix::None,
+    selectors: &[],
+    guards: &[],
+    conditions: &[],
+    to: SAME,
+    effects: &[],
+    records: &[],
+    before: Before::None,
+};
+
+/// The row of a `pull_request_synchronized` that records a new head and changes nothing else
+/// (I21, I41): the guard, the effects and the event they share, written once.
+const RECORDS_A_NEW_HEAD: Transition = Transition {
+    guards: &[Guard::Check(GuardId::NewHead)],
+    conditions: &[ConditionId::NewHead],
+    effects: &[Effect::HeadRecorded, Effect::HeadPendingCleared],
+    records: &[ev!(PullRequestSynchronized)],
+    ..ROW
+};
+
+/// The row of the result `completed` of an executor step that moves the issue to the next step
+/// (I6 to I9): its input, its prefix, its effect and its events, written once.
+const COMPLETES_AN_EXECUTOR_STEP: Transition = Transition {
+    input: &[InputKind::StepResult(ResultOutcome::Completed)],
+    prefix: Prefix::ExecutorResult,
+    effects: &[Effect::DispatchClosed],
+    records: &[
+        ev!(ExecutorCallRecorded),
+        ev!(RulingRecorded),
+        Record::ChecklistEvents,
+        ev!(StepCompleted),
+    ],
+    ..ROW
+};
+
+use ConditionId as C;
+use GuardId as G;
+use InputName as In;
+use SelectorId as Sel;
+use TransitionId as T;
+
+/// The rows I12, I16, I17, I20 and I54, one of which the checks select (I15, I22, I44).
+const ROW_OF_THE_CHECKS: &[TransitionId] = &[T::I12, T::I16, T::I17, T::I20, T::I54];
+
+/// The transition table of the slice: the rows of the tables Issue transitions, Session
+/// transitions and Gate transitions of SPEC-0002, in that order (R54).
+pub const TRANSITIONS: &[Transition] = &[
+    Transition {
+        id: T::I0,
+        from: ANY,
+        input: &[InputKind::AnyObservation],
+        before: Before::All,
+        ..ROW
+    },
+    Transition {
+        id: T::I1,
+        from: &[OPEN],
+        input: &[InputKind::Input(In::ClaimRequested)],
+        guards: &[Guard::Check(G::SessionOpen), Guard::Ready],
+        to: &[to(IssueStep::Claim)],
+        effects: &[Effect::CheckedOut],
+        records: &[ev!(CheckoutAcquired), Record::ArtifactTransitions],
+        ..ROW
+    },
+    Transition {
+        id: T::I2,
+        from: N_EXCEPT_OPEN,
+        input: &[InputKind::Input(In::ClaimRequested)],
+        guards: &[Guard::OfRow(T::I1)],
+        to: &[Target::Same, to(IssueStep::Build)],
+        effects: &[Effect::CheckedOut, Effect::BaseResumed],
+        records: &[ev!(CheckoutAcquired), ev!(ArtifactStatusChanged)],
+        ..ROW
+    },
+    Transition {
+        id: T::I3,
+        from: X,
+        input: &[InputKind::Input(In::StepRequested)],
+        selectors: &[Select::NotRow(T::I4), Select::NotRow(T::I46)],
+        guards: &[
+            Guard::Check(G::SenderHoldsCheckout),
+            Guard::Check(G::StepIsCurrent),
+            Guard::Check(G::NoOpenDispatch),
+            Guard::Check(G::NoHold),
+            Guard::Check(G::CounterReviewerIndependent),
+            Guard::Check(G::LensExpected),
+            Guard::Check(G::ReviewerIndependent),
+            Guard::Check(G::PathsAtVerifiedHead),
+            Guard::Check(G::StepBudgetAvailable),
+        ],
+        effects: &[Effect::DispatchOpened, Effect::ItemsDueSet],
+        records: &[ev!(StepStarted)],
+        ..ROW
+    },
+    Transition {
+        id: T::I4,
+        from: X,
+        input: &[InputKind::Input(In::StepRequested)],
+        selectors: &[Select::Is(Sel::TurnLimitReached), Select::NotRow(T::I46)],
+        guards: &[Guard::OfRow(T::I3)],
+        effects: &[Effect::Hold(HoldReason::TurnLimit)],
+        records: &[ev!(IssueBlocked)],
+        ..ROW
+    },
+    Transition {
+        id: T::I5,
+        from: &[CLAIM],
+        input: &[InputKind::StepResult(ResultOutcome::Any)],
+        prefix: Prefix::Result,
+        guards: &[Guard::Check(G::CheckoutNamesMatch)],
+        to: &[to(IssueStep::Reanalysis)],
+        effects: &[Effect::DispatchClosed],
+        records: &[ev!(StepCompleted)],
+        ..ROW
+    },
+    Transition {
+        id: T::I6,
+        from: &[REANALYSIS],
+        guards: &[
+            Guard::Check(G::ResultSchemaValid),
+            Guard::Check(G::PhaseItemsChecked),
+        ],
+        to: &[to(IssueStep::CounterReview), to(IssueStep::Checklist)],
+        ..COMPLETES_AN_EXECUTOR_STEP
+    },
+    Transition {
+        id: T::I7,
+        from: &[COUNTER_REVIEW],
+        guards: &[
+            Guard::Check(G::ResultSchemaValid),
+            Guard::Check(G::ObjectionsRuled),
+        ],
+        to: &[to(IssueStep::Checklist)],
+        ..COMPLETES_AN_EXECUTOR_STEP
+    },
+    Transition {
+        id: T::I8,
+        from: &[CHECKLIST],
+        guards: &[
+            Guard::Check(G::ResultSchemaValid),
+            Guard::Check(G::CitedRequirementsListed),
+            Guard::Check(G::PhaseItemsChecked),
+        ],
+        to: &[to(IssueStep::Build)],
+        ..COMPLETES_AN_EXECUTOR_STEP
+    },
+    Transition {
+        id: T::I9,
+        from: &[BUILD],
+        guards: &[
+            Guard::Check(G::ResultSchemaValid),
+            Guard::Check(G::PhaseItemsChecked),
+        ],
+        to: &[to(IssueStep::Verify)],
+        ..COMPLETES_AN_EXECUTOR_STEP
+    },
+    Transition {
+        id: T::I10,
+        from: &[VERIFY],
+        input: &[InputKind::Input(In::VerificationResult)],
+        prefix: Prefix::Result,
+        selectors: &[Select::Is(Sel::VerificationPassed)],
+        guards: &[
+            Guard::Check(G::VerifiedHeadNotStale),
+            Guard::Check(G::VerifiedHeadNotPending),
+            Guard::Check(G::ChecksReported),
+        ],
+        conditions: &[C::StaleHead, C::MovedAfterVerify],
+        to: &[to(IssueStep::PullRequest), to(IssueStep::Review)],
+        effects: &[
+            Effect::DispatchClosed,
+            Effect::VerifiedHeadSet,
+            Effect::PullRequestPassCleared,
+            Effect::FailuresReset,
+        ],
+        records: &[
+            ev!(ChecklistItemConfirmed),
+            ev!(StepCompleted),
+            Record::Chain(T::I39),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I11,
+        from: &[VERIFY],
+        input: &[InputKind::Input(In::VerificationResult)],
+        prefix: Prefix::Result,
+        selectors: &[
+            Select::Not(Sel::VerificationPassed),
+            Select::Not(Sel::AttemptLimitsReached),
+        ],
+        to: &[to(IssueStep::Build)],
+        effects: &[Effect::DispatchClosed, Effect::AttemptPlusOne],
+        records: &[ev!(AttemptFailed)],
+        ..ROW
+    },
+    Transition {
+        id: T::I12,
+        from: N,
+        input: &[InputKind::AttemptEnded],
+        selectors: &[Select::Is(Sel::AttemptLimitsReached)],
+        guards: &[Guard::OfFailingRow],
+        conditions: &[C::VerifiedHeadUnpublished, C::RequiredCheckFailed],
+        to: &[to(IssueStep::Build)],
+        effects: &[Effect::Hold(HoldReason::Question)],
+        records: &[
+            Record::FailingRowThrough(<AttemptFailed as Payload>::KIND),
+            ev!(GateOpened),
+            ev!(IssueBlocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I13,
+        from: &[REVIEW],
+        input: &[InputKind::StepResult(ResultOutcome::Completed)],
+        prefix: Prefix::ExecutorResult,
+        selectors: &[Select::Is(Sel::LensPendingOrAllCovered)],
+        guards: &[
+            Guard::OfRow(T::I6),
+            Guard::Check(G::VotePerUnit),
+            Guard::Check(G::VerdictCommitCurrent),
+            Guard::Check(G::VerdictTreeClean),
+        ],
+        conditions: &[C::MovedAfterVerify],
+        to: &[to(IssueStep::Review), to(IssueStep::PullRequest)],
+        effects: &[Effect::DispatchClosed, Effect::PullRequestPassCleared],
+        records: &[
+            ev!(ExecutorCallRecorded),
+            ev!(RulingRecorded),
+            Record::ChecklistEvents,
+            ev!(CoverageVerdict),
+            ev!(ChecklistItemsDefined),
+            ev!(ChecklistItemChecked),
+            ev!(ChecklistItemConfirmed),
+            ev!(StepCompleted),
+            Record::Chain(T::I39),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I14,
+        from: &[REVIEW],
+        input: &[InputKind::StepResult(ResultOutcome::Completed)],
+        prefix: Prefix::ExecutorResult,
+        selectors: &[
+            Select::Is(Sel::LastLens),
+            Select::Is(Sel::TallyUncovered),
+            Select::Not(Sel::AttemptLimitsReached),
+        ],
+        guards: &[Guard::OfRow(T::I13)],
+        to: &[to(IssueStep::Build)],
+        effects: &[Effect::DispatchClosed, Effect::AttemptPlusOne],
+        records: &[
+            ev!(ExecutorCallRecorded),
+            ev!(RulingRecorded),
+            Record::ChecklistEvents,
+            ev!(CoverageVerdict),
+            ev!(StepCompleted),
+            ev!(AttemptFailed),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I15,
+        from: &[PULL_REQUEST, MERGE],
+        input: &[InputKind::Input(In::PullRequestOpened)],
+        selectors: &[
+            Select::Not(Sel::PullRequestRecorded),
+            Select::Is(Sel::ObservedHeadIsVerified),
+        ],
+        to: &[Target::Same, to(IssueStep::PullRequest)],
+        effects: &[
+            Effect::PullRequestRecorded,
+            Effect::HeadRecorded,
+            Effect::UnlinkedHold,
+            Effect::HoldRemoved(HoldReason::PullRequestClosed),
+            Effect::ClosedPullRequestDropped,
+        ],
+        records: &[
+            ev!(PullRequestOpened),
+            Record::ChainOneOf(ROW_OF_THE_CHECKS),
+            ev!(IssueUnblocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I16,
+        from: &[PULL_REQUEST],
+        input: &[InputKind::Input(In::PullRequestChecksCompleted)],
+        selectors: &[
+            Select::Is(Sel::CheckRunAtThePullRequest),
+            Select::When(C::RequiredChecksGreen),
+            Select::When(C::AtVerifiedHead),
+            Select::Is(Sel::MergeGateKept),
+            Select::Is(Sel::ItemsConfirmedOrDropped),
+        ],
+        conditions: &[
+            C::AtVerifiedHead,
+            C::MovedAfterVerify,
+            C::VerifiedHeadUnpublished,
+            C::RequiredChecksGreen,
+        ],
+        to: &[to(IssueStep::Merge)],
+        effects: &[Effect::ChecksUpdated],
+        records: &[
+            ev!(PullRequestChecksCompleted),
+            ev!(ChecklistItemsDefined),
+            ev!(ChecklistItemChecked),
+            ev!(ChecklistItemConfirmed),
+            ev!(GateOpened),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I17,
+        from: &[PULL_REQUEST],
+        input: &[InputKind::Input(In::PullRequestChecksCompleted)],
+        selectors: &[
+            Select::Is(Sel::CheckRunAtThePullRequest),
+            Select::When(C::RequiredChecksGreen),
+            Select::When(C::AtVerifiedHead),
+            Select::Not(Sel::MergeGateKept),
+            Select::Is(Sel::ItemsConfirmedOrDropped),
+        ],
+        conditions: &[C::AtVerifiedHead, C::RequiredChecksGreen],
+        to: &[to(IssueStep::Merge)],
+        effects: &[Effect::ChecksUpdated],
+        records: &[
+            ev!(PullRequestChecksCompleted),
+            Record::ChecklistEventsOf(T::I16),
+            ev!(GateWaived),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I18,
+        from: &[MERGE],
+        input: &[InputKind::Input(In::PullRequestMerged)],
+        selectors: &[
+            Select::Is(Sel::MergeGateApprovedOrWaived),
+            Select::Is(Sel::MergedAtRecordedHead),
+        ],
+        to: &[Target::Issue(IssueState::Done)],
+        effects: &[Effect::HoldsCleared, Effect::ClosedPullRequestDropped],
+        records: &[
+            ev!(PullRequestMerged),
+            ev!(IssueDone),
+            ev!(ArtifactStatusChanged),
+            Record::ArtifactTransitions,
+            ev!(ArtifactStatusChanged),
+            Record::Event(pending::COVERAGE_STALE),
+            Record::Event(pending::ISSUE_BASE_MOVED),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I19,
+        from: &[MERGE],
+        input: &[
+            InputKind::Input(In::Approval),
+            InputKind::Input(In::PullRequestReviewSubmitted),
+        ],
+        selectors: &[
+            Select::ForInput(
+                InputKind::Input(In::PullRequestReviewSubmitted),
+                &[Select::Is(Sel::ObservedAtRecordedHead)],
+            ),
+            Select::Not(Sel::AttemptLimitsReached),
+        ],
+        guards: &[Guard::Check(G::ActorIsApprover)],
+        to: &[to(IssueStep::Build)],
+        effects: &[Effect::AttemptPlusOne],
+        records: &[
+            ev!(PullRequestReviewSubmitted),
+            ev!(ApprovalRecorded),
+            ev!(GateResolved),
+            ev!(AttemptFailed),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I20,
+        from: &[PULL_REQUEST, MERGE],
+        input: &[InputKind::Input(In::PullRequestChecksCompleted)],
+        selectors: &[
+            Select::Is(Sel::CheckRunAtThePullRequest),
+            Select::When(C::RequiredCheckFailed),
+            Select::Unless(C::VerifiedHeadUnpublished),
+            Select::Not(Sel::AttemptLimitsReached),
+        ],
+        conditions: &[C::VerifiedHeadUnpublished, C::RequiredCheckFailed],
+        to: &[to(IssueStep::Build)],
+        effects: &[
+            Effect::ChecksUpdated,
+            Effect::AttemptPlusOne,
+            Effect::HeadPending,
+        ],
+        records: &[
+            ev!(PullRequestChecksCompleted),
+            ev!(GateWithdrawn),
+            ev!(AttemptFailed),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I21,
+        from: &[PULL_REQUEST],
+        input: &[InputKind::Input(In::PullRequestSynchronized)],
+        selectors: &[
+            Select::Is(Sel::DispatchIsOpen),
+            Select::Is(Sel::PullRequestRecorded),
+            Select::Is(Sel::ObservedHeadIsVerified),
+        ],
+        ..RECORDS_A_NEW_HEAD
+    },
+    Transition {
+        id: T::I22,
+        from: &[PULL_REQUEST, MERGE],
+        input: &[InputKind::Input(In::PullRequestSynchronized)],
+        selectors: &[
+            Select::Not(Sel::DispatchIsOpen),
+            Select::Is(Sel::ObservedHeadIsVerified),
+        ],
+        guards: &[Guard::Check(G::NewHead)],
+        conditions: &[C::NewHead],
+        to: &[to(IssueStep::PullRequest)],
+        effects: &[Effect::HeadRecorded, Effect::HeadPendingCleared],
+        records: &[
+            ev!(PullRequestSynchronized),
+            ev!(GateWithdrawn),
+            Record::ChainOneOf(ROW_OF_THE_CHECKS),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I23,
+        from: N,
+        input: &[
+            InputKind::Input(In::PullRequestChecksCompleted),
+            InputKind::Input(In::PullRequestReviewSubmitted),
+        ],
+        selectors: &[
+            Select::Is(Sel::PullRequestRecorded),
+            Select::When(C::StaleHead),
+        ],
+        conditions: &[C::StaleHead],
+        effects: &[Effect::SeenChecksKept],
+        records: &[ev!(PullRequestChecksCompleted), ev!(InputIgnored)],
+        ..ROW
+    },
+    Transition {
+        id: T::I24,
+        from: N,
+        input: &[InputKind::Input(In::PullRequestMerged)],
+        selectors: &[Select::NotRow(T::I18)],
+        to: &[Target::Issue(IssueState::Done)],
+        effects: &[
+            Effect::HoldsCleared,
+            Effect::ClosedPullRequestDropped,
+            Effect::Released,
+        ],
+        records: &[
+            ev!(PullRequestMerged),
+            ev!(IssueDone),
+            ev!(GateBypassed),
+            ev!(GateWithdrawn),
+            ev!(CheckoutReleased),
+            ev!(ReconciliationRequired),
+            ev!(ArtifactStatusChanged),
+            Record::Event(pending::COVERAGE_STALE),
+            Record::Event(pending::ISSUE_BASE_MOVED),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I25,
+        from: N,
+        input: &[InputKind::Input(In::PullRequestClosed)],
+        selectors: &[Select::Is(Sel::PullRequestRecorded)],
+        effects: &[
+            Effect::PullRequestClosedKept,
+            Effect::Hold(HoldReason::PullRequestClosed),
+            Effect::Released,
+        ],
+        records: &[
+            ev!(PullRequestClosed),
+            ev!(GateWithdrawn),
+            ev!(CheckoutReleased),
+            ev!(IssueBlocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I26,
+        from: N,
+        input: &[InputKind::Input(In::PullRequestReopened)],
+        selectors: &[
+            Select::Is(Sel::HeldPullRequestClosed),
+            Select::Is(Sel::ReopensClosedPullRequest),
+        ],
+        conditions: &[C::NewHead],
+        to: &[to(IssueStep::PullRequest), Target::Same],
+        effects: &[
+            Effect::ClosedPullRequestRestored,
+            Effect::HeadRecorded,
+            Effect::HeadPendingCleared,
+            Effect::NamedHoldRemoved,
+        ],
+        records: &[
+            ev!(PullRequestReopened),
+            Record::MovedHeadRow,
+            ev!(StepCompleted),
+            Record::ChainOneOf(&[T::I12, T::I16, T::I17, T::I20, T::I39, T::I51, T::I54]),
+            ev!(IssueUnblocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I27,
+        from: EXECUTOR_STEPS,
+        input: &[InputKind::StepResult(ResultOutcome::QuestionRaised)],
+        prefix: Prefix::ExecutorResult,
+        selectors: &[Select::Is(Sel::DispatchIsOpen)],
+        guards: &[
+            Guard::Check(G::QuestionValid),
+            Guard::Check(G::QuestionAboveThreshold),
+            Guard::Check(G::QuestionWithinLimit),
+        ],
+        effects: &[
+            Effect::DispatchClosed,
+            Effect::Hold(HoldReason::Question),
+            Effect::AgentQuestionsPlusOne,
+        ],
+        records: &[
+            ev!(ExecutorCallRecorded),
+            ev!(RulingRecorded),
+            Record::ChecklistEvents,
+            ev!(StepCompleted),
+            ev!(GateOpened),
+            ev!(IssueBlocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I28,
+        from: X,
+        input: &[
+            InputKind::StepResult(ResultOutcome::Refused),
+            InputKind::Input(In::ExecutorFailure),
+        ],
+        prefix: Prefix::Result,
+        selectors: &[
+            Select::Is(Sel::DispatchIsOpen),
+            Select::Not(Sel::RetriesExhausted),
+        ],
+        effects: &[Effect::DispatchClosed, Effect::RetriesPlusOne],
+        records: &[
+            ev!(ExecutorCallRecorded),
+            ev!(ResultRejected),
+            ev!(StepRetried),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I29,
+        from: X,
+        input: &[
+            InputKind::StepResult(ResultOutcome::Refused),
+            InputKind::Input(In::ExecutorFailure),
+        ],
+        prefix: Prefix::Result,
+        selectors: &[
+            Select::Is(Sel::DispatchIsOpen),
+            Select::Is(Sel::RetriesExhausted),
+        ],
+        effects: &[
+            Effect::DispatchClosed,
+            Effect::Hold(HoldReason::ExecutorFailure),
+        ],
+        records: &[
+            ev!(ExecutorCallRecorded),
+            ev!(ResultRejected),
+            ev!(StepFailed),
+            ev!(IssueBlocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I30,
+        from: N,
+        input: &[InputKind::Input(In::SessionEndRequested)],
+        selectors: &[Select::Is(Sel::HandoverCarried)],
+        guards: &[Guard::OfRow(T::S2)],
+        effects: &[Effect::Released],
+        records: &[Record::Chain(T::S2)],
+        ..ROW
+    },
+    Transition {
+        id: T::I31,
+        from: N,
+        input: &[InputKind::LeaseEnded],
+        effects: &[Effect::Released, Effect::DispatchCancelled],
+        records: &[ev!(CheckoutReleased), ev!(ArtifactStatusChanged)],
+        ..ROW
+    },
+    Transition {
+        id: T::I32,
+        from: N,
+        input: &[InputKind::HoldsInput],
+        selectors: &[Select::Is(Sel::Held)],
+        guards: &[Guard::HoldsTable],
+        to: &[Target::HoldsTarget, to(IssueStep::PullRequest)],
+        effects: &[Effect::NamedHoldRemoved],
+        records: &[
+            ev!(ApprovalRecorded),
+            ev!(StepCompleted),
+            ev!(IssueUnblocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I33,
+        from: N,
+        input: &[InputKind::Input(In::StopRequested)],
+        guards: &[Guard::Check(G::ActorIsApprover)],
+        effects: &[
+            Effect::Hold(HoldReason::StoppedByPerson),
+            Effect::DispatchCancelled,
+        ],
+        records: &[ev!(IssueBlocked)],
+        ..ROW
+    },
+    Transition {
+        id: T::I34,
+        from: N,
+        input: &[InputKind::Input(In::StatusChangeRequested)],
+        guards: &[
+            Guard::Check(G::TransitionAllowed),
+            Guard::Check(G::ActorIsApprover),
+        ],
+        to: &[Target::Issue(IssueState::Superseded)],
+        effects: &[
+            Effect::DispatchCancelled,
+            Effect::HoldsCleared,
+            Effect::ClosedPullRequestDropped,
+            Effect::Released,
+        ],
+        records: &[
+            Record::Event(pending::ISSUE_SUPERSEDED),
+            ev!(CheckoutReleased),
+            ev!(GateWithdrawn),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I35,
+        from: N,
+        input: &[InputKind::Input(In::IssueClosed)],
+        selectors: &[Select::Not(Sel::ClosedByPullRequest)],
+        effects: &[Effect::Hold(HoldReason::ReconciliationRequired)],
+        records: &[ev!(ReconciliationRequired), ev!(IssueBlocked)],
+        ..ROW
+    },
+    Transition {
+        id: T::I36,
+        from: &[DONE, SUPERSEDED],
+        input: &[InputKind::AnyObservation],
+        records: &[ev!(ReconciliationRequired)],
+        ..ROW
+    },
+    Transition {
+        id: T::I37,
+        from: N,
+        input: &[InputKind::Input(In::TrackerBlockInvalid)],
+        effects: &[Effect::Hold(HoldReason::Question)],
+        records: &[ev!(GateOpened), ev!(IssueBlocked)],
+        ..ROW
+    },
+    Transition {
+        id: T::I38,
+        from: &[REVIEW],
+        input: &[InputKind::StepResult(ResultOutcome::Completed)],
+        prefix: Prefix::ExecutorResult,
+        selectors: &[
+            Select::Is(Sel::LastLens),
+            Select::Is(Sel::TallyNeedsValidation),
+        ],
+        guards: &[Guard::OfRow(T::I13)],
+        effects: &[Effect::DispatchClosed, Effect::Hold(HoldReason::Question)],
+        records: &[
+            ev!(ExecutorCallRecorded),
+            ev!(RulingRecorded),
+            Record::ChecklistEvents,
+            ev!(CoverageVerdict),
+            ev!(StepCompleted),
+            ev!(GateOpened),
+            ev!(IssueBlocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I39,
+        from: &[PULL_REQUEST, MERGE],
+        input: &[
+            InputKind::Input(In::PullRequestOpened),
+            InputKind::Input(In::PullRequestSynchronized),
+            InputKind::Input(In::PullRequestChecksCompleted),
+            InputKind::Chained,
+        ],
+        selectors: &[
+            Select::ForInput(
+                InputKind::Input(In::PullRequestOpened),
+                &[Select::Not(Sel::ObservedHeadIsVerified)],
+            ),
+            Select::ForInput(
+                InputKind::Input(In::PullRequestSynchronized),
+                &[Select::Not(Sel::ObservedHeadIsVerified)],
+            ),
+            Select::ForInput(
+                InputKind::Input(In::PullRequestChecksCompleted),
+                &[
+                    Select::Is(Sel::AtPullRequest),
+                    Select::Is(Sel::CheckRunAtThePullRequest),
+                    Select::When(C::MovedAfterVerify),
+                    Select::When(C::RequiredChecksGreen),
+                    Select::Unless(C::VerifiedHeadUnpublished),
+                ],
+            ),
+            Select::ForInput(InputKind::Chained, &[Select::When(C::MovedAfterVerify)]),
+        ],
+        guards: &[Guard::ForInput(
+            InputKind::Input(In::PullRequestSynchronized),
+            G::NewHead,
+        )],
+        conditions: &[
+            C::NewHead,
+            C::MovedAfterVerify,
+            C::VerifiedHeadUnpublished,
+            C::RequiredChecksGreen,
+        ],
+        to: &[to(IssueStep::Verify)],
+        effects: &[
+            Effect::PullRequestRecorded,
+            Effect::HeadRecorded,
+            Effect::DispatchCancelled,
+            Effect::VerifiedHeadCleared,
+            Effect::HoldRemoved(HoldReason::PullRequestClosed),
+            Effect::ClosedPullRequestDropped,
+        ],
+        records: &[
+            Record::ObservedEvent,
+            ev!(GateWithdrawn),
+            ev!(IssueUnblocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I41,
+        from: &[REANALYSIS, COUNTER_REVIEW, CHECKLIST, BUILD, VERIFY, REVIEW],
+        input: &[InputKind::Input(In::PullRequestSynchronized)],
+        selectors: &[
+            Select::Is(Sel::PullRequestRecorded),
+            Select::Is(Sel::ReviewAtVerifiedHead),
+        ],
+        ..RECORDS_A_NEW_HEAD
+    },
+    Transition {
+        id: T::I42,
+        from: N_EXCEPT_PULL_REQUEST,
+        input: &[InputKind::Input(In::PullRequestChecksCompleted)],
+        selectors: &[
+            Select::Is(Sel::PullRequestRecorded),
+            Select::Is(Sel::ObservedAtRecordedHead),
+            Select::Is(Sel::NoFailureAtMerge),
+        ],
+        conditions: &[C::RequiredCheckFailed],
+        effects: &[Effect::ChecksUpdated],
+        records: &[ev!(PullRequestChecksCompleted)],
+        ..ROW
+    },
+    Transition {
+        id: T::I43,
+        from: &[REVIEW],
+        input: &[
+            InputKind::Input(In::BranchChangesObserved),
+            InputKind::Input(In::PullRequestSynchronized),
+        ],
+        selectors: &[Select::Not(Sel::ObservedHeadIsVerified)],
+        guards: &[Guard::ForInput(
+            InputKind::Input(In::PullRequestSynchronized),
+            G::NewHead,
+        )],
+        conditions: &[C::NewHead],
+        to: &[to(IssueStep::Verify)],
+        effects: &[
+            Effect::DispatchCancelled,
+            Effect::VerifiedHeadCleared,
+            Effect::HoldRemoved(HoldReason::ReconciliationRequired),
+            Effect::HeadRecorded,
+            Effect::HeadPendingCleared,
+        ],
+        records: &[
+            Record::ObservedEvent,
+            ev!(GateWithdrawn),
+            ev!(IssueUnblocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I44,
+        from: &[PULL_REQUEST],
+        input: &[InputKind::StepResult(ResultOutcome::Completed)],
+        prefix: Prefix::Result,
+        selectors: &[Select::Is(Sel::DispatchIsOpen)],
+        guards: &[
+            Guard::Check(G::ResultSchemaValid),
+            Guard::Check(G::ResultHeadIsVerified),
+        ],
+        conditions: &[C::AtVerifiedHead, C::MovedAfterVerify],
+        effects: &[
+            Effect::DispatchClosed,
+            Effect::Released,
+            Effect::PullRequestStepCompleted,
+            Effect::PullRequestPassCompleted,
+        ],
+        records: &[
+            ev!(StepCompleted),
+            ev!(CheckoutReleased),
+            Record::ChainOneOf(ROW_OF_THE_CHECKS),
+            Record::Chain(T::I39),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I45,
+        from: N,
+        input: &[InputKind::Input(In::IssueClosed)],
+        selectors: &[Select::Is(Sel::ClosedByPullRequest)],
+        records: &[ev!(InputIgnored)],
+        ..ROW
+    },
+    Transition {
+        id: T::I46,
+        from: &[REVIEW],
+        input: &[InputKind::Input(In::StepRequested)],
+        selectors: &[Select::Is(Sel::NoCoverageUnit)],
+        guards: &[Guard::OfRow(T::I3)],
+        effects: &[Effect::Hold(HoldReason::Question)],
+        records: &[ev!(GateOpened), ev!(IssueBlocked)],
+        before: Before::Rows(&[T::I4]),
+        ..ROW
+    },
+    Transition {
+        id: T::I47,
+        from: N,
+        input: &[InputKind::Input(In::PullRequestChecksCompleted)],
+        selectors: &[
+            Select::Is(Sel::PullRequestRecorded),
+            Select::Is(Sel::HeadNotInHeads),
+        ],
+        effects: &[Effect::PendingChecksKept],
+        records: &[ev!(PullRequestChecksCompleted)],
+        ..ROW
+    },
+    Transition {
+        id: T::I48,
+        from: &[REVIEW],
+        input: &[InputKind::Input(In::BranchChangesObserved)],
+        selectors: &[
+            Select::Not(Sel::DispatchIsOpen),
+            Select::Is(Sel::ObservedHeadIsVerified),
+            Select::Is(Sel::TierSmall),
+        ],
+        conditions: &[C::MovedAfterVerify],
+        to: &[to(IssueStep::PullRequest)],
+        effects: &[
+            Effect::ChangedPathsRecorded,
+            Effect::PullRequestPassCleared,
+            Effect::HoldRemoved(HoldReason::ReconciliationRequired),
+        ],
+        records: &[
+            ev!(BranchChangesObserved),
+            ev!(StepCompleted),
+            ev!(GateWithdrawn),
+            Record::Chain(T::I39),
+            ev!(IssueUnblocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::I49,
+        from: &[PULL_REQUEST],
+        input: &[InputKind::Input(In::PullRequestChecksCompleted)],
+        selectors: &[
+            Select::Is(Sel::DispatchIsOpen),
+            Select::Is(Sel::PullRequestRecorded),
+            Select::Is(Sel::ObservedAtRecordedHead),
+        ],
+        effects: &[Effect::ChecksUpdated],
+        records: &[ev!(PullRequestChecksCompleted)],
+        ..ROW
+    },
+    Transition {
+        id: T::I50,
+        from: N,
+        input: &[InputKind::Input(In::BranchChangesObserved)],
+        selectors: &[Select::NotRow(T::I43), Select::NotRow(T::I48)],
+        effects: &[
+            Effect::ChangedPathsRecorded,
+            Effect::HoldRemoved(HoldReason::ReconciliationRequired),
+        ],
+        records: &[ev!(BranchChangesObserved), ev!(IssueUnblocked)],
+        ..ROW
+    },
+    Transition {
+        id: T::I51,
+        from: &[PULL_REQUEST],
+        input: &[InputKind::Input(In::PullRequestChecksCompleted)],
+        selectors: &[
+            Select::Is(Sel::CheckRunAtThePullRequest),
+            Select::Is(Sel::ChecksUndecidedOrUnpublished),
+        ],
+        conditions: &[
+            C::VerifiedHeadUnpublished,
+            C::RequiredChecksGreen,
+            C::RequiredCheckFailed,
+        ],
+        effects: &[Effect::ChecksUpdated],
+        records: &[ev!(PullRequestChecksCompleted)],
+        ..ROW
+    },
+    Transition {
+        id: T::I52,
+        from: &[COUNTER_REVIEW, CHECKLIST, BUILD, REVIEW],
+        input: &[InputKind::StepResult(ResultOutcome::Any)],
+        prefix: Prefix::ExecutorResult,
+        selectors: &[
+            Select::Is(Sel::DispatchIsOpen),
+            Select::Is(Sel::RefutesItem),
+        ],
+        guards: &[
+            Guard::OfOutcomeRowExceptItems,
+            Guard::Check(G::RefutationAdmitted),
+        ],
+        to: &[Target::RefutedStep],
+        effects: &[
+            Effect::DispatchClosed,
+            Effect::VerifiedHeadCleared,
+            Effect::ItemsReopened,
+            Effect::ReviewAbandoned,
+            Effect::AttemptPlusOne,
+        ],
+        records: &[
+            ev!(ExecutorCallRecorded),
+            ev!(RulingRecorded),
+            Record::ChecklistEvents,
+            ev!(StepCompleted),
+            ev!(AttemptFailed),
+        ],
+        before: Before::Rows(&[T::I7, T::I8, T::I9, T::I13, T::I14, T::I27, T::I38]),
+        ..ROW
+    },
+    Transition {
+        id: T::I53,
+        from: N,
+        input: &[InputKind::Input(In::BranchChangesObserved)],
+        selectors: &[Select::Is(Sel::StatusOrLaneConflict)],
+        to: &[Target::SelectedRow],
+        effects: &[
+            Effect::Hold(HoldReason::ReconciliationRequired),
+            Effect::Hold(HoldReason::Question),
+        ],
+        records: &[
+            ev!(BranchChangesObserved),
+            Record::SelectedRow,
+            ev!(ReconciliationRequired),
+            ev!(IssueBlocked),
+            ev!(GateOpened),
+            ev!(IssueBlocked),
+            ev!(GateWaived),
+            Record::ResolutionEvents,
+        ],
+        before: Before::Rows(&[T::I43, T::I48, T::I50]),
+        ..ROW
+    },
+    Transition {
+        id: T::I54,
+        from: &[PULL_REQUEST],
+        input: &[
+            InputKind::Input(In::PullRequestChecksCompleted),
+            InputKind::Chained,
+        ],
+        selectors: &[
+            Select::Is(Sel::CheckRunAtThePullRequest),
+            Select::When(C::RequiredChecksGreen),
+            Select::When(C::AtVerifiedHead),
+            Select::Not(Sel::ItemsConfirmedOrDropped),
+        ],
+        conditions: &[C::AtVerifiedHead, C::RequiredChecksGreen],
+        effects: &[Effect::Hold(HoldReason::ReconciliationRequired)],
+        records: &[
+            ev!(PullRequestChecksCompleted),
+            ev!(ReconciliationRequired),
+            ev!(IssueBlocked),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::S1,
+        from: &[Source::Session(SessionPhase::None)],
+        input: &[InputKind::Input(In::SessionStartRequested)],
+        to: &[Target::Session(SessionPhase::Open)],
+        records: &[ev!(SessionStarted)],
+        ..ROW
+    },
+    Transition {
+        id: T::S2,
+        from: &[SESSION_OPEN],
+        input: &[InputKind::Input(In::SessionEndRequested)],
+        selectors: &[Select::Is(Sel::HandoverCarried)],
+        guards: &[
+            Guard::Check(G::SenderHoldsSession),
+            Guard::Check(G::SessionHoldsCheckout),
+            Guard::Check(G::HandoverValid),
+            Guard::Check(G::HandoverWithinBudget),
+        ],
+        to: &[Target::Session(SessionPhase::Ended)],
+        effects: &[Effect::Released],
+        records: &[
+            ev!(HandoverRecorded),
+            ev!(RulingRecorded),
+            ev!(CheckoutReleased),
+            ev!(SessionEnded),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::S3,
+        from: &[SESSION_OPEN],
+        input: &[InputKind::Input(In::SessionEndRequested)],
+        selectors: &[Select::Not(Sel::HandoverCarried)],
+        guards: &[
+            Guard::Check(G::SenderHoldsSession),
+            Guard::Check(G::SessionHoldsNoCheckout),
+        ],
+        to: &[Target::Session(SessionPhase::Ended)],
+        records: &[ev!(SessionEnded)],
+        ..ROW
+    },
+    Transition {
+        id: T::S4,
+        from: &[SESSION_OPEN],
+        input: &[InputKind::Input(In::LeaseRenewalRequested)],
+        guards: &[
+            Guard::Check(G::SenderHoldsSession),
+            Guard::Check(G::SessionHoldsCheckout),
+        ],
+        to: &[Target::Session(SessionPhase::Open)],
+        effects: &[Effect::LeaseExtended],
+        records: &[ev!(LeaseRenewed)],
+        ..ROW
+    },
+    Transition {
+        id: T::S5,
+        from: &[Source::Session(SessionPhase::Abandoned), SESSION_OPEN],
+        input: &[InputKind::Input(In::HandoverSubmitted)],
+        guards: &[
+            Guard::Check(G::LateHandoverAllowed),
+            Guard::Check(G::HandoverValid),
+            Guard::Check(G::HandoverWithinBudget),
+        ],
+        records: &[ev!(ExecutorCallRecorded), ev!(HandoverRecorded)],
+        ..ROW
+    },
+    Transition {
+        id: T::S6,
+        from: &[SESSION_OPEN],
+        input: &[InputKind::LeaseEnded],
+        to: &[Target::Session(SessionPhase::Abandoned)],
+        records: &[Record::Chain(T::I31), ev!(SessionEnded)],
+        ..ROW
+    },
+    Transition {
+        id: T::G1,
+        from: &[Source::Gate(GatePhase::None)],
+        input: &[InputKind::ApprovalState],
+        selectors: &[Select::NotRow(T::G7)],
+        to: &[Target::Gate(GatePhase::Pending)],
+        records: &[ev!(GateOpened)],
+        ..ROW
+    },
+    Transition {
+        id: T::G2,
+        from: &[GATE_PENDING],
+        input: &[InputKind::Input(In::Approval)],
+        selectors: &[Select::Is(Sel::DecisionApprove)],
+        guards: &[Guard::Check(G::ActorIsApprover), Guard::Subject],
+        to: &[Target::Gate(GatePhase::Resolved)],
+        records: &[
+            ev!(ApprovalRecorded),
+            ev!(GateResolved),
+            ev!(ArtifactStatusChanged),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::G3,
+        from: &[GATE_PENDING],
+        input: &[InputKind::Input(In::Approval)],
+        selectors: &[Select::Not(Sel::DecisionApprove)],
+        guards: &[Guard::Check(G::ActorIsApprover)],
+        to: &[Target::Gate(GatePhase::Resolved)],
+        records: &[
+            ev!(ApprovalRecorded),
+            ev!(GateResolved),
+            ev!(ArtifactStatusChanged),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::G4,
+        from: &[GATE_PENDING],
+        input: &[InputKind::Input(In::Answer)],
+        selectors: &[Select::Is(Sel::QuestionGate)],
+        guards: &[
+            Guard::Check(G::ActorIsApprover),
+            Guard::Check(G::OptionKnown),
+        ],
+        to: &[Target::Gate(GatePhase::Resolved)],
+        records: &[ev!(QuestionAnswered), ev!(GateResolved)],
+        ..ROW
+    },
+    Transition {
+        id: T::G5,
+        from: &[GATE_PENDING],
+        input: &[InputKind::WithdrawalTrigger],
+        to: &[Target::Gate(GatePhase::Withdrawn)],
+        records: &[
+            ev!(GateWithdrawn),
+            ev!(ArtifactStatusChanged),
+            ev!(GateOpened),
+        ],
+        ..ROW
+    },
+    Transition {
+        id: T::G6,
+        from: &[GATE_PENDING],
+        input: &[InputKind::Input(In::Approval), InputKind::Input(In::Answer)],
+        selectors: &[Select::Is(Sel::GuardsFail)],
+        to: &[Target::Gate(GatePhase::Pending)],
+        records: &[ev!(InputIgnored)],
+        ..ROW
+    },
+    Transition {
+        id: T::G7,
+        from: &[Source::Gate(GatePhase::None)],
+        input: &[InputKind::ApprovalState],
+        selectors: &[
+            Select::Is(Sel::GateClassWaived),
+            Select::Is(Sel::SubjectGuardsHold),
+            Select::Is(Sel::CounterReviewRecorded),
+            Select::Is(Sel::MergeWaivable),
+        ],
+        to: &[Target::Gate(GatePhase::None)],
+        records: &[
+            ev!(GateWaived),
+            Record::ResolutionEvents,
+            Record::ApprovalRow,
+        ],
+        ..ROW
+    },
+];
