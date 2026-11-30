@@ -13,8 +13,8 @@ Green local checks of what the branch touches (CI runs the full gate), a review 
 ## Steps
 1. **Gate.** Run the checks of what the branch touches (AGENTS.md, How work is done here,
    item 5; ADR 0033, C5): `uv run just python` for Python; `cargo fmt --all --check`,
-   `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` for each
-   touched crate, plus `uv run just mutants --in-diff <file>` for a pure crate;
+   `cargo clippy -p <crate> --all-targets -- -D warnings`, `cargo test -p <crate>` and
+   `uv run just rustdoc` for each touched crate, plus `uv run just mutants --in-diff <file>` for a pure crate;
    `uv run just process` for scripts, roadmap, sprints and `.agents/`; `uv run just schemas`
    for contracts; `uv run just validate` for specifications and other artifacts;
    `uv run just style` and `uv run just i18n` for documentation. CI runs the full gate in

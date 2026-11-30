@@ -49,8 +49,8 @@ structural.
 4. Test first where it pays: acceptance criteria and bug fixes.
 5. Before a pull request, run the checks of what the change touches (ADR 0033, C5):
    `uv run just python` for Python, `cargo fmt --all --check`,
-   `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` for the
-   touched crates, `uv run just process` for scripts, roadmap and agents, `uv run just schemas`
+   `cargo clippy -p <crate> --all-targets -- -D warnings`, `cargo test -p <crate>` and
+   `uv run just rustdoc` for the touched crates, `uv run just process` for scripts, roadmap and agents, `uv run just schemas`
    for contracts, `uv run just validate` for specifications and other artifacts,
    `uv run just style` and `uv run just i18n` for documentation. Then open the pull request
    with `uv run just pr open` (never `gh api` or `gh pr create` directly), which runs
