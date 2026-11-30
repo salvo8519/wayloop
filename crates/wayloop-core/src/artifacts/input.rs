@@ -93,6 +93,16 @@ pub(crate) enum Body {
     },
 }
 
+impl Body {
+    /// The document of a body in the normalised form; `None` for Markdown and an unreadable file.
+    pub(crate) const fn document(&self) -> Option<&Map<String, Value>> {
+        match self {
+            Body::Document { document, .. } => Some(document),
+            Body::Markdown { .. } | Body::Unreadable { .. } => None,
+        }
+    }
+}
+
 /// Every error of the rules of `input`, which passed the input schema of the command, that its
 /// schema cannot state, with the code `command_input`; the input is refused when there is one.
 pub(crate) fn rules(input: &Value) -> Vec<Error> {

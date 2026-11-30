@@ -178,6 +178,12 @@ pub(crate) fn oversized(unit: &str) -> Error {
 /// document of a project is counted. The walk stops as soon as the bound is passed, and uses a
 /// stack of its own, so its cost is bounded by the bound and not by the depth of the value.
 pub(crate) fn within_bound(value: &Value) -> bool {
+    within(value, MAX_INPUT_BYTES)
+}
+
+/// Whether `value` takes at most `limit` counted bytes, counted as in [`within_bound`]; each
+/// value is visited at most once, and the walk stops at the first value beyond `limit`.
+fn within(value: &Value, limit: usize) -> bool {
     let mut counted: usize = 0;
     let mut stack: Vec<&Value> = vec![value];
     while let Some(next) = stack.pop() {
@@ -193,7 +199,7 @@ pub(crate) fn within_bound(value: &Value) -> bool {
             }
             Value::Null | Value::Bool(_) | Value::Number(_) => {}
         }
-        if counted > MAX_INPUT_BYTES {
+        if counted > limit {
             return false;
         }
     }
@@ -401,6 +407,48 @@ mod tests {
             serde_json::Value::Null;
             many - 1
         ])));
+    }
+
+    /// The counted bytes of `value`, written apart from the walk of the core: recursive, with
+    /// no bound, as an independent reference.
+    fn counted(value: &serde_json::Value) -> usize {
+        use crate::artifacts::locations::VALUE_COST_BYTES;
+        VALUE_COST_BYTES
+            + match value {
+                serde_json::Value::String(text) => text.len(),
+                serde_json::Value::Array(items) => items.iter().map(counted).sum(),
+                serde_json::Value::Object(members) => {
+                    members.iter().map(|(k, v)| k.len() + counted(v)).sum()
+                }
+                _ => 0,
+            }
+    }
+
+    fn any_value() -> impl proptest::strategy::Strategy<Value = serde_json::Value> {
+        use proptest::prelude::*;
+        let leaf = prop_oneof![
+            Just(serde_json::Value::Null),
+            any::<bool>().prop_map(serde_json::Value::from),
+            "[a-z\u{e9}]{0,40}".prop_map(serde_json::Value::from),
+        ];
+        leaf.prop_recursive(4, 64, 6, |inner| {
+            prop_oneof![
+                proptest::collection::vec(inner.clone(), 0..6).prop_map(serde_json::Value::from),
+                proptest::collection::btree_map("[a-z]{0,8}", inner, 0..6)
+                    .prop_map(|m| serde_json::Value::Object(m.into_iter().collect())),
+            ]
+        })
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn the_bounded_walk_agrees_with_the_full_count(
+            value in any_value(),
+            limit in 0_usize..4_000,
+        ) {
+            // #416: the walk that stops early gives the verdict of the full count.
+            proptest::prop_assert_eq!(super::within(&value, limit), counted(&value) <= limit);
+        }
     }
 
     #[test]

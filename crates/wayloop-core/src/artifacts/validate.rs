@@ -25,7 +25,7 @@ use wayloop_schemas::validate::{
     ArtifactFolder, DocumentSummary, InputKind, Origin, Policy, ReadBound, RoadmapFault,
     RoadmapUnreadable, ValidateData, Waiver,
 };
-use wayloop_schemas::value::ProjectPath;
+use wayloop_schemas::value::{Line, ProjectPath};
 use wayloop_schemas::{DefaultApplied, Diagnostics, ErrorReport, NotDone, NotDoneReason, Outcome};
 
 use super::identifiers::{self, Indexed};
@@ -125,32 +125,19 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
     let id = identifiers::id_pointer();
     let title = crate::naming::titles::pointer();
     // The position counts in u64, the type of `document`, so it needs no conversion.
-    for ((document, entry), normalisation) in (0_u64..).zip(&entries).zip(normalisations) {
+    for ((document, entry), mut normalisation) in (0_u64..).zip(&entries).zip(normalisations) {
         let first = validation.errors.len();
         let first_default = validation.defaults_applied.len();
-        validation.errors.extend(normalisation.errors);
+        validation.errors.append(&mut normalisation.errors);
         validation
             .defaults_applied
-            .extend(normalisation.defaults_applied);
+            .append(&mut normalisation.defaults_applied);
         let checked_from = validation.errors.len();
         let (summary, read) = check_entry(entry, kinds, &mut validation, &mut beyond_set);
-        // An error of the schema at a member the normalisation withheld is not reported twice,
-        // and an error of a specification read from Markdown names its place there (#416).
         let checked = validation.errors.split_off(checked_from);
-        let withheld = &normalisation.withheld;
-        let from_markdown = match &entry.body {
-            Body::Document { document, .. } if normalisation.markdown => Some(document),
-            _ => None,
-        };
-        validation.errors.extend(
-            checked
-                .into_iter()
-                .filter(|e| !withheld.contains(e.pointer()))
-                .map(|e| match from_markdown {
-                    Some(document) => markdown::told(e, document),
-                    None => e,
-                }),
-        );
+        validation
+            .errors
+            .extend(schema_errors(checked, entry, &normalisation));
         let found = validation.errors.get_mut(first..).unwrap_or_default();
         let id_refused = found.iter().any(|error| *error.pointer() == id);
         let title_refused = found.iter().any(|error| *error.pointer() == title);
@@ -197,6 +184,28 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
     );
     validation.not_done = not_done.into_iter().collect();
     validation
+}
+
+/// The errors of the schema `checked` of `entry`, normalised as `normalisation` says: an error at
+/// a member the normalisation withheld is not reported twice, and an error of a specification
+/// read from Markdown names its place there (#416).
+fn schema_errors(
+    checked: Vec<Error>,
+    entry: &Entry,
+    normalisation: &markdown::Normalised,
+) -> Vec<Error> {
+    let from_markdown = normalisation
+        .markdown
+        .then(|| entry.body.document())
+        .flatten();
+    checked
+        .into_iter()
+        .filter(|e| !normalisation.withheld.contains(e.pointer()))
+        .map(|e| match from_markdown {
+            Some(document) => markdown::told(e, document),
+            None => e,
+        })
+        .collect()
 }
 
 /// The stages across the set, on the artifacts of `index`, the titles of `titled` and the
@@ -396,6 +405,51 @@ impl BeyondSet {
             reported: false,
         }
     }
+
+    /// The error of the unreadable `entry`, whose parser stopped at `line` with `message`, for
+    /// the bound of size `bound` if any: `syntax` for a fault of its text, `length` for a bound
+    /// of size, and for the bound of the set one error only, at the first entry, which counts
+    /// them all (#416); `None` for every later entry beyond the bound of the set.
+    fn unreadable(
+        &mut self,
+        entry: &Entry,
+        line: Line,
+        message: &str,
+        bound: Option<ReadBound>,
+    ) -> Option<Error> {
+        if bound == Some(ReadBound::Set) && core::mem::replace(&mut self.reported, true) {
+            return None;
+        }
+        let (text, reason) = match bound {
+            None => (
+                format!("The file could not be parsed: {message}"),
+                Reason::Syntax,
+            ),
+            Some(ReadBound::Set) => (
+                format!(
+                    "The files of the set take more than {MAX_PROJECT_BYTES} counted bytes, an \
+                     estimate of their memory: this file and every other file read after that \
+                     bound, {} files, were not loaded; validate a smaller set.",
+                    self.count
+                ),
+                Reason::Length,
+            ),
+            Some(ReadBound::File | ReadBound::Document) => (
+                format!("The file was not loaded: {message}"),
+                Reason::Length,
+            ),
+        };
+        let mut error = Error::new(codes::ARTIFACT_SCHEMA, text, Pointer::root(), reason);
+        // The parser gives the line itself; the input refuses an unreadable entry without a
+        // file origin.
+        if let Some(Place::File(file)) = &entry.origin {
+            error = error.with_location(crate::Source::File {
+                file: file.clone(),
+                line: Some(line),
+            });
+        }
+        Some(error)
+    }
 }
 
 /// What checking one entry gave: its summary and, for an artifact that passed its schema, the
@@ -418,41 +472,8 @@ fn check_entry(
             message,
             bound,
         } => {
-            // A file not loaded for the bound of the set is reported once, at the first of them,
-            // which counts them all (#416).
-            let set = *bound == Some(ReadBound::Set);
-            if set && core::mem::replace(&mut beyond_set.reported, true) {
-                return (summary(None, None, origin), None);
-            }
-            let (text, reason) = match bound {
-                None => (
-                    format!("The file could not be parsed: {message}"),
-                    Reason::Syntax,
-                ),
-                Some(ReadBound::Set) => (
-                    format!(
-                        "The files of the set take more than {MAX_PROJECT_BYTES} counted bytes, \
-                         an estimate of their memory: this file and every other file read after \
-                         that bound, {} files, were not loaded; validate a smaller set.",
-                        beyond_set.count
-                    ),
-                    Reason::Length,
-                ),
-                Some(ReadBound::File | ReadBound::Document) => (
-                    format!("The file was not loaded: {message}"),
-                    Reason::Length,
-                ),
-            };
-            let mut error = Error::new(codes::ARTIFACT_SCHEMA, text, Pointer::root(), reason);
-            // The parser gives the line itself; the input refuses an unreadable entry without
-            // a file origin.
-            if let Some(Place::File(file)) = &entry.origin {
-                error = error.with_location(crate::Source::File {
-                    file: file.clone(),
-                    line: Some(*line),
-                });
-            }
-            validation.errors.push(error);
+            let error = beyond_set.unreadable(entry, *line, message, *bound);
+            validation.errors.extend(error);
             (summary(None, None, origin), None)
         }
         Body::Markdown { .. } => {
