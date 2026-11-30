@@ -11,11 +11,30 @@
 //! or reused (ADR 0009 C8). A code whose row in the table Errors gives a shape of `found` is a
 //! [`FoundCode`] of that shape.
 
-use wayloop_schemas::FoundCode;
+use serde_json::{Value, json};
 use wayloop_schemas::hash::DispatchRef;
-use wayloop_schemas::value::IssueNumber;
+use wayloop_schemas::time::Timestamp;
+use wayloop_schemas::tokens::SizeTokens;
+use wayloop_schemas::value::{ActorId, IssueNumber};
+use wayloop_schemas::{Found, FoundCode};
 
 use crate::Code;
+
+/// The shape of `found` of `checkout_held` (SPEC-0003 R10, table of the shapes of `found`): the
+/// holder of the checkout and the end of the lease of its session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckoutHolder {
+    /// The holder of the checkout.
+    pub holder: ActorId,
+    /// The end of the lease of the session that holds it.
+    pub lease_ends_at: Timestamp,
+}
+
+impl Found for CheckoutHolder {
+    fn found(&self) -> Value {
+        json!({"holder": self.holder.found(), "lease_ends_at": self.lease_ends_at.found()})
+    }
+}
 
 /// An input without the field its class requires, or with a field of another class (R4).
 pub const INPUT_CLASS: Code = Code::new("input_class");
@@ -58,7 +77,8 @@ pub const ISSUE_ON_HOLD: Code = Code::new("issue_on_hold");
 /// issue.
 pub const LANE_BUSY: FoundCode<IssueNumber> = FoundCode::new("lane_busy");
 /// The issue is checked out by a session (R19), as SPEC-0003 R10 defines it: readiness.
-pub const CHECKOUT_HELD: Code = Code::new("checkout_held");
+/// `found` is the holder and the end of its lease.
+pub const CHECKOUT_HELD: FoundCode<CheckoutHolder> = FoundCode::new("checkout_held");
 /// The issue is in no lane, or its area is not an area of the recorded policy (R19, R73).
 pub const NOT_IN_LANE: Code = Code::new("not_in_lane");
 /// The issue waits for a person or the tracker, not for an agent (R19): readiness.
@@ -71,9 +91,12 @@ pub const BUDGET_EXHAUSTED: Code = Code::new("budget_exhausted");
 pub const DISPATCH_STALE: Code = Code::new("dispatch_stale");
 /// The sender does not hold the checkout or the session it acts on, as SPEC-0003 R48 defines it
 /// (I3, S2 to S5).
-pub const CHECKOUT_NOT_HELD: Code = Code::new("checkout_not_held");
+/// `found` is the holder of the checkout of the issue or of the session named, absent when the
+/// issue has no checkout.
+pub const CHECKOUT_NOT_HELD: FoundCode<ActorId> = FoundCode::new("checkout_not_held");
 /// A hand-over beyond its budget of size tokens, as SPEC-0003 R12 defines it (S2, S5).
-pub const HANDOVER_BUDGET: Code = Code::new("handover_budget");
+/// `found` is the measured size in size tokens.
+pub const HANDOVER_BUDGET: FoundCode<SizeTokens> = FoundCode::new("handover_budget");
 /// The agent named to check work is an agent that did that work (I3, R49, R81, P3).
 pub const VERIFIER_NOT_INDEPENDENT: Code = Code::new("verifier_not_independent");
 /// A lens other than the one R49 requires next (I3).

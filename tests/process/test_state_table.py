@@ -38,24 +38,6 @@ LEDGER = ROOT / "specs" / "0003-ledger" / "spec.md"
 COPY = ROOT / "crates" / "wayloop-core" / "tests" / "state_table.txt"
 STATE = ROOT / "crates" / "wayloop-core" / "src" / "state" / "mod.rs"
 
-ISSUE_STATES = (
-    "open",
-    "claim",
-    "reanalysis",
-    "counter_review",
-    "checklist",
-    "build",
-    "verify",
-    "review",
-    "pull_request",
-    "merge",
-    "done",
-    "superseded",
-)
-# `X`, `N` and the executor steps of section Issue transitions and the table Issue states.
-X = ISSUE_STATES[1:9]
-N = ISSUE_STATES[:10]
-EXECUTOR_STEPS = ("reanalysis", "counter_review", "checklist", "build", "review")
 GATE_STATES = ("pending", "resolved", "withdrawn")
 ROW_ID = re.compile(r"[ISGP]\d+")
 TICKED = re.compile(r"`([a-z_]+)`")
@@ -104,6 +86,25 @@ def catalogue() -> set[str]:
     return kinds
 
 
+def issue_states() -> list[list[str]]:
+    """The rows of the table Issue states: each state with its meaning, actor and turn."""
+    return tables(SPEC.read_text(encoding="utf-8"), "| `issue_state` | Meaning |")
+
+
+# The states of the table Issue states, in its order; `N`, `X` and the executor steps of the
+# introduction of the table Issue transitions: the non-terminal states, the states from `claim`
+# to `pull_request`, and the steps whose start counts a turn.
+ISSUE_STATES = tuple(TICKED.fullmatch(cells[0]).group(1) for cells in issue_states())  # type: ignore[union-attr]
+N = tuple(
+    state
+    for state, cells in zip(ISSUE_STATES, issue_states(), strict=True)
+    if "terminal" not in cells[1]
+)
+X = ISSUE_STATES[ISSUE_STATES.index("claim") : ISSUE_STATES.index("pull_request") + 1]
+EXECUTOR_STEPS = tuple(
+    state for state, cells in zip(ISSUE_STATES, issue_states(), strict=True) if cells[3] == "Yes"
+)
+
 # The inputs of the table Inputs of section Events.
 INPUTS = {
     name
@@ -136,8 +137,19 @@ def sources(table: str, cell: str, rows: dict[str, list[str]]) -> list[str]:
         return list(EXECUTOR_STEPS)
     if text == "Any":
         return list(ISSUE_STATES)
-    # After a semicolon, the column names the states of other rows (I12).
-    text = text.split(";")[0]
+    if ";" in text:
+        # Only I12 writes a second clause: the states of the rows whose failure it applies to,
+        # I52 and the answer `rebuild` of a question `lane_overlap`, which I53 raises in any
+        # non-terminal state (R85). Read explicitly, so that no other clause is read silently.
+        assert text.endswith(
+            "for I52 and a `lane_overlap` resolved by `rebuild`, the state they apply in"
+        ), cell
+        listed = sources(table, text.split(";")[0], rows)
+        return [
+            *listed,
+            *sources(table, rows["I52"][1], rows),
+            *sources(table, rows["I53"][1], rows),
+        ]
     found: list[str] = []
     named = TICKED.findall(text)
     if "`X`" in text:
@@ -220,7 +232,7 @@ def holds(cell: str) -> list[str]:
     found: list[str] = []
     for clause in unbracketed(cell).split(";"):
         for part in re.split(r",(?![^`]*`)", clause):
-            if "removed" in clause:
+            if "removed" in part:
                 continue
             found.extend(re.findall(r"\bhold `(\w+)`", part))
     return found
@@ -243,8 +255,39 @@ RECORDED = re.compile(
     r"|(?:a )?hold `\w+`"
     r"|without `\w+` and `\w+`"
     r"|this `\w+`"
+    r"|`\w+` of [IS]\d+"
     r"|`(?P<kind>\w+)`"
 )
+
+
+# The words in backticks of the column Recorded that are not events: fields, steps, states,
+# reasons and codes that qualify an event. Any other word fails the reader.
+NOT_EVENTS = {
+    "approved",
+    "at_verified_head",
+    "build",
+    "by",
+    "checks",
+    "command",
+    "critical",
+    "draft",
+    "failures",
+    "head_pending",
+    "head_sha",
+    "implementing",
+    "late",
+    "merge",
+    "moved_after_verify",
+    "no_unit_acknowledged",
+    "pull_request",
+    "pull_request_step_completed",
+    "requirement",
+    "resumed_from",
+    "review",
+    "status_change",
+    "status_change_unapproved",
+    "true",
+}
 
 
 def recorded(cell: str, kinds: set[str]) -> list[str]:
@@ -252,6 +295,8 @@ def recorded(cell: str, kinds: set[str]) -> list[str]:
     text = unbracketed(cell)
     if text == "Nothing":
         return []
+    # An event written "last" is recorded after every other event of the row.
+    last = re.search(r"`(\w+)` last\b", text)
     found: list[str] = []
     for match in RECORDED.finditer(text):
         group = match.lastgroup
@@ -269,6 +314,8 @@ def recorded(cell: str, kinds: set[str]) -> list[str]:
         elif group == "kind":
             if value in kinds:
                 found.append(value)
+            else:
+                assert value in NOT_EVENTS, f"{value} is neither an event nor a known word: {cell}"
         elif group is not None:
             found.append(
                 {
@@ -281,7 +328,166 @@ def recorded(cell: str, kinds: set[str]) -> list[str]:
                     "cascade": "artifact_transitions",
                 }[group]
             )
+    if last and last.group(1) in found:
+        found.remove(last.group(1))
+        found.append(last.group(1))
     return found
+
+
+def error_codes() -> list[str]:
+    """Every code of section Errors, in its order."""
+    section = SPEC.read_text(encoding="utf-8").split("### Errors")[1].split("\n### ")[0]
+    return [
+        code
+        for cells in tables(section, "| Requirement or row |")
+        for code in TICKED.findall(cells[1])
+    ]
+
+
+def readiness_codes() -> list[str]:
+    """The codes of the conditions of readiness (R19), in the order of the table of section Ready
+    work and lanes: the guard "ready" of I1 and I2."""
+    codes = set(error_codes())
+    rows = tables(SPEC.read_text(encoding="utf-8"), "| Condition | Code |")
+    return [code for cells in rows for code in TICKED.findall(cells[1]) if code in codes]
+
+
+def subject_codes() -> list[str]:
+    """The codes of the subject guards of every gate kind (R15), in the order of the table
+    Approval states."""
+    codes = set(error_codes())
+    rows = tables(SPEC.read_text(encoding="utf-8"), "| Gate kind | Opened when |")
+    return [code for cells in rows for code in in_brackets(cells[2]) if code in codes]
+
+
+def bracketed_words(cell: str) -> list[tuple[int, str]]:
+    """The words in backticks of `cell` that stand inside brackets, each with its position, in
+    one pass: a bracket inside backticks is part of the word, not a bracket."""
+    found: list[tuple[int, str]] = []
+    depth = 0
+    index = 0
+    while index < len(cell):
+        char = cell[index]
+        if char == "`":
+            end = cell.find("`", index + 1)
+            assert end > index, f"unclosed backtick: {cell}"
+            if depth > 0:
+                found.append((index, cell[index + 1 : end]))
+            index = end + 1
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        index += 1
+    return found
+
+
+def in_brackets(cell: str) -> list[str]:
+    """The words in backticks of `cell` that stand inside brackets, in their order."""
+    return [word for _, word in bracketed_words(cell)]
+
+
+def result_rows(text: str) -> tuple[set[str], list[str], list[str]]:
+    """The executor result rows of the introduction of the table Issue transitions, and the
+    guards that every result row and every executor result row has before its own, read from
+    that introduction as codes."""
+    intro = text.split("Issue transitions. `X` is any state")[1].split("| # | From |")[0]
+    intro = " ".join(intro.split())
+    listed = re.search(r"A result row of an executor step \(([^)]*)\)", intro).group(1)  # type: ignore[union-attr]
+    executor = set(expand(listed))
+    codes = set(error_codes())
+    every = re.search(r"Every result row has, before its own guards, (.*?); a result row", intro)
+    more = re.search(r"also has, after those two, (.*?); and its column Recorded", intro)
+    result = [c for c in in_brackets(every.group(1)) if c in codes]  # type: ignore[union-attr]
+    executor_more = [c for c in in_brackets(more.group(1)) if c in codes]  # type: ignore[union-attr]
+    return executor, result, result + executor_more
+
+
+def expand(listed: str) -> list[str]:
+    """The rows of a list such as `I6 to I9, I13 and I14`, in order."""
+    rows: list[str] = []
+    for start, end in re.findall(r"(I\d+)(?: to (I\d+))?", listed):
+        if end:
+            rows.extend(f"I{k}" for k in range(int(start[1:]), int(end[1:]) + 1))
+        else:
+            rows.append(start)
+    return rows
+
+
+GUARD_WORDS = re.compile(
+    r"(?P<without>As (?P<w>[IS]\d+), without the guard on the items)"
+    r"|(?P<holds>As the table says)"
+    r"|As (?P<alias>[IS]\d+)\b"
+    r"|[Tt]he guards of (?P<of>I\d+)"
+    r"|(?P<failing>the guards of the failing row)"
+    r"|(?P<outcome>[Tt]he guards of the row of its outcome)"
+    r"|(?P<ready>\bready \(R19\))"
+    r"|(?P<subject>subject guards \(R15\))"
+    r"|(?P<handover>hand-over valid and within its budget\b(?! \())"
+)
+
+
+def own_guards(row: str, rows: dict[str, list[str]]) -> list[str]:
+    """The codes of the guards of a row, in the order of its column Guard, without the guards
+    that every result row has: each code written in brackets, and each reference resolved to the
+    codes it names. "As the table says" (I32) is the removal of a hold by an approver (R14); "hand-
+    over valid and within its budget" (S5) are the guards of S2, whose codes the table Errors
+    lists for S2 and S5."""
+    cell = rows[row][3]
+    codes = set(error_codes())
+    events: list[tuple[int, list[str]]] = []
+    for match in GUARD_WORDS.finditer(cell):
+        group = match.lastgroup
+        if group == "without":
+            named = [
+                c for c in own_guards(match.group("w"), rows) if c != "checklist_items_unchecked"
+            ]
+        elif group == "alias":
+            named = own_guards(match.group("alias"), rows)
+        elif group == "of":
+            named = own_guards(match.group("of"), rows)
+        else:
+            named = {
+                "holds": ["actor_not_authorised"],
+                "failing": ["failing_row"],
+                "outcome": ["outcome_row"],
+                "ready": readiness_codes(),
+                "subject": subject_codes(),
+                "handover": ["handover_input", "handover_budget"],
+            }[group or ""]
+        events.append((match.start(), named))
+    events.extend((index, [word]) for index, word in bracketed_words(cell) if word in codes)
+    return [code for _, named in sorted(events, key=lambda e: e[0]) for code in named]
+
+
+def guards(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> list[str]:
+    """The codes of every guard of a row: those of a result row first, then its own."""
+    text = SPEC.read_text(encoding="utf-8")
+    executor, result, executor_result = result_rows(text)
+    results = {
+        name
+        for cells in tables(text, "| Input | Class |")
+        if cells[1] == "Result"
+        for name in TICKED.findall(cells[0])
+    }
+    prefix: list[str] = []
+    if row in executor:
+        prefix = executor_result
+    elif set(inputs_of_row) & results:
+        prefix = result
+    return prefix + own_guards(row, rows)
+
+
+def before(row: str, rows: dict[str, list[str]]) -> str:
+    """The rows a row is evaluated before: every row for the row the introduction of the table
+    Issue transitions names, and the rows of "has priority over" in its column Guard."""
+    text = SPEC.read_text(encoding="utf-8")
+    first = re.search(r"Row (I\d+) is evaluated before every other row", " ".join(text.split()))
+    if first and first.group(1) == row:
+        return "all"
+    priority = re.search(r"has priority over ([^.;]*)", rows[row][3])
+    return " ".join(expand(priority.group(1))) if priority else "-"
 
 
 def row_number(row: str) -> tuple[str, int]:
@@ -309,6 +515,8 @@ def transition_lines() -> list[str]:
                     f"row {row}",
                     "from " + " ".join(sorted(set(sources(table, cells[1], rows)))),
                     "input " + " ".join(sorted(set(inputs(cells[2], rows)))),
+                    "guards " + (" ".join(guards(row, rows, inputs(cells[2], rows))) or "-"),
+                    "before " + before(row, rows),
                     "to " + " ".join(sorted(set(targets(table, cells[5])))),
                     "holds " + (" ".join(sorted(set(holds(cells[5])))) or "-"),
                     "attempt " + ("yes" if "attempt plus one" in cells[5] else "no"),
@@ -393,6 +601,22 @@ def profile_lines() -> list[str]:
     return lines
 
 
+def verifier_rows() -> list[str]:
+    """The rows of a result at `review` that record the checklist events, in their order."""
+    text = SPEC.read_text(encoding="utf-8")
+    rows = {cells[0]: cells for cells in tables(text, "| # | From |")}
+    return sorted(
+        (
+            row
+            for row, cells in rows.items()
+            if row.startswith("I")
+            and "review" in sources("I", cells[1], rows)
+            and "checklist_events" in recorded(cells[6], catalogue())
+        ),
+        key=row_number,
+    )
+
+
 def checklist_lines() -> list[str]:
     """The table Cycle phases and the column Confirmed by of the table Evidence kinds."""
     section = SPEC.read_text(encoding="utf-8").split("### Checklists")[1].split("\n### ")[0]
@@ -416,8 +640,14 @@ def checklist_lines() -> list[str]:
     for cells in tables(section, "| `evidence_kind` |"):
         kind = TICKED.match(cells[0]).group(1)  # type: ignore[union-attr]
         outside, _, review = cells[3].partition("for the phase `review`")
-        who = "engine" if outside.startswith("The engine") else "agent"
-        parts = [f"evidence {kind}", f"outside {who} " + " ".join(ROW_ID.findall(outside))]
+        if outside.startswith("The engine"):
+            who, at = "engine", ROW_ID.findall(outside)
+        else:
+            # A verifier of `review` answers the item in the result of its dispatch: the rows of a
+            # result at `review` whose column Recorded writes the checklist events.
+            assert outside.startswith("A verifier of `review`"), cells
+            who, at = "agent", verifier_rows()
+        parts = [f"evidence {kind}", f"outside {who} " + " ".join(at)]
         parts.append("review " + ("engine " + " ".join(ROW_ID.findall(review)) if review else "-"))
         lines.append(" | ".join(part.strip() for part in parts))
     return lines

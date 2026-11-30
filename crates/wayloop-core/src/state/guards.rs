@@ -176,7 +176,7 @@ impl GuardId {
             Self::SpecificationsApproved => codes::SPECIFICATION_NOT_APPROVED,
             Self::DependenciesDone => codes::DEPENDENCY_NOT_DONE,
             Self::NoHold => codes::ISSUE_ON_HOLD,
-            Self::NoCheckout => codes::CHECKOUT_HELD,
+            Self::NoCheckout => codes::CHECKOUT_HELD.code().clone(),
             Self::LaneFree => codes::LANE_BUSY.code().clone(),
             Self::InOneLane => codes::NOT_IN_LANE,
             Self::EntryChecklistComplete => ENTRY_CHECKLIST_INCOMPLETE,
@@ -184,7 +184,7 @@ impl GuardId {
             Self::SenderHoldsCheckout
             | Self::SenderHoldsSession
             | Self::SessionHoldsCheckout
-            | Self::LateHandoverAllowed => codes::CHECKOUT_NOT_HELD,
+            | Self::LateHandoverAllowed => codes::CHECKOUT_NOT_HELD.code().clone(),
             Self::StepIsCurrent => codes::STEP_MISMATCH,
             Self::NoOpenDispatch => codes::DISPATCH_OPEN.code().clone(),
             Self::CounterReviewerIndependent | Self::ReviewerIndependent => {
@@ -210,7 +210,7 @@ impl GuardId {
             Self::QuestionWithinLimit => QUESTION_LIMIT.code().clone(),
             Self::TransitionAllowed => TRANSITION_REFUSED,
             Self::SessionHoldsNoCheckout | Self::HandoverValid => HANDOVER_INPUT,
-            Self::HandoverWithinBudget => codes::HANDOVER_BUDGET,
+            Self::HandoverWithinBudget => codes::HANDOVER_BUDGET.code().clone(),
             Self::OptionKnown => codes::OPTION_UNKNOWN,
             Self::SubjectValid => codes::SUBJECT_INVALID,
             Self::QuestionsAnswered => codes::QUESTION_UNANSWERED,
@@ -290,8 +290,8 @@ impl GuardId {
 /// The guards of readiness (R19), in the order of the table of section Ready work and lanes:
 /// the guard "ready" of I1 and I2.
 pub const READY: &[GuardId] = &[
-    GuardId::NotTerminal,
     GuardId::NotAwaitingExternal,
+    GuardId::NotTerminal,
     GuardId::TaskApproved,
     GuardId::PlanApproved,
     GuardId::SpecificationsApproved,
@@ -303,6 +303,10 @@ pub const READY: &[GuardId] = &[
     GuardId::EntryChecklistComplete,
     GuardId::IssueBudgetAvailable,
 ];
+
+/// The guards of the removal of a hold by an input of the table Holds (I32): every removal by
+/// a person is by an approver (R14), whose answer to a question has the guards of G4.
+pub const HOLDS_TABLE: &[GuardId] = &[GuardId::ActorIsApprover];
 
 /// The subject guards checked on approval, by gate kind: the column of the table Approval states
 /// (R15), which G2 evaluates for the kind of its gate and G7 reads as its selector. A question
@@ -320,53 +324,76 @@ pub const fn subject_guards(kind: GateKind) -> &'static [GuardId] {
     }
 }
 
-named! {
-    /// A named rule of SPEC-0002 that produces a code of the table Errors outside the guards of
-    /// the rows (R55): a check of the input class, of the configuration or of the revision, the
-    /// refusal of a pair absent from the table, or a code that a row records as its effect.
-    pub enum RuleId {
-        /// The class of the input and its fields (R4).
-        InputClass = "input_class",
-        /// A configuration without an approver (R45, R53).
-        ApproversEmpty = "approvers_empty",
-        /// A list of approvers with a repeated handle (R44, R53).
-        ApproverDuplicate = "approver_duplicate",
-        /// A limit below its minimum (R53).
-        LimitRange = "limit_range",
-        /// A pair of source state and input kind absent from the table (R18).
-        PairAbsent = "pair_absent",
-        /// A policy whose areas overlap (R19, section Ready work and lanes).
-        AreaPathsOverlap = "area_paths_overlap",
-        /// A policy that skips a step other than `counter_review` (R52).
-        SkipNotAllowed = "skip_not_allowed",
-        /// A policy with a profile or waiver that R65 does not enable (R52, R65).
-        WaiverNotAllowed = "waiver_not_allowed",
-        /// A policy that removes a protection of the floor (R52, R61).
-        FloorNotWaivable = "floor_not_waivable",
-        /// A policy whose two lists of overrides name one class (R52).
-        OverrideConflict = "override_conflict",
-        /// A policy that keeps a lower tier of `merge` while it waives a higher one (R52).
-        MergeGatesUnordered = "merge_gates_unordered",
-        /// A policy without `verify_checks` (R78, R52, R53).
-        VerifyChecksEmpty = "verify_checks_empty",
-        /// A configuration without a budget it requires (R53).
-        BudgetMissing = "budget_missing",
-        /// A project name absent or not a slug (R53, section Names of a checkout).
-        ProjectNameInvalid = "project_name_invalid",
-        /// A project step that no rule applies to (P3).
-        ProjectStepNotApplicable = "project_step_not_applicable",
-        /// A reconciliation outside every milestone while no sprint is active (P12).
-        NoActiveSprint = "no_active_sprint",
-        /// A check run or a review at a stale head, recorded by I23 (R37).
-        HeadStale = "head_stale",
-        /// An observation that changes nothing (section Input classes, I45).
-        NoEffect = "no_effect",
-        /// A command at a revision other than the current one (R41).
-        RevisionStale = "revision_stale",
-    }
+/// A named rule of SPEC-0002 that produces a code of the table Errors outside the guards of
+/// the rows (R55): a check of the input class, of the configuration or of the revision, the
+/// refusal of a pair absent from the table, or a code that a row records as its effect. A rule is
+/// named by its code: it has no spelling of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RuleId {
+    /// The class of the input and its fields (R4).
+    InputClass,
+    /// A configuration without an approver (R45, R53).
+    ApproversEmpty,
+    /// A list of approvers with a repeated handle (R44, R53).
+    ApproverDuplicate,
+    /// A limit below its minimum (R53).
+    LimitRange,
+    /// A pair of source state and input kind absent from the table (R18).
+    PairAbsent,
+    /// A policy whose areas overlap (R19, section Ready work and lanes).
+    AreaPathsOverlap,
+    /// A policy that skips a step other than `counter_review` (R52).
+    SkipNotAllowed,
+    /// A policy with a profile or waiver that R65 does not enable (R52, R65).
+    WaiverNotAllowed,
+    /// A policy that removes a protection of the floor (R52, R61).
+    FloorNotWaivable,
+    /// A policy whose two lists of overrides name one class (R52).
+    OverrideConflict,
+    /// A policy that keeps a lower tier of `merge` while it waives a higher one (R52).
+    MergeGatesUnordered,
+    /// A policy without `verify_checks` (R78, R52, R53).
+    VerifyChecksEmpty,
+    /// A configuration without a budget it requires (R53).
+    BudgetMissing,
+    /// A project name absent or not a slug (R53, section Names of a checkout).
+    ProjectNameInvalid,
+    /// A project step that no rule applies to (P3).
+    ProjectStepNotApplicable,
+    /// A reconciliation outside every milestone while no sprint is active (P12).
+    NoActiveSprint,
+    /// A check run or a review at a stale head, recorded by I23 (R37).
+    HeadStale,
+    /// An observation that changes nothing (section Input classes, I45).
+    NoEffect,
+    /// A command at a revision other than the current one (R41).
+    RevisionStale,
 }
 
 impl RuleId {
+    /// Every rule, in the order of declaration.
+    pub const ALL: &'static [Self] = &[
+        Self::InputClass,
+        Self::ApproversEmpty,
+        Self::ApproverDuplicate,
+        Self::LimitRange,
+        Self::PairAbsent,
+        Self::AreaPathsOverlap,
+        Self::SkipNotAllowed,
+        Self::WaiverNotAllowed,
+        Self::FloorNotWaivable,
+        Self::OverrideConflict,
+        Self::MergeGatesUnordered,
+        Self::VerifyChecksEmpty,
+        Self::BudgetMissing,
+        Self::ProjectNameInvalid,
+        Self::ProjectStepNotApplicable,
+        Self::NoActiveSprint,
+        Self::HeadStale,
+        Self::NoEffect,
+        Self::RevisionStale,
+    ];
+
     /// The one code of the rule.
     #[must_use]
     pub fn code(self) -> Code {
@@ -417,5 +444,12 @@ impl RuleId {
             | Self::NoEffect
             | Self::RevisionStale => None,
         }
+    }
+}
+
+/// A rule is written as its code: it has no spelling of its own.
+impl core::fmt::Display for RuleId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.code().id())
     }
 }
