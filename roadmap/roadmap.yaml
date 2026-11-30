@@ -92,6 +92,8 @@ milestones:
           - { issue: 312, title: "Roadmap issues are changed only through the roadmap script", status: done }
           - { issue: 314, title: "A pull request waiting for approval links its issue without closing it", status: done }
           - { issue: 408, title: "Checks of the repository have a budget and a stated risk", status: done }
+          - { issue: 411, title: "Pull request jobs declare a timeout within the budget of the checks", status: done }
+          - { issue: 412, title: "Process files apply the budget of the checks", status: open }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
