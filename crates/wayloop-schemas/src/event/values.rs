@@ -191,10 +191,10 @@ macro_rules! keyed_by_id {
 keyed_by_id!(RiskTier, QuestionCategory);
 
 /// Why a list with a repeated key is not read as a [`SortedSet`].
-const REPEATED: &str = "a list sorted by code point holds each key once";
+const REPEATED: &str = "a list sorted by its key holds each key once";
 
 /// Why a list out of order is not read as a [`SortedSet`].
-const NOT_SORTED: &str = "a list must be sorted by code point";
+const NOT_SORTED: &str = "a list must be sorted by its key";
 
 /// A list sorted by the key of its elements, without two elements of one key, as the
 /// specifications require of approvers, check names, coverage units, paths, path prefixes,

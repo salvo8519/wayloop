@@ -6,8 +6,8 @@
 //! `events`, `schemas/events/<kind>/v<N>.json`, whose schema is the header with the payload of
 //! that kind and the constants `kind` and `schema_version` of its contract ([`Payload`]). The
 //! payloads of the kinds the engine builds are in [`kinds`] and [`checklist`] (owned by
-//! SPEC-0003) and [`machine`] (owned by SPEC-0002), with the value forms only they use in [`values`]; their
-//! contracts are listed once, in `contract::EVENTS`.
+//! SPEC-0003) and [`machine`] (owned by SPEC-0002), with the value forms only they use in
+//! [`values`]; their contracts are listed once, in `contract::EVENTS`.
 //!
 //! The engine reads back every event it wrote, so the contracts of the events are inputs: every
 //! object is closed. An optional member is left out, never written `null` (ADR 0009 C2).
@@ -59,9 +59,39 @@ pub trait Rules {
     }
 }
 
-/// `Ok` when `holds`, the rule `why` broken otherwise: the one form of a rule of [`Rules`].
-pub(crate) const fn rule(holds: bool, why: &'static str) -> Result<(), &'static str> {
+/// `Ok` when `holds`, the rule `why` broken otherwise: the one form of a rule of [`Rules`], and
+/// of the rules of the fold of the ledger in the core.
+///
+/// # Errors
+///
+/// `why` when the rule does not hold.
+pub const fn rule(holds: bool, why: &'static str) -> Result<(), &'static str> {
     if holds { Ok(()) } else { Err(why) }
+}
+
+/// The rule of an event about one issue, which a payload names by leaving its subject out: the
+/// header gives the issue.
+pub(crate) const fn of_an_issue(issue: Option<IssueNumber>) -> Result<(), &'static str> {
+    rule(
+        issue.is_some(),
+        "the event is about the issue of the header, which is given",
+    )
+}
+
+/// The rule of a choice written as a discriminant and one member per value (ADR 0009 C4): of
+/// the values `all`, the member of `chosen` is given and the member of no other value, as
+/// `given` tells for each value. The schema requires the member of the chosen value; this rule
+/// refuses the others, which the subset cannot state.
+pub(crate) fn one_member_of<K: Copy + PartialEq>(
+    all: &[K],
+    chosen: K,
+    given: impl Fn(K) -> bool,
+    why: &'static str,
+) -> Result<(), &'static str> {
+    rule(
+        all.iter().all(|value| given(*value) == (*value == chosen)),
+        why,
+    )
 }
 
 /// The reasons with which a contract type refuses a document that its schema accepts: a value

@@ -11,7 +11,7 @@ use super::values::{
     ByteCount, ByteLimit, DurationMs, ExecutionMode, FormatVersion, Lens, Micros, ModelTurns,
     Occurrence, SortKey, SortedSet, StoredFile,
 };
-use super::{EventKind, Rules, rule};
+use super::{EventKind, Rules, of_an_issue, rule};
 use crate::artifact::{Handover, Ruling};
 use crate::contract::rules;
 use crate::hash::{CommitSha, GateRef, Sha256};
@@ -250,7 +250,10 @@ fn handover_recorded_rules(schema: &mut Schema) {
 /// `counter_review`, `checklist`, `build` or of a lens of `review`, or by a hand-over, and is
 /// recorded in the order given, right after the `executor_call_recorded` of the result or the
 /// `handover_recorded` of the hand-over; the header names the issue, always given, and the cause
-/// names the dispatch of the result or the input of the hand-over.
+/// names the dispatch of the result or the input of the hand-over, never an `external_id`. The
+/// cause is a member of the header, which [`Rules`] does not read, so `decide` in the core keeps
+/// that rule when it writes the event (SPEC-0003, Payloads; #393, decided by the maintainer on
+/// 2026-11-30).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RulingRecorded {
     /// The ruling, as the hand-over record writes one: its `cost_if_wrong` is a text, never a
@@ -265,10 +268,7 @@ pub struct RulingRecorded {
 
 impl Rules for RulingRecorded {
     fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
-        rule(
-            issue.is_some(),
-            "a ruling is recorded for the issue of the header, which is given",
-        )
+        of_an_issue(issue)
     }
 }
 

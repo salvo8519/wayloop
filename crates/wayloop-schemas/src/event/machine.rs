@@ -13,7 +13,7 @@ use super::values::{
     Attempts, Lens, Minutes, PartNumber, Questions, RedoTurns, Retries, RetryNumber,
     RoadmapChanges, SortKey, SortedSet, StoredFile, Turns,
 };
-use super::{Rules, rule};
+use super::{Rules, one_member_of, rule};
 use crate::artifact::{ArtifactKind, SpecReference};
 use crate::contract::rules;
 use crate::hash::{CommitSha, GateRef, Sha256, WaiverRef};
@@ -966,13 +966,28 @@ crate::contract_enum! {
     }
 }
 
+crate::contract_enum! {
+    /// What an approval approves, `approves`, which names the one member that holds it (ADR
+    /// 0009 C4; #393, decided by the maintainer on 2026-11-30). It serialises as its identifier.
+    pub enum ApprovalTarget {
+        /// A gate, by the hash of its `gate_opened` event, in `gate` (SPEC-0001 R17; SPEC-0002 G2,
+        /// G3).
+        Gate = "gate",
+        /// A status change accepted by the removal of the hold of R79, in `status_change` (I32;
+        /// #376).
+        StatusChange = "status_change",
+    }
+}
+
 /// `approval_recorded`: an approval or a rejection by a person (SPEC-0001 R17; SPEC-0002 G2,
 /// G3), or the acceptance of a status change by the removal of the hold of R79 (I32; #376).
-/// Exactly one of `gate` and `status_change` is given.
+/// `approves` names which, and the member it names is the only one of the two given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(transform = approval_recorded_rules)]
 pub struct ApprovalRecorded {
-    /// The gate decided; absent exactly when `status_change` is given.
+    /// What the approval approves: `gate` or `status_change`, the member that holds it.
+    pub approves: ApprovalTarget,
+    /// The gate decided; required when `approves` is `gate`, absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gate: Option<GateRef>,
     /// The decision; `approve` for the acceptance of a status change.
@@ -980,26 +995,40 @@ pub struct ApprovalRecorded {
     /// The tracker handle of the person.
     pub by: TrackerHandle,
     /// For a `roadmap` or `roadmap_change` gate, SHA-256 of the content of the proposal the
-    /// approval carries; absent for the other kinds and without a gate.
+    /// approval carries; absent for the other kinds and when `approves` is `status_change`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal_sha256: Option<Sha256>,
     /// The status change that an approver accepts by removing the hold of R79, with the
-    /// decision `approve`; required when `gate` is absent, absent otherwise (R79; #376, critic
-    /// finding 14).
+    /// decision `approve`; required when `approves` is `status_change`, absent otherwise (R79;
+    /// #376, critic finding 14).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_change: Option<StatusChange>,
 }
 
-/// The rules of `approval_recorded`: a status change without a gate.
+/// The rules of `approval_recorded`: the member that `approves` names is required.
 fn approval_recorded_rules(schema: &mut Schema) {
-    rules::require_if_absent(schema, "gate", &["status_change"]);
+    let members = ApprovalTarget::ALL.map(|target| (target.id(), target.id()));
+    rules::require_member_of_each(schema, "approves", &members);
+}
+
+impl ApprovalRecorded {
+    /// Whether the approval gives the member of `target`.
+    const fn given(&self, target: ApprovalTarget) -> bool {
+        match target {
+            ApprovalTarget::Gate => self.gate.is_some(),
+            ApprovalTarget::StatusChange => self.status_change.is_some(),
+        }
+    }
 }
 
 impl Rules for ApprovalRecorded {
     fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
-        rule(
-            self.gate.is_some() != self.status_change.is_some(),
-            "an approval names a gate or a status change, exactly one",
+        one_member_of(
+            &ApprovalTarget::ALL,
+            self.approves,
+            |target| self.given(target),
+            "an approval gives the member that approves names, gate or status_change, and not \
+             the other",
         )?;
         rule(
             self.proposal_sha256.is_none() || self.gate.is_some(),
@@ -1190,9 +1219,14 @@ fn step_started_rules(schema: &mut Schema) {
         schema,
         "step",
         IssueStep::Review.id(),
-        &["lens", "verifier", "items_due"],
+        &["lens", "items_due"],
     );
-    rules::require_if_equals(schema, "step", IssueStep::CounterReview.id(), &["verifier"]);
+    rules::require_if_in(
+        schema,
+        "step",
+        &VERIFIED_STEPS.map(IssueStep::id),
+        &["verifier"],
+    );
     rules::require_if_in(
         schema,
         "step",
@@ -1323,6 +1357,19 @@ crate::contract_enum! {
     }
 }
 
+impl FailureSource {
+    /// Whether an attempt ended by this source names failing items of the checklist: only the
+    /// checks do, `verify` for its items and the required checks for the `command` items of the
+    /// phase `review` (SPEC-0002 R70; #393, decided by the maintainer on 2026-11-30).
+    #[must_use]
+    pub const fn fails_items(self) -> bool {
+        match self {
+            Self::Verification | Self::PullRequestChecks => true,
+            Self::Review | Self::MergeRejected | Self::Checklist | Self::LaneOverlap => false,
+        }
+    }
+}
+
 /// The failure note of an attempt, which the next brief carries (SPEC-0006 R8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FailureNote {
@@ -1348,7 +1395,11 @@ pub struct AttemptFailed {
     /// failed, as for `review` and `merge_rejected`.
     pub failing_checks: SortedSet<ToolName>,
     /// The identifiers of the items that `verify` reported as failed, sorted by number, each
-    /// once; `[]` when none (R70; #376).
+    /// once; `[]` when none (R70; #376). Only an attempt ended by the checks, `source`
+    /// `verification` or `pull_request_checks`, names failing items, those of the kind
+    /// `command`, `file` or `test` that `verify` confirms and, for the required checks, the
+    /// `command` items of the phase `review`; for any other source it is `[]` (#393, decided by
+    /// the maintainer on 2026-11-30).
     pub failing_items: SortedSet<ItemId>,
     /// For `review`, the coverage units found uncovered, sorted by code point, each once, at
     /// least one; required when `source` is `review`, absent otherwise (#356, decided by the maintainer on
@@ -1375,6 +1426,10 @@ impl Rules for AttemptFailed {
         rule(
             self.uncovered_units.is_none() || self.source == FailureSource::Review,
             "uncovered_units is given only when source is review",
+        )?;
+        rule(
+            self.failing_items.items().is_empty() || self.source.fails_items(),
+            "failing_items is [] unless source is verification or pull_request_checks",
         )
     }
 }

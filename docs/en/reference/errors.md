@@ -21,10 +21,10 @@ page ([wayloop validate](validate.md#errors)).
 | `context_not_fresh` | `conflict` | `result_rejected` | None | None | The context a result names is not the dispatch it answers |
 
 Two codes of the checklists are defined with these contracts but are not carried by an event:
-`verify_checks_empty` refuses a policy whose `verify_checks` is empty, with the reason `missing`;
-`entry_checklist_incomplete` is reported, with the reason `missing`, for an issue that is not
-ready because its entry checklist lacks `requirements`, `coverage_planned` or `depends_on`, the
-missing members in `expected`. Neither carries `found`.
+`verify_checks_empty` refuses a policy whose `verify_checks` is absent or empty, with the reason
+`missing`; `entry_checklist_incomplete` is reported, with the reason `missing`, for an issue that
+is not ready because its entry checklist lacks `requirements`, `coverage_planned` or
+`depends_on`, the missing members in `expected`. Neither carries `found`.
 
 What each event records of an error:
 

@@ -83,18 +83,22 @@ constants `kind` and `schema_version` of its contract. The kinds registered are
 `pull_request_checks_completed`, `pull_request_closed`, `pull_request_merged`,
 `pull_request_opened`, `pull_request_reopened`, `pull_request_review_submitted`,
 `pull_request_synchronized`, `question_answered`, `reconciliation_required`, `result_rejected`,
-`ruling_recorded`, `session_ended`, `session_started`, `step_completed`, `step_failed`, `step_retried`,
-`step_started` and `torn_tail_discarded`. A kind that is not registered is not read. Every
-change of a released version of an event contract is a new version, additive changes included,
-because an older engine refuses a member it does not know. The error codes that the events carry
-are on [Error codes of the ledger events](errors.md).
+`ruling_recorded`, `session_ended`, `session_started`, `step_completed`, `step_failed`,
+`step_retried`, `step_started` and `torn_tail_discarded`. A kind that is not registered is not
+read. Every change of a released version of an event contract is a new version, additive
+changes included, because an older engine refuses a member it does not know. The error codes
+that the events carry are on [Error codes of the ledger events](errors.md).
+
 The identifier of an item of a checklist is in the named format `item-id`, `C` and a number
-from 1 without a leading zero, and lists of identifiers are ordered by that number, `C9` before
-`C10`. An item is `{id, phase, kind}` with the one target member of its evidence kind:
-`check` for `command`, the name of a check as the policy names it; `path` for `file`, a project
-path; `test` for `test`, `{file, name}`; `requirement` for `requirement`, a requirement
-`<spec>/R<k>` or an acceptance criterion `<spec>/R<k>/AC<k>`, in the named format
-`requirement-ref`.
+from 1 to 4294967295 without a leading zero, and lists of identifiers are ordered by that
+number, `C9` before `C10`. An item is `{id, phase, kind}` with the one target member of its
+evidence kind: `check` for `command`, the name of a check as the policy names it; `path` for
+`file`, a project path; `test` for `test`, `{file, name}`; `requirement` for `requirement`, a
+requirement `<spec>/R<k>` or an acceptance criterion `<spec>/R<k>/AC<k>`, in the named format
+`requirement-ref`. A choice between members is written as a discriminant and the member it
+names, and the other members are refused: the evidence of a check names its `form`
+(`head_sha`, `red_commit` or `citations`), and an approval names what it `approves` (`gate` or
+`status_change`).
 
 A version, once released, changes only additively: a new optional input member, a new output
 member, a new `enum` value. Any other change is a new version, published beside the earlier

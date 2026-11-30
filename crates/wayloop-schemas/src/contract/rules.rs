@@ -76,6 +76,16 @@ pub fn require_if_equals(schema: &mut Schema, when: &str, value: impl Into<Value
     require_if_member(schema, when, &json!({"const": value.into()}), then);
 }
 
+/// Requires, for each pair `(value, member)` of `members`, the member `member` whenever the
+/// member `when` equals `value`: the schema of a choice written as a discriminant and one member
+/// per value (ADR 0009 C4), for example `head_sha` when the `form` of an evidence is `head_sha`.
+/// The other members are refused by the rules of the type, since the subset has no negation.
+pub fn require_member_of_each(schema: &mut Schema, when: &str, members: &[(&str, &str)]) {
+    for (value, member) in members {
+        require_if_equals(schema, when, *value, &[member]);
+    }
+}
+
 /// Requires the members `then` whenever the member `when` equals one of `values`, for example
 /// `issue` when `status` is `implementing` or `done`.
 pub fn require_if_in(schema: &mut Schema, when: &str, values: &[&str], then: &[&str]) {

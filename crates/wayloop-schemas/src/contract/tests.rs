@@ -531,6 +531,46 @@ fn a_schema_of_members_without_a_type_counts_as_an_object() {
     }
 }
 
+/// A schema of an object whose `allOf` declares members of the same object again: the entry
+/// applies to the object itself, not to a value inside it.
+fn composed_members(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "description": "An object with the member b.",
+        "type": "object",
+        "properties": {"b": {"description": "A member.", "type": "integer"}},
+        "allOf": [{"properties": {"b": {"description": "The same member.", "type": "integer"}}}]
+    })
+}
+
+/// Level 3, whose member is an object at the fourth level, composed with `allOf`.
+#[derive(JsonSchema)]
+struct ComposedLevel3 {
+    /// A value whose schema composes its members.
+    #[schemars(schema_with = "composed_members")]
+    a: Value,
+}
+
+/// Level 2.
+#[derive(JsonSchema)]
+struct ComposedLevel2 {
+    /// A member.
+    a: ComposedLevel3,
+}
+
+/// Level 1.
+#[derive(JsonSchema)]
+struct ComposedLevel1 {
+    /// A member.
+    a: ComposedLevel2,
+}
+
+#[test]
+fn a_subschema_of_all_of_with_members_is_the_same_object() {
+    // #393, review: an entry of `allOf`, `anyOf` or `oneOf` applies to the object that holds it,
+    // so its `properties` are no new level; a fourth level composed this way is accepted.
+    assert!(schema_for::<ComposedLevel1>(Direction::Output).is_ok());
+}
+
 #[test]
 fn objects_nest_at_most_four_levels() {
     assert_eq!(MAX_OBJECT_LEVELS, 4);

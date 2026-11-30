@@ -5,7 +5,7 @@
     "1": {
       "file": "events/checklist_item_checked/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "9b64eda879711e3d2b6b641240242f472096c2b851680784da5655833d89b6a8"
+      "sha256": "76b31e6a03f86964b9eb5a6566f995e2b98be91aa7ad1d864982b1ca51080314"
     }
   }
 }

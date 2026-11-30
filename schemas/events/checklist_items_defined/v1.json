@@ -149,10 +149,11 @@
       "description": "`checklist_items_defined`: items of the checklist of the issue of the header, defined in the order a result declared them or, for the phase `review`, derived by the engine (SPEC-0003 R64; SPEC-0002 R68; #376).",
       "properties": {
         "items": {
-          "description": "The items, by their identifiers in order, each the next number of the one before it, the first the next free identifier of the issue.",
+          "description": "The items, at least one, by their identifiers in order, each the next number of the one before it, the first the next free identifier of the issue.",
           "items": {
             "$ref": "#/$defs/ChecklistItem"
           },
+          "minItems": 1,
           "type": "array"
         }
       },

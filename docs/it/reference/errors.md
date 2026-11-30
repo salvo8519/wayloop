@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 2f254659f4d6
+source_hash: cc3bed7bdc4a
 ---
 # Codici di errore degli eventi del ledger
 
@@ -25,10 +25,10 @@ membro `found`. I codici di `wayloop validate` sono nella sua pagina
 | `context_not_fresh` | `conflict` | `result_rejected` | Nessuno | Nessuno | Il contesto che un risultato nomina non è il dispatch a cui risponde |
 
 Due codici delle checklist sono definiti con questi contratti ma non sono portati da un evento:
-`verify_checks_empty` rifiuta una policy il cui `verify_checks` è vuoto, con il motivo `missing`;
-`entry_checklist_incomplete` è riportato, con il motivo `missing`, per un'issue non pronta perché
-alla sua checklist di ingresso mancano `requirements`, `coverage_planned` o `depends_on`, i
-membri mancanti in `expected`. Nessuno dei due porta `found`.
+`verify_checks_empty` rifiuta una policy il cui `verify_checks` è assente o vuoto, con il motivo
+`missing`; `entry_checklist_incomplete` è riportato, con il motivo `missing`, per una issue non
+pronta perché alla sua checklist di ingresso mancano `requirements`, `coverage_planned` o
+`depends_on`, i membri mancanti in `expected`. Nessuno dei due porta `found`.
 
 Che cosa registra ciascun evento di un errore:
 

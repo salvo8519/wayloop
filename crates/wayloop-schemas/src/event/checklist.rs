@@ -1,18 +1,16 @@
 //! The payloads of the checklist kinds, whose schema SPEC-0003 owns (section Payloads), version
-//! 1, and the rules of SPEC-0003 R64 that hold across the checklist events of one issue
-//! (SPEC-0002, Checklists; #376, decided by the maintainer on 2026-11-29).
+//! 1, and the rules of one checklist event (SPEC-0002, Checklists; #376, decided by the maintainer
+//! on 2026-11-29).
 //!
 //! An item of the checklist of an issue is `{id, phase, kind}` with the target member of its kind
 //! (#393, decided by the maintainer on 2026-11-30): `id` is `C<k>`, assigned by the engine from 1
 //! in the order the items are declared, never reused; `phase` a value of [`CyclePhase`]; `kind`
-//! the kind of the evidence it requires, and `check`, `path`, `test` or `requirement` its
-//! target. It is
-//! defined by `checklist_items_defined`, checked by `checklist_item_checked`, confirmed by
+//! the kind of the evidence it requires, and `check`, `path`, `test` or `requirement` its target.
+//! It is defined by `checklist_items_defined`, checked by `checklist_item_checked`, confirmed by
 //! `checklist_item_confirmed` and refuted by `checklist_item_refuted`. Each payload keeps the
-//! rules of one event ([`Rules`]); the rules that compare an event with the events before it
-//! for the same issue are kept by [`Checklist`], the fold of the checklist of one issue, which
-//! the loader of the ledger calls in the order of the events and whose refusals it reports, as
-//! those of [`Rules`], with the code `event_schema` and the reason `conflict`.
+//! rules of one event ([`Rules`]). The rules of SPEC-0003 R64 that compare an event with the
+//! events before it for the same issue are decision logic, kept by the fold of the checklist in
+//! `wayloop-core` (`ledger::checklist`, #393, decided by the maintainer on 2026-11-30).
 
 use core::fmt;
 use core::num::NonZeroU32;
@@ -23,7 +21,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::kinds::Citation;
 use super::values::SortKey;
-use super::{Rules, refuse, rule};
+use super::{Rules, of_an_issue, one_member_of, refuse, rule};
 use crate::contract::rules;
 use crate::hash::CommitSha;
 use crate::number::is_counter;
@@ -33,25 +31,21 @@ use crate::value::{
 };
 use crate::{Format, IssueStep, Reason};
 
-/// The letter that starts the identifier of an item, `C<k>`.
-const ITEM_PREFIX: char = 'C';
+/// The letter that starts the identifier of an item, `C<k>`: the one spelling of the prefix,
+/// which the format checker of the core reads too.
+pub const ITEM_PREFIX: &str = "C";
 
-/// The identifier of an item of the checklist of an issue, `C<k>`: `C` and a number from 1
-/// without a leading zero, assigned by the engine in the order the items are declared, never
-/// reused (SPEC-0002 Q39). Its schema is a string in the format `item-id`, which the interpreter
-/// checks with the reason `syntax`, and reading refuses any other form with the same reason
-/// (#393, decided by the maintainer on 2026-11-30). Lists of identifiers are ordered by number,
-/// `C9` before `C10` (#393, decided by the maintainer on 2026-11-30).
+/// The identifier of an item of the checklist of an issue, `C<k>`: `C` and a number from 1 to
+/// 4294967295 (the greatest `u32`) without a leading zero, assigned by the engine in the order the
+/// items are declared, never reused (SPEC-0002 Q39). Its schema is a string in the format
+/// `item-id`, which the interpreter checks with [`ItemId::accepts`] and the reason `syntax`, and
+/// reading refuses any other form with the same reason (#393, decided by the maintainer on
+/// 2026-11-30). Lists of identifiers are ordered by number, `C9` before `C10` (#393, decided by
+/// the maintainer on 2026-11-30).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ItemId(NonZeroU32);
 
 impl ItemId {
-    /// The identifier of number `number`.
-    #[must_use]
-    pub const fn new(number: NonZeroU32) -> Self {
-        Self(number)
-    }
-
     /// The identifier of number `number`; `None` for 0.
     #[must_use]
     pub const fn from_number(number: u32) -> Option<Self> {
@@ -61,18 +55,27 @@ impl ItemId {
         }
     }
 
-    /// The number of the identifier, from 1.
+    /// The number of the identifier, from 1: the position of the item in the order the engine
+    /// assigns them, which the fold of the checklist indexes by.
     #[must_use]
     pub const fn number(self) -> NonZeroU32 {
         self.0
     }
 
-    /// The identifier `text` holds, `C` and a number from 1 without a leading zero; `None` for
-    /// any other text.
+    /// The identifier `text` holds, `C` and a number from 1 to the greatest `u32` without a
+    /// leading zero; `None` for any other text.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let digits = text.strip_prefix(ITEM_PREFIX).filter(|d| is_counter(d))?;
         digits.parse().ok().map(Self)
+    }
+
+    /// Whether `text` is the identifier of an item, the one rule of the format `item-id` that
+    /// the format checker of the core reads, so that the format and the type accept the same
+    /// texts, the bound of the number included.
+    #[must_use]
+    pub fn accepts(text: &str) -> bool {
+        Self::parse(text).is_some()
     }
 }
 
@@ -90,7 +93,7 @@ impl Serialize for ItemId {
 
 /// Why a text is not read as an [`ItemId`].
 const NOT_AN_ITEM: &str =
-    "the identifier of an item is C and a number from 1 without a leading zero";
+    "the identifier of an item is C and a number from 1 to 4294967295 without a leading zero";
 
 impl<'de> Deserialize<'de> for ItemId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -111,9 +114,9 @@ impl JsonSchema for ItemId {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         rules::formatted(
             Format::ItemId,
-            "The identifier of an item of the checklist of an issue, `C` and a number from 1 \
-             without a leading zero, for example `C3`, assigned by the engine in the order the \
-             items are declared (SPEC-0002 Q39).",
+            "The identifier of an item of the checklist of an issue, `C` and a number from 1 to \
+             4294967295 without a leading zero, for example `C3`, assigned by the engine in the \
+             order the items are declared (SPEC-0002 Q39).",
         )
     }
 }
@@ -196,18 +199,22 @@ impl ChecklistItem {
         }
     }
 
+    /// Whether the item gives the target member of the kind `kind`.
+    const fn target_given(&self, kind: EvidenceKind) -> bool {
+        match kind {
+            EvidenceKind::Command => self.check.is_some(),
+            EvidenceKind::File => self.path.is_some(),
+            EvidenceKind::Test => self.test.is_some(),
+            EvidenceKind::Requirement => self.requirement.is_some(),
+        }
+    }
+
     /// The rule of the target: the member of the kind of the item is given, and no other.
     fn check_target(&self) -> Result<(), &'static str> {
-        let given = [
-            (EvidenceKind::Command, self.check.is_some()),
-            (EvidenceKind::File, self.path.is_some()),
-            (EvidenceKind::Test, self.test.is_some()),
-            (EvidenceKind::Requirement, self.requirement.is_some()),
-        ];
-        rule(
-            given
-                .iter()
-                .all(|(kind, given)| *given == (*kind == self.kind)),
+        one_member_of(
+            &EvidenceKind::ALL,
+            self.kind,
+            |kind| self.target_given(kind),
             "an item gives the target member of its kind and no other",
         )
     }
@@ -215,14 +222,8 @@ impl ChecklistItem {
 
 /// The rules of an item the schema states: the target member of each kind is required with it.
 fn item_rules(schema: &mut Schema) {
-    for kind in EvidenceKind::ALL {
-        rules::require_if_equals(
-            schema,
-            "kind",
-            kind.id(),
-            &[ChecklistItem::target_member(kind)],
-        );
-    }
+    let members = EvidenceKind::ALL.map(|kind| (kind.id(), ChecklistItem::target_member(kind)));
+    rules::require_member_of_each(schema, "kind", &members);
 }
 
 /// `checklist_items_defined`: items of the checklist of the issue of the header, defined in the
@@ -230,17 +231,10 @@ fn item_rules(schema: &mut Schema) {
 /// R64; SPEC-0002 R68; #376).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ChecklistItemsDefined {
-    /// The items, by their identifiers in order, each the next number of the one before it,
-    /// the first the next free identifier of the issue.
+    /// The items, at least one, by their identifiers in order, each the next number of the one
+    /// before it, the first the next free identifier of the issue.
+    #[schemars(length(min = 1))]
     pub items: Vec<ChecklistItem>,
-}
-
-/// The rule of every checklist event: the header names its issue.
-fn of_an_issue(issue: Option<IssueNumber>) -> Result<(), &'static str> {
-    rule(
-        issue.is_some(),
-        "a checklist event is about the issue of the header, which is given",
-    )
 }
 
 impl Rules for ChecklistItemsDefined {
@@ -258,46 +252,93 @@ impl Rules for ChecklistItemsDefined {
     }
 }
 
-/// The evidence given when an item is checked, one of three forms (SPEC-0003, Payloads,
-/// `checklist_item_checked`).
+crate::contract_enum! {
+    /// The form of the evidence of a check, `form`, which names the one member of the evidence
+    /// that holds it (SPEC-0002, table Evidence kinds; SPEC-0003, Payloads,
+    /// `checklist_item_checked`; ADR 0009 C4; #393, decided by the maintainer on 2026-11-30). It
+    /// serialises as its identifier.
+    pub enum EvidenceForm {
+        /// The head the item was checked at, in `head_sha`: the evidence of a `command` or a
+        /// `file` item.
+        HeadSha = "head_sha",
+        /// A commit of the branch at which the test exists and fails, before the code it tests,
+        /// in `red_commit`: the evidence of a `test` item.
+        RedCommit = "red_commit",
+        /// The lines that meet the requirement, in `citations`: the evidence of a `requirement`
+        /// item.
+        Citations = "citations",
+    }
+}
+
+impl EvidenceForm {
+    /// The form of the evidence of an item of the kind `kind` (SPEC-0002, table Evidence kinds).
+    #[must_use]
+    pub const fn of(kind: EvidenceKind) -> Self {
+        match kind {
+            EvidenceKind::Command | EvidenceKind::File => Self::HeadSha,
+            EvidenceKind::Test => Self::RedCommit,
+            EvidenceKind::Requirement => Self::Citations,
+        }
+    }
+}
+
+/// The evidence given when an item is checked: its form and the one member of that form
+/// (SPEC-0003, Payloads, `checklist_item_checked`). The schema requires the member of the form;
+/// the type refuses every other member with the reason `conflict`, a rule the subset cannot
+/// state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = evidence_rules)]
 pub struct CheckEvidence {
-    /// For a `command` or a `file` item, the head it was checked at; absent otherwise.
+    /// The form of the evidence, which names the member that holds it: `head_sha` for a
+    /// `command` or a `file` item, `red_commit` for a `test` item, `citations` for a
+    /// `requirement` item.
+    pub form: EvidenceForm,
+    /// For the form `head_sha`, the head the item was checked at; required for that form,
+    /// absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head_sha: Option<CommitSha>,
-    /// For a `test` item, a commit of the branch at which the test exists and fails, before the
-    /// code it tests; absent otherwise.
+    /// For the form `red_commit`, a commit of the branch at which the test exists and fails,
+    /// before the code it tests; required for that form, absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub red_commit: Option<CommitSha>,
-    /// For a `requirement` item, the lines that meet it, at least one, as a vote cites them;
+    /// For the form `citations`, the lines that meet the requirement, at least one, as a vote
+    /// cites them, each with its `end_line` not before its `line`; required for that form,
     /// absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
     pub citations: Option<Vec<Citation>>,
 }
 
+/// The rules of the evidence the schema states: the member of each form is required with it.
+fn evidence_rules(schema: &mut Schema) {
+    let members = EvidenceForm::ALL.map(|form| (form.id(), form.id()));
+    rules::require_member_of_each(schema, "form", &members);
+}
+
 impl CheckEvidence {
-    /// Whether the evidence is of a form that an item of the kind `kind` takes.
+    /// Whether the evidence is of the form that an item of the kind `kind` takes.
     #[must_use]
-    pub const fn fits(&self, kind: EvidenceKind) -> bool {
-        match kind {
-            EvidenceKind::Command | EvidenceKind::File => self.head_sha.is_some(),
-            EvidenceKind::Test => self.red_commit.is_some(),
-            EvidenceKind::Requirement => self.citations.is_some(),
+    pub fn fits(&self, kind: EvidenceKind) -> bool {
+        self.form == EvidenceForm::of(kind)
+    }
+
+    /// Whether the evidence gives the member of the form `form`.
+    const fn given(&self, form: EvidenceForm) -> bool {
+        match form {
+            EvidenceForm::HeadSha => self.head_sha.is_some(),
+            EvidenceForm::RedCommit => self.red_commit.is_some(),
+            EvidenceForm::Citations => self.citations.is_some(),
         }
     }
 
-    /// The rules of the evidence: exactly one form, and each citation with its last line not
-    /// before its first.
+    /// The rules of the evidence: the member of its form and no other, and each citation with
+    /// its last line not before its first.
     fn check(&self) -> Result<(), &'static str> {
-        let forms = [
-            self.head_sha.is_some(),
-            self.red_commit.is_some(),
-            self.citations.is_some(),
-        ];
-        rule(
-            forms.into_iter().filter(|given| *given).count() == 1,
-            "the evidence of a check is one of head_sha, red_commit and citations",
+        one_member_of(
+            &EvidenceForm::ALL,
+            self.form,
+            |form| self.given(form),
+            "the evidence of a check gives the member of its form and no other",
         )?;
         self.citations
             .iter()
@@ -320,7 +361,8 @@ pub struct ChecklistItemChecked {
     /// item of the phase `review`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<AgentIdentity>,
-    /// The evidence, in the form of the kind of the item.
+    /// The evidence, in the form of the kind of the item: `head_sha` for `command` and `file`,
+    /// `red_commit` for `test`, `citations` for `requirement`.
     pub evidence: CheckEvidence,
 }
 
@@ -355,34 +397,51 @@ pub struct ChecklistItemConfirmed {
     /// The verifier that confirmed it; required when `source` is `agent`, absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<AgentIdentity>,
-    /// The head of the `verification_result` or of the required checks that confirmed it;
-    /// required when `source` is `engine`, absent otherwise.
+    /// The head of the `verification_result` or of the required checks that confirmed it, and
+    /// for a confirmation at the tally of `review` the verified head of the issue,
+    /// `verified_head`; required when `source` is `engine`, absent otherwise (#393, decided by
+    /// the maintainer on 2026-11-30).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head_sha: Option<CommitSha>,
 }
 
-/// The rules of `checklist_item_confirmed`: the agent of an agent, the head of the engine.
+impl ConfirmationSource {
+    /// The member that names who confirmed, given for this source and for no other: the agent
+    /// of an agent, the head of the engine.
+    #[must_use]
+    pub const fn member(self) -> &'static str {
+        match self {
+            Self::Engine => "head_sha",
+            Self::Agent => "by",
+        }
+    }
+}
+
+/// The rules of `checklist_item_confirmed`: the member of each source is required with it.
 fn confirmed_rules(schema: &mut Schema) {
-    rules::require_if_equals(schema, "source", ConfirmationSource::Agent.id(), &["by"]);
-    rules::require_if_equals(
-        schema,
-        "source",
-        ConfirmationSource::Engine.id(),
-        &["head_sha"],
-    );
+    let members = ConfirmationSource::ALL.map(|source| (source.id(), source.member()));
+    rules::require_member_of_each(schema, "source", &members);
+}
+
+impl ChecklistItemConfirmed {
+    /// Whether the confirmation gives the member of the source `source`.
+    const fn given(&self, source: ConfirmationSource) -> bool {
+        match source {
+            ConfirmationSource::Engine => self.head_sha.is_some(),
+            ConfirmationSource::Agent => self.by.is_some(),
+        }
+    }
 }
 
 impl Rules for ChecklistItemConfirmed {
     fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
         of_an_issue(issue)?;
-        let agent = self.source == ConfirmationSource::Agent;
-        rule(
-            self.by.is_none() || agent,
-            "by is given only when source is agent",
-        )?;
-        rule(
-            self.head_sha.is_none() || !agent,
-            "head_sha is given only when source is engine",
+        one_member_of(
+            &ConfirmationSource::ALL,
+            self.source,
+            |source| self.given(source),
+            "a confirmation gives by for the source agent and head_sha for the source engine, \
+             and no other",
         )
     }
 }
@@ -408,158 +467,5 @@ pub struct ChecklistItemRefuted {
 impl Rules for ChecklistItemRefuted {
     fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
         of_an_issue(issue)
-    }
-}
-
-/// The state of one item in the fold of a checklist.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ItemState {
-    /// The phase of the item.
-    phase: CyclePhase,
-    /// The kind of its evidence.
-    kind: EvidenceKind,
-    /// Checked in the current pass.
-    checked: bool,
-    /// Confirmed in the current pass.
-    confirmed: bool,
-    /// Dropped under SPEC-0002 R87: never checked, confirmed, refuted or reopened again.
-    dropped: bool,
-}
-
-/// The checklist of one issue as its events define it, and the rules of SPEC-0003 R64 that
-/// compare an event with the events before it (#376, decided by the maintainer on 2026-11-29).
-/// The loader of the ledger applies the checklist events of the issue in order and reports a
-/// refusal with the code `event_schema` and the reason `conflict`. The current pass ends where
-/// the engine reopens items, which no checklist event records: `apply` calls
-/// [`reopen`](Self::reopen) and [`unconfirm`](Self::unconfirm) at the returns of SPEC-0002
-/// (section Checklists, Later passes; R71) and [`drop_item`](Self::drop_item) under R87, so that
-/// no rule here decides when a pass ends. Each lookup is by the number of the identifier, so
-/// the work is linear in the events.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Checklist {
-    /// The items by number: the item `C<k>` at index `k - 1`.
-    items: Vec<ItemState>,
-}
-
-impl Checklist {
-    /// The next free identifier of the issue.
-    #[must_use]
-    pub fn next_id(&self) -> ItemId {
-        let defined = u32::try_from(self.items.len()).unwrap_or(u32::MAX);
-        ItemId(NonZeroU32::MIN.saturating_add(defined))
-    }
-
-    /// The state of the item `id`, when it is defined.
-    fn item(&mut self, id: ItemId) -> Option<&mut ItemState> {
-        let index = usize::try_from(id.0.get() - 1).ok()?;
-        self.items.get_mut(index)
-    }
-
-    /// The state of the item `id` when it is defined and not dropped.
-    fn live(&mut self, id: ItemId) -> Result<&mut ItemState, &'static str> {
-        let item = self
-            .item(id)
-            .ok_or("an item is checked, confirmed or refuted only once it is defined")?;
-        if item.dropped {
-            return Err("an item dropped under SPEC-0002 R87 is not checked, confirmed or refuted");
-        }
-        Ok(item)
-    }
-
-    /// Applies a definition: its first identifier is the next free one of the issue.
-    ///
-    /// # Errors
-    ///
-    /// The rule of R64 it breaks: an identifier already defined, or other than the next free.
-    pub fn define(&mut self, event: &ChecklistItemsDefined) -> Result<(), &'static str> {
-        for item in &event.items {
-            rule(
-                item.id == self.next_id(),
-                "an item is defined once, with the next free identifier of the issue",
-            )?;
-            self.items.push(ItemState {
-                phase: item.phase,
-                kind: item.kind,
-                checked: false,
-                confirmed: false,
-                dropped: false,
-            });
-        }
-        Ok(())
-    }
-
-    /// Applies a check: the item is defined, its evidence has the form of its kind, and only a
-    /// derived `command` item of the phase `review` is checked without an agent.
-    ///
-    /// # Errors
-    ///
-    /// The rule of R64 it breaks.
-    pub fn check(&mut self, event: &ChecklistItemChecked) -> Result<(), &'static str> {
-        let item = self.live(event.item)?;
-        rule(
-            event.evidence.fits(item.kind),
-            "the evidence of a check has the form of the kind of the item",
-        )?;
-        rule(
-            event.by.is_some()
-                || (item.kind == EvidenceKind::Command && item.phase == CyclePhase::Review),
-            "only a command item of the phase review is checked without an agent",
-        )?;
-        item.checked = true;
-        Ok(())
-    }
-
-    /// Applies a confirmation: the item is checked in the current pass.
-    ///
-    /// # Errors
-    ///
-    /// The rule of R64 it breaks.
-    pub fn confirm(&mut self, event: &ChecklistItemConfirmed) -> Result<(), &'static str> {
-        let item = self.live(event.item)?;
-        rule(
-            item.checked,
-            "an item is confirmed only once it is checked in the current pass",
-        )?;
-        item.confirmed = true;
-        Ok(())
-    }
-
-    /// Applies a refutation: the item is checked or confirmed in the current pass. The items it
-    /// reopens are reopened by `apply` (SPEC-0002 R71).
-    ///
-    /// # Errors
-    ///
-    /// The rule of R64 it breaks.
-    pub fn refute(&mut self, event: &ChecklistItemRefuted) -> Result<(), &'static str> {
-        let item = self.live(event.item)?;
-        rule(
-            item.checked || item.confirmed,
-            "an item is refuted only while it is checked or confirmed in the current pass",
-        )
-    }
-
-    /// Reopens the item `id` for a new pass: neither checked nor confirmed; a dropped item is
-    /// never reopened (SPEC-0002, Later passes, R87).
-    pub fn reopen(&mut self, id: ItemId) {
-        if let Some(item) = self.item(id).filter(|item| !item.dropped) {
-            item.checked = false;
-            item.confirmed = false;
-        }
-    }
-
-    /// Sets the item `id` back to checked, for a return to `verify` without an attempt
-    /// (SPEC-0002, Later passes); a dropped item is left as it is.
-    pub fn unconfirm(&mut self, id: ItemId) {
-        if let Some(item) = self.item(id).filter(|item| !item.dropped) {
-            item.confirmed = false;
-        }
-    }
-
-    /// Drops the item `id`, whatever its state, when the policy removes its check (SPEC-0002
-    /// R87).
-    pub fn drop_item(&mut self, id: ItemId) {
-        if let Some(item) = self.item(id) {
-            item.dropped = true;
-        }
     }
 }

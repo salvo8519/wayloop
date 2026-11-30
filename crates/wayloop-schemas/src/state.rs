@@ -298,22 +298,6 @@ crate::contract_enum! {
     }
 }
 
-impl CyclePhase {
-    /// The phase that holds the issue state of the step `step`, the table Cycle phases of
-    /// SPEC-0002 (section Checklists), the one map of the phases; `None` for `claim`, which no
-    /// phase holds.
-    #[must_use]
-    pub const fn of(step: IssueStep) -> Option<Self> {
-        match step {
-            IssueStep::Claim => None,
-            IssueStep::Reanalysis => Some(Self::Exploration),
-            IssueStep::CounterReview | IssueStep::Checklist => Some(Self::AnalysisAndPlanning),
-            IssueStep::Build | IssueStep::Verify => Some(Self::Development),
-            IssueStep::Review | IssueStep::PullRequest | IssueStep::Merge => Some(Self::Review),
-        }
-    }
-}
-
 crate::contract_enum! {
     /// The kind of the evidence an item of a checklist requires, `evidence_kind` (SPEC-0002,
     /// Checklists, table Evidence kinds; #376). It serialises as its identifier.
@@ -994,28 +978,6 @@ mod tests {
             ids(&EvidenceKind::ALL),
             ["command", "file", "test", "requirement"]
         );
-    }
-
-    #[test]
-    fn each_cycle_phase_holds_the_issue_states_of_its_row() {
-        // An independent copy of the table Cycle phases of SPEC-0002, section Checklists (R68):
-        // the phases are views of the issue states, and no state is added.
-        let expected = [
-            ("reanalysis", Some("exploration")),
-            ("counter_review", Some("analysis_and_planning")),
-            ("checklist", Some("analysis_and_planning")),
-            ("build", Some("development")),
-            ("verify", Some("development")),
-            ("review", Some("review")),
-            ("pull_request", Some("review")),
-            ("merge", Some("review")),
-            ("claim", None),
-        ];
-        for (step, phase) in expected {
-            let step = IssueStep::from_id(step).unwrap();
-            assert_eq!(CyclePhase::of(step).map(CyclePhase::id), phase, "{step}");
-        }
-        assert_eq!(expected.len(), IssueStep::ALL.len());
     }
 
     #[test]

@@ -32,7 +32,7 @@
     },
     "RulingRecorded": {
       "additionalProperties": false,
-      "description": "`ruling_recorded`: a ruling of the agent, a decision it took, why, and what it costs if it is wrong (SPEC-0003 R5; SPEC-0002 R80; #376). It is carried by a result of `reanalysis`, `counter_review`, `checklist`, `build` or of a lens of `review`, or by a hand-over, and is recorded in the order given, right after the `executor_call_recorded` of the result or the `handover_recorded` of the hand-over; the header names the issue, always given, and the cause names the dispatch of the result or the input of the hand-over.",
+      "description": "`ruling_recorded`: a ruling of the agent, a decision it took, why, and what it costs if it is wrong (SPEC-0003 R5; SPEC-0002 R80; #376). It is carried by a result of `reanalysis`, `counter_review`, `checklist`, `build` or of a lens of `review`, or by a hand-over, and is recorded in the order given, right after the `executor_call_recorded` of the result or the `handover_recorded` of the hand-over; the header names the issue, always given, and the cause names the dispatch of the result or the input of the hand-over, never an `external_id`. The cause is a member of the header, which [`Rules`] does not read, so `decide` in the core keeps that rule when it writes the event (SPEC-0003, Payloads; #393, decided by the maintainer on 2026-11-30).",
       "properties": {
         "cost_if_wrong": {
           "description": "What it costs to undo if it proves wrong.",

@@ -58,23 +58,6 @@
           "if": {
             "properties": {
               "source": {
-                "const": "agent"
-              }
-            },
-            "required": [
-              "source"
-            ]
-          },
-          "then": {
-            "required": [
-              "by"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "source": {
                 "const": "engine"
               }
             },
@@ -87,6 +70,23 @@
               "head_sha"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "source": {
+                "const": "agent"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          },
+          "then": {
+            "required": [
+              "by"
+            ]
+          }
         }
       ],
       "description": "`checklist_item_confirmed`: one item confirmed by the engine or by another agent (SPEC-0003 R64; SPEC-0002 R70; #376).",
@@ -96,7 +96,7 @@
           "description": "The verifier that confirmed it; required when `source` is `agent`, absent otherwise."
         },
         "head_sha": {
-          "description": "The head of the `verification_result` or of the required checks that confirmed it; required when `source` is `engine`, absent otherwise.",
+          "description": "The head of the `verification_result` or of the required checks that confirmed it, and for a confirmation at the tally of `review` the verified head of the issue, `verified_head`; required when `source` is `engine`, absent otherwise (#393, decided by the maintainer on 2026-11-30).",
           "format": "commit-sha",
           "maxLength": 64,
           "minLength": 40,

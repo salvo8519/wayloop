@@ -53,31 +53,91 @@
     },
     "CheckEvidence": {
       "additionalProperties": false,
-      "description": "The evidence given when an item is checked, one of three forms (SPEC-0003, Payloads, `checklist_item_checked`).",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "head_sha"
+              }
+            },
+            "required": [
+              "form"
+            ]
+          },
+          "then": {
+            "required": [
+              "head_sha"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "red_commit"
+              }
+            },
+            "required": [
+              "form"
+            ]
+          },
+          "then": {
+            "required": [
+              "red_commit"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "citations"
+              }
+            },
+            "required": [
+              "form"
+            ]
+          },
+          "then": {
+            "required": [
+              "citations"
+            ]
+          }
+        }
+      ],
+      "description": "The evidence given when an item is checked: its form and the one member of that form (SPEC-0003, Payloads, `checklist_item_checked`). The schema requires the member of the form; the type refuses every other member with the reason `conflict`, a rule the subset cannot state.",
       "properties": {
         "citations": {
-          "description": "For a `requirement` item, the lines that meet it, at least one, as a vote cites them; absent otherwise.",
+          "description": "For the form `citations`, the lines that meet the requirement, at least one, as a vote cites them, each with its `end_line` not before its `line`; required for that form, absent otherwise.",
           "items": {
             "$ref": "#/$defs/Citation"
           },
           "minItems": 1,
           "type": "array"
         },
+        "form": {
+          "$ref": "#/$defs/EvidenceForm",
+          "description": "The form of the evidence, which names the member that holds it: `head_sha` for a `command` or a `file` item, `red_commit` for a `test` item, `citations` for a `requirement` item."
+        },
         "head_sha": {
-          "description": "For a `command` or a `file` item, the head it was checked at; absent otherwise.",
+          "description": "For the form `head_sha`, the head the item was checked at; required for that form, absent otherwise.",
           "format": "commit-sha",
           "maxLength": 64,
           "minLength": 40,
           "type": "string"
         },
         "red_commit": {
-          "description": "For a `test` item, a commit of the branch at which the test exists and fails, before the code it tests; absent otherwise.",
+          "description": "For the form `red_commit`, a commit of the branch at which the test exists and fails, before the code it tests; required for that form, absent otherwise.",
           "format": "commit-sha",
           "maxLength": 64,
           "minLength": 40,
           "type": "string"
         }
       },
+      "required": [
+        "form"
+      ],
       "type": "object"
     },
     "ChecklistItemChecked": {
@@ -90,7 +150,7 @@
         },
         "evidence": {
           "$ref": "#/$defs/CheckEvidence",
-          "description": "The evidence, in the form of the kind of the item."
+          "description": "The evidence, in the form of the kind of the item: `head_sha` for `command` and `file`, `red_commit` for `test`, `citations` for `requirement`."
         },
         "item": {
           "description": "The item checked, `C<k>`.",
@@ -146,6 +206,15 @@
       "enum": [
         "code",
         "test"
+      ],
+      "type": "string"
+    },
+    "EvidenceForm": {
+      "description": "The form of the evidence of a check, `form`, which names the one member of the evidence that holds it (SPEC-0002, table Evidence kinds; SPEC-0003, Payloads, `checklist_item_checked`; ADR 0009 C4; #393, decided by the maintainer on 2026-11-30). It serialises as its identifier.\n\n- `head_sha`: The head the item was checked at, in `head_sha`: the evidence of a `command` or a `file` item.\n- `red_commit`: A commit of the branch at which the test exists and fails, before the code it tests, in `red_commit`: the evidence of a `test` item.\n- `citations`: The lines that meet the requirement, in `citations`: the evidence of a `requirement` item.",
+      "enum": [
+        "head_sha",
+        "red_commit",
+        "citations"
       ],
       "type": "string"
     },
