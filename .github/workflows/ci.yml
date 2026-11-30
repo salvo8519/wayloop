@@ -173,6 +173,55 @@ jobs:
       - name: cargo deny check
         run: cargo deny --locked --all-features check
 
+  mutants:
+    # The mutants of the lines a pull request changes in the pure crates: a few minutes, in
+    # parallel with the other jobs. The whole set is tested in weekly slices (maintenance.yml).
+    name: Mutation testing of the changed lines
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Changes to the pure crates
+        id: diff
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff "origin/$BASE_REF...HEAD" -- crates/wayloop-core crates/wayloop-schemas > pr.diff
+          if [ -s pr.diff ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: ./.github/actions/rust-toolchain
+        if: steps.diff.outputs.changed == 'true'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.diff.outputs.changed == 'true'
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        if: steps.diff.outputs.changed == 'true'
+        id: mutants-install
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: none
+      - name: Build cargo-mutants from crates.io (download failed)
+        if: steps.diff.outputs.changed == 'true' && steps.mutants-install.outcome == 'failure'
+        run: cargo install --locked cargo-mutants@27.1.0
+      - uses: ./.github/actions/python-env
+        if: steps.diff.outputs.changed == 'true'
+      - name: cargo mutants on the changed lines (just mutants)
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          status=0
+          uv run just mutants --in-diff pr.diff || status=$?
+          out=target/mutants/mutants.out
+          {
+            echo '### Mutation testing of the changed lines'
+            cat "$out/missed.txt" "$out/timeout.txt" 2>/dev/null | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # 2: a mutant survived (add the test that kills it), 3: a mutant timed out.
+          exit "$status"
+
   msrv:
     name: Minimum supported Rust version
     runs-on: ubuntu-latest

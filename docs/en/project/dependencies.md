@@ -42,7 +42,7 @@ are applied and who decides. Every tool listed is free for public open-source re
 | Vulnerable patterns in our code and workflows | CodeQL (Python, Rust, GitHub Actions) | Every push, pull request, weekly |
 | Supply-chain practices of the project | OpenSSF Scorecard | Weekly and on `main` |
 | Breakage coming with the next compatible versions | Weekly maintenance: tests with upgraded lock files | Weekly |
-| Tests that miss a change in the decision logic | Weekly maintenance: mutation testing of `wayloop-core` (cargo-mutants) | Weekly |
+| Tests that miss a change in the decision logic | Mutation testing of the pure crates (cargo-mutants): the changed lines on each pull request, one slice of the whole set each week | Each pull request, weekly |
 | A failure of CI on `main` or of a scheduled workflow | Failure issues workflow: one issue labelled `bug` per workflow | Every completed run |
 | Unmaintained, yanked or wildcard crates, unknown sources | `cargo deny` | Every pull request |
 | Unsafe workflows: injection, permissions, persisted credentials, unpinned actions | zizmor | Every pull request |
@@ -53,7 +53,7 @@ are applied and who decides. Every tool listed is free for public open-source re
 | Required checks that no longer match the ruleset of `main` | `scripts/required_checks.py remote` | Weekly |
 
 A failure of the weekly maintenance opens one issue labelled `maintenance`, or updates the open
-one (its body with the latest report and the surviving mutants, a comment with the run); the
+one (its body with the latest report and a pointer to the surviving mutants in the run, a comment with the run); the
 next green run closes it. A failure of CI, Docs or Security on `main` (on a push or a
 schedule), or of a scheduled run of Roadmap sync, does the same with one issue labelled `bug`
 per workflow (`scripts/failure_issue.py`). The session briefing lists these issues first.

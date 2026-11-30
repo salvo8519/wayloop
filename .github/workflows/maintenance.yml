@@ -140,12 +140,21 @@ jobs:
         run: uv run --no-project --with pyyaml python scripts/required_checks.py remote --repo "$GITHUB_REPOSITORY"
 
   mutants:
-    name: Mutation testing of wayloop-core
+    # 1984 mutants on 2026-11-30, about 25 seconds each: the whole set takes hours and grows with
+    # the core. The cost is held fixed instead: the set is cut in SLICES slices; each week four
+    # parallel jobs test four of them, chosen by the ISO week, so every mutant is tested once in
+    # SLICES / 4 weeks (12 today) and a week costs about 20 minutes of wall time whatever the size
+    # of the core. When a job nears its timeout, raise SLICES, not the timeout. Pull requests test
+    # the mutants of their own diff (ci.yml, job mutants).
+    name: Mutation testing of the pure crates (slice ${{ matrix.part }} of 4)
     runs-on: ubuntu-latest
-    # 13 mutants in about 15 seconds today; the timeout leaves room for a core a hundred times larger.
-    timeout-minutes: 90
-    outputs:
-      missed: ${{ steps.result.outputs.missed }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    env:
+      SLICES: 48
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -164,28 +173,31 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           enable-cache: false
-      - name: cargo mutants on the pure crates (just mutants)
+      - name: cargo mutants on one slice of the pure crates (just mutants)
         id: run
+        env:
+          PART: ${{ matrix.part }}
         run: |
+          week=$(date -u +%V)
+          shard=$(( (10#$week % (SLICES / 4)) * 4 + PART ))
+          echo "shard=$shard/$SLICES" >> "$GITHUB_OUTPUT"
           status=0
-          uv run --frozen --only-group dev just mutants || status=$?
+          uv run --frozen --only-group dev just mutants --shard "$shard/$SLICES" || status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
-      - name: Surviving mutants in the summary and in the job output
-        id: result
+      - name: Surviving mutants in the summary
         env:
           STATUS: ${{ steps.run.outputs.status }}
+          SHARD: ${{ steps.run.outputs.shard }}
         run: |
           out=target/mutants/mutants.out
           cat "$out/missed.txt" "$out/timeout.txt" > survivors.txt 2>/dev/null || true
           {
-            echo '### Mutation testing of wayloop-core'
+            echo "### Mutation testing, slice $SHARD"
             echo "Caught: $(wc -l < "$out/caught.txt"), surviving or timed out: $(wc -l < survivors.txt)."
             echo '```'
             cat survivors.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          delimiter="survivors-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
-          { echo "missed<<$delimiter"; cat survivors.txt; echo "$delimiter"; } >> "$GITHUB_OUTPUT"
           # 2: mutants survived, 3: a mutant timed out; anything else non-zero is a tool failure.
           exit "${STATUS:-1}"
 
@@ -211,7 +223,6 @@ jobs:
             links=${{ needs.links.result }},
             required-checks=${{ needs.required-checks.result }},
             mutants=${{ needs.mutants.result }}
-          MISSED: ${{ needs.mutants.outputs.missed }}
           RUST_FINDINGS: ${{ needs.latest-toolchain.outputs.findings }}
           RUST_LATEST: ${{ needs.latest-toolchain.outputs.version }}
         run: |
@@ -225,13 +236,12 @@ jobs:
             | grep -v -E '^$|=(success|skipped)$' | paste -sd, -) || jobs=""
           {
             echo "Triage with the dependency policy (docs/en/project/dependencies.md)."
-            if [ -n "$MISSED" ]; then
-              echo
-              echo "Surviving mutants of the pure crates (cargo-mutants): add a test that kills each one."
-              echo '```'
-              printf '%s\n' "$MISSED"
-              echo '```'
-            fi
+            case "$RESULTS" in
+              *mutants=failure*)
+                echo
+                echo "Surviving mutants of the pure crates (cargo-mutants): the summary of each slice"
+                echo "in the log lists them; add a test that kills each one." ;;
+            esac
             if [ -n "$RUST_FINDINGS" ]; then
               echo
               echo "Clippy findings with the newest stable Rust ($RUST_LATEST), not with the pinned"
