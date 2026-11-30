@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 1d67401adacf
+source_hash: 93c99d877f4d
 ---
 # wayloop validate
 
@@ -359,7 +359,8 @@ modello `specs/_templates/spec.md`. Ogni file Markdown indicato sulla riga di co
 come specifica viva, ovunque si trovi; fuori da una cartella `specs/<NNNN>-<capability>/` non
 ha `capability`, che è quindi rifiutata con il motivo `missing`. Il motore legge il file riga
 per riga, senza un parser Markdown, nel modello di documento del tipo `specification`, poi
-applica lo schema; ogni errore riporta in `source` la riga da cui il valore è stato letto. La
+applica lo schema; un byte order mark all'inizio del testo, che alcuni editor scrivono, viene
+saltato; ogni errore riporta in `source` la riga da cui il valore è stato letto. La
 forma non riporta `kind` e `schema_version`: sono scritti come `specification` e la versione
 corrente, ed elencati in `meta.defaults_applied` con l'indice del documento in `document`, i
 puntatori `/kind` e `/schema_version` e il motivo `implied_by_form`. Titoli di sezione, righe
@@ -390,13 +391,17 @@ riga vuota; le righe che lo seguono, e una riga rientrata dopo una riga vuota, l
 sono unite con uno spazio. Un paragrafo in una sezione letta come elenco è una voce, quindi un
 requisito scritto senza il suo `**R<k>**` è rifiutato al suo `id`. Un blocco delimitato si apre
 con tre o più backtick o tilde e si chiude solo con una sequenza dello stesso carattere almeno
-altrettanto lunga, seguita solo da spazi; una riga al suo interno non è mai un titolo, un
+altrettanto lunga, seguita solo da spazi o tabulazioni; una riga al suo interno non è mai un titolo, un
 titolo di sezione, una riga di intestazione, un elemento di elenco o un marcatore di Scope.
 
 Una sezione il cui titolo non è nella tabella, compreso un titolo tradotto come `## Requisiti`,
 è conservata in `extra_sections`; un membro obbligatorio la cui sezione manca è quindi
 rifiutato con il motivo `missing`, per esempio in `/requirements`. Una sezione presente ma
-vuota dà un valore vuoto, che lo schema rifiuta quando il membro ne richiede uno.
+vuota dà un valore vuoto, che lo schema rifiuta quando il membro ne richiede uno. Il messaggio
+di un errore così nomina il luogo del membro nella forma Markdown, non un campo: la sezione, per
+esempio `## Requirements (EARS)`, il paragrafo `**In scope:**` di Scope, la riga di
+intestazione, la riga del titolo per `id` e `title`, o la cartella
+`specs/<NNNN>-<capability>/` per `capability`.
 
 Le parole di verifica sono riconosciute senza distinguere maiuscole e minuscole nel testo dopo
 `Verification:` fino al primo punto, nell'ordine in cui compaiono; le altre parole sono

@@ -61,6 +61,9 @@ pub(crate) struct Normalised {
     /// The members left out of the document because a fault refused here stands for them: the
     /// schema reports nothing more at these pointers, so that one fault gives one error.
     pub(crate) withheld: BTreeSet<Pointer>,
+    /// Whether the document was read from Markdown, so that the errors of its schema are told
+    /// by [`told`].
+    pub(crate) markdown: bool,
 }
 
 /// The reason of a default of a member that the Markdown form of a living specification does not
@@ -152,6 +155,8 @@ pub(crate) const VERIFICATION_WORDS: [(&str, Verification); 13] = [
     ("none", Verification::None),
 ];
 
+/// The byte order mark, skipped at the start of the text.
+const BYTE_ORDER_MARK: char = '\u{feff}';
 /// The title line: `# ` and the identifier, a colon and the title.
 const TITLE_MARKER: &str = "# ";
 /// A section heading.
@@ -196,8 +201,13 @@ struct Entry {
 /// The living specification `text`, read from `file` when it was, normalised into its document
 /// model, with the line of each value and the faults the model cannot hold.
 pub(crate) fn normalise(text: &str, file: Option<&ProjectPath>) -> Normalised {
+    // A leading byte order mark, which some editors write, is no text of the first line (#416).
+    let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
     let mut out = Writer {
-        normalised: Normalised::default(),
+        normalised: Normalised {
+            markdown: true,
+            ..Normalised::default()
+        },
         file,
     };
     let lines = numbered(text);
@@ -247,7 +257,7 @@ pub(crate) fn normalise(text: &str, file: Option<&ProjectPath>) -> Normalised {
 /// The lines of `text`, numbered from 1 and marked when inside a fenced block. A fence is a run
 /// of at least [`FENCE_RUN`] of one character of [`FENCE_CHARACTERS`] at the start of a line;
 /// the block it opens is closed only by a run of the same character at least as long, followed
-/// only by spaces, so a shorter run, the other character or a run followed by text, such as
+/// only by spaces or tabs, so a shorter run, the other character or a run followed by text, such as
 /// an info string, inside it is text.
 fn numbered(text: &str) -> Vec<Numbered<'_>> {
     let mut open: Option<(char, usize)> = None;
@@ -273,8 +283,8 @@ fn numbered(text: &str) -> Vec<Numbered<'_>> {
 }
 
 /// The fence at the start of `text`, when it is one: its character, the length of its run, and
-/// whether only spaces follow the run, which a closing fence requires, as in the `CommonMark`
-/// specification.
+/// whether only spaces or tabs follow the run, which a closing fence requires, as in the
+/// `CommonMark` specification.
 fn fence_run(text: &str) -> Option<(char, usize, bool)> {
     let trimmed = text.trim_start();
     let first = trimmed
@@ -283,7 +293,7 @@ fn fence_run(text: &str) -> Option<(char, usize, bool)> {
         .filter(|c| FENCE_CHARACTERS.contains(c))?;
     let after = trimmed.trim_start_matches(first);
     let run = trimmed.chars().take_while(|c| *c == first).count();
-    let bare = after.chars().all(|c| c == ' ');
+    let bare = after.chars().all(|c| c == ' ' || c == '\t');
     (run >= FENCE_RUN).then_some((first, run, bare))
 }
 
@@ -655,6 +665,78 @@ impl Writer<'_> {
             self.list(key, at, plain(entries(&lines)));
         }
     }
+}
+
+/// Where the Markdown form writes the member `key` of the root, for a person: the title line,
+/// a header row, a section or a paragraph of Scope, or the folder of the file; `None` for a
+/// member the form implies, `kind` and `schema_version`.
+fn place(key: &str) -> Option<String> {
+    let title = format!("the title line `{TITLE_MARKER}SPEC-<seq>: <title>`");
+    if key == ID || key == TITLE {
+        return Some(title);
+    }
+    if key == member::CAPABILITY {
+        return Some(format!(
+            "the folder `{}/<NNNN>-<capability>/` of the file",
+            wayloop_schemas::validate::ArtifactFolder::Specs.path()
+        ));
+    }
+    if let Some((label, _, _)) = HEADER_ROWS.iter().find(|(_, k, _)| *k == key) {
+        return Some(format!("the header row `{label}`"));
+    }
+    let scope = SECTIONS
+        .iter()
+        .find(|(_, s, _)| *s == Section::Scope)
+        .map_or("", |(heading, _, _)| *heading);
+    if let Some((marker, _)) = SCOPE_PARTS.iter().find(|(_, k)| *k == key) {
+        return Some(format!(
+            "the paragraph `{marker}` of the section `{HEADING}{scope}`"
+        ));
+    }
+    let section = if key == member::USER_STORIES {
+        Some(Section::UserStories)
+    } else {
+        SECTIONS
+            .iter()
+            .find(|(_, _, k)| *k == key)
+            .map(|(_, s, _)| *s)
+    };
+    let heading = SECTIONS.iter().find(|(_, s, _)| Some(*s) == section)?.0;
+    Some(format!("the section `{HEADING}{heading}`"))
+}
+
+/// `error`, an error of the schema at a member of `document`, the document model of a living
+/// specification read from Markdown, with a message that names the place of the member in the
+/// Markdown form when the message of the schema would name a field the form does not have: a
+/// member of the root that is missing, or empty when it needs a value (#416). Any other error is
+/// kept as it is.
+pub(crate) fn told(error: Error, document: &Map<String, Value>) -> Error {
+    let Some(key) = error
+        .pointer()
+        .as_str()
+        .strip_prefix('/')
+        .filter(|k| !k.contains('/'))
+    else {
+        return error;
+    };
+    let Some(place) = place(key) else {
+        return error;
+    };
+    let empty = match document.get(key) {
+        Some(Value::String(text)) => text.is_empty(),
+        Some(Value::Array(items)) => items.is_empty(),
+        _ => false,
+    };
+    let message = match error.reason() {
+        Reason::Missing if key == member::CAPABILITY => format!(
+            "The capability is missing: it is read from {place}, and the file is not in such a \
+             folder."
+        ),
+        Reason::Missing => format!("The member `{key}` is missing: {place} is missing or empty."),
+        Reason::Length if empty => format!("The member `{key}` is empty: {place} is empty."),
+        _ => return error,
+    };
+    error.with_message(message)
 }
 
 /// `entries` as texts, each at its line.

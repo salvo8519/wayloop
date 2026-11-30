@@ -580,7 +580,7 @@ Two rules correct defects found by the review of #338, approved by the maintaine
 defects on 2026-11-25:
 
 - A fenced block opens with three or more backticks or tildes and closes only with a run of the
-  same character at least as long, followed only by spaces; a line inside it is never a title,
+  same character at least as long, followed only by spaces or tabs (as in CommonMark; #416); a line inside it is never a title,
   a heading, a header row, an item or a marker of Scope.
 - A row of the header table is skipped only when both its cells are empty or made only of `-`,
   `:` and spaces; any other row is a header row, refused as above when its label is unknown.

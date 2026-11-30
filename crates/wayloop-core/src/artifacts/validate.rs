@@ -134,13 +134,22 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
             .extend(normalisation.defaults_applied);
         let checked_from = validation.errors.len();
         let (summary, read) = check_entry(entry, kinds, &mut validation, &mut beyond_set);
-        // An error of the schema at a member the normalisation withheld is not reported twice.
+        // An error of the schema at a member the normalisation withheld is not reported twice,
+        // and an error of a specification read from Markdown names its place there (#416).
         let checked = validation.errors.split_off(checked_from);
         let withheld = &normalisation.withheld;
+        let from_markdown = match &entry.body {
+            Body::Document { document, .. } if normalisation.markdown => Some(document),
+            _ => None,
+        };
         validation.errors.extend(
             checked
                 .into_iter()
-                .filter(|e| !withheld.contains(e.pointer())),
+                .filter(|e| !withheld.contains(e.pointer()))
+                .map(|e| match from_markdown {
+                    Some(document) => markdown::told(e, document),
+                    None => e,
+                }),
         );
         let found = validation.errors.get_mut(first..).unwrap_or_default();
         let id_refused = found.iter().any(|error| *error.pointer() == id);

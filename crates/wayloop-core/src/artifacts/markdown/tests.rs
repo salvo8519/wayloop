@@ -763,3 +763,81 @@ fn a_header_row_without_a_label_says_so() {
     let (_, errors) = normalised(&text);
     assert_eq!(errors[0].message(), "A header row has no label.");
 }
+
+#[test]
+fn a_leading_byte_order_mark_is_skipped() {
+    // #416: an editor may write one; the title is still the title, at line 1.
+    let text = format!("\u{feff}{EXAMPLE}");
+    let (document, errors) = normalised(&text);
+    assert_eq!(errors, []);
+    assert_eq!(document, examples::specification());
+    assert_eq!(validated(&text), []);
+    // Only a leading one: elsewhere it is text of the line.
+    let inside = EXAMPLE.replacen("## Problem", "\u{feff}## Problem", 1);
+    assert_ne!(validated(&inside), []);
+}
+
+/// The message of the only error of `text`, validated, with its pointer and reason.
+fn told(text: &str) -> (String, Reason, String) {
+    let errors = validated(text);
+    let [error] = &errors[..] else {
+        panic!("{errors:?}");
+    };
+    (
+        error.pointer().to_string(),
+        error.reason(),
+        error.message().to_owned(),
+    )
+}
+
+#[test]
+fn a_missing_or_empty_member_is_told_by_its_place_in_the_markdown() {
+    // #416: the generic message of the schema names a field, which the Markdown form has not.
+    let (pointer, reason, message) = told(&example_with("## Requirements (EARS)", "## Requisiti"));
+    assert_eq!(
+        (pointer.as_str(), reason),
+        ("/requirements", Reason::Missing)
+    );
+    assert!(
+        message.contains("section `## Requirements (EARS)`"),
+        "{message}"
+    );
+    let (pointer, reason, message) = told(&example_with("| Owner | @example-owner |\n", ""));
+    assert_eq!((pointer.as_str(), reason), ("/owner", Reason::Missing));
+    assert!(message.contains("header row `Owner`"), "{message}");
+    let (pointer, reason, message) = told(&example_with(
+        "Freelancers need to record time without leaving the terminal.",
+        "",
+    ));
+    assert_eq!((pointer.as_str(), reason), ("/problem", Reason::Length));
+    assert!(
+        message.contains("section `## Problem` is empty"),
+        "{message}"
+    );
+    let (pointer, reason, message) = told(&example_with(
+        "**In scope:** Recording and listing time entries\n",
+        "",
+    ));
+    assert_eq!((pointer.as_str(), reason), ("/scope_in", Reason::Missing));
+    assert!(message.contains("`**In scope:**`"), "{message}");
+    let (pointer, _, message) = told(&example_with("# SPEC-0001: Time entries", "# Time entries"));
+    assert_eq!(pointer, "/id");
+    assert!(message.contains("title line"), "{message}");
+    // A Markdown file outside the folder of a specification has no capability.
+    let input = json!({"documents": [{"format": "markdown", "text": EXAMPLE}]});
+    let validation =
+        crate::artifacts::validate(&input::read(&input).unwrap(), &kinds::built().unwrap());
+    let message = validation.errors[0].message();
+    assert!(message.contains("specs/<NNNN>-<capability>/"), "{message}");
+}
+
+#[test]
+fn a_closing_fence_may_be_followed_by_tabs() {
+    // CommonMark, fenced code blocks: a closing fence is followed only by spaces or tabs, so a
+    // heading after a closing fence and a tab is a heading again.
+    let block = "```\ncode\n```\t \n## Problem\nMoved.";
+    let text = example_with("The log format follows COUNCIL-0001 D1.", block);
+    let (_, errors) = normalised(&text);
+    let reasons: Vec<Reason> = errors.iter().map(Error::reason).collect();
+    assert_eq!(reasons, [Reason::Duplicate], "{errors:?}");
+}

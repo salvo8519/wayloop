@@ -513,6 +513,14 @@ impl Error {
         )
     }
 
+    /// The error with `message` in place of its message: the wording is not part of the
+    /// contract, so a caller that knows the form the input was written in may say it better.
+    #[must_use]
+    pub fn with_message(mut self, message: impl Into<String>) -> Self {
+        self.message = message.into();
+        self
+    }
+
     /// The error with the pointers of the other parts of the input involved, such as both
     /// sides of a conflict.
     #[must_use]

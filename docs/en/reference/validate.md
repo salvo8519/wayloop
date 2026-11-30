@@ -341,7 +341,8 @@ template `specs/_templates/spec.md`. Every Markdown file named on the command li
 a living specification, wherever it is; outside a folder `specs/<NNNN>-<capability>/` it has
 no `capability`, which is then refused with the reason `missing`. The engine reads the file
 line by line, without a Markdown parser, into the document model of the type `specification`,
-then applies the schema; every error carries the line it was read from in `source`. The form
+then applies the schema; a byte order mark at the start of the text, which some editors write,
+is skipped; every error carries the line it was read from in `source`. The form
 does not carry `kind` and `schema_version`: they are written as `specification` and the
 current version, and listed in `meta.defaults_applied` with the index of the document in
 `document`, the pointers `/kind` and `/schema_version` and the reason `implied_by_form`.
@@ -371,13 +372,16 @@ A list item ends at the next item, the next heading or a blank line; its followi
 a line indented after a blank line, continue it and are joined with a space. A paragraph in a
 section read as a list is one entry, so a requirement written without its `**R<k>**` is
 refused at its `id`. A fenced block opens with three or more backticks or tildes and closes
-only with a run of the same character at least as long, followed only by spaces; a line inside
+only with a run of the same character at least as long, followed only by spaces or tabs; a line inside
 it is never a title, a heading, a header row, an item or a marker of Scope.
 
 A section whose heading is not in the table, a translated heading such as `## Requisiti`
 included, is kept in `extra_sections`; a required member whose section is missing is then
 refused with the reason `missing`, for example at `/requirements`. A section present but
-empty gives an empty value, which the schema refuses when the member needs one.
+empty gives an empty value, which the schema refuses when the member needs one. The message of
+such an error names the place of the member in the Markdown form, not a field: the section, for
+example `## Requirements (EARS)`, the paragraph `**In scope:**` of Scope, the header row, the
+title line for `id` and `title`, or the folder `specs/<NNNN>-<capability>/` for `capability`.
 
 The verification words are matched without regard to case in the text after `Verification:`
 up to the first full stop, in the order they appear; other words are ignored, so

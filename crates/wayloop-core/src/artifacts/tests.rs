@@ -100,7 +100,9 @@ fn carried(entry: &Value) -> Option<String> {
     if let Some(id) = entry["document"]["id"].as_str() {
         return Some(id.to_owned());
     }
-    let title = entry["text"].as_str()?.lines().next()?.strip_prefix("# ")?;
+    let text = entry["text"].as_str()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let title = text.lines().next()?.strip_prefix("# ")?;
     Some(title.split(':').next()?.to_owned())
 }
 
