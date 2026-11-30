@@ -97,7 +97,8 @@ milestones:
           - { issue: 417, title: "Dependabot pull requests pass the naming check", status: done }
           - { issue: 421, title: "Mutation testing of a pull request samples a large diff", status: done }
           - { issue: 427, title: "Mutation slices of a pull request fit the job timeout", status: done }
-          - { issue: 429, title: "Mutation testing reports a caught mutant as caught, not as a timeout", status: open }
+          - { issue: 429, title: "Mutation testing reports a caught mutant as caught, not as a timeout", status: done }
+          - { issue: 430, title: "Unit tests of the core run in a few seconds", status: open }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
