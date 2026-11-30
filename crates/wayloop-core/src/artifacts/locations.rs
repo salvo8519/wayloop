@@ -34,12 +34,11 @@
 //!   one set; a file beyond it is not loaded.
 //! - [`MAX_INPUT_BYTES`]: the bytes of the input of a command, as JSON text and as the value
 //!   it gives or a value passed as such, with the pointers its reader keeps for a report.
-//!
-//! Counted bytes have one rule for every channel, [`counted_bytes`].
 //! - [`MAX_INPUT_NESTING`]: the depth of the values of the input of a command.
-//!
 //! - [`QUOTED_CHARS`]: the characters of a key, a value or a message of the input that a
 //!   message quotes, through [`quoted`].
+//!
+//! Counted bytes have one rule for every channel, [`counted_bytes`].
 //!
 //! A file refused for a bound becomes an `unreadable` entry of the input, never an abort, so
 //! the envelope is always written. Counted bytes estimate the memory of the loaded input; the

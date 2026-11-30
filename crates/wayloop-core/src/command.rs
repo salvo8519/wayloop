@@ -10,6 +10,9 @@ use serde_json::{Map, Value};
 
 use wayloop_schemas::contract::{Contract, VALIDATE};
 
+use wayloop_schemas::KeptErrors;
+// Named in the documentation only.
+#[cfg(doc)]
 use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
 
 use crate::artifacts::locations::{MAX_INPUT_BYTES, MAX_INPUT_NESTING, counted_bytes};
@@ -156,6 +159,21 @@ fn parse_with(text: &[u8], state: &State) -> Result<Value, Box<ErrorReport>> {
     let parsed = Seed { level: 1, state }
         .deserialize(&mut deserializer)
         .and_then(|value| deserializer.end().map(|()| value));
+    reported(parsed, state)
+}
+
+/// The value `parsed`, or the report of what stopped it, from what `state` recorded: a fault
+/// of the reader is a failure of the engine, not a refusal of the input; a bound passed stands
+/// alone; otherwise the error of the parser or the repeated keys.
+fn reported(
+    parsed: Result<Value, serde_json::Error>,
+    state: &State,
+) -> Result<Value, Box<ErrorReport>> {
+    if state.fault.get() {
+        let message = "The reader of the input lost the key of a member: a defect of the \
+                       engine, the input was not read.";
+        return Err(Box::new(ErrorReport::single(Error::internal(message))));
+    }
     let refused = match parsed {
         // serde_json has no category for it: its message names it, and a test of this module
         // fails if the message changes.
@@ -174,16 +192,10 @@ fn parse_with(text: &[u8], state: &State) -> Result<Value, Box<ErrorReport>> {
                 Reason::Syntax,
             )))
         }
-        Ok(value) => {
-            let errors = state.duplicates.take().into_iter().map(|at| {
-                let message = "The key appears more than once in its object.".to_owned();
-                Error::new(COMMAND_INPUT, message, at, Reason::Duplicate)
-            });
-            match ErrorReport::from_kept(errors, state.unkept.get()) {
-                None => return Ok(value),
-                Some(report) => Ok(report),
-            }
-        }
+        Ok(value) => match state.duplicates.take().into_report() {
+            None => return Ok(value),
+            Some(report) => Ok(report),
+        },
     };
     // A bound passed while reading, or by the pointer of an error, stops the reading: its
     // refusal stands alone.
@@ -333,12 +345,14 @@ struct State {
     /// The path to the value being read: pushed when a member or an element is entered and
     /// popped when it is read, so that it holds each key once, whatever the values below it.
     path: RefCell<Vec<Token>>,
-    /// The pointers of the first [`REPORT_ERRORS_MAX`] repeated keys, in the order found.
-    duplicates: RefCell<Vec<Pointer>>,
-    /// The repeated keys found after them, counted and not kept.
-    unkept: Cell<u64>,
+    /// The errors of the first [`REPORT_ERRORS_MAX`] repeated keys, in the order found, and
+    /// the number of the others.
+    duplicates: RefCell<KeptErrors>,
     tally: Cell<Tally>,
     stop: Cell<Option<Passed>>,
+    /// Whether the reader found its path in a state it never leaves it in: a defect of the
+    /// engine, reported as a failure, not as a refusal of the input.
+    fault: Cell<bool>,
     /// The bytes of every pointer written, for the tests of the work of the reader.
     #[cfg(test)]
     written: Cell<usize>,
@@ -395,16 +409,27 @@ impl State {
         Ok(at)
     }
 
-    /// Records the member being read as a repeated key: its pointer while fewer than
-    /// [`REPORT_ERRORS_MAX`] are kept, a count beyond.
+    /// Records the member being read as a repeated key: its error while fewer than
+    /// [`REPORT_ERRORS_MAX`] are kept, a count beyond, with no pointer written.
     fn duplicate<E: de::Error>(&self) -> Result<(), E> {
-        if self.duplicates.borrow().len() >= REPORT_ERRORS_MAX {
-            self.unkept.set(self.unkept.get().saturating_add(1));
-            return Ok(());
+        self.duplicates.borrow_mut().push_with(|| {
+            let at = self.bound(self.kept_pointer())?;
+            let message = "The key appears more than once in its object.";
+            Ok(Error::new(COMMAND_INPUT, message, at, Reason::Duplicate))
+        })
+    }
+
+    /// Leaves the member entered last and gives back its key. Every value read leaves the path
+    /// as it found it, so the path always ends with that key; if it did not, the fault is
+    /// recorded and the reading stops, so that no member is lost.
+    fn leave_key<E: de::Error>(&self) -> Result<String, E> {
+        match self.leave() {
+            Some(Token::Key(key)) => Ok(key),
+            Some(Token::Index(_)) | None => {
+                self.fault.set(true);
+                Err(E::custom("the reader lost the key of a member"))
+            }
         }
-        let at = self.bound(self.kept_pointer())?;
-        self.duplicates.borrow_mut().push(at);
-        Ok(())
     }
 }
 
@@ -498,14 +523,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
                 level: self.level.saturating_add(1),
                 state: self.state,
             })?;
-            match self.state.leave() {
-                Some(Token::Key(key)) => members.insert(key, value),
-                // Every value read leaves the path as it found it, so this does not happen; if
-                // it did, the input is refused rather than a member lost.
-                Some(Token::Index(_)) | None => {
-                    return Err(de::Error::custom("the reader lost the key of a member"));
-                }
-            };
+            members.insert(self.state.leave_key()?, value);
         }
         Ok(Value::Object(members))
     }
@@ -662,6 +680,26 @@ pub(crate) mod tests {
         assert_eq!(report.first().reason(), Reason::Length);
         let report = super::parse_within(text, fits).unwrap_err();
         assert_eq!(report.first().reason(), Reason::Range);
+    }
+
+    #[test]
+    fn a_reader_that_loses_a_key_fails_as_the_engine_not_the_input() {
+        // #420, review: the path of the reader always ends with the key of the member it
+        // leaves; if it did not, the reading stops with a failure of the engine, not with a
+        // refusal that blames the input as not JSON.
+        let state = super::State::default();
+        let lost = state.leave_key::<serde_json::Error>().unwrap_err();
+        assert!(state.fault.get());
+        let report = super::reported(Err(lost), &state).unwrap_err();
+        assert_eq!(report.errors().count(), 1);
+        assert_eq!(*report.first().code(), crate::INTERNAL_ERROR);
+        assert_eq!(report.first().reason(), Reason::Internal);
+        assert_eq!(report.first().pointer().as_str(), "");
+        // Before the fault, the same error of the parser is a refusal with syntax.
+        let state = super::State::default();
+        let error = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let report = super::reported(Err(error), &state).unwrap_err();
+        assert_eq!(report.first().reason(), Reason::Syntax);
     }
 
     #[test]

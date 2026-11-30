@@ -87,8 +87,8 @@ mod tests {
         }
         let error = open_regular(&dir, FinalLink::Follow).unwrap_err();
         // On Unix a folder opens for reading, and is refused once its type is read from the
-        // handle. Windows refuses to open a folder as a file, with its own error (access
-        // denied), before any type is read.
+        // handle. Other platforms may refuse to open it at all, with an error of their own:
+        // there the test checks only that it is refused.
         #[cfg(unix)]
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
         #[cfg(not(unix))]
@@ -105,9 +105,14 @@ mod tests {
         let link = dir.join("link.txt");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(open_regular(&link, FinalLink::Follow).is_ok());
-        // `O_NOFOLLOW` refuses the link itself, with the error of the platform (`ELOOP`).
+        // `O_NOFOLLOW` refuses the link itself, with the error of the platform: `ELOOP` on
+        // Linux and macOS; other systems use other codes (`EMLINK`, `EFTYPE`), so there the
+        // test checks only that it is refused.
         let error = open_regular(&link, FinalLink::Refuse).unwrap_err();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let _ = error;
         // A link in a folder above the file is still followed.
         let above = dir.join("above");
         std::os::unix::fs::symlink(&dir, &above).unwrap();
@@ -131,7 +136,8 @@ mod tests {
             assert_eq!(error.kind(), ErrorKind::InvalidInput);
         }
         std::fs::remove_dir_all(&dir).unwrap();
-        // A device is refused too, and opening it does not make it a controlling terminal.
+        // A device, here `/dev/null`, is refused with the same error, once opened and before
+        // any byte is read.
         let error = open_regular(std::path::Path::new("/dev/null"), FinalLink::Follow).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
     }

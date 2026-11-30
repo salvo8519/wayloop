@@ -973,11 +973,13 @@ Bounds of an input and of a report (#416):
   pointer, as a document counts the pointers of its lines: one definition of counted bytes for
   every channel (#416, decided by the maintainer on 2026-11-30). The reader writes a pointer
   only for an error, keeps those of the first 100 repeated keys and counts the others in
-  `errors_omitted`, so its work stays linear in the size of the text. Its values are nested
-  less than 128 levels, the root being level 1 and each array or object adding one: twice the
-  nesting of a document, the depth at which the JSON parser stops. An input beyond either bound
-  is refused with `command_input`, reason `length`, at the root, before any check; a version of
-  the command the engine does not run is reported before it, in the same report (#416).
+  `errors_omitted`, so its work stays linear in the size of the text. Its values are nested less
+  than 128 levels, the root being level 1 and each array or object adding one: twice the nesting
+  of a document, the depth at which the JSON parser stops. An input beyond either bound is
+  refused with `command_input`, reason `length`, at the root, before any check. A bound passed
+  while reading, also by the pointer of an error, refuses the input with `length` alone, in
+  place of `range` and of the repeated keys found so far. A version of the command the engine
+  does not run is reported before it, in the same report (#416).
 - An error report lists at most 100 errors, the first ones found, and gives the number of the
   others in the member `errors_omitted`, always present, 0 when every error is listed, as the
   member of the same name of `result_rejected` (SPEC-0003) (#416, decided by the maintainer on

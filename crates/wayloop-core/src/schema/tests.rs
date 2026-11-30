@@ -2306,3 +2306,59 @@ fn a_definition_measured_once_is_bounded_where_it_is_used_again() {
         LoadError::TooDeep { .. }
     ));
 }
+
+/// The errors of `document` against `schema` and the bytes of the pointers the checker wrote.
+fn checked_with_work(schema: &Value, document: &Value) -> (Vec<Error>, usize) {
+    let loaded = Schema::load(schema).unwrap();
+    let mut checker = super::check::Checker {
+        schema: &loaded.compiled,
+        code: CODE,
+        errors: Vec::new(),
+        naming: false,
+        written: 0,
+    };
+    let mut pointer = Pointer::root();
+    checker.check(loaded.compiled.root, document, &mut pointer);
+    assert_eq!(
+        pointer,
+        Pointer::root(),
+        "the pointer is given back as it was"
+    );
+    (checker.errors, checker.written)
+}
+
+#[test]
+fn a_long_key_above_many_checked_values_is_written_once() {
+    // #420, review: the checker walks one pointer and copies it only for an error, so a key of
+    // 1 MiB above 16,000 checked values, or above 4,000 checked members, costs its bytes once,
+    // not once per value.
+    let key = "k".repeat(1 << 20);
+    let schema = json!({
+        "type": "object",
+        "additionalProperties": {
+            "type": "array",
+            "items": {"type": "object", "additionalProperties": {"type": "integer"}}
+        }
+    });
+    let members: serde_json::Map<String, Value> =
+        (0..4_000).map(|i| (format!("m{i}"), json!(0))).collect();
+    let mut items = vec![json!({}); 16_000];
+    items[0] = Value::Object(members);
+    let document = json!({ key.clone(): items });
+    let (errors, written) = checked_with_work(&schema, &document);
+    assert_eq!(errors, []);
+    let indices: usize = (0..16_000).map(|i: usize| 1 + i.to_string().len()).sum();
+    let names: usize = (0..4_000).map(|i: usize| 2 + i.to_string().len()).sum();
+    assert_eq!(written, 1 + key.len() + indices + names);
+    // One error copies the pointer once, for the error alone.
+    items = vec![json!({}); 16_000];
+    items[9] = json!({"m": "x"});
+    let document = json!({ key.clone(): items });
+    let (errors, written) = checked_with_work(&schema, &document);
+    let pointer = format!("/{key}/9/m");
+    assert_eq!(found(&errors), [(pointer.clone(), Reason::Type)]);
+    assert_eq!(
+        written,
+        1 + key.len() + indices + "/m".len() + pointer.len()
+    );
+}

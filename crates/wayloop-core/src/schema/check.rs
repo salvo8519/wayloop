@@ -49,7 +49,8 @@ fn size(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-fn quoted(values: &[Value]) -> String {
+/// The accepted `values`, written as JSON and separated by commas.
+fn listed(values: &[Value]) -> String {
     values
         .iter()
         .map(Value::to_string)
@@ -64,11 +65,50 @@ pub(super) struct Checker<'s> {
     pub(super) errors: Vec<Error>,
     /// Whether the string checked is the name of a member (`propertyNames`), not a value.
     pub(super) naming: bool,
+    /// The bytes of the pointers written, for the tests of the work of the checker.
+    #[cfg(test)]
+    pub(super) written: usize,
 }
 
 impl Checker<'_> {
-    fn error(&self, message: String, pointer: &Pointer, reason: Reason) -> Error {
+    /// An error at `pointer`: the only place where the pointer the checker walks with is
+    /// copied, so that the work stays linear in the size of the document (#416).
+    fn error(&mut self, message: String, pointer: &Pointer, reason: Reason) -> Error {
+        self.wrote(pointer.as_str().len());
         Error::new(self.code.clone(), message, pointer.clone(), reason)
+    }
+
+    /// Counts `bytes` of pointers written, for the tests of the work of the checker.
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    fn wrote(&mut self, bytes: usize) {
+        #[cfg(test)]
+        {
+            self.written = self.written.saturating_add(bytes);
+        }
+        #[cfg(not(test))]
+        let _ = bytes;
+    }
+
+    /// An error at the member `name` of the object at `pointer`, a member the document does
+    /// not give; `pointer` is given back as it was.
+    fn member_error(
+        &mut self,
+        message: String,
+        pointer: &mut Pointer,
+        name: &str,
+        reason: Reason,
+    ) -> Error {
+        self.descend(pointer, |at| at.push(name));
+        let error = self.error(message, pointer, reason);
+        pointer.pop();
+        error
+    }
+
+    /// Appends the token that `push` writes to `pointer`, in place.
+    fn descend(&mut self, pointer: &mut Pointer, push: impl FnOnce(&mut Pointer)) {
+        let before = pointer.as_str().len();
+        push(pointer);
+        self.wrote(pointer.as_str().len().saturating_sub(before));
     }
 
     fn push(&mut self, message: String, pointer: &Pointer, reason: Reason) {
@@ -77,8 +117,10 @@ impl Checker<'_> {
     }
 
     /// Checks `value`, found at `pointer`, against the node `node`. The recursion follows the
-    /// schema, whose expanded depth is bounded when it is loaded.
-    pub(super) fn check(&mut self, node: usize, value: &Value, pointer: &Pointer) {
+    /// schema, whose expanded depth is bounded when it is loaded. One pointer is walked through
+    /// the whole check: a member or an element appends its token and removes it when checked,
+    /// and `pointer` is given back as it was.
+    pub(super) fn check(&mut self, node: usize, value: &Value, pointer: &mut Pointer) {
         match self.schema.nodes.get(node) {
             Some(Node::Ref(target)) => self.check(*target, value, pointer),
             Some(Node::Rules(rules)) => self.rules(rules, value, pointer),
@@ -86,7 +128,7 @@ impl Checker<'_> {
         }
     }
 
-    fn rules(&mut self, rules: &Rules, value: &Value, pointer: &Pointer) {
+    fn rules(&mut self, rules: &Rules, value: &Value, pointer: &mut Pointer) {
         if let Some(kind) = rules.kind {
             if !has_type(kind, value) {
                 let message = format!("Expected {}, found {}.", kind.name(), type_of(value));
@@ -126,9 +168,9 @@ impl Checker<'_> {
             return true;
         }
         let message = if values.is_const {
-            format!("The value must be {}.", quoted(&values.list))
+            format!("The value must be {}.", listed(&values.list))
         } else {
-            format!("The value must be one of {}.", quoted(&values.list))
+            format!("The value must be one of {}.", listed(&values.list))
         };
         let mut error = self
             .error(message, pointer, Reason::Enum)
@@ -147,7 +189,7 @@ impl Checker<'_> {
     /// Checks the name `key` of the member at `at` against the node `names`, a schema of
     /// strings (the loader refuses any other): its errors are reported at the member and told
     /// as errors of its name.
-    fn name(&mut self, names: usize, key: &str, at: &Pointer) {
+    fn name(&mut self, names: usize, key: &str, at: &mut Pointer) {
         self.naming = true;
         self.check(names, &Value::String(key.to_owned()), at);
         self.naming = false;
@@ -204,7 +246,7 @@ impl Checker<'_> {
         }
     }
 
-    fn array(&mut self, rules: &Rules, items: &[Value], pointer: &Pointer) {
+    fn array(&mut self, rules: &Rules, items: &[Value], pointer: &mut Pointer) {
         let length = size(items.len());
         if let Some(min) = rules.min_items.filter(|min| length < *min) {
             let message = format!("The list has {length} items; at least {min} are required.");
@@ -216,23 +258,25 @@ impl Checker<'_> {
         }
         if let Some(schema) = rules.items {
             for (i, item) in items.iter().enumerate() {
-                self.check(schema, item, &pointer.join_index(i));
+                self.descend(pointer, |at| at.push_index(i));
+                self.check(schema, item, pointer);
+                pointer.pop();
             }
         }
     }
 
-    fn object(&mut self, rules: &Rules, members: &Map<String, Value>, pointer: &Pointer) {
+    fn object(&mut self, rules: &Rules, members: &Map<String, Value>, pointer: &mut Pointer) {
         // ADR 0009 C2: a member set to null is not given, exactly as an absent one.
         let given = |key: &str| members.get(key).is_some_and(|v| !v.is_null());
         for (key, member) in members.iter().filter(|(_, v)| !v.is_null()) {
-            let at = pointer.join(key);
+            self.descend(pointer, |at| at.push(key));
             if let Some(names) = rules.names {
-                self.name(names, key, &at);
+                self.name(names, key, pointer);
             }
             if let Some(&schema) = rules.properties.get(key) {
-                self.check(schema, member, &at);
+                self.check(schema, member, pointer);
             } else if let Some(schema) = rules.additional {
-                self.check(schema, member, &at);
+                self.check(schema, member, pointer);
             } else if rules.closed {
                 let absent = rules
                     .properties
@@ -241,18 +285,20 @@ impl Checker<'_> {
                     .filter(|k| !given(k));
                 // The key comes from the input: the message quotes it within the bound (#416).
                 let message = format!("Unknown field `{}`.", locations::quoted(key));
-                let mut error = self.error(message, &at, Reason::UnknownField);
+                let mut error = self.error(message, pointer, Reason::UnknownField);
                 if let Some(fix) = closest(key, absent) {
                     error = error.with_fix(fix);
                 }
                 self.errors.push(error);
             }
+            pointer.pop();
         }
         let mut reported: BTreeSet<&str> = BTreeSet::new();
         for name in rules.required.iter().filter(|n| !given(n)) {
             reported.insert(name);
             let message = format!("The required field `{name}` is missing.");
-            self.push(message, &pointer.join(name), Reason::Missing);
+            let error = self.member_error(message, pointer, name, Reason::Missing);
+            self.errors.push(error);
         }
         for conditional in &rules.conditionals {
             if !self.matches_object(conditional.when, members) {
@@ -286,7 +332,7 @@ impl Checker<'_> {
                         fields.join(", ")
                     )
                 };
-                let mut error = self.error(message, &pointer.join(name), Reason::Requires);
+                let mut error = self.member_error(message, pointer, name, Reason::Requires);
                 // An empty list would say that no member is involved (ADR 0009 C2).
                 if !tested.is_empty() {
                     error = error.with_pointers(tested.iter().map(|t| pointer.join(t)));

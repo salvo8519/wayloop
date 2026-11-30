@@ -664,13 +664,15 @@ statuses of its base both fit. A JSON text is at most 64 MiB of bytes and, once 
 input passed as a value (the command line reading a project), takes at most 64 MiB of counted
 bytes: the text of every string and key and a fixed 128 bytes for every value, as a document of
 a project is counted. The bytes are counted while the text is read, so reading stops at the
-bound. The pointer of each repeated key the report lists, and of a number beyond the range of
-a double, counts toward the same bound: 128 bytes and the bytes of the pointer, as the pointers
-of the lines of a document are counted. The report lists the first 100 repeated keys and counts
-the others in `errors_omitted`. Its values are nested less than 128 levels deep, the root being level 1 and each array or
-object adding one. An input beyond either bound is refused as a command input
-(`command_input`, reason `length`, at the root) before it is checked. When `--command-version`
-names a version the engine does not run, the same report lists the version first.
+bound. The pointer of each repeated key the report lists, and of a number beyond the range of a
+double, counts toward the same bound: 128 bytes and the bytes of the pointer, as the pointers of
+the lines of a document are counted. The report lists the first 100 repeated keys and counts the
+others in `errors_omitted`. Its values are nested less than 128 levels deep, the root being
+level 1 and each array or object adding one. An input beyond either bound is refused as a
+command input (`command_input`, reason `length`, at the root) before it is checked. A bound
+passed while reading, also by the pointer of an error, refuses the input with `length` alone, in
+place of `range` and of the repeated keys found so far. When `--command-version` names a version
+the engine does not run, the same report lists the version first.
 
 ## Output
 

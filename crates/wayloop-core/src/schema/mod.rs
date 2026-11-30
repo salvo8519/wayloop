@@ -265,8 +265,10 @@ impl Schema {
             code,
             errors: Vec::new(),
             naming: false,
+            #[cfg(test)]
+            written: 0,
         };
-        checker.check(self.compiled.root, document, &Pointer::root());
+        checker.check(self.compiled.root, document, &mut Pointer::root());
         checker.errors
     }
 }
