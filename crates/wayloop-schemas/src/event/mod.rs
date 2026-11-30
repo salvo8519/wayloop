@@ -5,8 +5,8 @@
 //! whatever specification owns the payload. Each kind of the catalogue is a contract of the area
 //! `events`, `schemas/events/<kind>/v<N>.json`, whose schema is the header with the payload of
 //! that kind and the constants `kind` and `schema_version` of its contract ([`Payload`]). The
-//! payloads of the kinds the engine builds are in [`kinds`] (owned by SPEC-0003) and
-//! [`machine`] (owned by SPEC-0002), with the value forms only they use in [`values`]; their
+//! payloads of the kinds the engine builds are in [`kinds`] and [`checklist`] (owned by
+//! SPEC-0003) and [`machine`] (owned by SPEC-0002), with the value forms only they use in [`values`]; their
 //! contracts are listed once, in `contract::EVENTS`.
 //!
 //! The engine reads back every event it wrote, so the contracts of the events are inputs: every
@@ -23,6 +23,7 @@ use crate::hash::{DispatchRef, Sha256};
 use crate::time::Timestamp;
 use crate::value::{ActorId, ExternalId, IssueNumber, SchemaVersion, SessionId, TrackerHandle};
 
+pub mod checklist;
 pub mod kinds;
 pub mod machine;
 pub mod values;

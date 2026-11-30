@@ -61,7 +61,9 @@ pub use envelope::{
     INPUT_UNREADABLE, INTERNAL_ERROR, Meta, NotDone, NotDoneReason, Outcome, USAGE,
 };
 pub use error::{
-    Code, Error, ErrorReport, Found, FoundCode, HEAD_UNCHANGED, KeptErrors, Pointer,
-    RESULT_HEAD_MISMATCH, Reason, Related, Source,
+    CHECKLIST_CONFIRMATION_MISSING, CHECKLIST_ITEM_INVALID, CHECKLIST_ITEMS_UNCHECKED,
+    CHECKS_INCOMPLETE, CONTEXT_NOT_FRESH, Code, ENTRY_CHECKLIST_INCOMPLETE, Error, ErrorReport,
+    Found, FoundCode, HEAD_UNCHANGED, KeptErrors, Pointer, QUESTION_BELOW_THRESHOLD,
+    QUESTION_LIMIT, RESULT_HEAD_MISMATCH, Reason, Related, Source, VERIFY_CHECKS_EMPTY,
 };
 pub use format::{ARTIFACT_ID_FORMATS, CURRENCY_CHARS, Format, POLICY_NAME_MAX_CHARS, UUID_CHARS};

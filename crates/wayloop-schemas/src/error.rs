@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::Format;
 use crate::contract::rules::{self, REPORT_ERRORS_MAX};
+use crate::event::values::{Questions, RedoTurns};
 use crate::hash::CommitSha;
 use crate::value::{CommonDirPath, ErrorCount, IssueNumber, Line, MilestoneNumber, ProjectPath};
 
@@ -759,6 +760,58 @@ pub const RESULT_HEAD_MISMATCH: FoundCode<CommitSha> = FoundCode::new("result_he
 /// does not hold: nothing changes, and the observation is recorded by `input_ignored` with the
 /// reason `state` (SPEC-0002 R37, I21, I22, I39, I41, I43, Errors). It carries no `found`.
 pub const HEAD_UNCHANGED: Code = Code::new("head_unchanged");
+
+/// The code of a result that would move the issue out of a cycle phase while an item of that
+/// phase is not checked (SPEC-0002 R69, I6, I8, I9, Errors; #376): recorded by
+/// `result_rejected` with the reason `missing` and the items not checked in `expected`. It
+/// carries no `found`.
+pub const CHECKLIST_ITEMS_UNCHECKED: Code = Code::new("checklist_items_unchecked");
+
+/// The code of a result of a dispatch of `review` that does not answer an item of the
+/// `items_due` of its dispatch (SPEC-0002 R70, Errors; #376): recorded by `result_rejected` with
+/// the reason `missing` and those items in `expected`. It carries no `found`.
+pub const CHECKLIST_CONFIRMATION_MISSING: Code = Code::new("checklist_confirmation_missing");
+
+/// The code of an item of the checklist part of a result that the rules of the section
+/// Checklists of SPEC-0002 do not admit, at the pointer of the item (R68, R71, Errors; #376):
+/// recorded by `result_rejected` with the reason `enum` (a phase the step may not declare, the
+/// phases it may declare in `expected`), `missing` (an item of `exploration` or
+/// `analysis_and_planning` declared without its check), `requires` (a target that the task or
+/// the policy does not admit) or `state` (an answer to an item not due, or a refutation that R71
+/// does not accept). It carries no `found`.
+pub const CHECKLIST_ITEM_INVALID: Code = Code::new("checklist_item_invalid");
+
+/// The code of an issue whose entry checklist is incomplete (SPEC-0002 R73, R19, Errors; #376):
+/// a readiness code with the reason `missing` and the members that are missing in `expected`,
+/// `requirements`, `coverage_planned` or `depends_on`. It carries no `found`.
+pub const ENTRY_CHECKLIST_INCOMPLETE: Code = Code::new("entry_checklist_incomplete");
+
+/// The code of a policy without `verify_checks` (SPEC-0002 R78, R52, R53, Errors; #376): a
+/// refusal with the reason `missing`. It carries no `found`.
+pub const VERIFY_CHECKS_EMPTY: Code = Code::new("verify_checks_empty");
+
+/// The code of a passing `verification_result` that does not report every check of
+/// `verify_checks` and every item that `verify` confirms (SPEC-0002 R78, I10, Errors; #376):
+/// recorded by `result_rejected` with the reason `missing` and what it does not report in
+/// `expected`. It carries no `found`.
+pub const CHECKS_INCOMPLETE: Code = Code::new("checks_incomplete");
+
+/// The code of a question of the categories `decision` and `methodology_choice` whose
+/// `redo_turns` is below `limits.question_min_redo_turns` (SPEC-0002 R83, I27, Errors; #376):
+/// recorded by `result_rejected` with the reason `range`; `found` is the `redo_turns` given.
+pub const QUESTION_BELOW_THRESHOLD: FoundCode<RedoTurns> =
+    FoundCode::new("question_below_threshold");
+
+/// The code of a question of the categories `decision` and `methodology_choice` raised while
+/// `limits.questions_per_issue` of them are recorded for the issue (SPEC-0002 R83, I27, Errors;
+/// #376): recorded by `result_rejected` with the reason `range`; `found` is the count of those
+/// questions recorded for the issue.
+pub const QUESTION_LIMIT: FoundCode<Questions> = FoundCode::new("question_limit");
+
+/// The code of a result whose context is not its dispatch (SPEC-0002 R84, Errors; #376):
+/// recorded by `result_rejected` with the reason `conflict`. One meaning: the context a result
+/// names is not the dispatch it answers. It carries no `found`.
+pub const CONTEXT_NOT_FRESH: Code = Code::new("context_not_fresh");
 
 impl<F> fmt::Debug for FoundCode<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

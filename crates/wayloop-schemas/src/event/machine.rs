@@ -8,9 +8,10 @@
 use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
 
+use super::checklist::{AgentIdentity, ItemId};
 use super::values::{
-    Attempts, Lens, Minutes, PartNumber, Retries, RetryNumber, RoadmapChanges, SortKey, SortedSet,
-    StoredFile, Turns,
+    Attempts, Lens, Minutes, PartNumber, Questions, RedoTurns, Retries, RetryNumber,
+    RoadmapChanges, SortKey, SortedSet, StoredFile, Turns,
 };
 use super::{Rules, rule};
 use crate::artifact::{ArtifactKind, SpecReference};
@@ -23,7 +24,7 @@ use crate::state::{
 use crate::tokens::{ProviderTokens, SizeTokens};
 use crate::validate::Status;
 use crate::value::{
-    ActorId, ArtifactId, BriefId, BriefOrCouncilId, CouncilId, CoverageUnit, EpicId, ExecutorName,
+    ArtifactId, BriefId, BriefOrCouncilId, CouncilId, CoverageUnit, EpicId, ExecutorName,
     IssueNumber, MilestoneId, PathPattern, PathPrefix, PolicyName, ProjectName, ProjectPath,
     PullRequestNumber, QuestionId, ScopeId, SprintId, StoryId, SubjectId, TaskId, Text, ToolName,
     TrackerHandle,
@@ -92,6 +93,17 @@ configuration_group! {
         /// The most gates of kind `roadmap_change` waived in one active sprint, a count of
         /// changes from 0; 0 waives none, and the next one opens a person gate (R67).
         waived_roadmap_changes: RoadmapChanges => RoadmapChanges,
+        /// The most questions of the categories `decision` and `methodology_choice` recorded
+        /// for an issue, a count of questions from 0; a further one is rejected with
+        /// `question_limit`, and 0 lets an agent ask none of them (R83; #376).
+        questions_per_issue: Questions => Questions,
+        /// The fewest `redo_turns` of a question of the categories `decision` and
+        /// `methodology_choice`, in turns from 0; a question below it is rejected with
+        /// `question_below_threshold`, and 0 lets every such question through (R83; #376).
+        question_min_redo_turns: RedoTurns => RedoTurns,
+        /// The length of a wait for checks, in minutes, from 1: at the limit one request of the
+        /// checks still awaited, at twice the limit a reconciliation (R38; #376; SPEC-0023).
+        checks_wait_minutes: Minutes => Minutes,
     }
 }
 
@@ -110,6 +122,9 @@ configuration_group! {
         sprint: ProviderTokens => ProviderTokens,
         /// The budget of one milestone, in provider tokens.
         milestone: ProviderTokens => ProviderTokens,
+        /// The budget of one issue, in provider tokens: the executor calls of the issue (R74;
+        /// #376).
+        issue: ProviderTokens => ProviderTokens,
     }
 }
 
@@ -163,6 +178,8 @@ pub struct PolicyArea {
 
 /// The areas of the policy are ordered by name, each once.
 impl SortKey for PolicyArea {
+    type Key<'a> = &'a str;
+
     fn sort_key(&self) -> &str {
         self.name.as_str()
     }
@@ -188,6 +205,8 @@ pub struct TierSkip {
 
 /// The skips of the policy are ordered by tier, each tier once.
 impl SortKey for TierSkip {
+    type Key<'a> = &'a str;
+
     fn sort_key(&self) -> &str {
         self.tier.id()
     }
@@ -242,6 +261,8 @@ impl GateOverride {
 
 /// The overrides of a list are ordered by kind, each kind once.
 impl SortKey for GateOverride {
+    type Key<'a> = &'a str;
+
     fn sort_key(&self) -> &str {
         self.kind.id()
     }
@@ -292,6 +313,10 @@ configuration_group! {
         security_sensitive_paths: SortedSet<PathPrefix> => SortedSet<PathPrefix>,
         /// The names of the required checks, sorted by code point, each once.
         required_checks: SortedSet<ToolName> => SortedSet<ToolName>,
+        /// The names of the checks that `verify` runs, sorted by code point, each once, at
+        /// least one (R78; #376).
+        #[schemars(length(min = 1))]
+        verify_checks: SortedSet<ToolName> => SortedSet<ToolName>,
     }
 }
 
@@ -513,6 +538,37 @@ impl Rules for PlanObserved {
     }
 }
 
+/// A change of the status of an artifact: on the default branch and at a head, or the one that
+/// an approver accepts (SPEC-0002 R79; #376).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StatusChange {
+    /// The artifact.
+    pub artifact: ArtifactId,
+    /// Its status before: on the default branch.
+    pub from: Status,
+    /// Its status after: at the head; never `from`.
+    pub to: Status,
+}
+
+impl StatusChange {
+    /// The rule of a status change: it changes the status.
+    fn check(&self) -> Result<(), &'static str> {
+        rule(
+            self.from != self.to,
+            "the to of a status change differs from its from",
+        )
+    }
+}
+
+/// The status changes of a head are ordered by artifact, each once.
+impl SortKey for StatusChange {
+    type Key<'a> = &'a str;
+
+    fn sort_key(&self) -> &str {
+        self.artifact.as_str()
+    }
+}
+
 /// `branch_changes_observed`: one part of the paths changed on a branch at a head (SPEC-0002
 /// R25; SPEC-0003 R59).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -530,16 +586,29 @@ pub struct BranchChangesObserved {
     /// base of the branch, and both the old and the new path of a renamed file, so that a
     /// deletion or a rename of a security-sensitive file is seen (R66; #372, B3).
     pub paths: SortedSet<ProjectPath>,
+    /// The artifacts whose files the head changes, with their status on the default branch and
+    /// at the head, sorted by artifact in code point order, each once; `[]` when none, and in
+    /// every part but the last, which carries them (R79; #376).
+    pub status_changes: SortedSet<StatusChange>,
 }
 
 impl Rules for BranchChangesObserved {
     fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
-        part_of(self.part, self.parts)
+        part_of(self.part, self.parts)?;
+        rule(
+            self.status_changes.items().is_empty() || self.part == self.parts,
+            "the status changes of a head are carried by its last part",
+        )?;
+        self.status_changes
+            .items()
+            .iter()
+            .try_for_each(StatusChange::check)
     }
 }
 
 /// A question that a gate of kind `question` asks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = question_rules)]
 pub struct Question {
     /// The category of the question.
     pub category: QuestionCategory,
@@ -551,16 +620,36 @@ pub struct Question {
     /// absent when the engine asks a question with fixed options.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recommendation: Option<Text>,
+    /// The turns that a wrong choice would cost to redo, an integer from 0; required for the
+    /// categories `decision` and `methodology_choice`, absent otherwise (R83; #376). It is not
+    /// the `cost_if_wrong` of a ruling, which is a text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redo_turns: Option<RedoTurns>,
+}
+
+/// The rules of a question: the `redo_turns` of the categories that take them.
+fn question_rules(schema: &mut Schema) {
+    let categories: Vec<&str> = QuestionCategory::ALL
+        .into_iter()
+        .filter(|category| category.takes_redo_turns())
+        .map(QuestionCategory::id)
+        .collect();
+    rules::require_if_in(schema, "category", &categories, &["redo_turns"]);
 }
 
 impl Question {
-    /// The rule of a question the schema cannot state: a recommendation is one of the options.
+    /// The rules of a question the schema cannot state: a recommendation is one of the
+    /// options, and `redo_turns` is given only for a category that takes them.
     fn check(&self) -> Result<(), &'static str> {
         rule(
             self.recommendation
                 .as_ref()
                 .is_none_or(|recommended| self.options.contains(recommended)),
             "the recommendation of a question is one of its options",
+        )?;
+        rule(
+            self.redo_turns.is_none() || self.category.takes_redo_turns(),
+            "redo_turns is given only for the categories decision and methodology_choice",
         )
     }
 }
@@ -878,19 +967,52 @@ crate::contract_enum! {
 }
 
 /// `approval_recorded`: an approval or a rejection by a person (SPEC-0001 R17; SPEC-0002 G2,
-/// G3).
+/// G3), or the acceptance of a status change by the removal of the hold of R79 (I32; #376).
+/// Exactly one of `gate` and `status_change` is given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = approval_recorded_rules)]
 pub struct ApprovalRecorded {
-    /// The gate decided.
-    pub gate: GateRef,
-    /// The decision.
+    /// The gate decided; absent exactly when `status_change` is given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<GateRef>,
+    /// The decision; `approve` for the acceptance of a status change.
     pub decision: ApprovalDecision,
     /// The tracker handle of the person.
     pub by: TrackerHandle,
     /// For a `roadmap` or `roadmap_change` gate, SHA-256 of the content of the proposal the
-    /// approval carries; absent for the other kinds.
+    /// approval carries; absent for the other kinds and without a gate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal_sha256: Option<Sha256>,
+    /// The status change that an approver accepts by removing the hold of R79, with the
+    /// decision `approve`; required when `gate` is absent, absent otherwise (R79; #376, critic
+    /// finding 14).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_change: Option<StatusChange>,
+}
+
+/// The rules of `approval_recorded`: a status change without a gate.
+fn approval_recorded_rules(schema: &mut Schema) {
+    rules::require_if_absent(schema, "gate", &["status_change"]);
+}
+
+impl Rules for ApprovalRecorded {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        rule(
+            self.gate.is_some() != self.status_change.is_some(),
+            "an approval names a gate or a status change, exactly one",
+        )?;
+        rule(
+            self.proposal_sha256.is_none() || self.gate.is_some(),
+            "proposal_sha256 is given only with a gate",
+        )?;
+        self.status_change.as_ref().map_or(Ok(()), |change| {
+            rule(
+                self.decision == ApprovalDecision::Approve,
+                "a status change is accepted only by the decision approve",
+            )?;
+            change.check()
+        })
+    }
 }
 
 /// `question_answered`: a person answered a question gate (SPEC-0002 G4).
@@ -945,6 +1067,8 @@ crate::contract_enum! {
         PlanProposal = "plan_proposal",
         /// A change of the roadmap proposed by a reconciliation.
         RoadmapChangeProposal = "roadmap_change_proposal",
+        /// The report of a counter-review of a subject (R82; #376).
+        CounterReviewReport = "counter_review_report",
         /// The plan as observed.
         PlanObserved = "plan_observed",
         /// The paths changed on a branch.
@@ -1004,14 +1128,9 @@ pub struct InputIgnored {
     pub expected: Option<Vec<serde_json::Value>>,
 }
 
-/// The agent that runs a lens of `review`: its executor and its holder (SPEC-0002 R49).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Verifier {
-    /// The executor of the verifier.
-    pub executor: ExecutorName,
-    /// The holder of the verifier.
-    pub holder: ActorId,
-}
+/// The steps whose dispatch names its verifier: `review`, the agent that runs the lens (R49),
+/// and `counter_review`, the agent that runs it (R81; #376).
+const VERIFIED_STEPS: [IssueStep; 2] = [IssueStep::Review, IssueStep::CounterReview];
 
 /// `step_started`: the dispatch of a step (SPEC-0002 I3, P3); its hash names the dispatch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1033,17 +1152,29 @@ pub struct StepStarted {
     /// For `review`, the lens of the dispatch; required for `review`, absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lens: Option<Lens>,
-    /// For `review`, the agent that runs the lens; required for `review`, absent otherwise.
+    /// For `review`, the agent that runs the lens; for `counter_review`, the agent that runs
+    /// it, which differs from every agent of `reanalysis` (R81); required for these two steps,
+    /// absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub verifier: Option<Verifier>,
+    pub verifier: Option<AgentIdentity>,
+    /// For `review`, the items due for its confirmation, sorted by number, each once, `[]` when
+    /// none; required for `review`, absent otherwise (R70; #376). No member names the context
+    /// of the dispatch, which is the hash of this event (R84).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items_due: Option<SortedSet<ItemId>>,
 }
 
 impl Rules for StepStarted {
     fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
         let review = self.step == Step::Issue(IssueStep::Review);
         rule(
-            review || (self.lens.is_none() && self.verifier.is_none()),
-            "lens and verifier are given only for review",
+            review || (self.lens.is_none() && self.items_due.is_none()),
+            "lens and items_due are given only for review",
+        )?;
+        rule(
+            self.verifier.is_none()
+                || matches!(self.step, Step::Issue(step) if VERIFIED_STEPS.contains(&step)),
+            "verifier is given only for review and counter_review",
         )?;
         rule(
             matches!(self.step, Step::Project(_)) || (self.subject.is_none() && issue.is_some()),
@@ -1059,8 +1190,9 @@ fn step_started_rules(schema: &mut Schema) {
         schema,
         "step",
         IssueStep::Review.id(),
-        &["lens", "verifier"],
+        &["lens", "verifier", "items_due"],
     );
+    rules::require_if_equals(schema, "step", IssueStep::CounterReview.id(), &["verifier"]);
     rules::require_if_in(
         schema,
         "step",
@@ -1183,6 +1315,11 @@ crate::contract_enum! {
         Review = "review",
         /// The merge was rejected.
         MergeRejected = "merge_rejected",
+        /// An item of the checklist was refuted and the issue returned to `build` (R71; #376).
+        Checklist = "checklist",
+        /// The changed paths overlap another active lane and the question `lane_overlap` was
+        /// resolved by `rebuild` (R85; #376).
+        LaneOverlap = "lane_overlap",
     }
 }
 
@@ -1210,6 +1347,9 @@ pub struct AttemptFailed {
     /// The names of the failing checks, sorted by code point, each once; `[]` when no check
     /// failed, as for `review` and `merge_rejected`.
     pub failing_checks: SortedSet<ToolName>,
+    /// The identifiers of the items that `verify` reported as failed, sorted by number, each
+    /// once; `[]` when none (R70; #376).
+    pub failing_items: SortedSet<ItemId>,
     /// For `review`, the coverage units found uncovered, sorted by code point, each once, at
     /// least one; required when `source` is `review`, absent otherwise (#356, decided by the maintainer on
     /// 2026-11-28).
@@ -1327,6 +1467,8 @@ crate::contract_enum! {
         Sprint = "sprint",
         /// One milestone.
         Milestone = "milestone",
+        /// One issue, named by the identifier of its task (R74; #376).
+        Issue = "issue",
     }
 }
 
@@ -1335,7 +1477,7 @@ crate::contract_enum! {
 pub struct BudgetScope {
     /// The kind of the scope.
     pub kind: BudgetKind,
-    /// The brief, the sprint or the milestone of the scope.
+    /// The brief, the sprint, the milestone, or for `issue` the task of the scope.
     pub id: ScopeId,
 }
 

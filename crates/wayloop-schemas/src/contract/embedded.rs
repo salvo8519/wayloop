@@ -90,6 +90,22 @@ pub const EMBEDDED: &[Embedded] = &[
         text: include_str!("../../snapshots/events/budget_restored/v1.json"),
     },
     Embedded {
+        path: "events/checklist_item_checked/v1.json",
+        text: include_str!("../../snapshots/events/checklist_item_checked/v1.json"),
+    },
+    Embedded {
+        path: "events/checklist_item_confirmed/v1.json",
+        text: include_str!("../../snapshots/events/checklist_item_confirmed/v1.json"),
+    },
+    Embedded {
+        path: "events/checklist_item_refuted/v1.json",
+        text: include_str!("../../snapshots/events/checklist_item_refuted/v1.json"),
+    },
+    Embedded {
+        path: "events/checklist_items_defined/v1.json",
+        text: include_str!("../../snapshots/events/checklist_items_defined/v1.json"),
+    },
+    Embedded {
         path: "events/checkout_acquired/v1.json",
         text: include_str!("../../snapshots/events/checkout_acquired/v1.json"),
     },
@@ -212,6 +228,10 @@ pub const EMBEDDED: &[Embedded] = &[
     Embedded {
         path: "events/result_rejected/v1.json",
         text: include_str!("../../snapshots/events/result_rejected/v1.json"),
+    },
+    Embedded {
+        path: "events/ruling_recorded/v1.json",
+        text: include_str!("../../snapshots/events/ruling_recorded/v1.json"),
     },
     Embedded {
         path: "events/session_ended/v1.json",

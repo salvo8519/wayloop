@@ -75,13 +75,14 @@
       "type": "object"
     },
     "ReleaseReason": {
-      "description": "Why a checkout ended, `reason` (SPEC-0003, Payloads, `checkout_released`). It serialises as its identifier.\n\n- `handed_over`: The session ended with a hand-over.\n- `awaiting_checks`: The result of the step `pull_request` closed its dispatch; the issue waits for its required checks (SPEC-0002 R35, I44).\n- `merged`: The pull request merged before the issue reached `merge` (SPEC-0002 I24).\n- `pull_request_closed`: The pull request was closed without a merge (SPEC-0002 I25).\n- `lease_expired`: The lease of the session ended (R11).\n- `superseded`: The task was superseded.",
+      "description": "Why a checkout ended, `reason` (SPEC-0003, Payloads, `checkout_released`). It serialises as its identifier.\n\n- `handed_over`: The session ended with a hand-over.\n- `awaiting_checks`: The result of the step `pull_request` closed its dispatch; the issue waits for its required checks (SPEC-0002 R35, I44).\n- `merged`: The pull request merged before the issue reached `merge` (SPEC-0002 I24).\n- `pull_request_closed`: The pull request was closed without a merge (SPEC-0002 I25).\n- `lease_expired`: The lease of the session ended (R11).\n- `held`: The issue is held, or awaits another lane, with no pull request, and frees its lane (SPEC-0002 R88; #376).\n- `superseded`: The task was superseded.",
       "enum": [
         "handed_over",
         "awaiting_checks",
         "merged",
         "pull_request_closed",
         "lease_expired",
+        "held",
         "superseded"
       ],
       "type": "string"

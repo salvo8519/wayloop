@@ -25,22 +25,24 @@ PULL_REQUEST_KINDS = (
 
 
 def planned_kinds() -> set[str]:
-    """Every `snake_case` name in backticks of the first paragraph of the section, with the
-    seven pull request kinds that the paragraph names by their prefix."""
+    """Every `snake_case` name in backticks of the first paragraph of the section, up to the
+    sentence that names the kinds outside the slice, with the seven pull request kinds that the
+    paragraph names by their prefix: the 44 kinds of the slice and the five that task T2d adds
+    (#376), so that 0.1.0 registers 49 kinds."""
     section = PLAN.read_text(encoding="utf-8").split("### Event kinds registered by 0.1.0")[1]
     paragraph = section.strip().split("\n\n")[0]
     assert "the seven pull request kinds" in paragraph
     assert ": 44 kinds." in paragraph
-    # The kinds that later tasks add (T2d, #376) follow the count; they are registered when
-    # their task is done, so the published contracts are the kinds before the count.
-    registered = paragraph.split(": 44 kinds.")[0]
+    assert "0.1.0 registers 49 kinds" in paragraph
+    # The kinds outside the slice follow the count of 49 and are not registered.
+    registered = paragraph.split("0.1.0 registers 49 kinds")[0]
     kinds = set(re.findall(r"`([a-z_]+)`", registered))
     return kinds | {f"pull_request_{kind}" for kind in PULL_REQUEST_KINDS}
 
 
-def test_the_event_contracts_are_the_44_kinds_of_the_plan() -> None:
+def test_the_event_contracts_are_the_49_kinds_of_the_plan() -> None:
     planned = planned_kinds()
-    assert len(planned) == 44
+    assert len(planned) == 49
     published = {folder.name for folder in EVENTS.iterdir() if folder.is_dir()}
     assert published == planned
 
@@ -65,13 +67,8 @@ def specified_inputs() -> list[str]:
     return names
 
 
-# Inputs of the table that a task not yet done adds to the contract, with that task: the
-# contract follows the specification when the task is done, and the entry is removed then.
-PENDING_INPUTS = {"counter_review_report": "T2d (#376)"}
-
-
 def test_the_input_names_of_input_ignored_are_the_inputs_of_the_specification() -> None:
-    inputs = [name for name in specified_inputs() if name not in PENDING_INPUTS]
-    assert len(inputs) == len(set(inputs)) == 34
+    inputs = specified_inputs()
+    assert len(inputs) == len(set(inputs)) == 35
     schema = json.loads((EVENTS / "input_ignored" / "v1.json").read_text(encoding="utf-8"))
     assert schema["$defs"]["InputName"]["enum"] == inputs

@@ -40,7 +40,23 @@
     },
     "ApprovalRecorded": {
       "additionalProperties": false,
-      "description": "`approval_recorded`: an approval or a rejection by a person (SPEC-0001 R17; SPEC-0002 G2, G3).",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "gate": {
+                "const": null
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "status_change"
+            ]
+          }
+        }
+      ],
+      "description": "`approval_recorded`: an approval or a rejection by a person (SPEC-0001 R17; SPEC-0002 G2, G3), or the acceptance of a status change by the removal of the hold of R79 (I32; #376). Exactly one of `gate` and `status_change` is given.",
       "properties": {
         "by": {
           "description": "The tracker handle of the person.",
@@ -49,27 +65,67 @@
         },
         "decision": {
           "$ref": "#/$defs/ApprovalDecision",
-          "description": "The decision."
+          "description": "The decision; `approve` for the acceptance of a status change."
         },
         "gate": {
-          "description": "The gate decided.",
+          "description": "The gate decided; absent exactly when `status_change` is given.",
           "format": "sha256",
           "maxLength": 64,
           "minLength": 64,
           "type": "string"
         },
         "proposal_sha256": {
-          "description": "For a `roadmap` or `roadmap_change` gate, SHA-256 of the content of the proposal the approval carries; absent for the other kinds.",
+          "description": "For a `roadmap` or `roadmap_change` gate, SHA-256 of the content of the proposal the approval carries; absent for the other kinds and without a gate.",
           "format": "sha256",
           "maxLength": 64,
           "minLength": 64,
           "type": "string"
+        },
+        "status_change": {
+          "$ref": "#/$defs/StatusChange",
+          "description": "The status change that an approver accepts by removing the hold of R79, with the decision `approve`; required when `gate` is absent, absent otherwise (R79; #376, critic finding 14)."
         }
       },
       "required": [
-        "gate",
         "decision",
         "by"
+      ],
+      "type": "object"
+    },
+    "Status": {
+      "description": "Status of an artifact (SPEC-0001 R5), as any type allows it.\n\n- `draft`: Written, not approved.\n- `approved`: Approved by a person.\n- `surveyed`: A specification written by the survey of an existing project, not approved.\n- `implementing`: Work on it has started.\n- `done`: Delivered; terminal.\n- `superseded`: Replaced by other artifacts; terminal.",
+      "enum": [
+        "draft",
+        "approved",
+        "surveyed",
+        "implementing",
+        "done",
+        "superseded"
+      ],
+      "type": "string"
+    },
+    "StatusChange": {
+      "additionalProperties": false,
+      "description": "A change of the status of an artifact: on the default branch and at a head, or the one that an approver accepts (SPEC-0002 R79; #376).",
+      "properties": {
+        "artifact": {
+          "description": "The artifact.",
+          "format": "artifact-id",
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/$defs/Status",
+          "description": "Its status before: on the default branch."
+        },
+        "to": {
+          "$ref": "#/$defs/Status",
+          "description": "Its status after: at the head; never `from`."
+        }
+      },
+      "required": [
+        "artifact",
+        "from",
+        "to"
       ],
       "type": "object"
     }

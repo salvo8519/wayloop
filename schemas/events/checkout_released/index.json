@@ -5,7 +5,7 @@
     "1": {
       "file": "events/checkout_released/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "669845bc42440d50f725ab3d9f69fe05ab0e8af9e22d8ea69270cf6e0b190c63"
+      "sha256": "7dd32457fb71cf984d2a40913917155aa58cfb95100e08f00241df533491ce9a"
     }
   }
 }

@@ -31,7 +31,7 @@
       "type": "string"
     },
     "ReconciliationCode": {
-      "description": "The inconsistency an observation shows, `reconciliation_code` (SPEC-0002, Reconciliation codes): it names what was found, it is not a refusal and not a constant of `Code`. It serialises as its identifier.\n\n- `issue_closed_without_merge`: The issue was closed, not by its closing pull request (I35).\n- `issue_reopened`: A `done` or `superseded` issue was reopened (I36).\n- `merged_without_approval`: The closing pull request merged without an approved or waived merge gate, or at a head other than the recorded head, which no gate approved (I24).\n- `merged_after_end`: A pull request of a `done` or `superseded` issue merged (P13, I36).\n- `status_conflict`: The tracker shows a status that is neither the current nor the previous status of the ledger.\n- `pull_request_unlinked`: The pull request of the branch of the issue does not close the issue (I15).\n- `issue_in_two_lanes`: An issue is listed in two lanes of the sprint.\n- `observation_inconsistent`: Any other observation without a fact transition (R32, I36).",
+      "description": "The inconsistency an observation shows, `reconciliation_code` (SPEC-0002, Reconciliation codes): it names what was found, it is not a refusal and not a constant of `Code`. It serialises as its identifier.\n\n- `issue_closed_without_merge`: The issue was closed, not by its closing pull request (I35).\n- `issue_reopened`: A `done` or `superseded` issue was reopened (I36).\n- `merged_without_approval`: The closing pull request merged without an approved or waived merge gate, or at a head other than the recorded head, which no gate approved (I24).\n- `merged_after_end`: A pull request of a `done` or `superseded` issue merged (P13, I36).\n- `status_conflict`: The tracker shows a status that is neither the current nor the previous status of the ledger.\n- `pull_request_unlinked`: The pull request of the branch of the issue does not close the issue (I15).\n- `issue_in_two_lanes`: An issue is listed in two lanes of the sprint.\n- `observation_inconsistent`: Any other observation without a fact transition (R32, I36).\n- `status_change_unapproved`: A head of the branch of the issue changes the status of an artifact by a person transition that no approval and no waiver of the ledger allows (I53, R79; #376).\n- `checklist_unconfirmed`: The required checks of the issue are green at `verified_head` while an item of its checklist is neither confirmed nor dropped (I54, R70; #376).\n- `lane_occupied`: A pull request was recorded for an issue that is not checked out while another issue occupies its lane; the issue yields the lane, and the code names the issue that occupies it (R89; #376).\n- `pull_request_checks_overdue`: The required checks of the pull request of the issue did not complete within twice `limits.checks_wait_minutes`, after one `pull_request_checks_requested`; no hold is added (R38; #376).",
       "enum": [
         "issue_closed_without_merge",
         "issue_reopened",
@@ -40,7 +40,11 @@
         "status_conflict",
         "pull_request_unlinked",
         "issue_in_two_lanes",
-        "observation_inconsistent"
+        "observation_inconsistent",
+        "status_change_unapproved",
+        "checklist_unconfirmed",
+        "lane_occupied",
+        "pull_request_checks_overdue"
       ],
       "type": "string"
     },

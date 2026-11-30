@@ -67,6 +67,15 @@
           },
           "type": "array"
         },
+        "failing_items": {
+          "description": "The identifiers of the items that `verify` reported as failed, sorted by number, each once; `[]` when none (R70; #376).",
+          "items": {
+            "description": "The identifier of an item of the checklist of an issue, `C` and a number from 1 without a leading zero, for example `C3`, assigned by the engine in the order the items are declared (SPEC-0002 Q39).",
+            "minLength": 2,
+            "type": "string"
+          },
+          "type": "array"
+        },
         "note": {
           "$ref": "#/$defs/FailureNote",
           "description": "The failure note."
@@ -90,6 +99,7 @@
         "attempt",
         "source",
         "failing_checks",
+        "failing_items",
         "note"
       ],
       "type": "object"
@@ -128,12 +138,14 @@
       "type": "object"
     },
     "FailureSource": {
-      "description": "What ended an attempt, `source` (SPEC-0002 R26). It serialises as its identifier.\n\n- `verification`: The deterministic checks of `verify` failed.\n- `pull_request_checks`: A required check of the pull request failed.\n- `review`: `review` found uncovered units.\n- `merge_rejected`: The merge was rejected.",
+      "description": "What ended an attempt, `source` (SPEC-0002 R26). It serialises as its identifier.\n\n- `verification`: The deterministic checks of `verify` failed.\n- `pull_request_checks`: A required check of the pull request failed.\n- `review`: `review` found uncovered units.\n- `merge_rejected`: The merge was rejected.\n- `checklist`: An item of the checklist was refuted and the issue returned to `build` (R71; #376).\n- `lane_overlap`: The changed paths overlap another active lane and the question `lane_overlap` was resolved by `rebuild` (R85; #376).",
       "enum": [
         "verification",
         "pull_request_checks",
         "review",
-        "merge_rejected"
+        "merge_rejected",
+        "checklist",
+        "lane_overlap"
       ],
       "type": "string"
     }

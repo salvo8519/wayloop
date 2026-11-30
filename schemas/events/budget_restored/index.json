@@ -5,7 +5,7 @@
     "1": {
       "file": "events/budget_restored/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "772a4a92f46f522f95fcfd79935ab112c19fd57eb67b65c1b2f4a26aa32e4543"
+      "sha256": "8ec9bc2f6018042990b070ba61dbc07ef1bb23e1cc3da1cde096f08a082e3e7e"
     }
   }
 }

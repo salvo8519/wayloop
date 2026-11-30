@@ -30,6 +30,27 @@
       ],
       "type": "string"
     },
+    "AgentIdentity": {
+      "additionalProperties": false,
+      "description": "The agent of an executor step, its executor and its holder (SPEC-0002 R49, R71, R81): the verifier of a dispatch, or the agent that checked, confirmed or refuted an item.",
+      "properties": {
+        "executor": {
+          "description": "The executor of the agent.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "holder": {
+          "description": "The holder of the agent.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "executor",
+        "holder"
+      ],
+      "type": "object"
+    },
     "Lens": {
       "description": "The question a verifier answers about a coverage unit, `lens` (SPEC-0003, Coverage and verification). It serialises as its identifier.\n\n- `presence`: Is there code that implements the unit, cited by file and line.\n- `behaviour`: Does that code do what the criterion says, edge cases included.\n- `proof`: Does a test fail without that code and pass with it.",
       "enum": [
@@ -74,6 +95,24 @@
           "then": {
             "required": [
               "lens",
+              "verifier",
+              "items_due"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "step": {
+                "const": "counter_review"
+              }
+            },
+            "required": [
+              "step"
+            ]
+          },
+          "then": {
+            "required": [
               "verifier"
             ]
           }
@@ -112,6 +151,15 @@
           "minLength": 1,
           "type": "string"
         },
+        "items_due": {
+          "description": "For `review`, the items due for its confirmation, sorted by number, each once, `[]` when none; required for `review`, absent otherwise (R70; #376). No member names the context of the dispatch, which is the hash of this event (R84).",
+          "items": {
+            "description": "The identifier of an item of the checklist of an issue, `C` and a number from 1 without a leading zero, for example `C3`, assigned by the engine in the order the items are declared (SPEC-0002 Q39).",
+            "minLength": 2,
+            "type": "string"
+          },
+          "type": "array"
+        },
         "lens": {
           "$ref": "#/$defs/Lens",
           "description": "For `review`, the lens of the dispatch; required for `review`, absent otherwise."
@@ -130,35 +178,14 @@
           "type": "boolean"
         },
         "verifier": {
-          "$ref": "#/$defs/Verifier",
-          "description": "For `review`, the agent that runs the lens; required for `review`, absent otherwise."
+          "$ref": "#/$defs/AgentIdentity",
+          "description": "For `review`, the agent that runs the lens; for `counter_review`, the agent that runs it, which differs from every agent of `reanalysis` (R81); required for these two steps, absent otherwise."
         }
       },
       "required": [
         "step",
         "turn",
         "attempt"
-      ],
-      "type": "object"
-    },
-    "Verifier": {
-      "additionalProperties": false,
-      "description": "The agent that runs a lens of `review`: its executor and its holder (SPEC-0002 R49).",
-      "properties": {
-        "executor": {
-          "description": "The executor of the verifier.",
-          "minLength": 1,
-          "type": "string"
-        },
-        "holder": {
-          "description": "The holder of the verifier.",
-          "minLength": 1,
-          "type": "string"
-        }
-      },
-      "required": [
-        "executor",
-        "holder"
       ],
       "type": "object"
     }

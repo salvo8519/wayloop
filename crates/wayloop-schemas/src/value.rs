@@ -839,8 +839,8 @@ non_empty_text! {
 
 non_empty_text! {
     /// The identifier of the scope of a budget, as the plan writes it: the brief for `council`
-    /// and `planning`, the sprint for `sprint`, the milestone for `milestone`, for example
-    /// `BRIEF-0001`, `S03` or `M1`; of at least one character.
+    /// and `planning`, the sprint for `sprint`, the milestone for `milestone`, the task for
+    /// `issue`, for example `BRIEF-0001`, `S03`, `M1` or `TASK-0012`; of at least one character.
     pub struct ScopeId;
 }
 

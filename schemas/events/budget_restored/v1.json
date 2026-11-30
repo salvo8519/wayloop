@@ -31,12 +31,13 @@
       "type": "string"
     },
     "BudgetKind": {
-      "description": "The kind of the scope of a token budget, one per budget of `limits_set` (SPEC-0002, Limits and budgets). It serialises as its identifier.\n\n- `council`: The `council` steps of one brief.\n- `planning`: The `plan` steps of one brief.\n- `sprint`: One sprint.\n- `milestone`: One milestone.",
+      "description": "The kind of the scope of a token budget, one per budget of `limits_set` (SPEC-0002, Limits and budgets). It serialises as its identifier.\n\n- `council`: The `council` steps of one brief.\n- `planning`: The `plan` steps of one brief.\n- `sprint`: One sprint.\n- `milestone`: One milestone.\n- `issue`: One issue, named by the identifier of its task (R74; #376).",
       "enum": [
         "council",
         "planning",
         "sprint",
-        "milestone"
+        "milestone",
+        "issue"
       ],
       "type": "string"
     },
@@ -71,7 +72,7 @@
       "description": "The scope of a token budget.",
       "properties": {
         "id": {
-          "description": "The brief, the sprint or the milestone of the scope.",
+          "description": "The brief, the sprint, the milestone, or for `issue` the task of the scope.",
           "minLength": 1,
           "type": "string"
         },

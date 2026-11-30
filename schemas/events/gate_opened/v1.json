@@ -48,6 +48,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "issue": {
+          "description": "The budget of one issue, in provider tokens: the executor calls of the issue (R74; #376).",
+          "minimum": 0,
+          "type": "integer"
+        },
         "milestone": {
           "description": "The budget of one milestone, in provider tokens.",
           "minimum": 0,
@@ -145,6 +150,16 @@
           "items": {
             "$ref": "#/$defs/TierSkip"
           },
+          "type": "array"
+        },
+        "verify_checks": {
+          "description": "The names of the checks that `verify` runs, sorted by code point, each once, at least one (R78; #376).",
+          "items": {
+            "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
           "type": "array"
         },
         "waived_gates": {
@@ -377,6 +392,11 @@
           "minimum": 1,
           "type": "integer"
         },
+        "checks_wait_minutes": {
+          "description": "The length of a wait for checks, in minutes, from 1: at the limit one request of the checks still awaited, at twice the limit a reconciliation (R38; #376; SPEC-0023).",
+          "minimum": 1,
+          "type": "integer"
+        },
         "executor_retries": {
           "description": "The most retries of an executor step, from 0.",
           "minimum": 0,
@@ -385,6 +405,16 @@
         "lease_minutes": {
           "description": "The length of the lease of a session, in minutes, from 1.",
           "minimum": 1,
+          "type": "integer"
+        },
+        "question_min_redo_turns": {
+          "description": "The fewest `redo_turns` of a question of the categories `decision` and `methodology_choice`, in turns from 0; a question below it is rejected with `question_below_threshold`, and 0 lets every such question through (R83; #376).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "questions_per_issue": {
+          "description": "The most questions of the categories `decision` and `methodology_choice` recorded for an issue, a count of questions from 0; a further one is rejected with `question_limit`, and 0 lets an agent ask none of them (R83; #376).",
+          "minimum": 0,
           "type": "integer"
         },
         "same_failure": {
@@ -458,6 +488,28 @@
     },
     "Question": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "category": {
+                "enum": [
+                  "decision",
+                  "methodology_choice"
+                ]
+              }
+            },
+            "required": [
+              "category"
+            ]
+          },
+          "then": {
+            "required": [
+              "redo_turns"
+            ]
+          }
+        }
+      ],
       "description": "A question that a gate of kind `question` asks.",
       "properties": {
         "category": {
@@ -478,6 +530,11 @@
           "minLength": 1,
           "type": "string"
         },
+        "redo_turns": {
+          "description": "The turns that a wrong choice would cost to redo, an integer from 0; required for the categories `decision` and `methodology_choice`, absent otherwise (R83; #376). It is not the `cost_if_wrong` of a ruling, which is a text.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "text": {
           "description": "The question, with its context.",
           "minLength": 1,
@@ -492,7 +549,7 @@
       "type": "object"
     },
     "QuestionCategory": {
-      "description": "The category of a question, `question_category` (SPEC-0002, Questions). It serialises as its identifier.\n\n- `decision`: A decision the agent cannot take alone; the answer reaches the next brief.\n- `irreversible_action`: An action that cannot be undone.\n- `security_sensitive_action`: An action that touches security.\n- `outside_worktree`: Work outside the worktree of the issue.\n- `broken_plan`: The plan cannot be followed as written.\n- `methodology_choice`: A choice of methodology.\n- `repeated_failure`: The engine saw the same failure repeat (R27); answered `retry` or `stop`.\n- `needs_validation`: The engine needs a fact validated by a person (R49, I38, I46).\n- `invalid_tracker_block`: A structured block of the tracker does not validate (SPEC-0005 R3).",
+      "description": "The category of a question, `question_category` (SPEC-0002, Questions). It serialises as its identifier.\n\n- `decision`: A decision the agent cannot take alone; the answer reaches the next brief.\n- `irreversible_action`: An action that cannot be undone.\n- `security_sensitive_action`: An action that touches security.\n- `outside_worktree`: Work outside the worktree of the issue.\n- `broken_plan`: The plan cannot be followed as written.\n- `methodology_choice`: A choice of methodology.\n- `repeated_failure`: The engine saw the same failure repeat (R27); answered `retry` or `stop`.\n- `needs_validation`: The engine needs a fact validated by a person (R49, I38, I46).\n- `invalid_tracker_block`: A structured block of the tracker does not validate (SPEC-0005 R3).\n- `lane_overlap`: The engine saw changed paths of the issue overlap another active lane at paths not accepted for the issue (R85; #376); answered `proceed`, `rebuild` or, while the issue has no pull request, `wait`.",
       "enum": [
         "decision",
         "irreversible_action",
@@ -502,7 +559,8 @@
         "methodology_choice",
         "repeated_failure",
         "needs_validation",
-        "invalid_tracker_block"
+        "invalid_tracker_block",
+        "lane_overlap"
       ],
       "type": "string"
     },
