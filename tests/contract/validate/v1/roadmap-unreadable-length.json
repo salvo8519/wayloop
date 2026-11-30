@@ -1,0 +1,37 @@
+{
+  "description": "The roadmap file is beyond a bound of size: it is reported in roadmap_unreadable with the fault length and the message of the bound, without a line, and the result succeeds with the one warning roadmap_unreadable, reason length, whose source is the file without a line (#416, decided by the maintainer on 2026-11-30, replacing the fault syntax for the bounds of size).",
+  "covers": [
+    "SPEC-0001 R28"
+  ],
+  "input": {
+    "documents": [],
+    "roadmap_unreadable": {
+      "fault": "length",
+      "message": "the file is larger than 1048576 bytes and was not loaded"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/diagnostics/warnings/0/code": "roadmap_unreadable",
+      "/diagnostics/warnings/0/pointer": "/roadmap_unreadable",
+      "/diagnostics/warnings/0/reason": "length",
+      "/diagnostics/warnings/0/source": {
+        "file": "roadmap/roadmap.yaml"
+      },
+      "/meta/input_hash": "56a8d905043efc20ea06872f9ac5b149943268855b0e084d9ac2edb8c79e0a76"
+    },
+    "absent": [
+      "/error",
+      "/diagnostics/errors",
+      "/diagnostics/warnings/0/fix",
+      "/diagnostics/warnings/0/source/line"
+    ],
+    "lengths": {
+      "/data/documents": 0,
+      "/diagnostics/warnings": 1
+    }
+  }
+}

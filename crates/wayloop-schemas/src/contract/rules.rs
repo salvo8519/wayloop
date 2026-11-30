@@ -28,8 +28,9 @@ pub const TITLE: &str = "title";
 /// The greatest length of the title of an artifact, in characters (Unicode code points).
 pub const TITLE_MAX_CHARS: usize = 120;
 /// The most errors an error report lists (100), in the order found; the others are counted in
-/// its member `errors_omitted` (ADR 0009 C3; #416, chosen in the pull request and submitted to
-/// the maintainer). The descriptions that state the bound are kept equal to it by a test.
+/// its member `errors_omitted` (ADR 0009 C3, as amended on 2026-11-30; #416, decided by the
+/// maintainer on 2026-11-30). The descriptions that state the bound are kept equal to it by a
+/// test.
 pub const REPORT_ERRORS_MAX: usize = 100;
 /// The most characters (Unicode code points) of text written by a user, or reported by a
 /// parser or the platform, that a message quotes; a longer text is cut and ends with `...`. The

@@ -6,8 +6,9 @@
 //! `DerivedCoreProperties.txt` (`Default_Ignorable_Code_Point`) and `PropList.txt`
 //! (`Bidi_Control`) of Unicode 16.0.0, the version of the folding table of `caseless`. They are
 //! a deliberate copy: a test compares them, character by character, with the tables of the
-//! `regex` crate, an independent source used in tests only. The lists are short and searched by
-//! a scan of a fixed length, so each check costs a bounded number of steps.
+//! `regex` crate, an independent source used in tests only (ADR 0031, amended on 2026-11-30;
+//! #416, decided by the maintainer on 2026-11-30). The lists are short and searched by a scan of
+//! a fixed length, so each check costs a bounded number of steps.
 
 /// The ranges, inclusive, of the characters whose property `Default_Ignorable_Code_Point` is
 /// true: soft hyphen, combining grapheme joiner, zero-width characters, marks and controls of

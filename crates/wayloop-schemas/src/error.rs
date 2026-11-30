@@ -23,7 +23,7 @@ use serde_json::Value;
 use crate::Format;
 use crate::contract::rules::{self, REPORT_ERRORS_MAX};
 use crate::hash::CommitSha;
-use crate::value::{CommonDirPath, IssueNumber, Line, MilestoneNumber, ProjectPath};
+use crate::value::{CommonDirPath, ErrorCount, IssueNumber, Line, MilestoneNumber, ProjectPath};
 
 crate::contract_enum! {
     /// Why the engine refused an input, or `internal` when it failed to compute the result: the
@@ -48,7 +48,8 @@ crate::contract_enum! {
         Requires = "requires",
         /// A number is outside its accepted range.
         Range = "range",
-        /// A string or a list is too short or too long.
+        /// A string, a list, a file or an input is too short or too long, in characters, items,
+        /// bytes or levels of nesting.
         Length = "length",
         /// The current state or the environment does not allow the command, for example an
         /// input that cannot be read.
@@ -755,14 +756,14 @@ impl std::error::Error for Error {}
 
 /// Every error found in one pass (ADR 0009 C3), listed up to [`REPORT_ERRORS_MAX`]. It
 /// serialises as the first error, with the errors listed in `errors`, so that `errors[0]` equals
-/// the top level by construction, and the number of the others in `errors_omitted` when there
-/// are any (#416).
+/// the top level by construction, and the number of the others in `errors_omitted`, always
+/// written, 0 when every error is listed (#416, decided by the maintainer on 2026-11-30).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorReport {
     first: Error,
     rest: Vec<Error>,
     /// The errors found beyond [`REPORT_ERRORS_MAX`], counted and not listed.
-    omitted: u64,
+    omitted: ErrorCount,
 }
 
 impl ErrorReport {
@@ -777,7 +778,7 @@ impl ErrorReport {
             .by_ref()
             .take(REPORT_ERRORS_MAX.saturating_sub(1))
             .collect();
-        let omitted = errors.fold(0_u64, |n, _| n.saturating_add(1));
+        let omitted = ErrorCount::new(errors.fold(0_u64, |n, _| n.saturating_add(1)));
         Some(Self {
             first,
             rest,
@@ -791,14 +792,14 @@ impl ErrorReport {
         Self {
             first: error,
             rest: Vec::new(),
-            omitted: 0,
+            omitted: ErrorCount::default(),
         }
     }
 
     /// The number of errors found beyond [`REPORT_ERRORS_MAX`], not listed; 0 when every error
     /// is listed.
     #[must_use]
-    pub const fn omitted(&self) -> u64 {
+    pub const fn omitted(&self) -> ErrorCount {
         self.omitted
     }
 
@@ -826,11 +827,9 @@ struct ErrorReportForm {
     /// The errors, in the order found, at most 100; the first equals the members of the report.
     #[schemars(length(min = 1, max = REPORT_ERRORS_MAX))]
     errors: Vec<Error>,
-    /// The number of further errors found and not listed, from 1, given only when `errors`
-    /// lists 100; absent when every error is listed (#416).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1))]
-    errors_omitted: Option<u64>,
+    /// The number of further errors found and not listed, from 0; above 0 only when `errors`
+    /// lists 100; 0 when every error is listed (#416, decided by the maintainer on 2026-11-30).
+    errors_omitted: ErrorCount,
 }
 
 impl JsonSchema for ErrorReport {
@@ -848,19 +847,17 @@ impl JsonSchema for ErrorReport {
 impl<'de> Deserialize<'de> for ErrorReport {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let form = ErrorReportForm::deserialize(deserializer)?;
-        let omitted = form.errors_omitted.unwrap_or_default();
-        if form.errors_omitted == Some(0) {
-            return Err(D::Error::custom("`errors_omitted` is absent rather than 0"));
-        }
-        if omitted > 0 && form.errors.len() != REPORT_ERRORS_MAX {
-            return Err(D::Error::custom(
-                "`errors_omitted` is given only when `errors` lists the most errors a report lists",
-            ));
-        }
+        let omitted = form.errors_omitted;
         if form.errors.len() > REPORT_ERRORS_MAX {
             return Err(D::Error::invalid_length(
                 form.errors.len(),
                 &"at most the errors a report lists",
+            ));
+        }
+        if omitted.get() > 0 && form.errors.len() != REPORT_ERRORS_MAX {
+            return Err(D::Error::custom(
+                "`errors_omitted` is above 0 only when `errors` lists the most errors a report \
+                 lists",
             ));
         }
         let mut errors = form.errors.into_iter();
@@ -885,8 +882,7 @@ impl Serialize for ErrorReport {
             #[serde(flatten)]
             top: &'a Error,
             errors: Errors<'a>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            errors_omitted: Option<u64>,
+            errors_omitted: ErrorCount,
         }
 
         struct Errors<'a>(&'a ErrorReport);
@@ -900,7 +896,7 @@ impl Serialize for ErrorReport {
         Wire {
             top: &self.first,
             errors: Errors(self),
-            errors_omitted: (self.omitted > 0).then_some(self.omitted),
+            errors_omitted: self.omitted,
         }
         .serialize(serializer)
     }
@@ -913,7 +909,7 @@ impl fmt::Display for ErrorReport {
         for error in &self.rest {
             write!(f, "\n{error}")?;
         }
-        if self.omitted > 0 {
+        if self.omitted.get() > 0 {
             write!(f, "\n{} more errors are not listed.", self.omitted)?;
         }
         Ok(())
@@ -1467,10 +1463,12 @@ mod tests {
                         "reason": "missing",
                     },
                 ],
+                "errors_omitted": 0,
             })
         );
         let mut top = value.as_object().unwrap().clone();
         top.remove("errors");
+        top.remove("errors_omitted");
         assert_eq!(serde_json::Value::Object(top), value["errors"][0]);
     }
 
@@ -1496,7 +1494,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_string(&report).unwrap(),
-            format!("{{{error},\"errors\":[{{{error}}}]}}")
+            format!("{{{error},\"errors\":[{{{error}}}],\"errors_omitted\":0}}")
         );
     }
 
@@ -1590,16 +1588,25 @@ mod tests {
     #[test]
     fn a_report_lists_at_most_its_cap_and_counts_the_others() {
         // #416: at most `REPORT_ERRORS_MAX` errors, the first ones in the order found; the
-        // others are counted in `errors_omitted`, absent when none is left out.
+        // others are counted in `errors_omitted`, always written, 0 when none is left out
+        // (decided by the maintainer on 2026-11-30).
         use crate::contract::rules::REPORT_ERRORS_MAX;
         let full = ErrorReport::from_errors(numbered_errors(REPORT_ERRORS_MAX)).unwrap();
         assert_eq!(full.errors().count(), REPORT_ERRORS_MAX);
-        assert_eq!(full.omitted(), 0);
+        assert_eq!(full.omitted().get(), 0);
         let written = serde_json::to_value(&full).unwrap();
-        assert!(written.get("errors_omitted").is_none(), "{written}");
+        assert_eq!(written["errors_omitted"], json!(0), "{written}");
+        assert_eq!(
+            serde_json::from_value::<ErrorReport>(written.clone()).unwrap(),
+            full
+        );
+        // The member is required: a report without it is refused.
+        let mut without = written;
+        without.as_object_mut().unwrap().remove("errors_omitted");
+        assert!(serde_json::from_value::<ErrorReport>(without).is_err());
         let over = ErrorReport::from_errors(numbered_errors(REPORT_ERRORS_MAX + 7)).unwrap();
         assert_eq!(over.errors().count(), REPORT_ERRORS_MAX);
-        assert_eq!(over.omitted(), 7);
+        assert_eq!(over.omitted().get(), 7);
         assert_eq!(
             over.errors().last().unwrap().pointer().to_string(),
             format!("/{}", REPORT_ERRORS_MAX - 1)
@@ -1611,13 +1618,17 @@ mod tests {
             over
         );
         assert!(over.to_string().ends_with("7 more errors are not listed."));
-        // Errors are omitted only from a full list, and never zero of them.
+        // Errors are omitted only from a full list, and a list is never longer than its bound.
         let mut short = written.clone();
         short["errors"].as_array_mut().unwrap().pop();
         assert!(serde_json::from_value::<ErrorReport>(short).is_err());
-        let mut zero = written;
-        zero["errors_omitted"] = json!(0);
-        assert!(serde_json::from_value::<ErrorReport>(zero).is_err());
+        let mut long = written;
+        let extra = long["errors"][1].clone();
+        long["errors"].as_array_mut().unwrap().push(extra);
+        let refused = serde_json::from_value::<ErrorReport>(long)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("at most"), "{refused}");
         // The descriptions state the bound of the constant.
         let schema = crate::contract::schema_for::<ErrorReport>(crate::contract::Direction::Output)
             .unwrap()

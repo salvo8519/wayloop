@@ -5,9 +5,9 @@
 //! artifacts of the project in the current folder with `wayloop-runtime`: every artifact at the
 //! locations of the core, or the files named, as one set, with the statuses of the stored
 //! artifacts at the git reference `--base`, by default the default branch (SPEC-0001 R13,
-//! R19). `wayloop validate --input <file|->` reads the
-//! canonical input as JSON instead, from a regular file or standard input, at most one byte
-//! beyond the bound of an input of the core, which refuses a longer one (#416). Either way the input goes to the entry point of the core
+//! R19). `wayloop validate --input <file|->` reads the canonical input as JSON instead, from a
+//! regular file or standard input, at most one byte beyond the bound of an input of the core,
+//! which refuses a longer one (#416). Either way the input goes to the entry point of the core
 //! with the requested version in the context, and the command line prints the envelope exactly
 //! as the core writes it and exits with the exit code of the envelope. A command line that is
 //! not understood, a path named outside the project included (exit code 2), and an input or a
@@ -36,6 +36,7 @@ use wayloop_core::{
     run_json, usage_error,
 };
 use wayloop_runtime::project::{self, LoadError};
+use wayloop_runtime::regular::open_regular;
 
 /// The usage line, for a person, on standard error.
 const USAGE_LINE: &str = "Commands: version, steps, \
@@ -43,8 +44,8 @@ const USAGE_LINE: &str = "Commands: version, steps, \
      validate --input <file|-> [--command-version <n>].";
 
 /// The options of `validate`, for a person.
-const VALIDATE_OPTIONS: &str = "The options are --input <file|->, --base <ref> and --command-version <n>, each once; paths \
-     and --base without --input.";
+const VALIDATE_OPTIONS: &str = "The options are --input <file|->, --base <ref> and \
+     --command-version <n>, each once; paths and --base without --input.";
 
 /// What a run did: its exit code and a message for a person, if any, for standard error.
 #[derive(Debug)]
@@ -216,7 +217,8 @@ fn from_input(
     let read = if path == "-" {
         stdin.take(limit).read_to_end(&mut bytes).map(|_| ())
     } else {
-        regular_file(path).and_then(|file| file.take(limit).read_to_end(&mut bytes).map(|_| ()))
+        open_regular(Path::new(path))
+            .and_then(|file| file.take(limit).read_to_end(&mut bytes).map(|_| ()))
     };
     if let Err(error) = read {
         return unreadable(
@@ -228,18 +230,6 @@ fn from_input(
     }
     let envelope = run_json(command, &bytes, &context);
     print(&envelope, out, None)
-}
-
-/// The file at `path`, opened when it is a regular file; a folder, a pipe or a device is
-/// refused before it is opened, so that a read never blocks nor runs without end (#416).
-fn regular_file(path: &str) -> io::Result<std::fs::File> {
-    if !std::fs::metadata(path)?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a regular file",
-        ));
-    }
-    std::fs::File::open(path)
 }
 
 /// Validates the stored artifacts of the project in the current folder: those at the
@@ -528,7 +518,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_input_that_is_not_a_regular_file_is_not_read() {
-        // #416: a device or a pipe could block or never end; it is refused before it is opened.
+        // #416: a device or a pipe could block or never end; it is opened without blocking and
+        // refused before any byte is read.
         let (value, code) = envelope(&["validate", "--input", "/dev/null"], b"");
         assert_eq!(code, ExitCode::from(3));
         assert_eq!(value["error"]["code"], "input_unreadable");

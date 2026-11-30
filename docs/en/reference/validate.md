@@ -76,11 +76,12 @@ is not given. The file is read alone: it is not counted in the 32 MiB of counted
 set. A roadmap file that exists but is not read never stops the command and is never ignored:
 the command gives no `milestones` and gives `roadmap_unreadable` instead, which the engine
 reports as the warning `roadmap_unreadable`. Its fault is `syntax`, with the line of the fault,
-when the file is larger than 1 MiB, is not UTF-8, is empty, holds more than one YAML document,
-holds a document that is not a mapping, or breaks any other rule of the YAML files below: it
-does not parse, gives a key twice in one mapping, holds a number JSON cannot hold or a tag
-outside the core schema, nests values deeper than 64 levels, or would take more than 8 MiB of
-counted bytes once parsed. It is `link` when the file, or the folder `roadmap`, is a symbolic
+when the file is not UTF-8, is empty, holds more than one YAML document, holds a document that
+is not a mapping, or breaks any other rule of the YAML files below: it does not parse, gives a
+key twice in one mapping, holds a number JSON cannot hold or a tag outside the core schema, or
+nests values deeper than 64 levels. It is `length`, without a line, when the file is larger than
+1 MiB or would take more than 8 MiB of counted bytes once parsed, and the warning then has the
+reason `length`, as a file of the set over its size. It is `link` when the file, or the folder `roadmap`, is a symbolic
 link, which is not followed; `not_a_file` when something else is in their place, such as a
 folder named `roadmap.yaml` or a file named `roadmap`; and `read` when the platform does not let
 the file be read, for example for lack of permission. With no `milestones`, the links to
@@ -94,13 +95,15 @@ does not parse, gives a key twice in one mapping, holds more than one document o
 that is not a mapping, holds a number JSON cannot hold (`.inf`, `.nan`, `1e400`) or a tag
 outside the core schema, is not UTF-8, or nests values deeper than 64 levels. A file is also
 refused as an `unreadable` entry, with the reason `length` since its fault is its size, when it
-is larger than 1 MiB or would take more than 8 MiB of counted bytes once parsed. Counted bytes are an
-estimate of memory: the text of the file, the pointers of its lines, a fixed 128 bytes for
+is larger than 1 MiB or would take more than 8 MiB of counted bytes once parsed. Counted bytes
+are an estimate of memory: the text of the file, the pointers of its lines, a fixed 128 bytes for
 each value and each line, every value its aliases repeat and every copy kept for an anchor. All
 the files of one set may take at most 32 MiB of counted bytes, the bytes read and the
-documents built; a file beyond that is not loaded either, and every such file of the set gives
-one error together, with the reason `length`, at the first of them, whose message counts them:
-the set is refused once, not once per file. Such a file is not loaded, so an
+documents built. Once a file is beyond that bound, it and every later file of the set are not
+loaded, even a small one that would fit in what is left, and each is marked `set`; they give
+one error together, with the reason `length`, at the first of them, whose message counts the
+others ("this file and the N-1 files after it, marked `set`, were not loaded"): the set is
+refused once, not once per file. Such a file is not loaded, so an
 alias bomb or a large value repeated by aliases is refused before it is built, and the envelope
 is always printed. A message quotes at most 80 characters of a key or a value.
 
@@ -125,9 +128,11 @@ failure of git, and a commit that holds more than 10,000 stored artifacts, with 
 
 `--input` names a regular file holding the canonical input as JSON, or `-` for standard input;
 it takes no path and no `--base`. A path that is not a regular file (a folder, a pipe, a device)
-cannot be read (exit code 3), and the command reads at most one byte more than the bound of an
-input, 64 MiB, so that a larger input is refused without being read whole (see Input). `--command-version` requests a version of the command; without it the
-current version runs, and `meta.defaults_applied` says so. The command prints one envelope on
+cannot be read (exit code 3): it is opened without waiting on a pipe and refused before any
+byte is read. The command reads at most one byte more than the bound of an input, 64 MiB, so
+that a larger input is refused without being read whole (see Input). `--command-version`
+requests a version of the command; without it the current version runs, and
+`meta.defaults_applied` says so. The command prints one envelope on
 one line of standard output, exactly as the engine wrote it, and exits with the exit code of
 the envelope. It prints an envelope also when the command line is not understood, a path
 outside the project included, and when the input or a file cannot be read; the message for a
@@ -480,7 +485,7 @@ length, whatever its other errors.
 | No type prefix: a leading `<word>:`, `<word>(<anything>):`, `<word>!:` or `<word>(<anything>)!:` where `<word>` is a type of the policy, without regard to case | `feat(core)!: Record time entries` | `Record time entries` |
 | No bracket tag `[...]` at the start or at the end, closed by its matching bracket, nested brackets counted; an unbalanced group is no tag | `[EPIC] Monthly export of time entries` | `Monthly export of time entries` |
 | No final full stop | `Monthly export of time entries.` | `Monthly export of time entries` |
-| No control of bidirectional text (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), which can show the title in another order than it is stored | `Monthly export of time` and U+202E | `Monthly export of time` |
+| No control of bidirectional text (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), which can show the title in another order than it is stored | `Monthly export of time entries` and U+202E | `Monthly export of time entries` |
 
 A word that is not a type of the policy is not a prefix: `wayloop init creates a project
 structure that validates` passes. Each rule broken is one error `title_format`, in the order of
@@ -621,7 +626,7 @@ absent member. The input schema is closed: a member it does not list is refused.
 | `policy` | object `{types, scopes, areas}`: at most 32 types, 256 scopes and 256 areas, each a name of the policy, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters (format `policy-name`) | no | The subset of the project policy the model reads. The checks `title_format` and `branch_name` read its `types`, the check `commit_header` its `types` and `scopes`, the check `areas` its `areas`. Absent: the default policy applies, the policy of the Wayloop repository, and `meta.defaults_applied` lists it when the set holds an epic, a task, a pull request or a commit, whose checks read it. A policy with more names, or with a name out of its form or longer than 32 characters, is refused as a command input (`command_input`), at the list or at the name, and no check of the documents runs |
 | `adrs` | list of integers from 1 | no | Numbers of the ADRs of the project, for the check `adr_citations`. Absent: citations are not checked, and the check is not done. The command line fills it from the file names of `docs/en/project/adr/` when that folder exists |
 | `milestones` | list of milestone identifiers, such as `M0` | no | Identifiers of the milestones listed in the roadmap file, for the check `links`: a link to one of them resolves when no artifact of the set carries it. Their order and a repeated identifier have no meaning. Absent: links to milestones resolve against the set only. The command line fills it from `roadmap/roadmap.yaml` when that file exists and is read |
-| `roadmap_unreadable` | object `{fault, line, message}` | no | The roadmap file exists but was not read, and why: `fault` is `syntax` (the file is not one YAML document whose root is a mapping, within its bounds), `link` (the file, or a folder above it, is a symbolic link), `not_a_file` (something else is in their place) or `read` (the platform did not let it be read); `line`, an integer from 1, is the line of the fault, given with the fault `syntax` only and absent when no line applies: beside another fault it is refused as a command input (`command_input`, `conflict` at `/roadmap_unreadable/line`, without `fix`); `message` is what the parser or the platform reported, for a person, which the warning quotes, at most 80 characters of it. It gives the warning `roadmap_unreadable`. Milestones given beside it still resolve; the command line never gives both. Absent: nothing to report |
+| `roadmap_unreadable` | object `{fault, line, message}` | no | The roadmap file exists but was not read, and why: `fault` is `syntax` (the file is not one YAML document whose root is a mapping), `length` (the file is larger than 1 MiB or its document would take more than 8 MiB of counted bytes), `link` (the file, or a folder above it, is a symbolic link), `not_a_file` (something else is in their place) or `read` (the platform did not let it be read); `line`, an integer from 1, is the line of the fault, given with the fault `syntax` only and absent when no line applies: beside another fault it is refused as a command input (`command_input`, `conflict` at `/roadmap_unreadable/line`, without `fix`); `message` is what the parser or the platform reported, for a person, which the warning quotes, at most 80 characters of it. It gives the warning `roadmap_unreadable`. Milestones given beside it still resolve; the command line never gives both. Absent: nothing to report |
 | `locations` | list of `plan_briefs`, `plan_council`, `plan_items`, `specs`, for the folders `plan/briefs`, `plan/council`, `plan/items` and `specs` | no | The folders of the locations that exist in the project, when the documents were discovered there; their order and a repeated folder have no meaning, they are not compared with the `file` origins of the documents, and `[]` means none, which gives the warning `artifact_location_missing`. Absent: the documents were named or sent directly, and the check `artifact_locations` is not done |
 | `language` | BCP 47 tag, for example `it` or `en-GB` | no | The language of the project. No check of this version reads it, so no default is applied or reported when it is absent; a check that needs it lists the default in `meta.defaults_applied` |
 
@@ -633,7 +638,7 @@ An entry of `documents`:
 | `document` | object | with `document` | The document |
 | `lines` | object | no; with `document` and a `file` origin only | The line, from 1, of each value of the document, keyed by its RFC 6901 pointer into the document; the schema states both rules: keys in the format `json-pointer`, values integers from 1. A line set to null is not given, as any member (ADR 0009 C2); a validator of plain draft 2020-12 refuses it |
 | `text` | string | with `markdown` | The content of the file |
-| `error` | object `{line, message, bound}` | with `unreadable` | Where the parser stopped, from line 1, and its message; `bound`, optional, is the bound of size the file was not loaded for: `file` (larger than the bound of one file), `document` (its document beyond the counted bytes of one document) or `set` (the files read before it took the counted bytes of the set). With `bound` the error has the reason `length`, and the entries with `set` give one error together, at the first of them; absent: a fault of the text, the reason `syntax` |
+| `error` | object `{line, message, bound}` | with `unreadable` | Where the parser stopped, from line 1, and its message; `bound`, optional, is the bound of size the file was not loaded for: `file` (larger than the bound of one file), `document` (its document beyond the counted bytes of one document) or `set` (the files read before it took the counted bytes of the set, or a file before it was refused for them). With `bound` the error has the reason `length`, and the entries with `set` give one error together, at the first of them; absent: a fault of the text, the reason `syntax` |
 | `input_kind` | `pull_request`, `commit` or `handover_input` | no; with `document` only | The type of an input, which has no `kind` member |
 | `origin` | object, exactly one of `{file}`, `{issue}`, `{milestone}` | no; `{file}` with `unreadable` | Where the document was read; absent for a document sent directly |
 
@@ -654,12 +659,15 @@ The JSON text of the input must not repeat a key in one object: JSON parsers kee
 two values, so the engine refuses the text with the reason `duplicate` instead of choosing. A
 number beyond the range of a double, such as `1e400`, is refused with the reason `range`.
 
-An input is at most 64 MiB: the bytes of its JSON text, or, for an input passed as a value
-(the command line reading a project), its counted bytes, the text of every string and key and
-a fixed 128 bytes for every value, as a document of a project is counted. That is twice the
-32 MiB of a set, so that the documents of a set and the statuses of its base both fit. A larger
-input is refused as a command input (`command_input`, reason `length`, at the root) before it
-is parsed or checked.
+An input is at most 64 MiB, twice the 32 MiB of a set, so that the documents of a set and the
+statuses of its base both fit. A JSON text is at most 64 MiB of bytes and, once parsed, like an
+input passed as a value (the command line reading a project), takes at most 64 MiB of counted
+bytes: the text of every string and key and a fixed 128 bytes for every value, as a document of
+a project is counted. The bytes are counted while the text is read, so reading stops at the
+bound. Its values are nested less than 128 levels deep, the root being level 1 and each array or
+object adding one. An input beyond either bound is refused as a command input
+(`command_input`, reason `length`, at the root) before it is checked. When `--command-version`
+names a version the engine does not run, the same report lists the version first.
 
 ## Output
 
@@ -712,8 +720,8 @@ does not know and accepts enum values it does not know.
 
 Every error found is listed in `error.errors`, up to 100; the first one is repeated at the top
 level of `error`. When more than 100 errors are found, `error.errors` lists the first 100 in
-the order below and `error.errors_omitted` gives the number of the others, from 1; it is absent
-when every error is listed. Correcting the errors listed and running the command again shows
+the order below. `error.errors_omitted` is always present: it gives the number of the others,
+and is 0 when every error is listed. Correcting the errors listed and running the command again shows
 the next ones. The order is fixed:
 
 1. The errors of the input itself (code `command_input`) come first and stop the command: no
@@ -759,7 +767,7 @@ of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carr
 
 | Code | Reasons | Exit code | Meaning |
 | --- | --- | --- | --- |
-| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | The canonical input is refused: it is larger than 64 MiB (`length`, at the root), is not JSON, repeats a key, holds a number beyond a double, or breaks its schema or a rule of the section Input; or `--command-version` requests a version the engine does not run (`enum`, the known versions in `expected`) |
+| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | The canonical input is refused: it is larger than 64 MiB or nested 128 levels deep (`length`, at the root), is not JSON, repeats a key, holds a number beyond a double, or breaks its schema or a rule of the section Input; or `--command-version` requests a version the engine does not run (`enum`, the known versions in `expected`) |
 | `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | A document breaks the schema of its type or of its input (a pull request, a commit); also a document without a `kind`, or with a `kind` outside the list (`enum`, with the types in `expected`), a `schema_version` that is missing, not an integer (reported with every other error against the current version) or beyond plus or minus (2^53 - 1) (`range`), a file that did not parse (`syntax`, at the pointer of the whole document, with its line in `source`), a file not loaded for a bound of size (`length`, likewise; one error for all the files beyond the bound of the set), the faults of a living specification in Markdown, among them a section given twice (`duplicate`; see Living specifications in Markdown), a member the `op` of an operation refuses (`unknown_field`), and `none` beside a technique in the `verification` of a task or of an acceptance criterion (`enum`; see Parts) |
 | `area_outside_policy` | `enum` | 1 | The `area` of an epic or a task is not an area of the policy, or of the default policy without `policy`; `expected` lists the areas; see Areas of epics and tasks |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | A hand-over input breaks its schema, for example by setting a member that only the engine sets (`unknown_field`) |
@@ -794,7 +802,7 @@ then `roadmap_unreadable`.
 | `link_broken_terminal` | `missing`, `state` | The member of the link | A link of an artifact that is done or superseded, or of a hand-over record, is broken, as `link_missing` or `link_superseded` would say for another artifact, with the same `expected`, `fix` and `related` |
 | `adr_citation_missing` | `missing` | `/related/<i>` | A living specification cites an ADR whose number is not in `adrs` |
 | `artifact_location_missing` | `missing` | `/locations` | No folder of a location exists in the project where the documents were discovered, for example because the command ran in a subfolder of the project |
-| `roadmap_unreadable` | `syntax`, `state` | `/roadmap_unreadable` | The roadmap file exists but was not read: `syntax` for the fault `syntax`, `state` for `link`, `not_a_file` and `read`. `source` is the file `roadmap/roadmap.yaml` with the line of the fault when one is given; there is no `fix`, since no value written at the member makes the file readable. The message quotes the `message` of the input, at most 80 characters of it. Links to milestones resolve against the set only, unless `milestones` is given, so a link to a milestone only the file would hold gets `link_missing` |
+| `roadmap_unreadable` | `syntax`, `length`, `state` | `/roadmap_unreadable` | The roadmap file exists but was not read: `syntax` for the fault `syntax`, `length` for the fault `length`, `state` for `link`, `not_a_file` and `read`. `source` is the file `roadmap/roadmap.yaml` with the line of the fault when one is given; there is no `fix`, since no value written at the member makes the file readable. The message quotes the `message` of the input, at most 80 characters of it. Links to milestones resolve against the set only, unless `milestones` is given, so a link to a milestone only the file would hold gets `link_missing` |
 
 An unknown member gets the closest member, when one is close, in `fix`: for example `problem`
 for `problema`. A text that is not one of the values a member accepts (`enum`) gets in the same

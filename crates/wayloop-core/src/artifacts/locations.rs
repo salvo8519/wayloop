@@ -32,7 +32,9 @@
 //!   large value is refused before the value is built.
 //! - [`MAX_PROJECT_BYTES`]: the counted bytes of every file read and every document built for
 //!   one set; a file beyond it is not loaded.
-//! - [`MAX_INPUT_BYTES`]: the bytes of the input of a command, as JSON text or as a value.
+//! - [`MAX_INPUT_BYTES`]: the bytes of the input of a command, as JSON text and as the value
+//!   it gives or a value passed as such.
+//! - [`MAX_INPUT_NESTING`]: the depth of the values of the input of a command.
 //!
 //! - [`QUOTED_CHARS`]: the characters of a key, a value or a message of the input that a
 //!   message quotes, through [`quoted`].
@@ -87,8 +89,16 @@ const _: () = assert!(MAX_PROJECT_BYTES >= MAX_FILE_BYTES + MAX_DOCUMENT_BYTES);
 /// (the text of every string and key, and [`VALUE_COST_BYTES`] for every value). Twice
 /// [`MAX_PROJECT_BYTES`], since an input read from a project holds the documents of the set and
 /// the statuses of its base, each read within that bound; a larger input is refused before any
-/// check runs (#416, chosen in the pull request and submitted to the maintainer).
+/// check runs (#416, decided by the maintainer on 2026-11-30).
 pub const MAX_INPUT_BYTES: usize = 2 * MAX_PROJECT_BYTES;
+
+/// Deepest nesting of the input of a command (128), counted as [`MAX_NESTING`] counts it: the
+/// root is level 1, each array or object adds one level to its members, and an input with a
+/// value at this level is refused before any check runs (#416). Twice [`MAX_NESTING`], so that a
+/// document of the deepest nesting fits inside the members that hold it; it is also the depth
+/// at which `serde_json` stops reading JSON text (127 nested arrays or objects), so the two
+/// channels of an input refuse the same values.
+pub const MAX_INPUT_NESTING: usize = 2 * MAX_NESTING;
 
 pub use wayloop_schemas::contract::rules::QUOTED_CHARS;
 
@@ -514,10 +524,10 @@ pub fn given<S: AsRef<str>>(
 #[cfg(test)]
 mod tests {
     use super::{
-        ADR_FOLDER, LOCATIONS, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_NESTING,
-        MAX_PROJECT_BYTES, QUOTED_CHARS, Refused, Stored, StoredFile, VALUE_COST_BYTES,
-        adr_numbers, discovered, given, is_adr, is_stored, named_identifier, quoted,
-        roadmap_milestones, stored_by_extension,
+        ADR_FOLDER, LOCATIONS, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_INPUT_BYTES,
+        MAX_INPUT_NESTING, MAX_NESTING, MAX_PROJECT_BYTES, QUOTED_CHARS, Refused, Stored,
+        StoredFile, VALUE_COST_BYTES, adr_numbers, discovered, given, is_adr, is_stored,
+        named_identifier, quoted, roadmap_milestones, stored_by_extension,
     };
     use serde_json::json;
     use wayloop_schemas::value::ProjectPath;
@@ -682,6 +692,8 @@ mod tests {
         assert_eq!(MAX_PROJECT_BYTES, 33_554_432);
         assert_eq!(MAX_FILES, 10_000);
         assert_eq!(VALUE_COST_BYTES, 128);
+        assert_eq!(MAX_INPUT_BYTES, 67_108_864);
+        assert_eq!(MAX_INPUT_NESTING, 128);
     }
 
     #[test]

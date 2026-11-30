@@ -24,6 +24,10 @@ serde_json.workspace = true
 # dependency: vendor the parser without the buffered input, or replace it.
 saphyr-parser = "0.3.4"
 
+# `O_NONBLOCK`, to open a file without blocking on a named pipe (#416); already in the tree.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
 [dev-dependencies]
 # The valid documents of the examples of SPEC-0001, for the tests.
 wayloop-schemas = { path = "../wayloop-schemas", version = "0.0.0", features = ["examples"] }

@@ -335,6 +335,10 @@ fn roadmap_unreadable(unreadable: &RoadmapUnreadable, resolve: bool) -> Error {
     let file = super::locations::ROADMAP_FILE;
     let (what, reason) = match unreadable.fault {
         RoadmapFault::Syntax => (" is not a YAML document the engine reads", Reason::Syntax),
+        RoadmapFault::Length => (
+            " is beyond a bound of size and was not loaded",
+            Reason::Length,
+        ),
         RoadmapFault::Link => (
             ", or a folder above it, is a symbolic link, which is not followed",
             Reason::State,
@@ -378,7 +382,8 @@ fn no_schema(what: &str, id: &str) -> Error {
 }
 
 /// The files of the set not loaded because the files read before them took the bound of the
-/// set: how many, and whether their one error is reported already (#416).
+/// set: how many, and whether their one error is reported already (#416). The runtime refuses
+/// every file after the first one refused for the set, so they are the last ones of the set.
 #[derive(Debug, Clone, Copy, Default)]
 struct BeyondSet {
     count: usize,
@@ -425,15 +430,16 @@ impl BeyondSet {
                 format!("The file could not be parsed: {message}"),
                 Reason::Syntax,
             ),
-            Some(ReadBound::Set) => (
-                format!(
+            Some(ReadBound::Set) => {
+                let after = self.count.saturating_sub(1);
+                let files = if after == 1 { "file" } else { "files" };
+                let message = format!(
                     "The files of the set take more than {MAX_PROJECT_BYTES} counted bytes, an \
-                     estimate of their memory: this file and every other file read after that \
-                     bound, {} files, were not loaded; validate a smaller set.",
-                    self.count
-                ),
-                Reason::Length,
-            ),
+                     estimate of their memory: this file and the {after} {files} after it, \
+                     marked `set`, were not loaded; validate a smaller set."
+                );
+                (message, Reason::Length)
+            }
             Some(ReadBound::File | ReadBound::Document) => (
                 format!("The file was not loaded: {message}"),
                 Reason::Length,

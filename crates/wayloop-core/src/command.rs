@@ -1,7 +1,7 @@
 //! The commands of the entry point (ADR 0028), the context a channel passes with them, and the
 //! reading of an input sent as JSON text.
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::fmt;
 use core::num::NonZeroU32;
 
@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 
 use wayloop_schemas::contract::{Contract, VALIDATE};
 
-use crate::artifacts::locations::{MAX_INPUT_BYTES, VALUE_COST_BYTES};
+use crate::artifacts::locations::{MAX_INPUT_BYTES, MAX_INPUT_NESTING, VALUE_COST_BYTES};
 use crate::{Code, DefaultReason, Error, ErrorReport, Pointer, Reason};
 
 /// The input of a command is refused: it is not JSON, repeats a key, or breaks the input
@@ -115,10 +115,13 @@ impl Context {
 
 /// The JSON value of `text`, or every error that refuses it with the code
 /// [`COMMAND_INPUT`]: `length` at the root when it has more than [`MAX_INPUT_BYTES`] bytes,
-/// which are then not read (#416); `range` at the pointer of a number beyond the range of a double (such as
-/// `1e400`), `syntax` at the root when it is not JSON, or `duplicate` at each member that
-/// repeats a key of its object (plan of SPEC-0001, decided on 2026-11-20). A JSON value cannot
-/// hold two equal keys, so a parser that kept one of them would change the input silently.
+/// which are then not read, or when the value it gives would take more than
+/// [`MAX_INPUT_BYTES`] counted bytes or reach [`MAX_INPUT_NESTING`] levels, counted while it is
+/// read, so that reading stops there (#416); `range` at the pointer of a number beyond the
+/// range of a double (such as `1e400`), `syntax` at the root when it is not JSON, or
+/// `duplicate` at each member that repeats a key of its object (plan of SPEC-0001, decided on
+/// 2026-11-20). A JSON value cannot hold two equal keys, so a parser that kept one of them
+/// would change the input silently.
 ///
 /// # Errors
 ///
@@ -127,14 +130,27 @@ pub fn parse_json(text: &[u8]) -> Result<Value, Box<ErrorReport>> {
     if text.len() > MAX_INPUT_BYTES {
         return Err(Box::new(ErrorReport::single(oversized("bytes of text"))));
     }
-    let state = State::default();
+    parse_within(text, MAX_INPUT_BYTES)
+}
+
+/// [`parse_json`] of `text` whose value may take `limit` counted bytes.
+fn parse_within(text: &[u8], limit: usize) -> Result<Value, Box<ErrorReport>> {
+    let state = State {
+        tally: Cell::new(Tally::new(limit)),
+        ..State::default()
+    };
     let mut deserializer = serde_json::Deserializer::from_slice(text);
     let parsed = Seed {
         at: Pointer::root(),
+        level: 1,
         state: &state,
     }
     .deserialize(&mut deserializer)
     .and_then(|value| deserializer.end().map(|()| value));
+    // A bound passed while reading stops the reading: its refusal stands alone.
+    if let Some(passed) = state.stop.get() {
+        return Err(Box::new(ErrorReport::single(passed.error())));
+    }
     match parsed {
         Err(error) => {
             // serde_json has no category for it: its message names it, and a test of this
@@ -173,52 +189,160 @@ pub(crate) fn oversized(unit: &str) -> Error {
     Error::new(COMMAND_INPUT, message, Pointer::root(), Reason::Length)
 }
 
-/// Whether `value`, an input passed as a JSON value, takes at most [`MAX_INPUT_BYTES`] counted
-/// bytes: the text of every string and key and [`VALUE_COST_BYTES`] for every value, as a
-/// document of a project is counted. The walk stops as soon as the bound is passed, and uses a
-/// stack of its own, so its cost is bounded by the bound and not by the depth of the value.
-pub(crate) fn within_bound(value: &Value) -> bool {
-    within(value, MAX_INPUT_BYTES)
+/// The refusal of an input with a value at [`MAX_INPUT_NESTING`] levels: the code
+/// [`COMMAND_INPUT`], the reason `length` at the root (#416). No check runs on it.
+fn too_deep() -> Error {
+    let message = format!(
+        "The values of the input are nested {MAX_INPUT_NESTING} levels deep or more; the root is \
+         level 1 and each array or object adds one."
+    );
+    Error::new(COMMAND_INPUT, message, Pointer::root(), Reason::Length)
 }
 
-/// Whether `value` takes at most `limit` counted bytes, counted as in [`within_bound`]; each
-/// value is visited at most once, and the walk stops at the first value beyond `limit`.
-fn within(value: &Value, limit: usize) -> bool {
-    let mut counted: usize = 0;
-    let mut stack: Vec<&Value> = vec![value];
-    while let Some(next) = stack.pop() {
-        counted = counted.saturating_add(VALUE_COST_BYTES);
+/// The counted bytes of `values` values whose text, of strings and keys, takes `text` bytes:
+/// [`VALUE_COST_BYTES`] for each value and the bytes of the text, as a document of a project is
+/// counted. The one rule of the size of an input, for JSON text as it is read and for a value
+/// passed as such (#416).
+const fn counted(values: usize, text: usize) -> usize {
+    values.saturating_mul(VALUE_COST_BYTES).saturating_add(text)
+}
+
+/// The counted bytes of an input so far, against a limit, by default [`MAX_INPUT_BYTES`].
+#[derive(Debug, Clone, Copy)]
+struct Tally {
+    counted: usize,
+    limit: usize,
+}
+
+impl Default for Tally {
+    fn default() -> Self {
+        Self::new(MAX_INPUT_BYTES)
+    }
+}
+
+impl Tally {
+    /// No byte counted yet, within `limit`.
+    const fn new(limit: usize) -> Self {
+        Self { counted: 0, limit }
+    }
+
+    /// Counts `values` values and `text` bytes of their text; [`Passed::Bytes`] once they pass
+    /// the limit.
+    fn add(&mut self, values: usize, text: usize) -> Result<(), Passed> {
+        self.counted = self.counted.saturating_add(counted(values, text));
+        if self.counted > self.limit {
+            return Err(Passed::Bytes);
+        }
+        Ok(())
+    }
+}
+
+/// The bound of an input that a value passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Passed {
+    /// The counted bytes ([`Tally`]).
+    Bytes,
+    /// The levels of nesting ([`MAX_INPUT_NESTING`]).
+    Nesting,
+}
+
+impl Passed {
+    /// The refusal of the input for this bound.
+    fn error(self) -> Error {
+        match self {
+            Passed::Bytes => oversized("counted bytes"),
+            Passed::Nesting => too_deep(),
+        }
+    }
+}
+
+/// [`Passed::Nesting`] for a value at `level`, the root being level 1, when it reaches
+/// [`MAX_INPUT_NESTING`].
+fn nested(level: usize) -> Result<(), Passed> {
+    if level >= MAX_INPUT_NESTING {
+        return Err(Passed::Nesting);
+    }
+    Ok(())
+}
+
+/// The refusal of `value`, an input passed as a JSON value, when it takes more than
+/// [`MAX_INPUT_BYTES`] counted bytes ([`counted`]) or has a value at [`MAX_INPUT_NESTING`]
+/// levels; `None` when it is within both bounds.
+pub(crate) fn beyond_bounds(value: &Value) -> Option<Error> {
+    beyond(value, MAX_INPUT_BYTES).err().map(Passed::error)
+}
+
+/// [`beyond_bounds`] with `limit` counted bytes. The walk keeps a stack of its own, so a deep
+/// value cannot exhaust the call stack; the members of an array or an object are counted before
+/// they are put on the stack, so the stack never holds more values than the limit allows, and
+/// the walk stops at the first bound passed.
+fn beyond(value: &Value, limit: usize) -> Result<(), Passed> {
+    let mut tally = Tally::new(limit);
+    tally.add(1, 0)?;
+    let mut stack: Vec<(&Value, usize)> = vec![(value, 1)];
+    while let Some((next, level)) = stack.pop() {
         match next {
-            Value::String(text) => counted = counted.saturating_add(text.len()),
-            Value::Array(items) => stack.extend(items),
+            Value::String(text) => tally.add(0, text.len())?,
+            Value::Array(items) => {
+                if !items.is_empty() {
+                    tally.add(items.len(), 0)?;
+                    nested(level.saturating_add(1))?;
+                    stack.extend(items.iter().map(|item| (item, level.saturating_add(1))));
+                }
+            }
             Value::Object(members) => {
-                for (key, member) in members {
-                    counted = counted.saturating_add(key.len());
-                    stack.push(member);
+                if !members.is_empty() {
+                    tally.add(members.len(), 0)?;
+                    nested(level.saturating_add(1))?;
+                    for (key, member) in members {
+                        tally.add(0, key.len())?;
+                        stack.push((member, level.saturating_add(1)));
+                    }
                 }
             }
             Value::Null | Value::Bool(_) | Value::Number(_) => {}
         }
-        if counted > limit {
-            return false;
-        }
     }
-    true
+    Ok(())
 }
 
 /// The start of the message of `serde_json` for a number beyond the range of a double.
 const OUT_OF_RANGE: &str = "number out of range";
 
-/// What the parser records on its way: every repeated key, and the value it entered last.
+/// What the parser records on its way: every repeated key, the value it entered last, the
+/// counted bytes of the values read, and the refusal of a bound passed, which stops it.
 #[derive(Default)]
 struct State {
     duplicates: RefCell<Vec<Pointer>>,
     last: RefCell<Pointer>,
+    tally: Cell<Tally>,
+    stop: Cell<Option<Passed>>,
 }
 
-/// Builds the value at `at`, recording the pointer of every repeated key.
+impl State {
+    /// `outcome` of a bound; once it is passed, its refusal is kept and the reading stops with
+    /// an error of the parser, which the refusal replaces.
+    fn bound<E: de::Error>(&self, outcome: Result<(), Passed>) -> Result<(), E> {
+        outcome.map_err(|passed| {
+            self.stop.set(Some(passed));
+            E::custom("a bound of the input was passed")
+        })
+    }
+
+    /// Counts `values` values and `text` bytes of their text, as [`Tally::add`].
+    fn count<E: de::Error>(&self, values: usize, text: usize) -> Result<(), E> {
+        let mut tally = self.tally.get();
+        let outcome = tally.add(values, text);
+        self.tally.set(tally);
+        self.bound(outcome)
+    }
+}
+
+/// Builds the value at `at`, at `level` (the root is level 1), recording the pointer of every
+/// repeated key and counting its bytes.
 struct Seed<'a> {
     at: Pointer,
+    level: usize,
     state: &'a State,
 }
 
@@ -226,6 +350,9 @@ impl<'de> DeserializeSeed<'de> for Seed<'_> {
     type Value = Value;
 
     fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        // The level is checked before the value is entered, so that the bound of the input,
+        // not the limit of the parser, refuses it.
+        self.state.bound(nested(self.level))?;
         // A number is a leaf: when it fails to parse, the value entered last is the number.
         self.state.last.replace(self.at.clone());
         deserializer.deserialize_any(self)
@@ -239,35 +366,44 @@ impl<'de> Visitor<'de> for Seed<'_> {
         f.write_str("a JSON value")
     }
 
-    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+    fn visit_bool<E: de::Error>(self, v: bool) -> Result<Value, E> {
+        self.state.count(1, 0)?;
         Ok(Value::Bool(v))
     }
 
-    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+    fn visit_i64<E: de::Error>(self, v: i64) -> Result<Value, E> {
+        self.state.count(1, 0)?;
         Ok(Value::from(v))
     }
 
-    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+    fn visit_u64<E: de::Error>(self, v: u64) -> Result<Value, E> {
+        self.state.count(1, 0)?;
         Ok(Value::from(v))
     }
 
-    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+    fn visit_f64<E: de::Error>(self, v: f64) -> Result<Value, E> {
+        self.state.count(1, 0)?;
         Ok(Value::from(v))
     }
 
-    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Value, E> {
+        // Counted before the text is copied.
+        self.state.count(1, v.len())?;
         Ok(Value::String(v.to_owned()))
     }
 
-    fn visit_unit<E>(self) -> Result<Value, E> {
+    fn visit_unit<E: de::Error>(self) -> Result<Value, E> {
+        self.state.count(1, 0)?;
         Ok(Value::Null)
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        self.state.count(1, 0)?;
         let mut items = Vec::new();
         loop {
             let seed = Seed {
                 at: self.at.join_index(items.len()),
+                level: self.level.saturating_add(1),
                 state: self.state,
             };
             match seq.next_element_seed(seed)? {
@@ -278,14 +414,17 @@ impl<'de> Visitor<'de> for Seed<'_> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        self.state.count(1, 0)?;
         let mut members = Map::new();
         while let Some(key) = map.next_key::<String>()? {
+            self.state.count(0, key.len())?;
             let at = self.at.join(&key);
             if members.contains_key(&key) {
                 self.state.duplicates.borrow_mut().push(at.clone());
             }
             let value = map.next_value_seed(Seed {
                 at,
+                level: self.level.saturating_add(1),
                 state: self.state,
             })?;
             members.insert(key, value);
@@ -295,7 +434,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{COMMAND_INPUT, Command, Context, parse_json};
     use crate::Reason;
     use serde_json::json;
@@ -361,6 +500,7 @@ mod tests {
         let state = super::State::default();
         let seed = super::Seed {
             at: crate::Pointer::root(),
+            level: 1,
             state: &state,
         };
         let error = seed
@@ -389,8 +529,8 @@ mod tests {
 
     #[test]
     fn a_value_is_within_the_bound_of_an_input_by_its_counted_bytes() {
-        use super::within_bound;
         use crate::artifacts::locations::{MAX_INPUT_BYTES, VALUE_COST_BYTES};
+        let within_bound = |value: &serde_json::Value| super::beyond_bounds(value).is_none();
         assert!(within_bound(&json!({"documents": []})));
         // One string: the string value and the root object each cost VALUE_COST_BYTES, plus the
         // text of the key and of the string.
@@ -447,7 +587,105 @@ mod tests {
             limit in 0_usize..4_000,
         ) {
             // #416: the walk that stops early gives the verdict of the full count.
-            proptest::prop_assert_eq!(super::within(&value, limit), counted(&value) <= limit);
+            proptest::prop_assert_eq!(
+                super::beyond(&value, limit).is_ok(),
+                counted(&value) <= limit
+            );
+        }
+
+        #[test]
+        fn the_count_while_reading_agrees_with_the_full_count(
+            value in any_value(),
+            limit in 0_usize..4_000,
+        ) {
+            // #416: JSON text is counted while it is read, by the rule of a value passed as such.
+            let text = serde_json::to_vec(&value).unwrap();
+            let read = super::parse_within(&text, limit);
+            proptest::prop_assert_eq!(read.is_ok(), counted(&value) <= limit);
+            if let Err(report) = read {
+                proptest::prop_assert_eq!(report.first().reason(), Reason::Length);
+                proptest::prop_assert_eq!(report.first().pointer().as_str(), "");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_array_is_counted_before_its_members_are_walked() {
+        // #416: the members of an array are counted together before they are put on the
+        // stack, so the walk stops at once.
+        use crate::artifacts::locations::VALUE_COST_BYTES;
+        let long = serde_json::Value::Array(vec![serde_json::Value::Null; 1_000_000]);
+        let limit = 10 * VALUE_COST_BYTES;
+        assert_eq!(super::beyond(&long, limit), Err(super::Passed::Bytes));
+        // A million values take more than the bound of an input: refused at the root.
+        let refused = super::beyond_bounds(&long).unwrap();
+        assert_eq!(refused.reason(), Reason::Length);
+        assert_eq!(refused.pointer().as_str(), "");
+        assert!(super::beyond(&long, 1_000_001 * VALUE_COST_BYTES).is_ok());
+    }
+
+    /// `levels` arrays, each inside the one before, around `null`.
+    fn nested_text(levels: usize) -> String {
+        format!("{}null{}", "[".repeat(levels), "]".repeat(levels))
+    }
+
+    #[test]
+    fn json_text_is_refused_at_the_nesting_of_an_input_by_its_bound() {
+        // #416: the root is level 1; a value at `MAX_INPUT_NESTING` levels is refused with
+        // `length` at the root, by the bound of the input before the limit of the parser.
+        use crate::artifacts::locations::MAX_INPUT_NESTING;
+        let deepest = MAX_INPUT_NESTING - 2;
+        assert!(parse_json(nested_text(deepest).as_bytes()).is_ok());
+        for levels in [deepest + 1, 100_000] {
+            let report = parse_json(nested_text(levels).as_bytes()).unwrap_err();
+            assert_eq!(report.errors().count(), 1);
+            assert_eq!(report.first().reason(), Reason::Length, "{levels}");
+            assert!(
+                report
+                    .first()
+                    .message()
+                    .contains(&MAX_INPUT_NESTING.to_string()),
+                "{}",
+                report.first()
+            );
+        }
+        // An empty array at the deepest level is accepted too.
+        let empty = format!(
+            "{}{}",
+            "[".repeat(MAX_INPUT_NESTING - 1),
+            "]".repeat(MAX_INPUT_NESTING - 1)
+        );
+        assert!(parse_json(empty.as_bytes()).is_ok());
+    }
+
+    /// An array `levels` deep around `null`, built without recursion.
+    pub(crate) fn nested_value(levels: usize) -> serde_json::Value {
+        let mut value = serde_json::Value::Null;
+        for _ in 0..levels {
+            value = serde_json::Value::Array(vec![value]);
+        }
+        value
+    }
+
+    /// Drops `value` without recursion: dropping a deep value recurses in `serde_json`.
+    pub(crate) fn dismantle(mut value: serde_json::Value) {
+        while let serde_json::Value::Array(mut items) = value {
+            value = items.pop().unwrap_or(serde_json::Value::Null);
+        }
+    }
+
+    #[test]
+    fn a_value_is_refused_at_the_nesting_of_an_input_as_json_text_is() {
+        // #416: the two channels refuse the same values.
+        use crate::artifacts::locations::MAX_INPUT_NESTING;
+        for levels in [MAX_INPUT_NESTING - 2, MAX_INPUT_NESTING - 1, 200_000] {
+            let value = nested_value(levels);
+            let by_value = super::beyond_bounds(&value).map(|e| e.reason());
+            let by_text = parse_json(nested_text(levels).as_bytes())
+                .err()
+                .map(|r| r.first().reason());
+            assert_eq!(by_value, by_text, "{levels}");
+            dismantle(value);
         }
     }
 

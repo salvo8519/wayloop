@@ -2184,12 +2184,13 @@ fn a_file_beyond_a_bound_of_its_size_is_refused_with_length() {
 
 #[test]
 fn the_files_beyond_the_bound_of_the_set_are_one_error() {
-    // #416, item 3: once the bytes of the set are taken, the files not loaded give one error, at
-    // the first of them, which counts them all, not one error per file.
+    // #416, item 3: once the bytes of the set are taken, the runtime refuses every later file
+    // for the set; the files not loaded give one error, at the first of them, which counts the
+    // others, not one error per file.
     let validation = validate(&read(linked(vec![
         entry(brief()),
-        beyond(2, "set"),
-        beyond(3, "file"),
+        beyond(2, "file"),
+        beyond(3, "set"),
         beyond(4, "set"),
         beyond(5, "set"),
     ])));
@@ -2202,8 +2203,11 @@ fn the_files_beyond_the_bound_of_the_set_are_one_error() {
         found,
         [(Some(1), Reason::Length), (Some(2), Reason::Length)]
     );
-    let message = validation.errors[0].message();
-    assert!(message.contains("3 files"), "{message}");
+    let message = validation.errors[1].message();
+    assert!(
+        message.contains("this file and the 2 files after it, marked `set`"),
+        "{message}"
+    );
 }
 
 #[test]

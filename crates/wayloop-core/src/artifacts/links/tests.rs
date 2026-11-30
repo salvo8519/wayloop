@@ -898,6 +898,12 @@ fn an_unreadable_roadmap_file_gives_a_warning_and_the_links_resolve_against_the_
         ),
         (json!({"fault": "link"}), Reason::State, None),
         (json!({"fault": "not_a_file"}), Reason::State, None),
+        // A bound of size is a length (#416, decided by the maintainer on 2026-11-30).
+        (
+            json!({"fault": "length", "message": "the file is larger than 1048576 bytes"}),
+            Reason::Length,
+            None,
+        ),
         (
             json!({"fault": "read", "message": "Permission denied (os error 13)"}),
             Reason::State,
@@ -952,7 +958,7 @@ fn a_line_of_an_unreadable_roadmap_file_without_the_fault_syntax_is_refused() {
     // SPEC-0001 R28 (#229, decided by the maintainer on 2026-11-29): only the fault `syntax`
     // has a line; with another fault the line is refused as a command input, `conflict` at the
     // line, without `fix` or `expected`, since no value written there is accepted.
-    for fault in ["link", "not_a_file", "read"] {
+    for fault in ["link", "not_a_file", "read", "length"] {
         let input = json!({"documents": [], "roadmap_unreadable": {"fault": fault, "line": 2}});
         let errors = crate::artifacts::input::rules(&input);
         assert_eq!(

@@ -66,8 +66,9 @@ impl Prefixes {
 }
 
 /// Every error of the form of `title`, whose type prefixes are `prefixes`, in the order of the
-/// grammar: prefix, bracket tag, full stop. A rule broken once another is fixed counts too, for
-/// example the prefix of `[EPIC] feat: Export`.
+/// grammar: prefix, bracket tag, full stop, then a control of direction (`Bidi_Control`) in the
+/// title (#416). A rule broken once another is fixed counts too, for example the prefix of
+/// `[EPIC] feat: Export`.
 pub(crate) fn format(title: &str, prefixes: &Prefixes) -> Vec<Error> {
     debug_assert!(
         title.chars().nth(TITLE_MAX_CHARS).is_none(),

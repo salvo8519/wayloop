@@ -48,7 +48,7 @@ Every level of the loop must have a validated structure so that the engine can c
 - **R25**: WHEN the tracker item of a plan item is created, THE ENGINE SHALL treat the tracker form as the source and remove the plan file in the same change.
 - **R26**: WHEN the documents of a validation were discovered in a project and no folder of the locations of Where artifacts live exists there, THE ENGINE SHALL report the warning `artifact_location_missing` and SHALL NOT refuse the set for it (#320, decided by the maintainer on 2026-11-23).
 - **R27**: WHERE the input of a validation gives the milestones of the roadmap file in `milestones`, THE ENGINE SHALL resolve a link to a milestone that no artifact of the set carries when one of them has its identifier, and SHALL find a milestone artifact of the set first (#229, decided by the maintainer on 2026-11-29).
-- **R28**: IF the input of a validation reports in `roadmap_unreadable` that the roadmap file exists but was not read, THEN THE ENGINE SHALL report the warning `roadmap_unreadable` at `/roadmap_unreadable`, with the reason `syntax` for the fault `syntax` and `state` for the others, `source` the roadmap file with the line of the fault when one is given, no `fix`, and the message of the input quoted within 80 characters; SHALL NOT refuse the set for it; and SHALL still resolve links against the milestones given beside it in `milestones` (R27) (#229, decided by the maintainer on 2026-11-29). IF `roadmap_unreadable` gives a `line` with a fault other than `syntax`, THEN THE ENGINE SHALL refuse the input as `command_input` with the reason `conflict` at `/roadmap_unreadable/line`, without `fix` (#229, decided by the maintainer on 2026-11-29).
+- **R28**: IF the input of a validation reports in `roadmap_unreadable` that the roadmap file exists but was not read, THEN THE ENGINE SHALL report the warning `roadmap_unreadable` at `/roadmap_unreadable`, with the reason `syntax` for the fault `syntax`, `length` for the fault `length` (#416, decided by the maintainer on 2026-11-30) and `state` for the others, `source` the roadmap file with the line of the fault when one is given, no `fix`, and the message of the input quoted within 80 characters; SHALL NOT refuse the set for it; and SHALL still resolve links against the milestones given beside it in `milestones` (R27) (#229, decided by the maintainer on 2026-11-29). IF `roadmap_unreadable` gives a `line` with a fault other than `syntax`, THEN THE ENGINE SHALL refuse the input as `command_input` with the reason `conflict` at `/roadmap_unreadable/line`, without `fix` (#229, decided by the maintainer on 2026-11-29).
 
 ## Acceptance criteria
 - **AC1** (R1, R3, R5, R6, R9, R12, R14): Given one valid and one invalid example per artifact type and per input, when validated, then only the invalid ones fail, each with its field. Verification: TDD, with the files of `examples/` as fixtures.
@@ -260,9 +260,11 @@ silently (R28): `milestones` is not given, and the fact reaches the engine in th
 `roadmap_unreadable` of the input, `{fault, line, message}`, an additive member of version 1
 given to the contract cases `maximal` and `null-is-absent` as `milestones` is. The member is
 `fault`, not `reason`, so that `reason` keeps the one vocabulary of the reasons of an error
-(ADR 0009 C3). Its `fault` is `syntax` for a file larger than 1 MiB, not UTF-8, not valid YAML,
-empty, holding several YAML documents, whose root is not a mapping or whose document would take
-more than 8 MiB of counted bytes, with the `line` of the fault from 1; `link` when the file, or
+(ADR 0009 C3). Its `fault` is `syntax` for a file not UTF-8, not valid YAML, empty, holding
+several YAML documents or whose root is not a mapping, with the `line` of the fault from 1;
+`length`, without a line, for a file larger than 1 MiB or whose document would take more than
+8 MiB of counted bytes (#416, decided by the maintainer on 2026-11-30, replacing `syntax` for
+these two bounds, decided by the maintainer on 2026-11-29); `link` when the file, or
 a folder above it, is a symbolic link; `not_a_file` when something else is in their place, such
 as a folder in place of the file; `read` when the platform does not let it be read. `line` is
 given with the fault `syntax` only: beside another fault it is refused as a command input, reason
@@ -580,8 +582,8 @@ Two rules correct defects found by the review of #338, approved by the maintaine
 defects on 2026-11-25:
 
 - A fenced block opens with three or more backticks or tildes and closes only with a run of the
-  same character at least as long, followed only by spaces or tabs (as in CommonMark; #416); a line inside it is never a title,
-  a heading, a header row, an item or a marker of Scope.
+  same character at least as long, followed only by spaces or tabs (as in CommonMark; #416); a
+  line inside it is never a title, a heading, a header row, an item or a marker of Scope.
 - A row of the header table is skipped only when both its cells are empty or made only of `-`,
   `:` and spaces; any other row is a header row, refused as above when its label is unknown.
 
@@ -851,14 +853,14 @@ Titles (R7, R8):
   by the maintainer on 2026-11-25 in the review of #342), trimming and collapsing runs of white
   space into one space. Epic and task titles are compared with each other, in every status
   except `superseded`. The ranges of the two properties read by these rules,
-  `Default_Ignorable_Code_Point` and `Bidi_Control` of Unicode 16.0.0, are written in the core,
-  since neither crate of ADR 0031 exposes them, and a test compares them with an independent
-  source (#416, chosen in the pull request and submitted to the maintainer: ADR 0031 records
-  that the core keeps no Unicode table of its own).
+  `Default_Ignorable_Code_Point` and `Bidi_Control` of Unicode 16.0.0, are written in the core
+  as a deliberate copy, since neither crate of ADR 0031 exposes them, and a test keeps them equal
+  to the `regex` crate, a development dependency only (#416, decided by the maintainer on
+  2026-11-30; ADR 0031, as amended on 2026-11-30).
 - A title holds no character of the Unicode property `Bidi_Control`, which can show it in
   another order than it is stored: one error `title_format`, after the rules above, whose `fix`
   is the title without them with every rule applied (#416; the code `title_format` and the
-  reason `syntax` chosen in the pull request and submitted to the maintainer).
+  reason `syntax` decided by the maintainer on 2026-11-30).
 - Each rule broken is one error `title_format`, in the order of this list; each carries in
   `fix` the title with every rule applied, so a rule that appears once another is fixed counts
   too, and no `fix` when nothing is left of the title (decided by the maintainer on
@@ -952,36 +954,50 @@ is absent and `fix` carries a corrected value when one can be derived, for examp
 `Milestone 2`. For a text refused with `enum` by a schema, and for an unknown `kind`, `fix` is
 the accepted value closest to it, by the rule of the closest member of a misspelt key (an
 optimal string alignment distance of at most a third of its length, for a text of at most 64
-characters), and is absent when none is close enough (#416). An area outside the policy, and a
+characters), and is absent when none is close enough (#416; ADR 0009 C3, as amended on
+2026-11-30: the closest accepted value is a corrected value). An area outside the policy, and a
 type or a scope of a branch or a header, get no such `fix`: their lists come from the input, so
-the cost would grow with the policy for each document (#416, chosen in the pull request and
-submitted to the maintainer).
+the cost would grow with the policy for each document (#416, decided by the maintainer on
+2026-11-30). A new meaning gets a new code, and codes are never renamed or reused (ADR 0009
+C8).
 
 Bounds of an input and of a report (#416):
 
 - An input of a command is at most 64 MiB, twice the bytes of a set, so that the documents of a
-  set and the statuses of its base both fit: the bytes of its JSON text, or the counted bytes
-  of a JSON value (the text of every string and key and 128 bytes for every value). A larger
-  input is refused with `command_input`, reason `length`, at the root, before any check (the
-  bound chosen in the pull request and submitted to the maintainer).
+  set and the statuses of its base both fit (#416, decided by the maintainer on 2026-11-30). A
+  JSON text is at most 64 MiB of bytes and, once parsed, like an input passed as a value, takes
+  at most 64 MiB of counted bytes (the text of every string and key and 128 bytes for every
+  value), counted while it is read, so that reading stops at the bound. Its values are nested
+  less than 128 levels, the root being level 1 and each array or object adding one: twice the
+  nesting of a document, the depth at which the JSON parser stops. An input beyond either bound
+  is refused with `command_input`, reason `length`, at the root, before any check; a version of
+  the command the engine does not run is reported before it, in the same report (#416).
 - An error report lists at most 100 errors, the first ones found, and gives the number of the
-  others, from 1, in the member `errors_omitted`, absent when every error is listed: an additive
-  change of `envelope/result` v1, which no release holds (#355) (the bound of 100 and the absence
-  of the member when nothing is omitted chosen in the pull request and submitted to the
-  maintainer). Warnings are not bounded by it.
+  others in the member `errors_omitted`, always present, 0 when every error is listed, as the
+  member of the same name of `result_rejected` (SPEC-0003) (#416, decided by the maintainer on
+  2026-11-30; ADR 0009 C3, as amended on 2026-11-30). The member `errors_omitted` is additive;
+  the bound on `errors` is a breaking change of `envelope/result` v1 and of the output of
+  `validate` v1, allowed because no release holds them (#355), by the amendment of ADR 0030 of
+  2026-11-20, so the change amends version 1 instead of writing version 2. Warnings are not
+  bounded by it (#416, decided by the maintainer on 2026-11-30).
 - A file not loaded for a bound of size is refused with the reason `length`, not `syntax`: its
   unreadable entry carries the bound in `error.bound` (`file`, `document` or `set`), an additive
-  member of the input of `validate` v1 (chosen in the pull request and submitted to the
-  maintainer). The files not loaded because the files read before them took the bytes of the
-  set give one error together, at the first of them, whose message counts them, not one error
-  per file. The roadmap file of R28 keeps the fault `syntax` for its bounds of size, as decided
-  by the maintainer on 2026-11-29.
+  member of the input of `validate` v1 (#416, decided by the maintainer on 2026-11-30). Once a
+  file is refused for the bound of the set, the runtime refuses every later file of the set for
+  it, even one that would fit in the bytes left, so the files not loaded for the set are the
+  last ones and each is marked `set`. They give one error together, at the first of them, whose
+  message counts the others ("this file and the N-1 files after it, marked `set`, were not
+  loaded"), not one error per file.
+- The roadmap file of R28 beyond a bound of size, larger than 1 MiB or whose document would
+  take more than 8 MiB of counted bytes, is reported with the fault `length`, without a line,
+  and its warning has the reason `length` (#416, decided by the maintainer on 2026-11-30,
+  replacing the fault `syntax` for these bounds, decided by the maintainer on 2026-11-29), so a
+  file over its size limit has the reason `length` everywhere.
 - A living specification in Markdown may start with a byte order mark, which is skipped. A
   member of its root that is missing, or empty where a value is needed, is reported with a
   message that names its place in the Markdown form (the section, the paragraph of Scope, the
   header row, the title line or the folder of the file); code, pointer and reason are those of
-  the schema. A new meaning gets a new code, and codes are never renamed or reused (ADR 0009
-C8).
+  the schema.
 
 | Requirement | Code | Reasons |
 | --- | --- | --- |
@@ -1008,7 +1024,7 @@ C8).
 | R20 | `delta_conflict` | `conflict` |
 | R22 | `handover_input` | `unknown_field`, and the reasons of `artifact_schema` |
 | R26 | `artifact_location_missing` (warning) | `missing` |
-| R28 | `roadmap_unreadable` (warning) | `syntax`, `state` (#229, decided by the maintainer on 2026-11-29) |
+| R28 | `roadmap_unreadable` (warning) | `syntax`, `state` (#229, decided by the maintainer on 2026-11-29), `length` (#416, decided by the maintainer on 2026-11-30) |
 | R28 | `command_input` | `conflict`, at `/roadmap_unreadable/line` beside a fault other than `syntax` (#229, decided by the maintainer on 2026-11-29) |
 
 Every artifact type and input kind of this specification has its schema built. A document of a

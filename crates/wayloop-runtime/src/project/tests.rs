@@ -1017,6 +1017,50 @@ fn the_set_is_bounded_by_the_bytes_read_and_built() {
     assert_eq!(envelope["error"]["reason"], "length", "{envelope}");
 }
 
+#[test]
+fn after_the_first_file_beyond_the_set_every_later_file_is_refused_for_the_set() {
+    // #416: the bound of the set is sticky. Once a file is refused for it, a later file that
+    // would fit in the bytes left is refused for the set too, so the files not loaded are the
+    // last ones and the core counts them in one error, at the first of them.
+    let brief = VALID_BRIEF.as_bytes();
+    let large = format!("{VALID_BRIEF}{}\n", "#".repeat(4000));
+    let small = b"a: 1\n";
+    let project = Project::new(
+        "set-sticky",
+        &[
+            ("plan/briefs/BRIEF-0001.yaml", brief),
+            ("plan/briefs/BRIEF-0002.yaml", large.as_bytes()),
+            ("plan/briefs/BRIEF-0003.yaml", small.as_slice()),
+        ],
+    );
+    let files = discover(project.root()).unwrap().files;
+    let built = |text: &str| crate::yaml::parse(text, MAX_DOCUMENT_BYTES).unwrap().bytes;
+    // Room for the first and for the third, not for the second.
+    let third = small.len() + built("a: 1\n");
+    assert!(third < large.len());
+    let budget = brief.len() + built(VALID_BRIEF) + third;
+    let bounded = load_within(project.root(), files, budget).unwrap();
+    let bounds: Vec<Option<ReadBound>> = bounded
+        .documents
+        .iter()
+        .map(|d| d.error.as_ref().and_then(|e| e.bound))
+        .collect();
+    assert_eq!(bounds, [None, Some(ReadBound::Set), Some(ReadBound::Set)]);
+    assert_eq!(bounded.documents[0].format, EntryFormat::Document);
+    let input = serde_json::to_value(&bounded).unwrap();
+    let envelope =
+        serde_json::to_value(run(Command::Validate, &input, &Context::default())).unwrap();
+    let errors = envelope["error"]["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{envelope}");
+    assert_eq!(errors[0]["document"], 1, "{envelope}");
+    assert_eq!(errors[0]["reason"], "length", "{envelope}");
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("this file and the 1 file after it, marked `set`"),
+        "{message}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_name_that_is_not_utf8_is_skipped() {
@@ -1387,16 +1431,44 @@ fn a_roadmap_file_reached_through_a_link_is_reported_not_read() {
 }
 
 #[test]
+fn a_roadmap_file_beyond_a_bound_of_size_is_reported_as_length() {
+    // #416, decided by the maintainer on 2026-11-30, replacing `syntax` for these bounds: a
+    // roadmap file larger than the bound of a file, or whose document would take more than the
+    // counted bytes of a document, is given as `length`, without a line, with the message of
+    // the bound; the core warns of it with the reason `length`.
+    let oversized = vec![b'#'; MAX_FILE_BYTES + 1];
+    let big = "x".repeat(500_000);
+    let aliases = vec!["*a"; 20].join(",");
+    let repeated = format!("a: &a {big}\nb: [{aliases}]\n");
+    for (name, content, bound) in [
+        ("roadmap-oversized", oversized.as_slice(), MAX_FILE_BYTES),
+        ("roadmap-document", repeated.as_bytes(), MAX_DOCUMENT_BYTES),
+    ] {
+        let project = Project::new(name, &[(ROADMAP_FILE, content)]);
+        let Roadmap::Unreadable(fault) = roadmap(project.root()) else {
+            panic!("{name}: the roadmap file was read");
+        };
+        assert_eq!(fault.fault, RoadmapFault::Length, "{name}");
+        assert_eq!(fault.line, None, "{name}");
+        let message = fault.message.as_deref().unwrap_or_default();
+        assert!(message.contains(&bound.to_string()), "{name}: {message}");
+        let envelope = project.envelope();
+        assert_eq!(envelope.get("error"), None, "{name}: {envelope}");
+        let warning = roadmap_warning(&envelope);
+        assert_eq!(warning["reason"], "length", "{name}");
+        assert_eq!(warning["source"], json!({"file": ROADMAP_FILE}), "{name}");
+    }
+}
+
+#[test]
 fn a_roadmap_file_that_cannot_be_parsed_is_reported_with_its_line() {
     // #229, decided by the maintainer on 2026-11-29: a roadmap file that does not parse, is
-    // not UTF-8, is beyond the bound of a file, is empty, holds a root that is not a mapping
-    // or several documents is given as `syntax` with the line of its fault and the message of
-    // the parser; the command does not stop, and the core warns of it.
-    let oversized = vec![b'#'; MAX_FILE_BYTES + 1];
+    // not UTF-8, is empty, holds a root that is not a mapping or several documents is given as
+    // `syntax` with the line of its fault and the message of the parser; the command does not
+    // stop, and the core warns of it. A bound of size is `length` (#416, below).
     for (name, content, line) in [
         ("roadmap-syntax", b"milestones: [\n".as_slice(), 2),
         ("roadmap-not-utf8", b"milestones: []\n\xff\n".as_slice(), 2),
-        ("roadmap-oversized", oversized.as_slice(), 1),
         ("roadmap-empty", b"".as_slice(), 1),
         ("roadmap-list", b"\n- title: M0\n".as_slice(), 2),
         (

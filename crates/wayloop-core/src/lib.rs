@@ -50,7 +50,7 @@ use serde_json::Value;
 
 pub use command::{COMMAND_INPUT, CURRENT_COMMAND_VERSION, Command, Context, parse_json};
 pub use envelope::envelope_json;
-pub use naming::unicode::{is_bidi_control, is_default_ignorable};
+pub use naming::unicode::is_default_ignorable;
 pub use wayloop_schemas::{
     Check, Code, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, Envelope, Error,
     ErrorReport, ExitCode, Found, FoundCode, INPUT_UNREADABLE, INTERNAL_ERROR, IssueStep, Meta,
@@ -63,8 +63,10 @@ pub use wayloop_schemas::{
 /// never panics: a refused input and a failure of the engine are outcomes of the envelope, whose
 /// [`Envelope::exit_code`] the command line exits with. `meta.input_hash` is the SHA-256 of the
 /// canonical JSON of `input` without its members set to null. An input of more than
-/// [`artifacts::locations::MAX_INPUT_BYTES`] counted bytes is refused with [`COMMAND_INPUT`],
-/// reason `length` at the root, and no check runs (#416).
+/// [`artifacts::locations::MAX_INPUT_BYTES`] counted bytes, or with a value at
+/// [`artifacts::locations::MAX_INPUT_NESTING`] levels, is refused with [`COMMAND_INPUT`],
+/// reason `length` at the root, and no check runs (#416); a version of the command the engine
+/// does not run is reported in the same report, before it.
 ///
 /// The version of the command comes from the context (ADR 0028, amended on 2026-11-20): when
 /// the channel requests none, the current version runs and is listed in `meta.defaults_applied`
@@ -75,33 +77,32 @@ pub use wayloop_schemas::{
 /// defaults the command applies to the documents of the input follow, each with its `document`.
 #[must_use]
 pub fn run(command: Command, input: &Value, context: &Context) -> Envelope<Value> {
-    let (outcome, diagnostics, version, defaults_applied) = match requested(command, *context) {
-        Err(report) => (
-            reported(*report),
-            Diagnostics::default(),
-            command.version(),
-            Vec::new(),
-        ),
-        // An input beyond the bound of an input is refused before any check (#416).
-        Ok((version, defaults)) if !command::within_bound(input) => (
-            reported(ErrorReport::single(command::oversized("counted bytes"))),
-            Diagnostics::default(),
-            version,
-            defaults,
-        ),
-        Ok((version, mut defaults)) => {
-            // The defaults of the input itself come first, then those of its documents, in the
-            // order of the documents, then in the byte order of their pointers.
-            let (outcome, diagnostics) = match command {
-                Command::Validate => {
-                    let (outcome, diagnostics, of_documents) = artifacts::run(input);
-                    defaults.extend(of_documents);
-                    (as_value(outcome), diagnostics)
-                }
-            };
-            (outcome, diagnostics, version, defaults)
-        }
-    };
+    // An input beyond the bounds of an input is refused before any check (#416).
+    let beyond = command::beyond_bounds(input).map(ErrorReport::single);
+    let (outcome, diagnostics, version, defaults_applied) =
+        match (requested(command, *context), beyond) {
+            (Err(stop), beyond) => (
+                reported(with_refused_version(*stop, beyond)),
+                Diagnostics::default(),
+                command.version(),
+                Vec::new(),
+            ),
+            (Ok((version, defaults)), Some(beyond)) => {
+                (reported(beyond), Diagnostics::default(), version, defaults)
+            }
+            (Ok((version, mut defaults)), None) => {
+                // The defaults of the input itself come first, then those of its documents, in the
+                // order of the documents, then in the byte order of their pointers.
+                let (outcome, diagnostics) = match command {
+                    Command::Validate => {
+                        let (outcome, diagnostics, of_documents) = artifacts::run(input);
+                        defaults.extend(of_documents);
+                        (as_value(outcome), diagnostics)
+                    }
+                };
+                (outcome, diagnostics, version, defaults)
+            }
+        };
     let meta = envelope::meta(version, input, context.dry_run(), defaults_applied);
     Envelope::new(command.id(), outcome, diagnostics, meta)
 }
@@ -136,6 +137,20 @@ fn reported(report: ErrorReport) -> Outcome<Value> {
     outcome.unwrap_or_else(|| {
         Outcome::internal("The engine wrote a report that mixes refusals and failures.")
     })
+}
+
+/// The report of `stop`, the refusal of the version of the command, followed by the errors of
+/// `input`, the refusal of the input when there is one: a refused version comes first, and a
+/// failure of the engine stands alone.
+fn with_refused_version(stop: ErrorReport, input: Option<ErrorReport>) -> ErrorReport {
+    let Some(input) = input else {
+        return stop;
+    };
+    if is_failure(&stop) {
+        return stop;
+    }
+    let errors = stop.errors().chain(input.errors()).cloned();
+    ErrorReport::from_errors(errors).unwrap_or(stop)
 }
 
 /// The version of `command` the context requests, with the default applied when it requests
@@ -181,13 +196,11 @@ pub fn run_json(command: Command, text: &[u8], context: &Context) -> Envelope<Va
         Ok(input) => run(command, &input, context),
         Err(report) => {
             let (outcome, version, defaults) = match requested(command, *context) {
-                // A failure of the engine stands alone; a refused version comes first.
-                Err(stop) if is_failure(&stop) => (reported(*stop), command.version(), Vec::new()),
-                Err(refused) => {
-                    let errors = refused.errors().chain(report.errors()).cloned();
-                    let both = ErrorReport::from_errors(errors).unwrap_or(*refused);
-                    (reported(both), command.version(), Vec::new())
-                }
+                Err(stop) => (
+                    reported(with_refused_version(*stop, Some(*report))),
+                    command.version(),
+                    Vec::new(),
+                ),
                 Ok((version, defaults)) => (reported(*report), version, defaults),
             };
             let meta = envelope::meta_of_bytes(version, text, context.dry_run(), defaults);
@@ -291,6 +304,46 @@ mod tests {
         assert_eq!(written["error"]["pointer"], "");
         assert_eq!(written["diagnostics"]["checks"], json!([]));
         assert_eq!(envelope.exit_code().code(), 1);
+    }
+
+    #[test]
+    fn a_value_nested_beyond_the_bound_gives_an_envelope_not_a_crash() {
+        // #416: a value 200000 levels deep is refused with `length` at the root; its hash is
+        // computed without recursion, and the test drops it without recursion too.
+        use crate::command::tests::{dismantle, nested_value};
+        // Not `json!`, which would copy the value by recursion.
+        let mut input = serde_json::json!({"documents": []});
+        input["x"] = nested_value(200_000);
+        let envelope = super::run(super::Command::Validate, &input, &super::Context::default());
+        let written = serde_json::to_value(&envelope).unwrap();
+        assert_eq!(written["error"]["code"], "command_input");
+        assert_eq!(written["error"]["reason"], "length");
+        assert_eq!(written["error"]["pointer"], "");
+        assert_eq!(written["error"]["errors_omitted"], 0);
+        assert_eq!(envelope.exit_code().code(), 1);
+        dismantle(input["x"].take());
+    }
+
+    #[test]
+    fn a_refused_version_and_a_value_beyond_the_bound_are_reported_together() {
+        // #416, audit: `run` reports both errors, the version first, as `run_json` does.
+        use crate::artifacts::locations::MAX_INPUT_BYTES;
+        let input = serde_json::json!({"documents": [], "x": "a".repeat(MAX_INPUT_BYTES)});
+        let context =
+            super::Context::default().with_command_version(core::num::NonZeroU32::new(9).unwrap());
+        let by_value = super::run(super::Command::Validate, &input, &context);
+        let text = serde_json::to_vec(&input).unwrap();
+        let by_text = super::run_json(super::Command::Validate, &text, &context);
+        for envelope in [by_value, by_text] {
+            let written = serde_json::to_value(&envelope).unwrap();
+            let reasons: Vec<&str> = written["error"]["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["reason"].as_str().unwrap())
+                .collect();
+            assert_eq!(reasons, ["enum", "length"], "{}", written["error"]);
+        }
     }
 
     #[test]

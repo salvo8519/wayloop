@@ -942,6 +942,7 @@ dependencies = [
 name = "wayloop-runtime"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "saphyr-parser",
  "serde_json",
  "wayloop-core",
