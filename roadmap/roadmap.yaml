@@ -91,6 +91,7 @@ milestones:
           - { issue: 299, title: "The pure crates keep no duplicated helper after the contract generator", status: done }
           - { issue: 312, title: "Roadmap issues are changed only through the roadmap script", status: done }
           - { issue: 314, title: "A pull request waiting for approval links its issue without closing it", status: done }
+          - { issue: 408, title: "Checks of the repository have a budget and a stated risk", status: done }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
