@@ -990,7 +990,11 @@ Bounds of an input and of a report (#416):
   bounded by it (#416, decided by the maintainer on 2026-11-30). The schema checker builds,
   with its pointer, only an error the report lists and counts the others into
   `errors_omitted`, so that its work stays linear in the size of the document whatever the
-  number of its errors; the errors listed and their count are those of the rule above (#423).
+  number of its errors. The errors listed, their count and every later stage are those of the
+  rule above: an error at a member withheld by the normalisation is neither listed nor counted,
+  the format error of `id` still comes after every other error of the schema, and a document
+  whose `id`, `title` or a member read by the naming stage is refused stays out of the stages
+  that read it, whether that error is listed or only counted (#423).
 - A file not loaded for a bound of size is refused with the reason `length`, not `syntax`: its
   unreadable entry carries the bound in `error.bound` (`file`, `document` or `set`), an additive
   member of the input of `validate` v1 (#416, decided by the maintainer on 2026-11-30). Once a

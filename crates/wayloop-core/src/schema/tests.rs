@@ -2377,11 +2377,16 @@ fn a_definition_measured_once_is_bounded_where_it_is_used_again() {
 /// the checker wrote.
 fn checked_with_work(schema: &Value, document: &Value) -> (KeptErrors, usize) {
     let loaded = Schema::load(schema).unwrap();
+    let scope = super::Scope::default();
     let mut checker = super::check::Checker {
         schema: &loaded.compiled,
         code: CODE,
         errors: KeptErrors::default(),
         naming: false,
+        scope: &scope,
+        last: Vec::new(),
+        refused: Vec::new(),
+        left_out: false,
         written: 0,
     };
     let mut pointer = Pointer::root();
@@ -2463,8 +2468,8 @@ fn a_long_key_above_many_wrong_values_is_copied_at_most_the_cap_of_the_report() 
         report.omitted().get(),
         u64::try_from(wrong - REPORT_ERRORS_MAX).unwrap()
     );
-    // A missing member is reported at a pointer that names it: once the list is full, the
-    // checker counts the error without writing that name either.
+    // A missing member is reported at a pointer that names it: the walk appends the name, a
+    // name of the schema, for every error, and the pointer is copied only for the errors kept.
     let schema = json!({
         "type": "object",
         "additionalProperties": {
@@ -2485,6 +2490,74 @@ fn a_long_key_above_many_wrong_values_is_copied_at_most_the_cap_of_the_report() 
     let pointers: usize = listed.iter().map(|(pointer, _)| pointer.len()).sum();
     assert_eq!(
         written,
-        1 + key.len() + indices + REPORT_ERRORS_MAX * "/r".len() + pointers
+        1 + key.len() + indices + wrong * "/r".len() + pointers
+    );
+}
+
+#[test]
+fn a_scope_applies_to_every_error_kept_or_counted() {
+    // #423: the withheld pointers are left out, the errors of reason `syntax` at a last pointer
+    // come after every other error, and a watched pointer is refused whether its error is kept
+    // or only counted.
+    use std::collections::BTreeSet;
+
+    use super::Scope;
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "a": {"type": "array", "items": {"type": "integer"}},
+            "id": {"type": "string", "format": "sha256"},
+            "w": {"type": "integer"},
+            "z": {"type": "integer"}
+        }
+    });
+    let loaded = Schema::load(&schema).unwrap();
+    let withheld: BTreeSet<Pointer> = [Pointer::parse("/w").unwrap()].into();
+    let last = [Pointer::parse("/id").unwrap()];
+    let watched = [
+        Pointer::parse("/w").unwrap(),
+        Pointer::parse("/z").unwrap(),
+        Pointer::parse("/a/149").unwrap(),
+        Pointer::parse("/id").unwrap(),
+    ];
+    let scope = Scope {
+        withheld: Some(&withheld),
+        last: &last,
+        watched: &watched,
+    };
+    // Room for every error: the error of `/id` comes after that of `/z`.
+    let small = json!({"id": "x", "w": "x", "z": "x"});
+    let found = loaded.validate_in(&small, CODE, &scope);
+    assert_eq!(
+        self::found(found.errors.kept()),
+        [
+            ("/z".to_owned(), Reason::Type),
+            ("/id".to_owned(), Reason::Syntax)
+        ]
+    );
+    assert_eq!(found.refused, [false, true, false, true]);
+    assert!(found.left_out);
+    assert!(!found.is_valid());
+    // More errors than the cap: the last error and the watched ones are counted, not listed.
+    let wrong = REPORT_ERRORS_MAX + 50;
+    let large = json!({"a": vec![json!("x"); wrong], "id": "x", "w": "x"});
+    let found = loaded.validate_in(&large, CODE, &scope);
+    let listed: Vec<(String, Reason)> = (0..REPORT_ERRORS_MAX)
+        .map(|i| (format!("/a/{i}"), Reason::Type))
+        .collect();
+    assert_eq!(self::found(found.errors.kept()), listed);
+    assert_eq!(
+        found.errors.omitted(),
+        u64::try_from(wrong - REPORT_ERRORS_MAX + 1).unwrap()
+    );
+    assert_eq!(found.refused, [false, false, true, true]);
+    // Only a withheld error: the document is not valid, with nothing listed.
+    let found = loaded.validate_in(&json!({"w": "x"}), CODE, &scope);
+    assert_eq!(found.errors.kept(), []);
+    assert!(!found.is_valid());
+    assert!(
+        loaded
+            .validate_in(&json!({"w": 1}), CODE, &scope)
+            .is_valid()
     );
 }

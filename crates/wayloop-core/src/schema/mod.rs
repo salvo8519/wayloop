@@ -118,9 +118,13 @@
 //! Every error is found, but only the first ones, within the cap of a report
 //! ([`REPORT_ERRORS_MAX`](wayloop_schemas::contract::rules::REPORT_ERRORS_MAX)), are built with
 //! their pointer; the others are counted (#423). The pointer of an error is a copy of the path
-//! walked to the value, so a key above many wrong values is copied at most that many times.
+//! walked to the value, so a key above many wrong values is copied at most that many times. A
+//! caller that decides from the errors gives a [`Scope`]: pointers whose errors are left out,
+//! pointers whose format errors come last, and pointers whose refusal it reads; the scope
+//! applies to every error, kept or counted, so that the cap changes no decision.
 
 use core::fmt;
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 
@@ -266,20 +270,72 @@ impl Schema {
 
     /// The errors of `document` against this schema, in document order, each with the given
     /// `code`: the first
-    /// [`REPORT_ERRORS_MAX`](wayloop_schemas::contract::rules::REPORT_ERRORS_MAX) are kept and the others counted without being
-    /// built, so that the work stays linear in the size of the document (#423); empty when the
-    /// document is valid.
+    /// [`REPORT_ERRORS_MAX`](wayloop_schemas::contract::rules::REPORT_ERRORS_MAX) are kept and
+    /// the others counted without being built, so that the work stays linear in the size of
+    /// the document (#423); empty when the document is valid.
     #[must_use]
     pub fn validate(&self, document: &Value, code: Code) -> KeptErrors {
+        self.validate_in(document, code, &Scope::default()).errors
+    }
+
+    /// [`Self::validate`] within `scope`: the errors at its withheld pointers are left out, its
+    /// last errors come after every other one, and the refusal of each watched pointer is
+    /// given, whether its error is kept or only counted (#423).
+    #[must_use]
+    pub fn validate_in(&self, document: &Value, code: Code, scope: &Scope<'_>) -> Found {
         let mut checker = check::Checker {
             schema: &self.compiled,
             code,
             errors: KeptErrors::default(),
             naming: false,
+            scope,
+            last: Vec::new(),
+            refused: vec![false; scope.watched.len()],
+            left_out: false,
             #[cfg(test)]
             written: 0,
         };
         checker.check(self.compiled.root, document, &mut Pointer::root());
-        checker.errors
+        checker.errors.extend(checker.last);
+        Found {
+            errors: checker.errors,
+            refused: checker.refused,
+            left_out: checker.left_out,
+        }
+    }
+}
+
+/// What a caller asks of a check beyond its errors, so that the errors only counted beyond the
+/// cap of a report decide what every error would decide (#423). Every pointer is compared with
+/// the pointer of an error, not with the document, so the work stays linear.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Scope<'a> {
+    /// Pointers whose errors are left out, neither kept nor counted: another fault, reported
+    /// elsewhere, stands for them.
+    pub withheld: Option<&'a BTreeSet<Pointer>>,
+    /// Pointers whose errors of reason `syntax` come after every other error, in the order
+    /// found: the errors of a later stage that the schema finds.
+    pub last: &'a [Pointer],
+    /// Pointers whose refusal the caller reads: an error at one of them, kept or counted.
+    pub watched: &'a [Pointer],
+}
+
+/// The result of [`Schema::validate_in`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// The errors kept and the number of the others.
+    pub errors: KeptErrors,
+    /// For each pointer of [`Scope::watched`], in its order, whether an error was found at it.
+    pub refused: Vec<bool>,
+    /// Whether an error at a pointer of [`Scope::withheld`] was found and left out: the
+    /// document is refused all the same, by the fault that stands for it.
+    pub left_out: bool,
+}
+
+impl Found {
+    /// Whether the document is valid: no error was found, kept, counted or left out.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.errors.is_empty() && !self.left_out
     }
 }

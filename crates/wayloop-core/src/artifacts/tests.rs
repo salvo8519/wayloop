@@ -25,6 +25,7 @@ use super::locations::{LOCATIONS, Location};
 use super::{checks, codes, run_with, validate_with};
 use crate::command::COMMAND_INPUT;
 use crate::envelope::without_nulls;
+use crate::schema::Scope;
 use crate::schema::tests::oracle;
 use crate::{
     Code, Command, Context, Error, INTERNAL_ERROR, IssueStep, Pointer, Reason, run, run_json,
@@ -1460,7 +1461,7 @@ fn object(value: Value) -> Map<String, Value> {
 }
 
 fn check_sample(document: Value) -> Checked {
-    sample().check(&object(document))
+    sample().check(&object(document), &Scope::default())
 }
 
 #[test]
@@ -1626,7 +1627,7 @@ fn a_migration_that_gives_an_invalid_document_is_a_failure_of_the_engine() {
         .unwrap()
         .remove(0);
     let document = object(json!({"kind": "sample", "schema_version": 1, "name": "x"}));
-    let Checked::Failed(failure) = loaded.check(&document) else {
+    let Checked::Failed(failure) = loaded.check(&document, &Scope::default()) else {
         panic!("failure expected");
     };
     assert_eq!(*failure.code(), INTERNAL_ERROR);
@@ -3255,4 +3256,122 @@ fn errors_of_a_schema_beyond_the_cap_of_the_report_are_counted_not_lost() {
         report.omitted().get(),
         u64::try_from(wrong - REPORT_ERRORS_MAX).unwrap()
     );
+}
+
+/// The errors of the stages after the schema, by document, code, pointer and reason: what the
+/// documents of the set decide for the later stages.
+fn later_stages(validation: &super::Validation) -> Vec<(Option<u64>, Code, String, Reason)> {
+    validation
+        .errors
+        .iter()
+        .filter(|e| *e.code() != codes::ARTIFACT_SCHEMA && *e.code() != codes::IDENTIFIER_FORMAT)
+        .map(|e| {
+            (
+                e.document(),
+                e.code().clone(),
+                e.pointer().to_string(),
+                e.reason(),
+            )
+        })
+        .collect()
+}
+
+/// The errors of the first document of `validation`.
+fn first_document(validation: &super::Validation) -> Vec<(Code, String, Reason)> {
+    let own: Vec<Error> = validation
+        .errors
+        .iter()
+        .filter(|e| e.document() == Some(0))
+        .cloned()
+        .collect();
+    found(&own)
+}
+
+#[test]
+fn a_format_error_of_the_id_comes_after_every_error_of_the_schema_whatever_their_number() {
+    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
+    // #423: the format error of `/id` belongs to the identifier stage, after every error of the
+    // schema; with more errors than a report lists, it is counted, never listed in place of an
+    // error of the schema. The oracle is the rule itself: every error in stage order, the first
+    // `REPORT_ERRORS_MAX` listed and the others counted.
+    for wrong in [
+        REPORT_ERRORS_MAX - 1,
+        REPORT_ERRORS_MAX,
+        REPORT_ERRORS_MAX + 50,
+    ] {
+        let document = with(
+            with(brief(), "id", json!("brief_12")),
+            "users",
+            json!(vec![0; wrong]),
+        );
+        let validation = validate(&read(linked(vec![entry(document)])));
+        assert_eq!(validation.failures, []);
+        let every: Vec<(Code, String, Reason)> = (0..wrong)
+            .map(|i| schema_error(&format!("/users/{i}"), Reason::Type))
+            .chain([(codes::IDENTIFIER_FORMAT, "/id".to_owned(), Reason::Syntax)])
+            .collect();
+        let listed = every.len().min(REPORT_ERRORS_MAX);
+        assert_eq!(first_document(&validation), every[..listed], "{wrong}");
+        assert_eq!(
+            validation.omitted,
+            u64::try_from(every.len() - listed).unwrap(),
+            "{wrong}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_id_or_title_beyond_the_cap_keeps_its_document_out_of_the_later_stages() {
+    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
+    // #423: a document whose `/id` or `/title` is refused does not enter the identifier and
+    // title stages, even when that error is only counted beyond the cap of a report. The oracle
+    // is the same set with the document refused only there, below the cap: the later stages
+    // give the same errors.
+    let wrong = REPORT_ERRORS_MAX + 50;
+    // An identifier that is not one of a brief, but is the identifier of the specification of
+    // the set: entered in the identifier stage, it would be a duplicate.
+    let id_refused = |goals: Value| {
+        let document = with(with(brief(), "id", json!("SPEC-0001")), "goals", goals);
+        validate(&read(linked(vec![entry(document), entry(specification())])))
+    };
+    // Two tasks with one empty title, refused by the schema: read by the title stage, they
+    // would be duplicates of each other.
+    let title_refused = |depends_on: Value| {
+        let first = with(
+            with(task(), "title", json!("")),
+            "depends_on",
+            depends_on.clone(),
+        );
+        let second = with(
+            with(first.clone(), "id", json!("TASK-0002")),
+            "issue",
+            json!(2),
+        );
+        validate(&read(linked(vec![entry(first), entry(second)])))
+    };
+    for (variant, refused) in [
+        ("id", &id_refused as &dyn Fn(Value) -> super::Validation),
+        ("title", &title_refused),
+    ] {
+        let below = refused(json!([]));
+        let beyond = refused(json!(vec![0; wrong]));
+        assert_eq!(below.failures, [], "{variant}");
+        assert_eq!(beyond.failures, [], "{variant}");
+        assert_eq!(below.omitted, 0, "{variant}");
+        assert!(beyond.omitted > 0, "{variant}");
+        assert_eq!(
+            first_document(&beyond).len(),
+            REPORT_ERRORS_MAX,
+            "{variant}"
+        );
+        assert_eq!(later_stages(&beyond), later_stages(&below), "{variant}");
+        // Below the cap the refusal is listed, so the oracle holds the fault tested.
+        let pointer = format!("/{variant}");
+        assert!(
+            first_document(&below)
+                .iter()
+                .any(|(_, at, _)| *at == pointer),
+            "{variant}"
+        );
+    }
 }

@@ -21,7 +21,8 @@ use wayloop_schemas::number::{SAFE_INTEGER, integer, is_safe};
 use wayloop_schemas::validate::InputKind;
 
 use super::codes::{ARTIFACT_SCHEMA, HANDOVER_INPUT};
-use crate::schema::Schema;
+use super::identifiers;
+use crate::schema::{Found, Schema, Scope};
 use crate::{Check, Code, Error, Pointer, Reason};
 
 /// The spellings of the artifact types, the accepted values of `kind`, in the order of the
@@ -226,6 +227,9 @@ pub(crate) enum Checked {
         errors: Vec<Error>,
         /// The errors of the schema found after `errors` was full.
         omitted: u64,
+        /// For each pointer watched by the scope of the check, whether an error was found at
+        /// it, kept in `errors` or only counted.
+        refused: Vec<bool>,
     },
     /// The engine failed: a migration gave a document that the current schema refuses.
     Failed(Box<Error>),
@@ -233,12 +237,16 @@ pub(crate) enum Checked {
 
 impl Loaded {
     /// The errors of `value` against the schema of the current version, with the code of the
-    /// type.
-    fn against_current(&self, value: &Value) -> KeptErrors {
-        self.versions
-            .last()
-            .map(|s| s.validate(value, self.code.clone()))
-            .unwrap_or_default()
+    /// type, within `scope`.
+    fn against_current(&self, value: &Value, scope: &Scope<'_>) -> Found {
+        match self.versions.last() {
+            Some(schema) => schema.validate_in(value, self.code.clone(), scope),
+            None => Found {
+                errors: KeptErrors::default(),
+                refused: vec![false; scope.watched.len()],
+                left_out: false,
+            },
+        }
     }
 
     /// The known versions, from 1.
@@ -248,8 +256,18 @@ impl Loaded {
 
     /// Checks `document`, of this type, against the schema of its `schema_version` and
     /// migrates it to the current version (R16), an artifact or an input alike; a schema error
-    /// has the code of the type, `artifact_schema` except for the hand-over input.
-    pub(crate) fn check(&self, document: &Map<String, Value>) -> Checked {
+    /// has the code of the type, `artifact_schema` except for the hand-over input. The errors
+    /// at the withheld pointers of `asked` are left out, and the refusal of its watched pointers
+    /// is given; a format error of `/id`, of the identifier stage, comes after every other
+    /// error of the schema, kept or counted (#423).
+    pub(crate) fn check(&self, document: &Map<String, Value>, asked: &Scope<'_>) -> Checked {
+        let id = identifiers::id_pointer();
+        let scope = Scope {
+            last: core::slice::from_ref(&id),
+            ..*asked
+        };
+        let scope = &scope;
+        let none_refused = || vec![false; scope.watched.len()];
         let code = &self.code;
         let at = Pointer::root().join(SCHEMA_VERSION);
         let value = Value::Object(document.clone());
@@ -257,7 +275,7 @@ impl Loaded {
         let Some(version) = given.and_then(integer) else {
             // Missing or not an integer: the schema of the current version reports it, with
             // every other error of the document, in one pass (ADR 0009 C3).
-            return refused(self.against_current(&value));
+            return refused(self.against_current(&value, scope), &id);
         };
         if !is_safe(version) {
             let message = format!(
@@ -267,6 +285,7 @@ impl Loaded {
             return Checked::Refused {
                 errors: vec![Error::new(code.clone(), message, at, Reason::Range)],
                 omitted: 0,
+                refused: none_refused(),
             };
         }
         let found = usize::try_from(version)
@@ -294,11 +313,12 @@ impl Loaded {
             return Checked::Refused {
                 errors: vec![error],
                 omitted: 0,
+                refused: none_refused(),
             };
         };
-        let errors = schema.validate(&value, code.clone());
-        if !errors.is_empty() {
-            return refused(errors);
+        let found = schema.validate_in(&value, code.clone(), scope);
+        if !found.is_valid() {
+            return refused(found, &id);
         }
         let mut current = document.clone();
         for migration in self.migrations.iter().skip(index) {
@@ -306,8 +326,8 @@ impl Loaded {
         }
         // The current schema checks the migrated document: a migration that breaks it is a
         // defect of the engine, never a refusal of the input.
-        let latest = self.against_current(&Value::Object(current.clone()));
-        if let Some(first) = latest.kept().first() {
+        let latest = self.against_current(&Value::Object(current.clone()), &Scope::default());
+        if let Some(first) = latest.errors.kept().first() {
             return Checked::Failed(boxed(format!(
                 "The migration of a {} from version {version} gives a document that the \
                  current schema refuses: {first}",
@@ -318,31 +338,23 @@ impl Loaded {
     }
 }
 
-/// The refusal of a document with the errors of its schema `errors`, the kept ones in the order
-/// of the stages.
-fn refused(errors: KeptErrors) -> Checked {
-    let (errors, omitted) = errors.into_parts();
+/// The refusal of a document with what its schema `found`. The errors are in the order of the
+/// stages of the plan of SPEC-0001: the errors of the schema stage first, in the order of the
+/// schema pass, then the format error of `id`, of the identifier stage, which the check put
+/// last (#423), with its own code.
+fn refused(found: Found, id: &Pointer) -> Checked {
+    let (errors, omitted) = found.errors.into_parts();
     Checked::Refused {
-        errors: in_stage_order(errors),
+        errors: errors.into_iter().map(|e| identifier(e, id)).collect(),
         omitted,
+        refused: found.refused,
     }
 }
 
-/// The errors of one document in the order of the stages of the plan of SPEC-0001: the errors
-/// of the schema stage first, in the order of the schema pass, then those of the identifier
-/// stage. A format error of `/id` belongs to the identifier stage.
-fn in_stage_order(errors: Vec<Error>) -> Vec<Error> {
-    let (identifiers, schema): (Vec<Error>, Vec<Error>) = errors
-        .into_iter()
-        .map(identifier)
-        .partition(|e| *e.code() == super::codes::IDENTIFIER_FORMAT);
-    schema.into_iter().chain(identifiers).collect()
-}
-
-/// `error`, with the code `identifier_format` when it is a format error of `/id` (SPEC-0001
-/// R14): one fault, one error, with its own code.
-fn identifier(error: Error) -> Error {
-    if error.reason() != Reason::Syntax || error.pointer().as_str() != "/id" {
+/// `error`, with the code `identifier_format` when it is a format error of `id`, at the
+/// pointer `id` (SPEC-0001 R14): one fault, one error, with its own code.
+fn identifier(error: Error, id: &Pointer) -> Error {
+    if error.reason() != Reason::Syntax || error.pointer() != id {
         return error;
     }
     let mut renamed = Error::new(

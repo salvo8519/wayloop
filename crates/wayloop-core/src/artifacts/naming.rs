@@ -93,12 +93,13 @@ pub(super) fn named<'a>(
     entry: &'a Entry,
     summary: &DocumentSummary,
     refused: &[Error],
+    counted: &[&Pointer],
     pointers: &Pointers,
 ) -> Option<Named<'a>> {
     let Body::Document { document: body, .. } = &entry.body else {
         return None;
     };
-    let read = |pointer: &Pointer, key: &str| clean(body, refused, pointer, key);
+    let read = |pointer: &Pointer, key: &str| clean(body, refused, counted, pointer, key);
     let texts = match summary.input_kind? {
         InputKind::PullRequest => Texts::PullRequest {
             title: read(&pointers.title, TITLE),
@@ -123,14 +124,23 @@ pub(super) fn named<'a>(
     })
 }
 
-/// The text at `key` of `body`, at `pointer`, when no error of `refused` is at that pointer.
+/// Whether the member at `pointer` of a document is refused: by one of its errors `found`, or
+/// by an error of its schema only counted beyond the cap of a report, whose pointer is in
+/// `counted` (#423).
+pub(super) fn refused(pointer: &Pointer, found: &[Error], counted: &[&Pointer]) -> bool {
+    counted.contains(&pointer) || found.iter().any(|error| error.pointer() == pointer)
+}
+
+/// The text at `key` of `body`, at `pointer`, when the member is not refused by `found` or
+/// `counted`.
 fn clean<'a>(
     body: &'a Map<String, Value>,
-    refused: &[Error],
+    found: &[Error],
+    counted: &[&Pointer],
     pointer: &Pointer,
     key: &str,
 ) -> Option<&'a str> {
-    if refused.iter().any(|error| error.pointer() == pointer) {
+    if refused(pointer, found, counted) {
         return None;
     }
     members::text(body, key)
@@ -150,6 +160,11 @@ pub(super) struct Pointers {
 }
 
 impl Pointers {
+    /// The pointers of the members this stage reads.
+    pub(super) fn read(&self) -> [&Pointer; 4] {
+        [&self.title, &self.branch, &self.header, &self.body]
+    }
+
     pub(super) fn new() -> Self {
         Self {
             title: titles::pointer(),
