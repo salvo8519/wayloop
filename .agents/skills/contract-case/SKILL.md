@@ -56,8 +56,8 @@ before the code exists for the reason "command missing" or "behaviour missing"; 
    contract test harness exists) and confirm that each fails for the expected reason, not for
    a malformed fixture. A case that passes before the code exists proves nothing: rewrite it
    or explain why.
-7. **Check and commit.** Run `uv run python scripts/check_style.py` and `uv run just check`
-   for the parts that must stay green; commit with the `commit` skill as
+7. **Check and commit.** Run `uv run python scripts/check_style.py` and the checks of what
+   the cases touch (`pre-pr` skill, step 1); commit with the `commit` skill as
    `test(<scope>): contract cases for <command> v<N> [SPEC-NNNN Rk]`, signed off, before any
    code of the command.
 

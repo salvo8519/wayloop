@@ -35,7 +35,7 @@ A reproduction, a cause stated with its evidence, a regression test that fails b
    Decision logic is fixed in `crates/wayloop-core`, never patched around in an adapter. No
    renaming, clean-up or new abstraction outside the fix; preserve unrelated behaviour.
 8. **Prove the fix** with the `verify` skill: the regression test passes; reverting only the
-   fix makes it fail again; then `uv run just check`.
+   fix makes it fail again; then the checks of what the fix touches (`pre-pr` skill, step 1).
 9. **Commit** with the `commit` skill, type `fix`, the cause in the body, `Refs: #<issue>`. A
    bug without an issue gets one first, through `uv run python scripts/roadmap.py new`.
 

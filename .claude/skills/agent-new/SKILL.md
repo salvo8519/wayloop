@@ -17,7 +17,7 @@ a paragraph in an existing role.
 - For a read-only role, its name in `READ_ONLY` of `scripts/check_agents.py`, with a test in
   `tests/process/test_check_agents.py`.
 - The mirror `.claude/agents/<name>.md`, regenerated, never written by hand.
-- `uv run python scripts/check_agents.py` and `uv run just check` passing, and the case tried
+- `uv run python scripts/check_agents.py` and `uv run just process` passing, and the case tried
   with an agent before the pull request.
 
 ## Steps
@@ -61,7 +61,7 @@ a paragraph in an existing role.
    to the Base roles table of `.agents/README.md`.
 8. **Mirrors and checks.** Run `uv run python scripts/sync_agents.py`, then
    `uv run python scripts/check_agents.py`, `uv run python scripts/check_style.py` and
-   `uv run just check`. Never edit `.claude/agents/` by hand.
+   `uv run just process`. Never edit `.claude/agents/` by hand.
 9. **Try the case.** Delegate the Input to a fresh subagent that runs with the new role and
    its tools only; compare with Expected line by line. Where it departs, tighten Does or
    Never, or remove a tool, and repeat steps 8 and 9. Record both runs for the pull request

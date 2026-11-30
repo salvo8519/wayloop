@@ -389,6 +389,60 @@ Problems are fixed where they appear, without the maintainer watching for them:
   pull-request triage once the required checks are green; Rust crates and ruff wait for review
   (`docs/en/project/dependencies.md`).
 
+## Checks and their budget
+
+The checks follow [ADR 0033](adr/0033-budget-of-the-checks.md). A check that gates a pull
+request costs in proportion to the change and fits about 10 minutes of wall time per job (C1);
+a check whose cost grows with the code runs on a schedule, in slices of fixed cost (C2). Every
+check states the risk it covers, and the `retrospective` skill reviews each one at every
+milestone: keep, move off the pull request, or remove (C3). A failure of a scheduled check
+stops merges until it is fixed (C4, rule "Main is red" above). Before a pull request an agent
+runs the checks of what it touches and CI runs the full gate in parallel (C5,
+[AGENTS.md](https://github.com/salvo8519/wayloop/blob/main/AGENTS.md), How work is done
+here, item 5).
+
+This table is the current inventory; the ADR keeps the snapshot of the day of the decision. A
+change that adds, moves, removes or retimes a check updates its row in the same pull request.
+"Required" means listed in `.github/required-checks.txt`. The timeout is the
+`timeout-minutes` of the job (every job declares one; without it GitHub would allow 360 minutes);
+times are given only where measured. No script compares this table with the workflows; the
+`retrospective` skill does, at each milestone. Jobs that check nothing
+(the Pages deploy, the Claude workflows, the reporting jobs of failure issues) are listed after
+the table.
+
+| Check (job) | Where | Timeout | Cadence | Risk covered | How the cost grows |
+| --- | --- | --- | --- | --- | --- |
+| House style, translations and Rust | `ci.yml` `checks`, required | 20 minutes | Pull request, push to `main` | Style, stale translations, Python lint and types, process scripts, roadmap and conventions, ADR and navigation coverage, plans in public pages, documentation impact, release fragment, schema snapshots and their history, duplicated code, I/O in the pure crates, Rust format, lints, tests, API documentation, artifacts of the repository (`wayloop validate`), coverage floor | With the code (whole workspace build, tests, clippy, jscpd); about 2.5 minutes on 2026-11-30 |
+| Quality · workflows, pins, unused dependencies | `ci.yml` `workflows`, required | 10 minutes | Pull request, push to `main` | Unsafe workflows (zizmor), workflow syntax (actionlint), unpinned actions, unused Rust dependencies (cargo-machete) | With the workflows and the crates; not measured |
+| Dependencies · licenses, bans, advisories | `ci.yml` `deny`, required | 10 minutes | Pull request, push to `main` | Licences outside the allow-list, banned crates, known advisories (cargo-deny) | With the dependency graph; not measured |
+| Mutation testing of the changed lines | `ci.yml` `mutants`, not required | 20 minutes | Pull request that changes a pure crate | Changes in the logic of the core that no test notices | With the change (mutants of the diff) |
+| Minimum supported Rust version | `ci.yml` `msrv`, not required | 15 minutes | Pull request, push to `main` | A crate that no longer builds with `rust-version` | With the code (`cargo check`); not measured |
+| Build both sites (strict) | `docs.yml` `build`, required | 10 minutes | Pull request, push to `main` | Broken documentation build; stale translations (the same `i18n.py check` as the main gate, the first item of the next review) | With the pages; not measured |
+| Title, branch and linked issue | `pr.yml` `conventions`, required | 5 minutes | Pull request events | Names and links outside the conventions | Constant |
+| Area labels | `pr.yml` `labels`, required | 5 minutes | Pull request events | Missing `area:*` labels, which decide parallel work | Constant |
+| CodeQL (python, actions, rust) | `security.yml` `codeql`, not required | 20 minutes | Pull request, push to `main`, Wednesday | Vulnerable code patterns | With the code; Rust about 4 minutes on 2026-11-30, the longest pull request job and the closest to the budget |
+| Dependency review | `security.yml` `dependency-review`, required | 10 minutes | Pull request | A new dependency with an advisory of moderate severity or above, or a licence outside the allow-list | With the dependency change |
+| OpenSSF Scorecard | `security.yml` `scorecard` | 10 minutes | Push to `main`, Wednesday | Supply-chain practices of the repository | Constant |
+| Tests with the newest compatible dependencies | `maintenance.yml` `latest-deps` | 20 minutes | Monday | Breakage by upstream releases before they reach the lock files | With the code |
+| Build, tests and lints with the newest stable Rust | `maintenance.yml` `latest-toolchain` | 20 minutes | Monday | New lints and breakage of the next toolchain bump | With the code |
+| Security advisories | `maintenance.yml` `audit` | 10 minutes | Monday | New advisories on the locked Rust and Python dependencies | With the dependencies |
+| Links in documentation | `maintenance.yml` `links` | 10 minutes | Monday | Broken internal and external links | With the pages and their links |
+| Required checks match the ruleset | `maintenance.yml` `required-checks` | 5 minutes | Monday | Drift between `.github/required-checks.txt` and the ruleset of `main` | Constant |
+| Mutation testing of the pure crates (slice k of 4) | `maintenance.yml` `mutants` | 45 minutes per slice | Monday, 4 of 48 slices by ISO week | Logic of the core that no test notices, over the whole set in 12 weeks | Fixed per week (about 20 minutes of wall time); near the timeout, the number of slices rises (C2) |
+| Roadmap and GitHub agree | `roadmap.yml` `drift` | 5 minutes | Daily, issue closed or reopened, push of the roadmap file | Drift between the roadmap file and the tracker | With the number of planned issues |
+| `just check` | Local | Not applicable | When the agent chooses; CI runs the same checks | Every check of the main gate that runs without GitHub | With the code |
+| Targeted recipes: `just style`, `i18n`, `python`, `process`, `rust`, `schemas`, `validate`, `dup`, `mutants --in-diff <file>` | Local | Not applicable | Before a pull request, those of what the change touches (C5) | The part of the main gate that the change can break | With the change, except `rust`, `validate` and `dup`, which grow with the code |
+| `just pr check` | Local | Not applicable | Before a pull request is opened or its body updated | Title, branch, linked issue, roadmap with the body, release fragment, clippy of the workspace | Clippy with the code, the rest constant |
+| `.claude/hooks/quality-gate.sh` | Local, Stop hook | 60 seconds in all | End of a session or a subagent | rustfmt and clippy of the touched crates, ruff and mypy of changed Python | With the change |
+| pre-commit | Local | Not applicable | Each commit | Unformatted staged files | With the change |
+
+Jobs that check nothing: the Pages deploy (`docs.yml` `deploy`, 10 minutes), the Claude
+workflow (`claude.yml`, 30 minutes, on a mention), the automated documentation sync
+(`claude-docs.yml`, 30 minutes, label `docs-sync`; it writes a fix and gates nothing), and the
+reporting jobs of failure issues (`failure-issue.yml`, the `report` job of `maintenance.yml`).
+The Claude review workflow (`claude-review.yml`) was removed by ADR 0033 as the first
+application of C3: it was skipped silently while its secret was not set, so it checked nothing.
+
 ## House style
 
 No icons, emoji or decorative symbols in any file, commit message, issue or pull request.

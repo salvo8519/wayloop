@@ -26,6 +26,7 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository
       && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       actions: read  # the jobs of the completed run
       contents: read

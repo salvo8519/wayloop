@@ -11,7 +11,8 @@ to tell "checked and clean" from "not checked".
 
 ## Produces
 A retrospective of milestone `M<n>` in the conversation: an evidence inventory, a table of
-planned, shipped, moved, dropped and slipped work, the reasons for each slip, cost signals,
+planned, shipped, moved, dropped and slipped work, the reasons for each slip, cost signals, a
+verdict on every check of the repository against its risk,
 the status of the previous retrospective's proposals, and a numbered list of proposals, each
 expressed as a roadmap change or a change to a process file. Nothing is applied: proposals go
 to the maintainer and, once confirmed, through the `roadmap-update` skill.
@@ -51,10 +52,19 @@ to the maintainer and, once confirmed, through the `roadmap-update` skill.
      session are not recorded until the ledger records sessions (SPEC-0003); report them as
      not available.
    - Patterns: the same learning or failure in two or more entries.
-10. **Proposals.** Each one names the evidence, the change and its kind: a new or moved task,
+10. **Checks against their risk** (ADR 0033, C3). Take the inventory of
+    `docs/en/project/conventions.md`, Checks and their budget, and compare it with
+    `.github/workflows/*.yml`, `.github/required-checks.txt` and the `justfile`; a difference
+    is drift to report. For each check: the risk it covers, what it found during the milestone
+    (failed runs that pointed to a real defect, from `gh run list --workflow <file>` and the
+    failure issues), its time against the budget of C1 where measured, and a verdict: keep,
+    move off the pull request (to the schedule of C2 or a form scoped to the change), or
+    remove. A check that found nothing and duplicates another is proposed for removal.
+11. **Proposals.** Each one names the evidence, the change and its kind: a new or moved task,
     a changed scope or dependency (for the `roadmap-update` skill); a change to `AGENTS.md`,
     a skill or a role (as its own issue; reusable learnings go to the `learnings` skill); or
-    a new ADR or specification. At most five, ordered by the cost they would have saved.
+    a new ADR or specification; a check kept, moved or removed, with the inventory row
+    updated in the same change. At most five, ordered by the cost they would have saved.
 
 ## Stop and ask
 - Before any proposal is applied: the maintainer confirms each one; the confirmed roadmap
@@ -67,7 +77,7 @@ to the maintainer and, once confirmed, through the `roadmap-update` skill.
 
 ## Report
 - Done: the inventory, the planned and shipped table, slips with causes, cost signals, the
-  status of previous proposals, and the numbered proposals.
+  verdict on each check, the status of previous proposals, and the numbered proposals.
 - Not done or not verified: sources missing or unreadable, causes not recorded, signals not
   available.
 - Risks: slipped tasks that block the next milestone, and patterns likely to repeat.

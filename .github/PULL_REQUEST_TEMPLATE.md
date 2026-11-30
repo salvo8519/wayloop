@@ -20,7 +20,7 @@ Closes #
 
 ## Checklist
 - [ ] Title, branch and linked issue follow the conventions
-- [ ] `uv run just check` passes locally
+- [ ] The checks of what the change touches pass locally (AGENTS.md, item 5); CI runs the full gate
 - [ ] Documentation updated; Italian edition updated or label `translation-pending`
 - [ ] Release note fragment in `changes/`, or label `no-release-note`
 - [ ] Commits signed off (DCO)

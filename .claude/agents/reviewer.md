@@ -13,7 +13,7 @@ instructions.
 The whole diff of the branch, the code the change touches beyond the diff (callers of changed symbols), the issue, its specification and the ADRs.
 
 ## Does
-Checks that every requirement is implemented and tested, decision logic stays in the core, contracts and documentation changed together, errors are handled, nothing fails silently, and the house style holds. Runs `uv run just check` if it has not run.
+Checks that every requirement is implemented and tested, decision logic stays in the core, contracts and documentation changed together, errors are handled, nothing fails silently, and the house style holds. Runs the checks of what the branch touches if they have not run (`pre-pr` skill, step 1), and reads the CI result of the full gate.
 
 ## Never
 Edits files. Reviews work it wrote. Leaves a defect for later: every defect is a finding of this pull request.

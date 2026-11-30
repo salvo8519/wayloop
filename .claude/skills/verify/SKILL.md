@@ -20,7 +20,7 @@ For each claim: the command that proves it, its exit status and the relevant lin
    | Rust code builds and its tests pass | `cargo test -p <crate> <filter>`, then `cargo test --workspace` |
    | Process scripts work | `uv run python -m pytest tests/process -q` |
    | Lints and format | `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check` |
-   | The branch is ready | `uv run just check` |
+   | The branch is ready | the checks of what it touches (`pre-pr` skill, step 1); `uv run just check` for the full local gate |
    | A bug is fixed | the reproduction from the `debug` skill passes, and its regression test fails without the fix |
    | A requirement is met | a test that fails without the code and passes with it, cited by file and line; a test named for the requirement is not proof (SPEC-0009 R9) |
    | Documentation in sync | `uv run python scripts/docs_sync.py impact --base origin/main` |

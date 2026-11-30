@@ -14,7 +14,8 @@ Commits on the issue branch, one per task, each citing `[SPEC-NNNN Rk]`; ticked 
    Run `git status` (clean tree) and `git log --oneline origin/main..HEAD` (where the branch
    stands). Run `uv run python scripts/journal.py search <issue>` and read the latest
    hand-over of the issue. If any precondition fails, stop (see Stop and ask).
-2. **Baseline.** Run `uv run just check` before changing anything. A failure that exists on
+2. **Baseline.** Run the checks of what the task touches (`pre-pr` skill, step 1) before
+   changing anything. A failure that exists on
    `main` is recorded, not fixed here, unless the issue is about it.
 3. **Pick the next unticked task** of `tasks.md`, in order. Read the requirements and
    acceptance criteria it serves and the files it touches. Tasks marked `[P]` run in parallel
@@ -35,7 +36,7 @@ Commits on the issue branch, one per task, each citing `[SPEC-NNNN Rk]`; ticked 
    the engine; model output enters the state only after schema validation. A change to a
    schema of artifacts, events or commands goes to the contract-auditor role before commit.
    Do not cut validation, error handling or security to make a test pass.
-7. **Prove the task.** Re-run the task's test (it passes), then `uv run just check`. Apply the
+7. **Prove the task.** Re-run the task's test (it passes), then the checks of what the task touches (`pre-pr` skill, step 1). Apply the
    `verify` skill: state only what a command you ran proves.
 8. **Tick and commit.** Tick the task in `tasks.md` and commit with the `commit` skill:
    `<type>(<scope>): <subject> [SPEC-NNNN Rk]`, scope from the Commit scope row of the

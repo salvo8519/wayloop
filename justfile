@@ -10,7 +10,8 @@ py_paths := "scripts tests .claude/hooks"
 default:
     @just --list
 
-# Full local gate: run before every pull request (CI runs the same checks).
+# Full local gate: the checks CI runs on every pull request. Before a pull request an agent runs
+# the targeted recipes of what it touches (ADR 0033, C5); this one stays available locally.
 check: style i18n python process dup rust schemas validate
     @echo "All checks passed."
 

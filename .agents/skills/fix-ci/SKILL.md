@@ -50,7 +50,7 @@ the action that belongs to the maintainer.
    add skips, `allow` attributes or waiver labels to silence a check; a waiver label
    (`no-docs-needed`, `no-release-note`, `translation-pending`) is applied only when its
    condition genuinely holds. A missing label, secret or repository setting is not a code fix.
-5. **Verify.** Run the recipe of step 3, then `uv run just check`.
+5. **Verify.** Run the recipe of step 3, then the checks of what the fix touches (`pre-pr` skill, step 1).
 6. **Commit** with the scope of the actual fix (`fix(<scope>): <subject>`, or `ci(ci): ...`
    for a workflow), signed off, and push. Watch the re-run: `gh pr checks <n> --watch`.
 7. **Record external failures** on the pull request with `gh pr comment <n> --body-file
