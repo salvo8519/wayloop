@@ -66,4 +66,7 @@ pub use error::{
     Found, FoundCode, HEAD_UNCHANGED, KeptErrors, Pointer, QUESTION_BELOW_THRESHOLD,
     QUESTION_LIMIT, RESULT_HEAD_MISMATCH, Reason, Related, Source, VERIFY_CHECKS_EMPTY,
 };
-pub use format::{ARTIFACT_ID_FORMATS, CURRENCY_CHARS, Format, POLICY_NAME_MAX_CHARS, UUID_CHARS};
+pub use format::{
+    ARTIFACT_ID_FORMATS, CURRENCY_CHARS, Format, POLICY_NAME_MAX_CHARS, UUID_CHARS,
+    artifact_id_format,
+};

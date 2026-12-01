@@ -146,6 +146,50 @@ const fn sequence_prefix(format: Format) -> Option<&'static str> {
     }
 }
 
+/// The number of `text`, an identifier of `format`, without leading zeros (`0` for zeros only):
+/// `7` of `TASK-0007`, `12` of `M12`. `None` when `format` does not number its identifiers with
+/// one number after one prefix, as an artifact of one type and a milestone do, or when `text`
+/// is not in its form.
+pub(crate) fn identifier_number(format: Format, text: &str) -> Option<&str> {
+    if !matches!(shape(format), Shape::Sequence([_]) | Shape::Milestone) || !accepts(format, text) {
+        return None;
+    }
+    let head = text.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    number(text.get(head..)?)
+}
+
+/// The identifier of `format` whose number is `digits`, ASCII digits without a leading zero
+/// or `0`, in its one form: `TASK-0007` for a task numbered `7`, `M12` for a milestone numbered
+/// `12`. `None` when `format` does not number its identifiers as [`identifier_number`] reads
+/// them.
+pub(crate) fn numbered(format: Format, digits: &str) -> Option<String> {
+    match shape(format) {
+        Shape::Sequence([prefix]) => Some(sequence_id(prefix, digits)),
+        Shape::Milestone => Some(milestone_id(digits)),
+        _ => None,
+    }
+}
+
+/// The identifier `<prefix>-<seq>` whose number is `digits`, without a leading zero or `0`:
+/// the number padded to four digits.
+fn sequence_id(prefix: &str, digits: &str) -> String {
+    format!("{prefix}-{}", padded(digits))
+}
+
+/// The sequence of an identifier whose number is `digits`, without a leading zero or `0`,
+/// padded to four digits (SPEC-0001, Identifiers).
+fn padded(digits: &str) -> String {
+    format!("{digits:0>4}")
+}
+
+/// The milestone identifier `M<n>` whose number is `digits`, without a leading zero or `0`.
+fn milestone_id(digits: &str) -> String {
+    format!("{MILESTONE_PREFIX}{digits}")
+}
+
+/// The prefix of a milestone identifier.
+const MILESTONE_PREFIX: &str = "M";
+
 /// A corrected value for `text`, when one can be derived and `format` accepts it.
 pub(crate) fn fix(format: Format, text: &str) -> Option<String> {
     // A fix longer than the format allows is not a value that can be written at the pointer.
@@ -177,7 +221,7 @@ impl Shape {
                     .is_some_and(is_sequence)
             }),
             Shape::Milestone => text
-                .strip_prefix('M')
+                .strip_prefix(MILESTONE_PREFIX)
                 .is_some_and(|n| n == "0" || is_counter(n)),
             Shape::Handover => text
                 .strip_prefix("HANDOVER-")
@@ -225,12 +269,12 @@ impl Shape {
             Shape::PolicyName => Some(text.to_ascii_lowercase()),
             Shape::Sequence(prefixes) => prefixes.iter().find_map(|prefix| {
                 after_prefix(text, &[prefix])
-                    .and_then(sequence_number)
-                    .map(|n| format!("{prefix}-{n}"))
+                    .and_then(number)
+                    .map(|n| sequence_id(prefix, n))
             }),
-            Shape::Milestone => after_prefix(text, &["MILESTONE", "M"])
+            Shape::Milestone => after_prefix(text, &["MILESTONE", MILESTONE_PREFIX])
                 .and_then(number)
-                .map(|n| format!("M{n}")),
+                .map(milestone_id),
             Shape::Handover => after_prefix(text, &["HANDOVER"]).and_then(|rest| {
                 let (issue, k) = rest.split_once('-')?;
                 Some(format!("HANDOVER-{}-{}", number(issue)?, number(k)?))
@@ -337,7 +381,7 @@ fn part_fix(prefix: &str, text: &str) -> Option<String> {
 /// The sequence of an identifier of an artifact written in its one form: the number of `text`
 /// padded to four digits.
 fn sequence_number(text: &str) -> Option<String> {
-    number(text).map(|n| format!("{n:0>4}"))
+    number(text).map(padded)
 }
 
 /// What follows the first of `prefixes` that starts `text`, ignoring ASCII case, and one

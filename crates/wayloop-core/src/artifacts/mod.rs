@@ -14,6 +14,7 @@
 //! `diagnostics.not_done`. The status transitions that each type allows, with who takes them,
 //! and the initial statuses of each type are data in [`transitions`] (R13, R19).
 
+mod allocate;
 mod areas;
 pub mod checks;
 pub mod codes;
@@ -35,6 +36,7 @@ mod validate;
 #[cfg(test)]
 mod tests;
 
+pub use allocate::Allocator;
 pub use parts::next_requirement;
 pub use statuses::base_statuses;
 pub(crate) use validate::run;
