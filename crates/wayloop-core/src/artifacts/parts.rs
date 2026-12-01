@@ -49,6 +49,7 @@ use wayloop_schemas::artifact::{ArtifactKind, OperationKind, Verification};
 use wayloop_schemas::validate::Status;
 use wayloop_schemas::value::RequirementId;
 
+use super::allocate::{by_value, incremented};
 use super::codes;
 use super::duplicates;
 use super::identifiers::{Carriers, Indexed, first, id_pointer};
@@ -88,28 +89,9 @@ pub fn next_requirement<'r>(
         .map(RequirementId::as_str)
         .filter(|id| format::accepts(Format::RequirementId, id))
         .filter_map(|id| id.strip_prefix(prefix))
-        .max_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+        .max_by(|a, b| by_value(a, b))
         .unwrap_or("0");
     RequirementId::new(format!("{prefix}{}", incremented(highest)))
-}
-
-/// The decimal number `digits`, ASCII digits without a leading zero or `0`, plus one.
-fn incremented(digits: &str) -> String {
-    let mut bytes: Vec<u8> = digits.bytes().collect();
-    let mut carry = true;
-    for byte in bytes.iter_mut().rev() {
-        if *byte == b'9' {
-            *byte = b'0';
-        } else {
-            *byte += 1;
-            carry = false;
-            break;
-        }
-    }
-    if carry {
-        bytes.insert(0, b'1');
-    }
-    bytes.into_iter().map(char::from).collect()
 }
 
 /// The errors of the parts of every artifact of `index` that passed its schema, in the order of
