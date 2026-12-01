@@ -176,12 +176,12 @@ fn every_envelope_conforms_to_the_output_snapshot_and_its_closed_form() {
         let written: Value =
             serde_json::from_str(&envelope_json(&envelope(&case)).unwrap()).unwrap();
         assert_eq!(
-            open.validate(&written, Code::new("output")),
+            open.validate(&written, Code::new("output")).kept(),
             [],
             "{name}: {written}"
         );
         assert_eq!(
-            strict.validate(&written, Code::new("strict")),
+            strict.validate(&written, Code::new("strict")).kept(),
             [],
             "{name}: {written}"
         );
@@ -359,10 +359,14 @@ fn usage_and_unreadable_input_print_an_envelope_with_exit_codes_2_and_3() {
         let written: Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(written["error"]["code"], error, "{args:?}");
         assert!(written.get("data").is_none());
-        assert_eq!(open.validate(&written, Code::new("output")), [], "{args:?}");
+        assert_eq!(
+            open.validate(&written, Code::new("output")).kept(),
+            [],
+            "{args:?}"
+        );
         if args[0] == "validate" {
             assert_eq!(
-                strict.validate(&written, Code::new("strict")),
+                strict.validate(&written, Code::new("strict")).kept(),
                 [],
                 "{args:?}"
             );

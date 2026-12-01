@@ -20,7 +20,7 @@ use wayloop_schemas::value::{IssueNumber, Line, MilestoneNumber, ProjectPath};
 use wayloop_schemas::{NotDoneReason, Related, Source};
 
 use super::input::{self, Input};
-use super::kinds::{self, Checked, Kind, Migration};
+use super::kinds::{self, Asked, Checked, Kind, Migration};
 use super::locations::{LOCATIONS, Location};
 use super::{checks, codes, run_with, validate_with};
 use crate::command::COMMAND_INPUT;
@@ -139,7 +139,13 @@ pub(super) fn read(documents: Vec<Value>) -> Input {
 
 /// The canonical `input`, read after it passed the input schema and its rules.
 pub(super) fn read_input(input: Value) -> Input {
-    assert_eq!(input_schema().validate(&input, COMMAND_INPUT), []);
+    assert_eq!(
+        input_schema()
+            .validate(&input, COMMAND_INPUT)
+            .kept()
+            .to_vec(),
+        []
+    );
     assert_eq!(input::rules(&input), []);
     input::read(&input).unwrap()
 }
@@ -328,7 +334,10 @@ fn oracle_agrees_on(contract: &Contract, part: Part, documents: impl IntoIterato
     let loaded = kinds::load(snapshot).unwrap();
     let oracle = oracle(&schema);
     for document in documents {
-        let errors = loaded.validate(&document, codes::ARTIFACT_SCHEMA);
+        let errors = loaded
+            .validate(&document, codes::ARTIFACT_SCHEMA)
+            .kept()
+            .to_vec();
         assert_eq!(
             oracle.is_valid(&without_nulls(&document)),
             errors.is_empty(),
@@ -1451,7 +1460,7 @@ fn object(value: Value) -> Map<String, Value> {
 }
 
 fn check_sample(document: Value) -> Checked {
-    sample().check(&object(document))
+    sample().check(&object(document), &Asked::default())
 }
 
 #[test]
@@ -1472,7 +1481,7 @@ fn a_document_of_an_earlier_version_is_validated_then_migrated() {
 
 #[test]
 fn a_document_of_an_earlier_version_is_checked_against_its_own_schema() {
-    let Checked::Refused(errors) =
+    let Checked::Refused { errors, .. } =
         check_sample(json!({"kind": "sample", "schema_version": 1, "title": "x"}))
     else {
         panic!("refused expected");
@@ -1495,7 +1504,7 @@ fn an_unknown_version_is_refused_with_enum_and_the_known_versions() {
     // AC25, first half: R16 for every value that is not a known version.
     for version in [json!(99), json!(0), json!(-1), json!(3), json!(3.0)] {
         let document = json!({"kind": "sample", "schema_version": version, "name": "x"});
-        let Checked::Refused(errors) = check_sample(document) else {
+        let Checked::Refused { errors, .. } = check_sample(document) else {
             panic!("refused expected for {version}");
         };
         assert_eq!(errors.len(), 1, "{version}");
@@ -1532,7 +1541,7 @@ fn a_missing_or_mistyped_version_is_checked_against_the_current_schema_in_one_pa
         if let Some(version) = version {
             document["schema_version"] = version;
         }
-        let Checked::Refused(errors) = check_sample(document) else {
+        let Checked::Refused { errors, .. } = check_sample(document) else {
             panic!("refused expected");
         };
         let version = (codes::ARTIFACT_SCHEMA, "/schema_version".to_owned(), reason);
@@ -1546,7 +1555,10 @@ fn every_version_of_every_built_schema_requires_an_integer_schema_version() {
     for kind in built() {
         for snapshot in &kind.versions {
             let schema = kinds::load(*snapshot).unwrap();
-            let missing = schema.validate(&json!({}), codes::ARTIFACT_SCHEMA);
+            let missing = schema
+                .validate(&json!({}), codes::ARTIFACT_SCHEMA)
+                .kept()
+                .to_vec();
             assert!(
                 found(&missing).contains(&(
                     codes::ARTIFACT_SCHEMA,
@@ -1556,7 +1568,10 @@ fn every_version_of_every_built_schema_requires_an_integer_schema_version() {
                 "{}",
                 snapshot.path
             );
-            let mistyped = schema.validate(&json!({"schema_version": "1"}), codes::ARTIFACT_SCHEMA);
+            let mistyped = schema
+                .validate(&json!({"schema_version": "1"}), codes::ARTIFACT_SCHEMA)
+                .kept()
+                .to_vec();
             assert!(
                 found(&mistyped).contains(&(
                     codes::ARTIFACT_SCHEMA,
@@ -1578,7 +1593,7 @@ fn a_version_beyond_the_safe_integers_is_refused_with_range() {
         json!(-9_007_199_254_740_992_i64),
         json!(1e300),
     ] {
-        let Checked::Refused(errors) =
+        let Checked::Refused { errors, .. } =
             check_sample(json!({"kind": "sample", "schema_version": version, "name": "x"}))
         else {
             panic!("refused expected");
@@ -1597,7 +1612,7 @@ fn a_version_beyond_the_safe_integers_is_refused_with_range() {
         check_sample(json!({
             "kind": "sample", "schema_version": 9_007_199_254_740_991_u64, "name": "x"
         })),
-        Checked::Refused(errors) if *errors[0].code() == codes::SCHEMA_VERSION_UNKNOWN
+        Checked::Refused { errors, .. } if *errors[0].code() == codes::SCHEMA_VERSION_UNKNOWN
     ));
 }
 
@@ -1611,7 +1626,7 @@ fn a_migration_that_gives_an_invalid_document_is_a_failure_of_the_engine() {
         .unwrap()
         .remove(0);
     let document = object(json!({"kind": "sample", "schema_version": 1, "name": "x"}));
-    let Checked::Failed(failure) = loaded.check(&document) else {
+    let Checked::Failed(failure) = loaded.check(&document, &Asked::default()) else {
         panic!("failure expected");
     };
     assert_eq!(*failure.code(), INTERNAL_ERROR);
@@ -1914,7 +1929,13 @@ fn a_project_without_any_location_gives_a_warning_and_the_check_runs() {
     // AC37: discovery outside the root of a project finds no folder and no file.
     for (locations, warned) in [(json!([]), true), (json!(["specs"]), false)] {
         let input = json!({"documents": [], "locations": locations});
-        assert_eq!(input_schema().validate(&input, COMMAND_INPUT), []);
+        assert_eq!(
+            input_schema()
+                .validate(&input, COMMAND_INPUT)
+                .kept()
+                .to_vec(),
+            []
+        );
         let validation = validate(&input::read(&input).unwrap());
         assert_eq!(validation.errors, []);
         assert!(validation.checks.contains(&checks::ARTIFACT_LOCATIONS));
@@ -1940,7 +1961,10 @@ fn a_project_without_any_location_gives_a_warning_and_the_check_runs() {
     }
     // A folder outside the artifact model is refused by the schema.
     let input = json!({"documents": [], "locations": ["plan"]});
-    let errors = input_schema().validate(&input, COMMAND_INPUT);
+    let errors = input_schema()
+        .validate(&input, COMMAND_INPUT)
+        .kept()
+        .to_vec();
     assert_eq!(
         found(&errors),
         [(COMMAND_INPUT, "/locations/0".into(), Reason::Enum)]
@@ -2263,7 +2287,11 @@ fn every_error_of_a_document_carries_its_index_and_errors_of_the_input_none() {
 
 fn refused_input(input: &Value) -> Vec<(String, Reason, Option<Vec<String>>)> {
     let schema = input_schema();
-    assert_eq!(schema.validate(input, COMMAND_INPUT), [], "{input}");
+    assert_eq!(
+        schema.validate(input, COMMAND_INPUT).kept().to_vec(),
+        [],
+        "{input}"
+    );
     let errors = input::rules(input);
     errors
         .iter()
@@ -2372,7 +2400,10 @@ fn the_schema_keys_lines_by_pointers_and_takes_line_numbers_from_1() {
          "lines": {"x": 1, "/a": "2", "/b": 0, "/c": 2.5, "/d": 9_007_199_254_740_992_u64,
                    "/e": null, "/f": 3.0, "/~2": 1, "": 1, "/~0~1": 2}},
     ]});
-    let errors = input_schema().validate(&input, COMMAND_INPUT);
+    let errors = input_schema()
+        .validate(&input, COMMAND_INPUT)
+        .kept()
+        .to_vec();
     let found: Vec<(String, Reason)> = errors
         .iter()
         .map(|e| (e.pointer().to_string(), e.reason()))
@@ -2416,7 +2447,11 @@ fn the_schema_keys_lines_by_pointers_and_takes_line_numbers_from_1() {
     ] {
         let one = json!({"documents": [{"format": "document", "document": {},
             "origin": {"file": "a.yaml"}, "lines": {key: line}}]});
-        let core = input_schema().validate(&one, COMMAND_INPUT).is_empty();
+        let core = input_schema()
+            .validate(&one, COMMAND_INPUT)
+            .kept()
+            .to_vec()
+            .is_empty();
         assert_eq!(oracle.is_valid(&one), core, "{key}: {line}");
     }
 }
@@ -3169,4 +3204,203 @@ fn a_title_longer_than_the_schema_allows_is_not_read_by_the_title_stage() {
     ))])));
     let codes: Vec<Code> = validation.errors.iter().map(|e| e.code().clone()).collect();
     assert_eq!(codes, [codes::TITLE_FORMAT]);
+}
+
+// The cap of the report (#423) ----------------------------------------------------------------
+
+#[test]
+fn errors_of_a_schema_beyond_the_cap_of_the_report_are_counted_not_lost() {
+    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
+    // A document with more wrong values than a report lists, then another refused document:
+    // the schema checker builds the first errors only, and the report counts every other one.
+    let wrong = 250;
+    let first = with(brief(), "goals", json!(vec![0; wrong]));
+    let second = with(
+        titled(with(brief(), "id", json!("BRIEF-0002")), 2),
+        "users",
+        json!([0, 0, 0]),
+    );
+    let input = json!({"documents": [entry(first), entry(second)]});
+    let validation = validate(&read_input(input.clone()));
+    assert_eq!(validation.failures, []);
+    assert_eq!(
+        validation.omitted,
+        u64::try_from(wrong - REPORT_ERRORS_MAX).unwrap()
+    );
+    let listed: Vec<(Code, String, Reason)> = (0..REPORT_ERRORS_MAX)
+        .map(|i| schema_error(&format!("/goals/{i}"), Reason::Type))
+        .chain((0..3).map(|i| schema_error(&format!("/users/{i}"), Reason::Type)))
+        .collect();
+    assert_eq!(found(&validation.errors), listed);
+    let (outcome, _, _) = run_with(&input, &built());
+    let report = outcome.report().unwrap();
+    assert_eq!(
+        found(&report.errors().cloned().collect::<Vec<_>>()),
+        listed[..REPORT_ERRORS_MAX]
+    );
+    assert_eq!(
+        report.omitted().get(),
+        u64::try_from(wrong - REPORT_ERRORS_MAX + 3).unwrap()
+    );
+    // The input schema of the command counts its errors beyond the cap in the same way.
+    let input = json!({"documents": vec![0; wrong]});
+    let (outcome, _, _) = run_with(&input, &built());
+    let report = outcome.report().unwrap();
+    assert_eq!(report.errors().count(), REPORT_ERRORS_MAX);
+    assert_eq!(
+        report.errors().last().unwrap().pointer().to_string(),
+        format!("/documents/{}", REPORT_ERRORS_MAX - 1)
+    );
+    assert_eq!(
+        report.omitted().get(),
+        u64::try_from(wrong - REPORT_ERRORS_MAX).unwrap()
+    );
+}
+
+/// The errors of the stages after the schema, by document, code, pointer and reason: what the
+/// documents of the set decide for the later stages.
+fn later_stages(validation: &super::Validation) -> Vec<(Option<u64>, Code, String, Reason)> {
+    validation
+        .errors
+        .iter()
+        .filter(|e| *e.code() != codes::ARTIFACT_SCHEMA && *e.code() != codes::IDENTIFIER_FORMAT)
+        .map(|e| {
+            (
+                e.document(),
+                e.code().clone(),
+                e.pointer().to_string(),
+                e.reason(),
+            )
+        })
+        .collect()
+}
+
+/// The errors of the first document of `validation`.
+fn first_document(validation: &super::Validation) -> Vec<(Code, String, Reason)> {
+    let own: Vec<Error> = validation
+        .errors
+        .iter()
+        .filter(|e| e.document() == Some(0))
+        .cloned()
+        .collect();
+    found(&own)
+}
+
+#[test]
+fn a_format_error_of_the_id_comes_after_every_error_of_the_schema_whatever_their_number() {
+    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
+    // #423: the format error of `/id` belongs to the identifier stage, after every error of the
+    // schema; with more errors than a report lists, it is counted, never listed in place of an
+    // error of the schema. The oracle is the rule itself: every error in stage order, the first
+    // `REPORT_ERRORS_MAX` listed and the others counted.
+    for wrong in [
+        REPORT_ERRORS_MAX - 1,
+        REPORT_ERRORS_MAX,
+        REPORT_ERRORS_MAX + 50,
+    ] {
+        let document = with(
+            with(brief(), "id", json!("brief_12")),
+            "users",
+            json!(vec![0; wrong]),
+        );
+        let validation = validate(&read(linked(vec![entry(document)])));
+        assert_eq!(validation.failures, []);
+        let every: Vec<(Code, String, Reason)> = (0..wrong)
+            .map(|i| schema_error(&format!("/users/{i}"), Reason::Type))
+            .chain([(codes::IDENTIFIER_FORMAT, "/id".to_owned(), Reason::Syntax)])
+            .collect();
+        let listed = every.len().min(REPORT_ERRORS_MAX);
+        assert_eq!(first_document(&validation), every[..listed], "{wrong}");
+        assert_eq!(
+            validation.omitted,
+            u64::try_from(every.len() - listed).unwrap(),
+            "{wrong}"
+        );
+    }
+}
+
+/// `document` with `count` members unknown to its schema, `a000` onwards: names that sort
+/// before every member of the schemas of the inputs, so that their errors come first.
+fn with_unknown(document: Value, count: usize) -> Value {
+    let mut document = document;
+    for i in 0..count {
+        document[format!("a{i:03}")] = json!(0);
+    }
+    document
+}
+
+#[test]
+fn a_refused_member_beyond_the_cap_keeps_its_document_out_of_the_stages_that_read_it() {
+    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
+    // #423: a document whose `/id` or `/title` is refused does not enter the identifier and
+    // title stages, and a member of an input the naming stage reads is not read when refused,
+    // even when that error is only counted beyond the cap of a report. Each variant puts more
+    // than `REPORT_ERRORS_MAX` errors before the refused member; the oracle is the same set with
+    // the member refused below the cap: the later stages give the same errors.
+    let wrong = REPORT_ERRORS_MAX + 50;
+    // An identifier that is not one of a brief, but is the identifier of the specification of
+    // the set: entered in the identifier stage, it would be a duplicate.
+    let id = |count: usize| {
+        let document = with(
+            with(brief(), "id", json!("SPEC-0001")),
+            "goals",
+            json!(vec![0; count]),
+        );
+        validate(&read(linked(vec![entry(document), entry(specification())])))
+    };
+    // Two tasks with one empty title, refused by the schema: read by the title stage, they
+    // would be duplicates of each other.
+    let title = |count: usize| {
+        let first = with(
+            with(task(), "title", json!("")),
+            "depends_on",
+            json!(vec![0; count]),
+        );
+        let second = with(
+            with(first.clone(), "id", json!("TASK-0002")),
+            "issue",
+            json!(2),
+        );
+        validate(&read(linked(vec![entry(first), entry(second)])))
+    };
+    // A pull request with an empty branch, refused by the schema: read by the naming stage, it
+    // would break the form of a branch.
+    let branch = |count: usize| {
+        let document = with(with_unknown(pull_request(), count), "branch", json!(""));
+        validate(&read(vec![input_entry(document, InputKind::PullRequest)]))
+    };
+    // A commit with an empty body, refused by the schema: the naming stage reads the body as
+    // refused (`CommitBody::Refused`), not as a text it checks.
+    let body = |count: usize| {
+        let document = with(with_unknown(commit(), count), "body", json!(""));
+        validate(&read(vec![input_entry(document, InputKind::Commit)]))
+    };
+    for (pointer, refused) in [
+        ("/id", &id as &dyn Fn(usize) -> super::Validation),
+        ("/title", &title),
+        ("/branch", &branch),
+        ("/body", &body),
+    ] {
+        let below = refused(0);
+        let beyond = refused(wrong);
+        assert_eq!(below.failures, [], "{pointer}");
+        assert_eq!(beyond.failures, [], "{pointer}");
+        assert_eq!(below.omitted, 0, "{pointer}");
+        assert!(beyond.omitted > 0, "{pointer}");
+        let listed = |validation: &super::Validation| {
+            first_document(validation)
+                .iter()
+                .any(|(_, at, _)| at == pointer)
+        };
+        // Below the cap the refusal is listed, so the oracle holds the fault tested; beyond
+        // it, it is only counted, whatever the order of the members.
+        assert!(listed(&below), "{pointer}");
+        assert!(!listed(&beyond), "{pointer}");
+        assert_eq!(
+            first_document(&beyond).len(),
+            REPORT_ERRORS_MAX,
+            "{pointer}"
+        );
+        assert_eq!(later_stages(&beyond), later_stages(&below), "{pointer}");
+    }
 }
