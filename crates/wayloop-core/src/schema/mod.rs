@@ -131,7 +131,7 @@ use serde_json::Value;
 use wayloop_schemas::KeptErrors;
 use wayloop_schemas::contract::{ContractError, Direction, Registered};
 
-use crate::{Code, Pointer};
+use crate::{Code, Pointer, Reason};
 
 mod check;
 pub(crate) mod closest;
@@ -290,7 +290,7 @@ impl Schema {
             naming: false,
             scope,
             last: Vec::new(),
-            refused: vec![false; scope.watched.len()],
+            watched_refused: scope.nothing_refused(),
             left_out: false,
             #[cfg(test)]
             written: 0,
@@ -299,7 +299,7 @@ impl Schema {
         checker.errors.extend(checker.last);
         Found {
             errors: checker.errors,
-            refused: checker.refused,
+            watched_refused: checker.watched_refused,
             left_out: checker.left_out,
         }
     }
@@ -308,16 +308,39 @@ impl Schema {
 /// What a caller asks of a check beyond its errors, so that the errors only counted beyond the
 /// cap of a report decide what every error would decide (#423). Every pointer is compared with
 /// the pointer of an error, not with the document, so the work stays linear.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct Scope<'a> {
     /// Pointers whose errors are left out, neither kept nor counted: another fault, reported
     /// elsewhere, stands for them.
-    pub withheld: Option<&'a BTreeSet<Pointer>>,
-    /// Pointers whose errors of reason `syntax` come after every other error, in the order
-    /// found: the errors of a later stage that the schema finds.
-    pub last: &'a [Pointer],
+    pub withheld: &'a BTreeSet<Pointer>,
+    /// Pointers and reasons whose errors come after every other error, in the order found:
+    /// the errors of a later stage that the schema finds.
+    pub last: &'a [(Pointer, Reason)],
     /// Pointers whose refusal the caller reads: an error at one of them, kept or counted.
     pub watched: &'a [Pointer],
+}
+
+/// The withheld pointers of a scope that withholds none.
+static NOTHING_WITHHELD: BTreeSet<Pointer> = BTreeSet::new();
+
+impl Default for Scope<'_> {
+    /// A scope that withholds nothing, puts nothing last and watches nothing.
+    fn default() -> Self {
+        Self {
+            withheld: &NOTHING_WITHHELD,
+            last: &[],
+            watched: &[],
+        }
+    }
+}
+
+impl Scope<'_> {
+    /// For each pointer of [`Self::watched`], in its order, not refused: the refusals of a
+    /// check that found no error.
+    #[must_use]
+    pub fn nothing_refused(&self) -> Vec<bool> {
+        vec![false; self.watched.len()]
+    }
 }
 
 /// The result of [`Schema::validate_in`].
@@ -326,7 +349,7 @@ pub struct Found {
     /// The errors kept and the number of the others.
     pub errors: KeptErrors,
     /// For each pointer of [`Scope::watched`], in its order, whether an error was found at it.
-    pub refused: Vec<bool>,
+    pub watched_refused: Vec<bool>,
     /// Whether an error at a pointer of [`Scope::withheld`] was found and left out: the
     /// document is refused all the same, by the fault that stands for it.
     pub left_out: bool,

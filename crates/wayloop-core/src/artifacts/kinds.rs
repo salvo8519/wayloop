@@ -11,6 +11,7 @@
 //! which is the version the later checks read.
 
 use core::num::NonZeroU32;
+use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 use wayloop_schemas::KeptErrors;
@@ -227,9 +228,9 @@ pub(crate) enum Checked {
         errors: Vec<Error>,
         /// The errors of the schema found after `errors` was full.
         omitted: u64,
-        /// For each pointer watched by the scope of the check, whether an error was found at
-        /// it, kept in `errors` or only counted.
-        refused: Vec<bool>,
+        /// For each pointer of [`Asked::watched`], whether an error was found at it, kept in
+        /// `errors` or only counted.
+        watched_refused: Vec<bool>,
     },
     /// The engine failed: a migration gave a document that the current schema refuses.
     Failed(Box<Error>),
@@ -243,7 +244,7 @@ impl Loaded {
             Some(schema) => schema.validate_in(value, self.code.clone(), scope),
             None => Found {
                 errors: KeptErrors::default(),
-                refused: vec![false; scope.watched.len()],
+                watched_refused: scope.nothing_refused(),
                 left_out: false,
             },
         }
@@ -258,16 +259,16 @@ impl Loaded {
     /// migrates it to the current version (R16), an artifact or an input alike; a schema error
     /// has the code of the type, `artifact_schema` except for the hand-over input. The errors
     /// at the withheld pointers of `asked` are left out, and the refusal of its watched pointers
-    /// is given; a format error of `/id`, of the identifier stage, comes after every other
+    /// is given; the format error of `id`, of the identifier stage, comes after every other
     /// error of the schema, kept or counted (#423).
-    pub(crate) fn check(&self, document: &Map<String, Value>, asked: &Scope<'_>) -> Checked {
-        let id = identifiers::id_pointer();
-        let scope = Scope {
-            last: core::slice::from_ref(&id),
-            ..*asked
+    pub(crate) fn check(&self, document: &Map<String, Value>, asked: &Asked<'_>) -> Checked {
+        let identifier_format = [identifier_format()];
+        let scope = &Scope {
+            withheld: asked.withheld,
+            last: &identifier_format,
+            watched: asked.watched,
         };
-        let scope = &scope;
-        let none_refused = || vec![false; scope.watched.len()];
+        let [rule] = &identifier_format;
         let code = &self.code;
         let at = Pointer::root().join(SCHEMA_VERSION);
         let value = Value::Object(document.clone());
@@ -275,7 +276,7 @@ impl Loaded {
         let Some(version) = given.and_then(integer) else {
             // Missing or not an integer: the schema of the current version reports it, with
             // every other error of the document, in one pass (ADR 0009 C3).
-            return refused(self.against_current(&value, scope), &id);
+            return refusal(self.against_current(&value, scope), rule);
         };
         if !is_safe(version) {
             let message = format!(
@@ -285,7 +286,7 @@ impl Loaded {
             return Checked::Refused {
                 errors: vec![Error::new(code.clone(), message, at, Reason::Range)],
                 omitted: 0,
-                refused: none_refused(),
+                watched_refused: scope.nothing_refused(),
             };
         }
         let found = usize::try_from(version)
@@ -313,12 +314,12 @@ impl Loaded {
             return Checked::Refused {
                 errors: vec![error],
                 omitted: 0,
-                refused: none_refused(),
+                watched_refused: scope.nothing_refused(),
             };
         };
         let found = schema.validate_in(&value, code.clone(), scope);
         if !found.is_valid() {
-            return refused(found, &id);
+            return refusal(found, rule);
         }
         let mut current = document.clone();
         for migration in self.migrations.iter().skip(index) {
@@ -338,23 +339,51 @@ impl Loaded {
     }
 }
 
-/// The refusal of a document with what its schema `found`. The errors are in the order of the
-/// stages of the plan of SPEC-0001: the errors of the schema stage first, in the order of the
-/// schema pass, then the format error of `id`, of the identifier stage, which the check put
-/// last (#423), with its own code.
-fn refused(found: Found, id: &Pointer) -> Checked {
-    let (errors, omitted) = found.errors.into_parts();
-    Checked::Refused {
-        errors: errors.into_iter().map(|e| identifier(e, id)).collect(),
-        omitted,
-        refused: found.refused,
+/// What a caller asks of [`Loaded::check`] beyond the errors of a document (#423).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Asked<'a> {
+    /// The pointers whose errors are left out: members a fault reported elsewhere stands for.
+    pub(crate) withheld: &'a BTreeSet<Pointer>,
+    /// The pointers whose refusal the caller reads, whether their error is kept or counted.
+    pub(crate) watched: &'a [Pointer],
+}
+
+impl Default for Asked<'_> {
+    /// Nothing withheld and nothing watched, as in the default [`Scope`].
+    fn default() -> Self {
+        let nothing = Scope::default();
+        Self {
+            withheld: nothing.withheld,
+            watched: nothing.watched,
+        }
     }
 }
 
-/// `error`, with the code `identifier_format` when it is a format error of `id`, at the
-/// pointer `id` (SPEC-0001 R14): one fault, one error, with its own code.
-fn identifier(error: Error, id: &Pointer) -> Error {
-    if error.reason() != Reason::Syntax || error.pointer() != id {
+/// The format error of `id`, at its pointer and with its reason: an error of the identifier
+/// stage that the schema finds (SPEC-0001 R14). The check puts it last and [`identifier`]
+/// gives it its code, from this one value.
+fn identifier_format() -> (Pointer, Reason) {
+    (identifiers::id_pointer(), Reason::Syntax)
+}
+
+/// The refusal of a document with what its schema `found`. The errors are in the order of the
+/// stages of the plan of SPEC-0001: the errors of the schema stage first, in the order of the
+/// schema pass, then the format error of `id` of `rule`, of the identifier stage, which the
+/// check put last (#423), with its own code.
+fn refusal(found: Found, rule: &(Pointer, Reason)) -> Checked {
+    let (errors, omitted) = found.errors.into_parts();
+    Checked::Refused {
+        errors: errors.into_iter().map(|e| identifier(e, rule)).collect(),
+        omitted,
+        watched_refused: found.watched_refused,
+    }
+}
+
+/// `error`, with the code `identifier_format` when it is the format error of `id` of `rule`
+/// (SPEC-0001 R14): one fault, one error, with its own code.
+fn identifier(error: Error, rule: &(Pointer, Reason)) -> Error {
+    let (id, reason) = rule;
+    if error.reason() != *reason || error.pointer() != id {
         return error;
     }
     let mut renamed = Error::new(

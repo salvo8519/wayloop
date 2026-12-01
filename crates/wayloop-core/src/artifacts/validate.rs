@@ -32,14 +32,13 @@ use wayloop_schemas::{
 
 use super::identifiers::{self, Indexed};
 use super::input::{self, Body, Entry, Input, Place};
-use super::kinds::{self, Checked, Kind, Loaded};
+use super::kinds::{self, Asked, Checked, Kind, Loaded};
 use super::locations::MAX_PROJECT_BYTES;
 use super::naming::{self, Named, Pointers};
 use super::titles::{self, Titled};
 use super::{areas, links, parts, statuses};
 use super::{checks, codes, markdown};
 use crate::command::COMMAND_INPUT;
-use crate::schema::Scope;
 use crate::schema::closest::closest;
 use crate::{Check, Error, Pointer, Reason};
 
@@ -131,7 +130,6 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
     let pointers = Pointers::new();
     let mut beyond_set = BeyondSet::of(&input.documents);
     let id = identifiers::id_pointer();
-    let title = crate::naming::titles::pointer();
     let watched = watched(&id, &pointers);
     // The position counts in u64, the type of `document`, so it needs no conversion.
     for ((document, entry), mut normalisation) in (0_u64..).zip(&entries).zip(normalisations) {
@@ -151,7 +149,7 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         );
         let found = validation.errors.get_mut(first..).unwrap_or_default();
         let id_refused = naming::refused(&id, found, &counted);
-        let title_refused = naming::refused(&title, found, &counted);
+        let title_refused = naming::refused(pointers.title(), found, &counted);
         // One rule for the links (decided by the maintainer on 2026-11-25): a document with an
         // error of its own, of the schema or of the normalisation of its Markdown, is not
         // checked for links, and stays a target.
@@ -222,22 +220,22 @@ fn check_document<'w>(
     watched: &'w [Pointer],
 ) -> (Summarised, Vec<&'w Pointer>) {
     let checked_from = validation.errors.len();
-    let scope = Scope {
-        withheld: Some(&normalisation.withheld),
-        last: &[],
+    let asked = Asked {
+        withheld: &normalisation.withheld,
         watched,
     };
-    let mut refused = vec![false; watched.len()];
-    let summarised = check_entry(entry, kinds, validation, beyond_set, &scope, &mut refused);
+    let (summarised, watched_refused) = check_entry(entry, kinds, validation, beyond_set, &asked);
     let checked = validation.errors.split_off(checked_from);
     validation
         .errors
         .extend(schema_errors(checked, entry, normalisation));
-    let refused = watched
-        .iter()
-        .zip(refused)
-        .filter_map(|(pointer, refused)| refused.then_some(pointer))
-        .collect();
+    let refused = watched_refused.map_or_else(Vec::new, |watched_refused| {
+        watched
+            .iter()
+            .zip(watched_refused)
+            .filter_map(|(pointer, refused)| refused.then_some(pointer))
+            .collect()
+    });
     (summarised, refused)
 }
 
@@ -518,16 +516,15 @@ type Summarised = (DocumentSummary, Option<Map<String, Value>>);
 
 /// Checks one entry, adding what it found to `validation`, and gives its summary with the
 /// document read into its contract type when it is an artifact that passed its schema. Its
-/// schema is checked within `scope`, and the refusal of the watched pointers is written to
-/// `refused`.
+/// schema is checked as `asked` says; when the schema refuses the document, the refusal of each
+/// watched pointer of `asked` is given too.
 fn check_entry(
     entry: &Entry,
     kinds: &[Loaded],
     validation: &mut Validation,
     beyond_set: &mut BeyondSet,
-    scope: &Scope<'_>,
-    refused: &mut Vec<bool>,
-) -> Summarised {
+    asked: &Asked<'_>,
+) -> (Summarised, Option<Vec<bool>>) {
     let origin = entry.given.clone();
     let located = |error: Error| entry.locate(error);
     match &entry.body {
@@ -538,27 +535,36 @@ fn check_entry(
         } => {
             let error = beyond_set.unreadable(entry, *line, message, *bound);
             validation.errors.extend(error);
-            (summary(None, None, origin), None)
+            ((summary(None, None, origin), None), None)
         }
         Body::Markdown { .. } => {
             let message = "A living specification sent as Markdown reached the checks without \
                            its normalisation.";
             validation.failures.push(Error::internal(message));
-            (summary(None, None, origin), None)
+            ((summary(None, None, origin), None), None)
         }
         Body::Document {
             document,
             input_kind: Some(input_kind),
         } => {
-            if let Some(loaded) = kinds.iter().find(|k| k.input == Some(*input_kind)) {
-                if let Some(read) = checked(loaded, document, validation, located, scope, refused) {
-                    return (summary(Some(&read), Some(*input_kind), origin), None);
+            let refusal = if let Some(loaded) = kinds.iter().find(|k| k.input == Some(*input_kind))
+            {
+                match checked(loaded, document, validation, located, asked) {
+                    Ok(read) => {
+                        let summarised = summary(Some(&read), Some(*input_kind), origin);
+                        return ((summarised, None), None);
+                    }
+                    Err(refusal) => refusal,
                 }
             } else {
                 let failure = no_schema("input kind", input_kind.id());
                 validation.failures.push(failure);
-            }
-            (summary(Some(document), Some(*input_kind), origin), None)
+                None
+            };
+            (
+                (summary(Some(document), Some(*input_kind), origin), None),
+                refusal,
+            )
         }
         Body::Document {
             document,
@@ -574,7 +580,7 @@ fn check_entry(
                         at,
                         Reason::Missing,
                     )));
-                    return (summary(Some(document), None, origin), None);
+                    return ((summary(Some(document), None, origin), None), None);
                 }
                 Some(Value::String(kind)) => kind,
                 Some(_) => {
@@ -585,17 +591,21 @@ fn check_entry(
                         at,
                         Reason::Type,
                     )));
-                    return (summary(Some(document), None, origin), None);
+                    return ((summary(Some(document), None, origin), None), None);
                 }
             };
             let artifact = kinds.iter().find(|k| k.input.is_none() && k.id == kind);
-            if let Some(loaded) = artifact {
-                if let Some(read) = checked(loaded, document, validation, located, scope, refused) {
-                    let summarised = summary(Some(&read), None, origin);
-                    return (summarised, Some(read));
+            let refusal = if let Some(loaded) = artifact {
+                match checked(loaded, document, validation, located, asked) {
+                    Ok(read) => {
+                        let summarised = summary(Some(&read), None, origin);
+                        return ((summarised, Some(read)), None);
+                    }
+                    Err(refusal) => refusal,
                 }
             } else if ArtifactKind::from_id(kind).is_some() {
                 validation.failures.push(no_schema("artifact type", kind));
+                None
             } else {
                 let message = format!("The type `{kind}` is not an artifact type.");
                 let types = kinds::kinds();
@@ -606,8 +616,9 @@ fn check_entry(
                     error = error.with_fix(fix);
                 }
                 validation.errors.push(located(error));
-            }
-            (summary(Some(document), None, origin), None)
+                None
+            };
+            ((summary(Some(document), None, origin), None), refusal)
         }
     }
 }
@@ -637,35 +648,34 @@ fn normalised(entry: &Entry) -> (Cow<'_, Entry>, markdown::Normalised) {
     (Cow::Owned(document), normalisation)
 }
 
-/// Checks `document` against the schemas of its type `loaded` within `scope`, adding its
-/// errors, located by `located`, or the failure of the engine to `validation`, and writing the
-/// refusal of the watched pointers of `scope` to `refused`; gives the document read into its
-/// contract type when it is valid.
+/// Checks `document` against the schemas of its type `loaded` as `asked` says, adding its
+/// errors, located by `located`, or the failure of the engine to `validation`; gives the
+/// document read into its contract type when it is valid, otherwise the refusal of each watched
+/// pointer of `asked` when the schema refused the document.
 fn checked(
     loaded: &Loaded,
     document: &Map<String, Value>,
     validation: &mut Validation,
     located: impl Fn(Error) -> Error,
-    scope: &Scope<'_>,
-    refused: &mut Vec<bool>,
-) -> Option<Map<String, Value>> {
-    match loaded.check(document, scope) {
+    asked: &Asked<'_>,
+) -> Result<Map<String, Value>, Option<Vec<bool>>> {
+    match loaded.check(document, asked) {
         Checked::Valid(current) => match read_document(loaded, current) {
-            Ok(read) => return Some(read),
+            Ok(read) => return Ok(read),
             Err(failure) => validation.failures.push(*failure),
         },
         Checked::Refused {
             errors,
             omitted,
-            refused: watched,
+            watched_refused,
         } => {
             validation.errors.extend(errors.into_iter().map(located));
             validation.omitted = validation.omitted.saturating_add(omitted);
-            *refused = watched;
+            return Err(Some(watched_refused));
         }
         Checked::Failed(failure) => validation.failures.push(*failure),
     }
-    None
+    Err(None)
 }
 
 /// The document `current`, an artifact or an input accepted by the current schema of `loaded`,

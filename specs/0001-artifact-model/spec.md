@@ -988,13 +988,14 @@ Bounds of an input and of a report (#416):
   `validate` v1, allowed because no release holds them (#355), by the amendment of ADR 0030 of
   2026-11-20, so the change amends version 1 instead of writing version 2. Warnings are not
   bounded by it (#416, decided by the maintainer on 2026-11-30). The schema checker builds,
-  with its pointer, only an error the report lists and counts the others into
-  `errors_omitted`, so that its work stays linear in the size of the document whatever the
-  number of its errors. The errors listed, their count and every later stage are those of the
-  rule above: an error at a member withheld by the normalisation is neither listed nor counted,
-  the format error of `id` still comes after every other error of the schema, and a document
-  whose `id`, `title` or a member read by the naming stage is refused stays out of the stages
-  that read it, whether that error is listed or only counted (#423).
+  with its pointer, at most the first `REPORT_ERRORS_MAX` errors of each document, and the
+  format error of `id`, and counts the others into `errors_omitted`, so that its work stays
+  linear in the size of the document whatever the number of its errors. The errors listed,
+  their order and their count are those of the rule above: an error at a member withheld by the
+  normalisation is neither listed nor counted, and the format error of `id` comes after every
+  other error of the schema; a refused `id` or `title` keeps the document out of the identifier
+  or title stage, and a refused member read by the naming stage is not read, whether that error
+  is listed or only counted (#423).
 - A file not loaded for a bound of size is refused with the reason `length`, not `syntax`: its
   unreadable entry carries the bound in `error.bound` (`file`, `document` or `set`), an additive
   member of the input of `validate` v1 (#416, decided by the maintainer on 2026-11-30). Once a

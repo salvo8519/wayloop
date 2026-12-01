@@ -160,6 +160,11 @@ pub(super) struct Pointers {
 }
 
 impl Pointers {
+    /// The pointer of the title, of an input and of an artifact alike.
+    pub(super) fn title(&self) -> &Pointer {
+        &self.title
+    }
+
     /// The pointers of the members this stage reads.
     pub(super) fn read(&self) -> [&Pointer; 4] {
         [&self.title, &self.branch, &self.header, &self.body]

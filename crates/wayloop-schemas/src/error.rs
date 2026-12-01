@@ -949,7 +949,7 @@ impl KeptErrors {
 
     /// The number of errors found after the list was full, counted and not kept.
     #[must_use]
-    pub const fn omitted(&self) -> u64 {
+    pub const fn counted(&self) -> u64 {
         self.unkept
     }
 
@@ -1884,7 +1884,7 @@ mod tests {
             assert!(counted.omit(0), "{count}");
             assert_eq!(counted.omit(3), count >= REPORT_ERRORS_MAX, "{count}");
             let added = if count >= REPORT_ERRORS_MAX { 3 } else { 0 };
-            assert_eq!(counted.omitted(), kept.omitted() + added, "{count}");
+            assert_eq!(counted.counted(), kept.counted() + added, "{count}");
             let counted = counted.into_report().unwrap();
             assert_eq!(
                 serde_json::from_value::<ErrorReport>(serde_json::to_value(&counted).unwrap())
@@ -1894,7 +1894,7 @@ mod tests {
             );
             let (listed, omitted) = kept.clone().into_parts();
             assert_eq!(listed, kept.kept(), "{count}");
-            assert_eq!(omitted, kept.omitted(), "{count}");
+            assert_eq!(omitted, kept.counted(), "{count}");
             let report = kept.into_report().unwrap();
             assert_eq!(
                 report.errors().count(),

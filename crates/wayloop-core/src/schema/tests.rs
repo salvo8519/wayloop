@@ -2385,7 +2385,7 @@ fn checked_with_work(schema: &Value, document: &Value) -> (KeptErrors, usize) {
         naming: false,
         scope: &scope,
         last: Vec::new(),
-        refused: Vec::new(),
+        watched_refused: Vec::new(),
         left_out: false,
         written: 0,
     };
@@ -2453,7 +2453,7 @@ fn a_long_key_above_many_wrong_values_is_copied_at_most_the_cap_of_the_report() 
         .collect();
     assert_eq!(found(errors.kept()), listed);
     assert_eq!(
-        errors.omitted(),
+        errors.counted(),
         u64::try_from(wrong - REPORT_ERRORS_MAX).unwrap()
     );
     let indices: usize = (0..wrong).map(|i: usize| 1 + i.to_string().len()).sum();
@@ -2484,7 +2484,7 @@ fn a_long_key_above_many_wrong_values_is_copied_at_most_the_cap_of_the_report() 
         .collect();
     assert_eq!(found(errors.kept()), listed);
     assert_eq!(
-        errors.omitted(),
+        errors.counted(),
         u64::try_from(wrong - REPORT_ERRORS_MAX).unwrap()
     );
     let pointers: usize = listed.iter().map(|(pointer, _)| pointer.len()).sum();
@@ -2496,7 +2496,7 @@ fn a_long_key_above_many_wrong_values_is_copied_at_most_the_cap_of_the_report() 
 
 #[test]
 fn a_scope_applies_to_every_error_kept_or_counted() {
-    // #423: the withheld pointers are left out, the errors of reason `syntax` at a last pointer
+    // #423: the withheld pointers are left out, the errors of a pointer and a reason of `last`
     // come after every other error, and a watched pointer is refused whether its error is kept
     // or only counted.
     use std::collections::BTreeSet;
@@ -2513,7 +2513,7 @@ fn a_scope_applies_to_every_error_kept_or_counted() {
     });
     let loaded = Schema::load(&schema).unwrap();
     let withheld: BTreeSet<Pointer> = [Pointer::parse("/w").unwrap()].into();
-    let last = [Pointer::parse("/id").unwrap()];
+    let last = [(Pointer::parse("/id").unwrap(), Reason::Syntax)];
     let watched = [
         Pointer::parse("/w").unwrap(),
         Pointer::parse("/z").unwrap(),
@@ -2521,7 +2521,7 @@ fn a_scope_applies_to_every_error_kept_or_counted() {
         Pointer::parse("/id").unwrap(),
     ];
     let scope = Scope {
-        withheld: Some(&withheld),
+        withheld: &withheld,
         last: &last,
         watched: &watched,
     };
@@ -2535,9 +2535,18 @@ fn a_scope_applies_to_every_error_kept_or_counted() {
             ("/id".to_owned(), Reason::Syntax)
         ]
     );
-    assert_eq!(found.refused, [false, true, false, true]);
+    assert_eq!(found.watched_refused, [false, true, false, true]);
     assert!(found.left_out);
     assert!(!found.is_valid());
+    // An error of another reason at the same pointer keeps its place in document order.
+    let found = loaded.validate_in(&json!({"id": 1, "z": "x"}), CODE, &scope);
+    assert_eq!(
+        self::found(found.errors.kept()),
+        [
+            ("/id".to_owned(), Reason::Type),
+            ("/z".to_owned(), Reason::Type)
+        ]
+    );
     // More errors than the cap: the last error and the watched ones are counted, not listed.
     let wrong = REPORT_ERRORS_MAX + 50;
     let large = json!({"a": vec![json!("x"); wrong], "id": "x", "w": "x"});
@@ -2547,10 +2556,10 @@ fn a_scope_applies_to_every_error_kept_or_counted() {
         .collect();
     assert_eq!(self::found(found.errors.kept()), listed);
     assert_eq!(
-        found.errors.omitted(),
+        found.errors.counted(),
         u64::try_from(wrong - REPORT_ERRORS_MAX + 1).unwrap()
     );
-    assert_eq!(found.refused, [false, false, true, true]);
+    assert_eq!(found.watched_refused, [false, false, true, true]);
     // Only a withheld error: the document is not valid, with nothing listed.
     let found = loaded.validate_in(&json!({"w": "x"}), CODE, &scope);
     assert_eq!(found.errors.kept(), []);

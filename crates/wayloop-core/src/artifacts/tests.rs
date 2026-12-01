@@ -20,12 +20,11 @@ use wayloop_schemas::value::{IssueNumber, Line, MilestoneNumber, ProjectPath};
 use wayloop_schemas::{NotDoneReason, Related, Source};
 
 use super::input::{self, Input};
-use super::kinds::{self, Checked, Kind, Migration};
+use super::kinds::{self, Asked, Checked, Kind, Migration};
 use super::locations::{LOCATIONS, Location};
 use super::{checks, codes, run_with, validate_with};
 use crate::command::COMMAND_INPUT;
 use crate::envelope::without_nulls;
-use crate::schema::Scope;
 use crate::schema::tests::oracle;
 use crate::{
     Code, Command, Context, Error, INTERNAL_ERROR, IssueStep, Pointer, Reason, run, run_json,
@@ -1461,7 +1460,7 @@ fn object(value: Value) -> Map<String, Value> {
 }
 
 fn check_sample(document: Value) -> Checked {
-    sample().check(&object(document), &Scope::default())
+    sample().check(&object(document), &Asked::default())
 }
 
 #[test]
@@ -1627,7 +1626,7 @@ fn a_migration_that_gives_an_invalid_document_is_a_failure_of_the_engine() {
         .unwrap()
         .remove(0);
     let document = object(json!({"kind": "sample", "schema_version": 1, "name": "x"}));
-    let Checked::Failed(failure) = loaded.check(&document, &Scope::default()) else {
+    let Checked::Failed(failure) = loaded.check(&document, &Asked::default()) else {
         panic!("failure expected");
     };
     assert_eq!(*failure.code(), INTERNAL_ERROR);
@@ -3320,27 +3319,42 @@ fn a_format_error_of_the_id_comes_after_every_error_of_the_schema_whatever_their
     }
 }
 
+/// `document` with `count` members unknown to its schema, `a000` onwards: names that sort
+/// before every member of the schemas of the inputs, so that their errors come first.
+fn with_unknown(document: Value, count: usize) -> Value {
+    let mut document = document;
+    for i in 0..count {
+        document[format!("a{i:03}")] = json!(0);
+    }
+    document
+}
+
 #[test]
-fn a_refused_id_or_title_beyond_the_cap_keeps_its_document_out_of_the_later_stages() {
+fn a_refused_member_beyond_the_cap_keeps_its_document_out_of_the_stages_that_read_it() {
     use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
     // #423: a document whose `/id` or `/title` is refused does not enter the identifier and
-    // title stages, even when that error is only counted beyond the cap of a report. The oracle
-    // is the same set with the document refused only there, below the cap: the later stages
-    // give the same errors.
+    // title stages, and a member of an input the naming stage reads is not read when refused,
+    // even when that error is only counted beyond the cap of a report. Each variant puts more
+    // than `REPORT_ERRORS_MAX` errors before the refused member; the oracle is the same set with
+    // the member refused below the cap: the later stages give the same errors.
     let wrong = REPORT_ERRORS_MAX + 50;
     // An identifier that is not one of a brief, but is the identifier of the specification of
     // the set: entered in the identifier stage, it would be a duplicate.
-    let id_refused = |goals: Value| {
-        let document = with(with(brief(), "id", json!("SPEC-0001")), "goals", goals);
+    let id = |count: usize| {
+        let document = with(
+            with(brief(), "id", json!("SPEC-0001")),
+            "goals",
+            json!(vec![0; count]),
+        );
         validate(&read(linked(vec![entry(document), entry(specification())])))
     };
     // Two tasks with one empty title, refused by the schema: read by the title stage, they
     // would be duplicates of each other.
-    let title_refused = |depends_on: Value| {
+    let title = |count: usize| {
         let first = with(
             with(task(), "title", json!("")),
             "depends_on",
-            depends_on.clone(),
+            json!(vec![0; count]),
         );
         let second = with(
             with(first.clone(), "id", json!("TASK-0002")),
@@ -3349,29 +3363,44 @@ fn a_refused_id_or_title_beyond_the_cap_keeps_its_document_out_of_the_later_stag
         );
         validate(&read(linked(vec![entry(first), entry(second)])))
     };
-    for (variant, refused) in [
-        ("id", &id_refused as &dyn Fn(Value) -> super::Validation),
-        ("title", &title_refused),
+    // A pull request with an empty branch, refused by the schema: read by the naming stage, it
+    // would break the form of a branch.
+    let branch = |count: usize| {
+        let document = with(with_unknown(pull_request(), count), "branch", json!(""));
+        validate(&read(vec![input_entry(document, InputKind::PullRequest)]))
+    };
+    // A commit with an empty body, refused by the schema: the naming stage reads the body as
+    // refused (`CommitBody::Refused`), not as a text it checks.
+    let body = |count: usize| {
+        let document = with(with_unknown(commit(), count), "body", json!(""));
+        validate(&read(vec![input_entry(document, InputKind::Commit)]))
+    };
+    for (pointer, refused) in [
+        ("/id", &id as &dyn Fn(usize) -> super::Validation),
+        ("/title", &title),
+        ("/branch", &branch),
+        ("/body", &body),
     ] {
-        let below = refused(json!([]));
-        let beyond = refused(json!(vec![0; wrong]));
-        assert_eq!(below.failures, [], "{variant}");
-        assert_eq!(beyond.failures, [], "{variant}");
-        assert_eq!(below.omitted, 0, "{variant}");
-        assert!(beyond.omitted > 0, "{variant}");
+        let below = refused(0);
+        let beyond = refused(wrong);
+        assert_eq!(below.failures, [], "{pointer}");
+        assert_eq!(beyond.failures, [], "{pointer}");
+        assert_eq!(below.omitted, 0, "{pointer}");
+        assert!(beyond.omitted > 0, "{pointer}");
+        let listed = |validation: &super::Validation| {
+            first_document(validation)
+                .iter()
+                .any(|(_, at, _)| at == pointer)
+        };
+        // Below the cap the refusal is listed, so the oracle holds the fault tested; beyond
+        // it, it is only counted, whatever the order of the members.
+        assert!(listed(&below), "{pointer}");
+        assert!(!listed(&beyond), "{pointer}");
         assert_eq!(
             first_document(&beyond).len(),
             REPORT_ERRORS_MAX,
-            "{variant}"
+            "{pointer}"
         );
-        assert_eq!(later_stages(&beyond), later_stages(&below), "{variant}");
-        // Below the cap the refusal is listed, so the oracle holds the fault tested.
-        let pointer = format!("/{variant}");
-        assert!(
-            first_document(&below)
-                .iter()
-                .any(|(_, at, _)| *at == pointer),
-            "{variant}"
-        );
+        assert_eq!(later_stages(&beyond), later_stages(&below), "{pointer}");
     }
 }

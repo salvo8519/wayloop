@@ -70,10 +70,10 @@ pub(super) struct Checker<'s> {
     pub(super) errors: KeptErrors,
     /// What the caller asks beyond the errors.
     pub(super) scope: &'s Scope<'s>,
-    /// The errors at a pointer of [`Scope::last`], reported after every other one.
+    /// The errors of a pointer and a reason of [`Scope::last`], reported after every other one.
     pub(super) last: Vec<Error>,
     /// For each pointer of [`Scope::watched`], whether an error was found at it.
-    pub(super) refused: Vec<bool>,
+    pub(super) watched_refused: Vec<bool>,
     /// Whether an error at a pointer of [`Scope::withheld`] was found and left out.
     pub(super) left_out: bool,
     /// Whether the string checked is the name of a member (`propertyNames`), not a value.
@@ -90,8 +90,8 @@ impl Checker<'_> {
     /// the error is counted and neither it, its message nor its pointer is built, so that the
     /// work stays linear in the size of the document whatever the number of errors (#423). The
     /// scope applies to every error, kept or counted: an error at a withheld pointer is left
-    /// out, a watched pointer is marked refused, and an error of reason `syntax` at a last
-    /// pointer waits for the end of the check.
+    /// out, a watched pointer is marked refused, and an error of a pointer and a reason of
+    /// [`Scope::last`] waits for the end of the check.
     fn report(
         &mut self,
         pointer: &Pointer,
@@ -100,11 +100,11 @@ impl Checker<'_> {
         details: impl FnOnce(Error) -> Error,
     ) {
         let scope = self.scope;
-        if scope.withheld.is_some_and(|w| w.contains(pointer)) {
+        if scope.withheld.contains(pointer) {
             self.left_out = true;
             return;
         }
-        for (refused, watched) in self.refused.iter_mut().zip(scope.watched) {
+        for (refused, watched) in self.watched_refused.iter_mut().zip(scope.watched) {
             *refused |= watched == pointer;
         }
         let code = &self.code;
@@ -117,7 +117,11 @@ impl Checker<'_> {
                     .map_or(0, |all| all.iter().map(|p| p.as_str().len()).sum());
             error
         };
-        if reason == Reason::Syntax && scope.last.contains(pointer) {
+        if scope
+            .last
+            .iter()
+            .any(|(at, r)| *r == reason && at == pointer)
+        {
             // The pointer equals one of the scope, given by the caller: its copy is bounded.
             self.last.push(build());
         } else {
@@ -386,11 +390,6 @@ impl Checker<'_> {
                 if given(name) || !reported.insert(name) {
                     continue;
                 }
-                // The pointers of the tested members, built only when the error is kept (#423).
-                // An empty list would say that no member is involved (ADR 0009 C2).
-                let object: &Pointer = pointer;
-                let involved: Option<Vec<Pointer>> = (!self.errors.is_full() && !tested.is_empty())
-                    .then(|| tested.iter().map(|t| object.join(t)).collect());
                 let message = || {
                     if tested.is_empty() {
                         format!("The field `{name}` is required by a condition of the schema.")
@@ -402,16 +401,18 @@ impl Checker<'_> {
                         )
                     }
                 };
-                self.report_member(
-                    pointer,
-                    name,
-                    Reason::Requires,
-                    message,
-                    |error| match involved {
-                        Some(pointers) => error.with_pointers(pointers),
-                        None => error,
-                    },
-                );
+                self.report_member(pointer, name, Reason::Requires, message, |error| {
+                    // An empty list would say that no member is involved (ADR 0009 C2).
+                    if tested.is_empty() {
+                        return error;
+                    }
+                    // The pointers of the tested members, from the object of the error:
+                    // built only for an error kept (#423).
+                    let mut object = error.pointer().clone();
+                    object.pop();
+                    let involved: Vec<Pointer> = tested.iter().map(|t| object.join(t)).collect();
+                    error.with_pointers(involved)
+                });
             }
         }
     }
