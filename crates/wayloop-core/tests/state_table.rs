@@ -22,13 +22,13 @@ use wayloop_core::state::guards::{GuardId, HOLDS_TABLE, READY, RuleId, subject_g
 use wayloop_core::state::profiles::{Decision, FLOOR, GateClass, NOT_HELD, PROFILES, decision};
 use wayloop_core::state::selectors::{Select, SelectorId};
 use wayloop_core::state::transitions::{
-    Before, Effect, Guard, InputKind, LAST_PROJECT_ROW, Prefix, RETIRED, Record, ResultOutcome,
-    Source, TRANSITIONS, Target, Transition, TransitionId, pending, row,
+    Before, Effect, Guard, InputKind, LAST_PROJECT_ROW, Prefix, RETIRED, Record, ResultInput,
+    ResultOutcome, Source, TRANSITIONS, Target, Transition, TransitionId, pending, row,
 };
 use wayloop_schemas::contract::EVENTS;
 use wayloop_schemas::event::kinds::{
-    CheckoutAcquired, CheckoutReleased, LeaseRenewed, PullRequestClosed, PullRequestMerged,
-    PullRequestOpened, PullRequestSynchronized,
+    CheckoutAcquired, CheckoutReleased, ExecutorCallRecorded, LeaseRenewed, PullRequestClosed,
+    PullRequestMerged, PullRequestOpened, PullRequestSynchronized, ResultRejected,
 };
 use wayloop_schemas::event::machine::{
     AttemptFailed, IssueBlocked, IssueUnblocked, StepRetried, StepStarted,
@@ -106,7 +106,27 @@ fn target(target: Target) -> String {
     }
 }
 
-/// The names of a record in the copy, `if:<clause>/<record>` for each record of a condition.
+/// The name of an input in the copy: `step_result:<outcome>` for a `step_result` the row takes,
+/// `refused:<input>` for a result its step does not accept, and the name of the input otherwise,
+/// so that a row taking another outcome, or an accepted result instead of a refused one, differs
+/// from the copy. `InputKind::id` stays the name of the input in the table Inputs.
+fn input(kind: InputKind) -> String {
+    match kind {
+        InputKind::StepResult(outcome) => format!("{}:{}", kind.id(), outcome_id(outcome)),
+        InputKind::Refused(result) => format!("refused:{}", result.input().id()),
+        InputKind::Input(_)
+        | InputKind::AnyObservation
+        | InputKind::LeaseEnded
+        | InputKind::ApprovalState
+        | InputKind::WithdrawalTrigger
+        | InputKind::AttemptEnded
+        | InputKind::HoldsInput
+        | InputKind::Chained => kind.id().to_owned(),
+    }
+}
+
+/// The names of a record in the copy, `if:<clause>/<record>` for each record of a condition and
+/// `<input>/<record>` for each record of one input.
 fn record(record: &Record) -> Vec<String> {
     let name = match record {
         Record::Event(kind) => kind.id().to_owned(),
@@ -132,22 +152,96 @@ fn record(record: &Record) -> Vec<String> {
                 .map(|r| format!("if:{clause}/{r}"))
                 .collect();
         }
+        Record::ForInput(on, inner) => {
+            let on = input(*on);
+            return inner
+                .iter()
+                .flat_map(self::record)
+                .map(|r| format!("{on}/{r}"))
+                .collect();
+        }
     };
     vec![name]
 }
 
-/// Every record of a row, the records of each condition included.
-fn records_of(row: &Transition) -> Vec<&'static Record> {
-    fn flat(records: &'static [Record]) -> Vec<&'static Record> {
+/// The clause of the selection that is assumed to hold in one case of a row: `None` for a row
+/// whose records and effects name no clause.
+type Case = Option<Select>;
+
+/// The negation of a clause of a condition of the column Recorded or To: `Is` and `Not` only.
+fn negation(clause: Select) -> Select {
+    match clause {
+        Select::Is(s) => Select::Not(s),
+        Select::Not(s) => Select::Is(s),
+        other => {
+            panic!("a condition of a record or an effect is a selector or its negation: {other:?}")
+        }
+    }
+}
+
+/// The clauses of the `Record::If` of `records`, at any depth.
+fn record_clauses(records: &[Record]) -> Vec<Select> {
+    records
+        .iter()
+        .flat_map(|r| match r {
+            Record::If(clause, inner) => [vec![*clause], record_clauses(inner)].concat(),
+            Record::ForInput(_, inner) => record_clauses(inner),
+            _ => vec![],
+        })
+        .collect()
+}
+
+/// The clauses of the `Effect::If` of `effects`, at any depth.
+fn effect_clauses(effects: &[Effect]) -> Vec<Select> {
+    effects
+        .iter()
+        .flat_map(|e| match e {
+            Effect::If(clause, inner) => [vec![*clause], effect_clauses(inner)].concat(),
+            Effect::ForInput(_, inner) => effect_clauses(inner),
+            _ => vec![],
+        })
+        .collect()
+}
+
+/// The cases of a row: each clause of its `Record::If` and `Effect::If`, and the negation of
+/// each, assumed to hold in turn; one case without a clause when the row names none.
+fn cases(row: &Transition) -> Vec<Case> {
+    let mut clauses: Vec<Select> = Vec::new();
+    for clause in [record_clauses(row.records), effect_clauses(row.effects)].concat() {
+        for c in [clause, negation(clause)] {
+            if !clauses.contains(&c) {
+                clauses.push(c);
+            }
+        }
+    }
+    if clauses.is_empty() {
+        return vec![None];
+    }
+    clauses.into_iter().map(Some).collect()
+}
+
+/// Every row of the table with each of its cases.
+fn every_case() -> impl Iterator<Item = (&'static Transition, Case)> {
+    TRANSITIONS
+        .iter()
+        .flat_map(|row| cases(row).into_iter().map(move |case| (row, case)))
+}
+
+/// The records of a row for one input in one case, in order: its records for every input and
+/// every case, those for that input and those under the clause of that case.
+fn records_at(row: &Transition, on: InputKind, case: Case) -> Vec<&'static Record> {
+    fn walk(records: &'static [Record], on: InputKind, case: Case) -> Vec<&'static Record> {
         records
             .iter()
             .flat_map(|r| match r {
-                Record::If(_, inner) => flat(inner),
+                Record::ForInput(input, inner) if *input == on => walk(inner, on, case),
+                Record::If(clause, inner) if Some(*clause) == case => walk(inner, on, case),
+                Record::ForInput(..) | Record::If(..) => vec![],
                 other => vec![other],
             })
             .collect()
     }
-    flat(row.records)
+    walk(row.records, on, case)
 }
 
 /// The codes of `guard`, a reference resolved to the guards it names; the guards of a failing
@@ -156,7 +250,7 @@ fn guard_codes(guard: Guard) -> Vec<String> {
     let codes = |guards: &[GuardId]| guards.iter().map(|g| g.code().id().to_owned()).collect();
     match guard {
         Guard::Check(guard) => vec![guard.code().id().to_owned()],
-        Guard::ForInput(input, guard) => vec![format!("{}@{}", guard.code(), input.id())],
+        Guard::ForInput(on, guard) => vec![format!("{}@{}", guard.code(), input(on))],
         Guard::OfRow(id) => row(id)
             .unwrap()
             .guards
@@ -182,7 +276,8 @@ fn precedence(before: Before) -> String {
     }
 }
 
-/// The names of an effect in the copy, `<input>/<effect>` for each effect of one input. The match
+/// The names of an effect in the copy, `<input>/<effect>` for each effect of one input and
+/// `if:<clause>/<effect>` for each effect of a condition. The match
 /// names every effect, so a new effect fails to compile until the copy can name it.
 fn effect(effect: Effect) -> Vec<String> {
     let name = match effect {
@@ -219,13 +314,21 @@ fn effect(effect: Effect) -> Vec<String> {
         Effect::ItemsReopened => "items_reopened",
         Effect::ReviewAbandoned => "review_abandoned",
         Effect::BaseResumed => "base_resumed",
-        Effect::UnlinkedHold => "unlinked_hold",
         Effect::LeaseExtended => "lease_extended",
-        Effect::ForInput(input, inner) => {
+        Effect::ForInput(on, inner) => {
+            let on = input(on);
             return inner
                 .iter()
                 .flat_map(|e| self::effect(*e))
-                .map(|e| format!("{}/{e}", input.id()))
+                .map(|e| format!("{on}/{e}"))
+                .collect();
+        }
+        Effect::If(clause, inner) => {
+            let clause = selector(clause).join(" ");
+            return inner
+                .iter()
+                .flat_map(|e| self::effect(*e))
+                .map(|e| format!("if:{clause}/{e}"))
                 .collect();
         }
     };
@@ -242,10 +345,10 @@ fn selector(select: Select) -> Vec<String> {
         Select::When(c) => vec![format!("when:{}", c.id())],
         Select::Unless(c) => vec![format!("unless:{}", c.id())],
         Select::NotRow(row) => vec![format!("not_row:{}", row.id())],
-        Select::ForInput(input, inner) => inner
+        Select::ForInput(on, inner) => inner
             .iter()
             .flat_map(|clause| selector(*clause))
-            .map(|clause| format!("{}/{clause}", input.id()))
+            .map(|clause| format!("{}/{clause}", input(on)))
             .collect(),
     }
 }
@@ -261,10 +364,7 @@ fn render(id: TransitionId) -> String {
     [
         format!("row {id}"),
         format!("from {}", set(row.from.iter().map(|s| source(*s)))),
-        format!(
-            "input {}",
-            set(row.input.iter().map(|i| InputKind::id(*i).to_owned()))
-        ),
+        format!("input {}", set(row.input.iter().map(|i| input(*i)))),
         format!("guards {}", list(row.guards().flat_map(guard_codes), " ")),
         format!("before {}", precedence(row.before)),
         format!("to {}", set(row.to.iter().map(|t| target(*t)))),
@@ -312,117 +412,168 @@ fn kind<P: Payload>() -> EventKind {
     P::KIND
 }
 
+/// The implications of the test below, each with its name, whether its premise holds and
+/// whether its conclusion holds, for the effects and the records of one case of a row.
+fn implications(
+    effects: &[Effect],
+    all: &[&Record],
+    result_row: bool,
+) -> [(&'static str, bool, bool); 15] {
+    let records = |kind: EventKind| all.contains(&&Record::Event(kind));
+    let has = |effect: Effect| effects.contains(&effect);
+    let holds = effects.iter().any(|e| matches!(e, Effect::Hold(_)));
+    let removes = effects
+        .iter()
+        .any(|e| matches!(e, Effect::HoldRemoved(_) | Effect::NamedHoldRemoved));
+    [
+        (
+            "checkout_acquired: checked out",
+            records(kind::<CheckoutAcquired>()),
+            has(Effect::CheckedOut),
+        ),
+        (
+            "checkout_released: released",
+            records(kind::<CheckoutReleased>()),
+            has(Effect::Released),
+        ),
+        (
+            "step_started: dispatch opened",
+            records(kind::<StepStarted>()),
+            has(Effect::DispatchOpened),
+        ),
+        (
+            "issue_blocked: a hold set",
+            records(kind::<IssueBlocked>()),
+            holds,
+        ),
+        (
+            "a hold set: issue_blocked",
+            holds,
+            records(kind::<IssueBlocked>()),
+        ),
+        (
+            "issue_unblocked: a hold removed",
+            records(kind::<IssueUnblocked>()),
+            removes,
+        ),
+        (
+            "attempt_failed: attempt plus one",
+            records(kind::<AttemptFailed>()),
+            has(Effect::AttemptPlusOne),
+        ),
+        (
+            "attempt plus one: attempt_failed",
+            has(Effect::AttemptPlusOne),
+            records(kind::<AttemptFailed>()),
+        ),
+        (
+            "step_retried: retries plus one",
+            records(kind::<StepRetried>()),
+            has(Effect::RetriesPlusOne),
+        ),
+        (
+            "lease_renewed: lease extended",
+            records(kind::<LeaseRenewed>()),
+            has(Effect::LeaseExtended),
+        ),
+        (
+            "pull_request_opened: pull request recorded",
+            records(kind::<PullRequestOpened>()),
+            has(Effect::PullRequestRecorded),
+        ),
+        (
+            "pull_request_synchronized: head recorded",
+            records(kind::<PullRequestSynchronized>()),
+            has(Effect::HeadRecorded),
+        ),
+        (
+            "pull_request_closed: pull request kept and held",
+            records(kind::<PullRequestClosed>()),
+            has(Effect::PullRequestClosedKept) && has(Effect::Hold(HoldReason::PullRequestClosed)),
+        ),
+        (
+            "pull_request_merged: holds cleared and closed pull request dropped",
+            records(kind::<PullRequestMerged>()),
+            has(Effect::HoldsCleared) && has(Effect::ClosedPullRequestDropped),
+        ),
+        (
+            "a result row closes its own dispatch, any other row cancels it",
+            has(Effect::DispatchClosed) || result_row,
+            result_row && has(Effect::DispatchClosed) && !has(Effect::DispatchCancelled),
+        ),
+    ]
+}
+
 #[test]
 fn the_events_a_row_records_imply_the_effects_that_they_report() {
     // A second guard of the effects, independent of the copy: an event reports a change of the
     // state, so the row that records it has the effect of that change, and an effect that only a
-    // result or a failure causes comes with its event.
+    // result or a failure causes comes with its event. Each case of a row is checked apart: the
+    // records and the effects under a clause of the selection (I15) go together, condition by
+    // condition.
     let mut wrong = Vec::new();
-    for row in TRANSITIONS {
-        // The effects of the row for any of its inputs.
-        let effects: Vec<Effect> = row.input.iter().flat_map(|i| effects_at(row, *i)).collect();
-        let all = records_of(row);
-        let records = |kind: EventKind| all.contains(&&Record::Event(kind));
-        let has = |effect: Effect| effects.contains(&effect);
-        let holds = effects
+    for (row, case) in every_case() {
+        let at = match case {
+            Some(clause) => format!("{} if {}", row.id, selector(clause).join(" ")),
+            None => row.id.to_string(),
+        };
+        // The effects and the records of the row for any of its inputs, in this case.
+        let effects: Vec<Effect> = row
+            .input
             .iter()
-            .any(|e| matches!(e, Effect::Hold(_) | Effect::UnlinkedHold));
-        let removes = effects
+            .flat_map(|i| effects_at(row, *i, case))
+            .collect();
+        let all: Vec<&Record> = row
+            .input
             .iter()
-            .any(|e| matches!(e, Effect::HoldRemoved(_) | Effect::NamedHoldRemoved));
-        let result_row = row.prefix != Prefix::None;
-        let rules: [(&str, bool, bool); 14] = [
-            (
-                "checkout_acquired: checked out",
-                records(kind::<CheckoutAcquired>()),
-                has(Effect::CheckedOut),
-            ),
-            (
-                "checkout_released: released",
-                records(kind::<CheckoutReleased>()),
-                has(Effect::Released),
-            ),
-            (
-                "step_started: dispatch opened",
-                records(kind::<StepStarted>()),
-                has(Effect::DispatchOpened),
-            ),
-            (
-                "issue_blocked: a hold set",
-                records(kind::<IssueBlocked>()),
-                holds,
-            ),
-            (
-                "issue_unblocked: a hold removed",
-                records(kind::<IssueUnblocked>()),
-                removes,
-            ),
-            (
-                "attempt_failed: attempt plus one",
-                records(kind::<AttemptFailed>()),
-                has(Effect::AttemptPlusOne),
-            ),
-            (
-                "attempt plus one: attempt_failed",
-                has(Effect::AttemptPlusOne),
-                records(kind::<AttemptFailed>()),
-            ),
-            (
-                "step_retried: retries plus one",
-                records(kind::<StepRetried>()),
-                has(Effect::RetriesPlusOne),
-            ),
-            (
-                "lease_renewed: lease extended",
-                records(kind::<LeaseRenewed>()),
-                has(Effect::LeaseExtended),
-            ),
-            (
-                "pull_request_opened: pull request recorded",
-                records(kind::<PullRequestOpened>()),
-                has(Effect::PullRequestRecorded),
-            ),
-            (
-                "pull_request_synchronized: head recorded",
-                records(kind::<PullRequestSynchronized>()),
-                has(Effect::HeadRecorded),
-            ),
-            (
-                "pull_request_closed: pull request kept and held",
-                records(kind::<PullRequestClosed>()),
-                has(Effect::PullRequestClosedKept)
-                    && has(Effect::Hold(HoldReason::PullRequestClosed)),
-            ),
-            (
-                "pull_request_merged: holds cleared and closed pull request dropped",
-                records(kind::<PullRequestMerged>()),
-                has(Effect::HoldsCleared) && has(Effect::ClosedPullRequestDropped),
-            ),
-            (
-                "a result row closes its own dispatch, any other row cancels it",
-                has(Effect::DispatchClosed) || result_row,
-                result_row && has(Effect::DispatchClosed) && !has(Effect::DispatchCancelled),
-            ),
-        ];
+            .flat_map(|i| records_at(row, *i, case))
+            .collect();
+        let rules = implications(&effects, &all, row.prefix != Prefix::None);
         for (rule, when, then) in rules {
             if when && !then {
-                wrong.push(format!("{}: {rule}", row.id));
+                wrong.push(format!("{at}: {rule}"));
             }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The effects of a row for one input: its effects for every input and those for that input.
-fn effects_at(row: &Transition, input: InputKind) -> Vec<Effect> {
-    let mut found = Vec::new();
-    for effect in row.effects {
-        match effect {
-            Effect::ForInput(on, inner) if *on == input => found.extend(*inner),
-            Effect::ForInput(..) => {}
-            other => found.push(*other),
+#[test]
+fn result_rejected_is_recorded_for_a_refused_result_only() {
+    // I28 and I29 record `result_rejected` for a result its step does not accept, and an
+    // executor failure records `step_retried` or `step_failed` instead (R18, R23).
+    let rejected = Record::Event(kind::<ResultRejected>());
+    let mut wrong = Vec::new();
+    for (row, case) in every_case() {
+        for on in row.input {
+            if records_at(row, *on, case).contains(&&rejected)
+                && !matches!(on, InputKind::Refused(_))
+            {
+                wrong.push(format!("{} on {}", row.id, input(*on)));
+            }
         }
     }
+    assert!(
+        wrong.is_empty(),
+        "result_rejected for an accepted input: {wrong:?}"
+    );
+}
+
+/// The effects of a row for one input in one case: its effects for every input and every case,
+/// those for that input and those under the clause of that case.
+fn effects_at(row: &Transition, on: InputKind, case: Case) -> Vec<Effect> {
+    fn walk(effects: &[Effect], on: InputKind, case: Case, found: &mut Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::ForInput(input, inner) if *input == on => walk(inner, on, case, found),
+                Effect::If(clause, inner) if Some(*clause) == case => walk(inner, on, case, found),
+                Effect::ForInput(..) | Effect::If(..) => {}
+                other => found.push(*other),
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(row.effects, on, case, &mut found);
     found
 }
 
@@ -465,8 +616,12 @@ const ORDERED_PAIRS: &[(Effect, Effect)] = &[
 fn no_row_repeats_an_effect_or_writes_one_field_twice_out_of_a_stated_order() {
     let mut wrong = Vec::new();
     for row in TRANSITIONS {
-        for input in row.input {
-            let effects = effects_at(row, *input);
+        for (input, case) in row
+            .input
+            .iter()
+            .flat_map(|i| cases(row).into_iter().map(move |case| (i, case)))
+        {
+            let effects = effects_at(row, *input, case);
             for (i, a) in effects.iter().enumerate() {
                 if effects.iter().skip(i + 1).any(|b| b == a) {
                     wrong.push(format!("{} on {}: {a:?} twice", row.id, input.id()));
@@ -494,8 +649,8 @@ fn no_row_repeats_an_effect_or_writes_one_field_twice_out_of_a_stated_order() {
             TRANSITIONS.iter().any(|row| row
                 .input
                 .iter()
-                .any(|i| effects_at(row, *i).contains(&pair.0)
-                    && effects_at(row, *i).contains(&pair.1))),
+                .any(|i| effects_at(row, *i, None).contains(&pair.0)
+                    && effects_at(row, *i, None).contains(&pair.1))),
             "{pair:?} is held by no row"
         );
     }
@@ -1233,60 +1388,76 @@ fn rows_taking(state: Source, input: InputKind) -> BTreeSet<TransitionId> {
 #[test]
 fn a_result_its_step_does_not_accept_is_recorded_by_i28_or_i29_only() {
     // AC60 (R18), on the table: a result of a kind or an outcome the step of its dispatch does
-    // not accept reaches only I28 or I29, which record `result_rejected` and count a retry
-    // (I28) or hold the issue (I29); no row of an accepted result takes it.
-    use wayloop_schemas::event::machine::InputName;
-    let at = |step| Source::Issue(IssueState::Step(step));
-    let refused_rows = BTreeSet::from([TransitionId::I28, TransitionId::I29]);
+    // not accept reaches only I28 or I29, which record `executor_call_recorded` and then
+    // `result_rejected`, and count a retry (I28) or hold the issue (I29); no row of an accepted
+    // result takes it, and the kinds and outcomes each step accepts are those of the
+    // introduction of the table Issue transitions.
+    use wayloop_schemas::event::machine::{InputName, StepRetried};
+    let completed = InputKind::StepResult(ResultOutcome::Completed);
+    let question = InputKind::StepResult(ResultOutcome::QuestionRaised);
     let verification = InputKind::Input(InputName::VerificationResult);
-    // A `verification_result` for a dispatch of `build`.
-    assert_eq!(
-        rows_taking(at(IssueStep::Build), verification),
-        BTreeSet::new()
-    );
-    assert_eq!(
-        rows_taking(
-            at(IssueStep::Build),
-            InputKind::Refused(InputName::VerificationResult)
-        ),
-        refused_rows
-    );
-    // A `step_result` with `changes_requested` for a dispatch of `checklist`, refuting an item:
-    // no row takes that outcome, so it is refused, and I28 reopens no item.
-    let refused_step = InputKind::Refused(InputName::StepResult);
-    assert_eq!(
-        rows_taking(at(IssueStep::Checklist), refused_step),
-        refused_rows
-    );
+    let refused_rows = BTreeSet::from([TransitionId::I28, TransitionId::I29]);
+    let accepted_by: [(IssueStep, &[InputKind]); 8] = [
+        (IssueStep::Claim, &[completed]),
+        (IssueStep::Reanalysis, &[completed, question]),
+        (IssueStep::CounterReview, &[completed, question]),
+        (IssueStep::Checklist, &[completed, question]),
+        (IssueStep::Build, &[completed, question]),
+        (IssueStep::Verify, &[verification]),
+        (IssueStep::Review, &[completed, question]),
+        (IssueStep::PullRequest, &[completed]),
+    ];
+    // Every step from `claim` to `pull_request`, each once, in the order of the cycle.
+    let steps: Vec<IssueStep> = accepted_by.iter().map(|(step, _)| *step).collect();
+    let cycle: Vec<IssueStep> = IssueState::ALL
+        .iter()
+        .filter_map(|state| match state {
+            IssueState::Step(step) if *step != IssueStep::Merge => Some(*step),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps, cycle);
+    for (step, accepted) in accepted_by {
+        let state = Source::Issue(IssueState::Step(step));
+        for result in ResultInput::ALL {
+            assert_eq!(
+                rows_taking(state, InputKind::Refused(result)),
+                refused_rows,
+                "{step} on refused:{}",
+                result.input()
+            );
+        }
+        for kind in [completed, question, verification] {
+            let taken = !rows_taking(state, kind).is_empty();
+            assert_eq!(taken, accepted.contains(&kind), "{step} on {}", input(kind));
+        }
+    }
+    // I28 records the call of the executor before the rejection, counts a retry and reopens no
+    // item; `step_retried` is for an `executor_failure` only.
     let i28 = row(TransitionId::I28).unwrap();
     assert!(!i28.effects.contains(&Effect::ItemsReopened));
     assert!(i28.effects.contains(&Effect::RetriesPlusOne));
-    for kind in [
-        <wayloop_schemas::event::kinds::ExecutorCallRecorded as Payload>::KIND,
-        <wayloop_schemas::event::kinds::ResultRejected as Payload>::KIND,
-    ] {
-        let name = kind.id().to_owned();
-        assert!(i28.records.contains(&Record::Event(kind)), "{name}");
+    let call = Record::Event(kind::<ExecutorCallRecorded>());
+    let rejected = Record::Event(kind::<ResultRejected>());
+    let retried = Record::Event(kind::<StepRetried>());
+    for result in ResultInput::ALL {
+        let records = records_at(i28, InputKind::Refused(result), None);
+        let first = |r: &Record| records.iter().position(|x| *x == r);
+        assert!(
+            first(&call) < first(&rejected) && first(&call).is_some(),
+            "{records:?}"
+        );
+        assert!(!records.contains(&&retried), "{records:?}");
     }
-    // A result of `claim` with an outcome other than `completed` goes to I28, not I5.
-    assert_eq!(
-        rows_taking(
-            at(IssueStep::Claim),
-            InputKind::StepResult(ResultOutcome::Completed)
-        ),
-        BTreeSet::from([TransitionId::I5])
+    let failure = records_at(i28, InputKind::Input(InputName::ExecutorFailure), None);
+    assert!(
+        failure.contains(&&retried) && !failure.contains(&&rejected),
+        "{failure:?}"
     );
-    assert_eq!(
-        rows_taking(
-            at(IssueStep::Claim),
-            InputKind::StepResult(ResultOutcome::QuestionRaised)
-        ),
-        BTreeSet::new()
-    );
-    assert_eq!(
-        rows_taking(at(IssueStep::Claim), refused_step),
-        refused_rows
-    );
+    // I29 records `result_rejected` for a refused result only, never for an executor failure.
+    let i29 = row(TransitionId::I29).unwrap();
+    let failure = records_at(i29, InputKind::Input(InputName::ExecutorFailure), None);
+    assert!(!failure.contains(&&rejected), "{failure:?}");
     // The outcomes of a `step_result` that the rows take are those of the table Inputs, as the
     // copy holds them: `completed` and `question_raised`, never `changes_requested`, which only
     // the engine records in `step_completed` (I14, I52).

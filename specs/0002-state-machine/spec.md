@@ -999,45 +999,47 @@ maintainer on 2026-11-25, counter-review item 66). The descriptions of the steps
 `IssueStep` follow the column Meaning of this table; task T1 of `tasks.md` aligned the
 description of `merge` with ADR 0029, and ADR 0032 leaves the column Meaning unchanged.
 
-Issue transitions. `X` is any state from `claim` to `pull_request`; `N` is any non-terminal
-state. The column From names issue states only, with the conditions on the pull request and the
-dispatch that pick the row; a condition on the checkout is a guard (R6, second counter-review
-B2). A row without a checkout guard applies whether or not the issue is checked out. A condition
-written "Selector:" chooses between rows of the same source state and input and has no code
-(R55, second counter-review B6). Row I0 is evaluated before every other row (R33). The kinds and outcomes that the step of a dispatch accepts (R18) are those that the result rows of
-that step take, I28 and I29 aside: a `step_result` with the outcome `completed` for every step but
-`verify`, and with the outcome `question_raised` for an executor step (I27); a
-`verification_result` for `verify` (I10, I11); any other result of the dispatch is of a kind or an
-outcome its step does not accept, and I28 or I29 records it (#357, decided by the maintainer on 2026-12-06, review of #435, on the orchestrator's recommendation under the maintainer's authorization of that day). Every result row has, before its own guards, the guard
-"dispatch current" (`dispatch_stale`, R21) only; a result of a kind or an outcome that the step
-of the dispatch does not accept (`result_kind_mismatch`, R18) is recorded by I28 or I29 with
-`result_rejected`, as a result row whose own guard fails records `result_rejected` with the code
-of the guard under I28 or I29 (#357, decided by the maintainer on 2026-12-06, review of #435). A result row of an executor step
-(I6 to I9, I13, I14, I27, I38, I52) also has, after it, the guards "the context the
-result names is its dispatch" (`context_not_fresh`, R84), "every item of its checklist part is
-one that the rules of section Checklists admit" (`checklist_item_invalid`, R68, R71) and, for a
-result of a dispatch of `review`, "every item of `items_due` of its dispatch is answered"
-(`checklist_confirmation_missing`, R70); and its column Recorded,
-written `the checklist events`, means, after `executor_call_recorded` and the `ruling_recorded`
-of R80: `checklist_items_defined` for the items it declares, then `checklist_item_checked`,
-`checklist_item_confirmed` and `checklist_item_refuted` for the items it checks, confirms and
-refutes, each group by item identifier (section Checklists; #376, decided by the maintainer on
-2026-11-29). A result that refutes an item selects I52 before the row of its outcome, and an
-observation of changed paths that R79 or R85 holds selects I53 before I43, I48 and I50; a check
-run that I16 or I17 would select while an item is neither confirmed nor dropped selects I54. After
-the events of any row that leaves an issue checked out, with no open dispatch and no pull
+Issue transitions. `X` is any state from `claim` to `pull_request`; `N` is any non-terminal state.
+The column From names issue states only, with the conditions on the pull request and the dispatch
+that pick the row; a condition on the checkout is a guard (R6, second counter-review B2). A row
+without a checkout guard applies whether or not the issue is checked out. A condition written
+"Selector:" chooses between rows of the same source state and input and has no code (R55, second
+counter-review B6). Row I0 is evaluated before every other row (R33). The kinds and outcomes that
+the step of a dispatch accepts (R18) are those that the result rows of that step take, I28 and I29
+aside: a `step_result` with the outcome `completed` for every step but `verify`, and with the
+outcome `question_raised` for an executor step (I27); a `verification_result` for `verify` (I10,
+I11); any other result of the dispatch is of a kind or an outcome its step does not accept, and I28
+or I29 records it (#357, decided by the maintainer on 2026-12-06, review of #435, on the
+orchestrator's recommendation under the maintainer's authorization of that day). Every result row
+has, before its own guards, the guard "dispatch current" (`dispatch_stale`, R21) only; a result of a
+kind or an outcome that the step of the dispatch does not accept (`result_kind_mismatch`, R18) is
+recorded by I28 or I29 with `result_rejected`, as a result row whose own guard fails records
+`result_rejected` with the code of the guard under I28 or I29 (#357, decided by the maintainer on
+2026-12-06, review of #435). A result row of an executor step (I6 to I9, I13, I14, I27, I38, I52)
+also has, after it, the guards "the context the result names is its dispatch" (`context_not_fresh`,
+R84), "every item of its checklist part is one that the rules of section Checklists admit"
+(`checklist_item_invalid`, R68, R71) and, for a result of a dispatch of `review`, "every item of
+`items_due` of its dispatch is answered" (`checklist_confirmation_missing`, R70); and its column
+Recorded, written `the checklist events`, means, after `executor_call_recorded` and the
+`ruling_recorded` of R80: `checklist_items_defined` for the items it declares, then
+`checklist_item_checked`, `checklist_item_confirmed` and `checklist_item_refuted` for the items it
+checks, confirms and refutes, each group by item identifier (section Checklists; #376, decided by
+the maintainer on 2026-11-29). A result that refutes an item selects I52 before the row of its
+outcome, and an observation of changed paths that R79 or R85 holds selects I53 before I43, I48 and
+I50; a check run that I16 or I17 would select while an item is neither confirmed nor dropped selects
+I54. After the events of any row that leaves an issue checked out, with no open dispatch and no pull
 request, while a cause of R88 holds, `decide` appends the release of R88 (`checkout_released` with
-the reason `held` and the task to `approved`), and after the events of any row that records a
-pull request of an issue not checked out while another issue occupies its lane, it appends the
-hold of R89 (`reconciliation_required` with `lane_occupied`, then `issue_blocked`); each is one
-step written once and not repeated in the column Recorded of each row (#376, decided by the
-maintainer on 2026-11-29; R89, second critic pass, A1). The column Recorded gives the
-events in the order they are appended (R43 for the artifact transitions). A row chained by
-another row (I15, I22, I26, I44 chain the row that the checks select) applies its effects and
-records its events except its own observed event, which the chained row did not receive.
-Row identifiers are stable: a retired row keeps its number, which is never reused. I40 is
-retired: I16 and I17 cover a policy that lists no required check, since `required_checks_green`
-holds for it, so one selection gives one row (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability).
+the reason `held` and the task to `approved`), and after the events of any row that records a pull
+request of an issue not checked out while another issue occupies its lane, it appends the hold of
+R89 (`reconciliation_required` with `lane_occupied`, then `issue_blocked`); each is one step written
+once and not repeated in the column Recorded of each row (#376, decided by the maintainer on
+2026-11-29; R89, second critic pass, A1). The column Recorded gives the events in the order they are
+appended (R43 for the artifact transitions). A row chained by another row (I15, I22, I26, I44 chain
+the row that the checks select) applies its effects and records its events except its own observed
+event, which the chained row did not receive. Row identifiers are stable: a retired row keeps its
+number, which is never reused. I40 is retired: I16 and I17 cover a policy that lists no required
+check, since `required_checks_green` holds for it, so one selection gives one row (decided by the
+maintainer on 2026-11-28, final check 6; criterion: stability and maintainability).
 
 | # | From | Input (class) | Guard | Actor | To | Recorded |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1070,7 +1072,7 @@ holds for it, so one selection gives one row (decided by the maintainer on 2026-
 | I26 | `N`, held with `pull_request_closed` | `pull_request_reopened` (observation) of the number of `closed_pull_request` | None | Any (fact) | `closed_pull_request` restored as `pull_request` with its head, `heads`, `checks`, `seen_checks` and `head_pending` as recorded at the close, and dropped; when `new_head` holds for the `head_sha` of the reopen against the restored pull request (section Named conditions) (condition named by the maintainer on 2026-11-28, final check 5; criterion: stability and maintainability), that head is then recorded as by a `pull_request_synchronized` (appended to `heads`, `checks` set for that head as the field `seen_checks` says (decided by the maintainer on 2026-11-28, final check 5; criterion: stability and maintainability), `head_pending` false) and decided by the row that a `pull_request_synchronized` at that head selects in the state the issue is in (decided by the maintainer on 2026-11-25, final check 3; criterion: stability and maintainability); the only observed event recorded is `pull_request_reopened`, with its own `external_id`: the effects of that row apply, its observed event is not recorded and no synthetic event is added (decided by the maintainer on 2026-11-25, final check 4; criterion: stability and maintainability); hold removed; `pull_request` when the issue is at `pull_request` or `merge` at that moment, otherwise the state it is in (R31, R36) (final check, decided by the maintainer on 2026-11-25); the state at the reopen (decided by the maintainer on 2026-11-25, final check 2; criterion: stability and maintainability) | `pull_request_reopened`; when the head differs, the events of the row of a moved head other than its observed event (decided by the maintainer on 2026-11-25, final check 3; criterion: stability and maintainability; decided by the maintainer on 2026-11-25, final check 4; criterion: stability and maintainability); `step_completed` of `review` and the move of R49 while `no_unit_acknowledged` is set and no hold remains; then, at `pull_request` with no dispatch, the row I12, I16, I17, I20, I39, I51 or I54 (I54, #376) that the restored pull request and its checks select, as I15, I22 and I44 do (decided by the maintainer on 2026-11-25, final check 2; criterion: stability and maintainability); `issue_unblocked` last, when no hold remains, with the final state (decided by the maintainer on 2026-11-25, final check 3; criterion: stability and maintainability) |
 | I27 | An executor step with a dispatch | `step_result`, outcome `question_raised` | Question valid: context, options with cost, recommendation (`question_invalid`, SPEC-0007 R1); for the categories `decision` and `methodology_choice`, its `redo_turns` at least `limits.question_min_redo_turns` (`question_below_threshold`, R83) and `agent_questions` below `limits.questions_per_issue` (`question_limit`, R83) (#376, decided by the maintainer on 2026-11-29) | Agent | Same state, hold `question`; `agent_questions` plus one for those categories | `executor_call_recorded`, `ruling_recorded` for each ruling (R80), the checklist events, `step_completed` (`question_raised`), `gate_opened` (kind `question`), `issue_blocked` |
 | I28 | Any state with a dispatch | A `step_result` or a `verification_result` of a kind or an outcome the step of its dispatch does not accept (`result_kind_mismatch`, R18), invalid, or failing a guard (#357, decided by the maintainer on 2026-12-06, review of #435, on the orchestrator's recommendation under the maintainer's authorization of that day); or `executor_failure` (result) | Selector: retries below `limits.executor_retries`; for a dispatch of `review` of tier `contract`, instead, the repetition of the panel not yet used (R8, Q12) | Engine | Same state, dispatch closed, retries plus one | `executor_call_recorded` when carried, `result_rejected` or `step_retried` |
-| I29 | As I28 | As I28 | Selector: retries at least `limits.executor_retries`; for a dispatch of `review` of tier `contract`, instead, the repetition of the panel already used (R8, Q12) | Engine | Same state, dispatch closed, hold `executor_failure` | `executor_call_recorded` when carried, `result_rejected` when the output is invalid, `step_failed`, `issue_blocked` |
+| I29 | As I28 | As I28 | Selector: retries at least `limits.executor_retries`; for a dispatch of `review` of tier `contract`, instead, the repetition of the panel already used (R8, Q12) | Engine | Same state, dispatch closed, hold `executor_failure` | `executor_call_recorded` when carried, `result_rejected` for a refused result (#357, decided by the maintainer on 2026-12-06, review of #435), `step_failed`, `issue_blocked` |
 | I30 | `N` | `session_end_requested` with a hand-over (S2) | As S2, for each issue that the session holds | Agent | Same state, not checked out | The events of S2 |
 | I31 | `N` | Due: the lease of the session ended (`due_events`), for each issue that the session holds (S6) | Selector: `now` not earlier than the end of the lease; it chooses the row and refuses nothing, so it has no code, and the due input is produced only when it holds (#357, decided by the maintainer on 2026-12-06, review of #435) | Engine | Same state, not checked out, dispatch closed | `checkout_released` (`lease_expired`), task to `approved` while `pull_request_step_completed` is false (second counter-review B1, check N-S2); after the releases of the session, `session_ended` (`abandoned`) of S6 |
 | I32 | `N`, held | Input of the table Holds for a reason of the issue, other than the observations that their own rows decide (I26 for a reopen, I15 and I39 for a new pull request (decided by the maintainer on 2026-11-25, final check 3; criterion: stability and maintainability), I43 and I48 for a withdrawal with `review_left`), so that one input selects one row (decided by the maintainer on 2026-11-25, final check 2; criterion: stability and maintainability) | As the table says | Person or engine | That hold removed; the target of the table Holds, computed from the state at that moment; `pull_request` when it was the last and `no_unit_acknowledged` is set (R31, R49) (decided by the maintainer on 2026-11-25, final check 2; criterion: stability and maintainability) | For the removal by an approver of a hold `reconciliation_required` with the code `status_change_unapproved`, `approval_recorded` with the `status_change` of each change it names (R79; #376, critic finding 14); its effects on counters (table Holds), then, when no hold remains, `step_completed` of `review` while `no_unit_acknowledged` is set, and `issue_unblocked` |
@@ -1689,7 +1691,7 @@ Inputs:
 | `handover_submitted` | Command | Agent, the last holder of an issue after its lease ended or after its checkout was released with `held` (R88), with its hand-over input and, for the closing turn of R90, its executor call record (#376, second critic pass, A5) | S5 |
 | `specification_submitted` | Command | Agent: the normalised specification (SPEC-0001 R12) | Gate `specification` |
 | `step_result` | Result | Runtime: validated executor output, outcome `completed` or `question_raised` (`changes_requested` is only an outcome that the engine records in `step_completed`, I14 and I52) (#357, decided by the maintainer on 2026-12-06, review of #435, on the orchestrator's recommendation under the maintainer's authorization of that day), with the executor call record; for `claim`, the branch and worktree it prepared; for `pull_request`, the number and the head, required (decided by the maintainer on 2026-11-28, final check 5; criterion: stability and maintainability), of the branch of the issue on the tracker after the step: the head it pushed, or, when it pushed nothing, the head already there (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability); for `review`, the votes with their evidence (SPEC-0003, Coverage and verification); for an executor step, its rulings (R80), its checklist part (the items it declares, without identifiers, the items it checks with their evidence, its answer `confirmed` or `refuted` with a reason to each item due of a dispatch of `review`, and its refutations, R68 to R71), its context, the identity of the dispatch it ran in (R84), and for a question of the categories `decision` and `methodology_choice` its `redo_turns` (R83) (#376) | I5 to I9, I13, I14, I27 to I29, I38, I44, I52 |
-| `verification_result` | Result | Runtime: the head it verified (`head_sha`), check names and outcomes, the failure note, and the outcome of each item that `verify` confirms, `confirmed` or `failed`, for a `test` item with the ancestry of its `red_commit` (R70, R78; #376, critic finding 18) | I10 to I12 |
+| `verification_result` | Result | Runtime: the head it verified (`head_sha`), check names and outcomes, the failure note, and the outcome of each item that `verify` confirms, `confirmed` or `failed`, for a `test` item with the ancestry of its `red_commit` (R70, R78; #376, critic finding 18) | I10 to I12, I28, I29 (#357, decided by the maintainer on 2026-12-06, review of #435) |
 | `executor_failure` | Result | Runtime: `error` or `timeout`, with the executor call record when one exists | I28, I29 |
 | `council_report`, `plan_proposal`, `roadmap_change_proposal`, `counter_review_report` | Result | Runtime, for a project dispatch; `counter_review_report` holds the subject, the SHA-256 of the content reviewed and the findings, each with `blocking` (R82; #376) | P4, P6, P12, P17 |
 | `plan_observed` | Observation | Plan adapter: the items of the kinds of section Configuration in the state and the active sprint, in parts when larger than the line limit | Readiness, lanes, phase |

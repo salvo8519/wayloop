@@ -237,6 +237,31 @@ pub enum ResultOutcome {
     QuestionRaised,
 }
 
+/// A result input of the table Inputs that a step may refuse (R18): the input of
+/// [`InputKind::Refused`]. `executor_failure` is no result a step accepts or refuses, so it has
+/// no variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResultInput {
+    /// A `step_result`.
+    StepResult,
+    /// A `verification_result`.
+    VerificationResult,
+}
+
+impl ResultInput {
+    /// Every result input, in the order of the table Inputs.
+    pub const ALL: [Self; 2] = [Self::StepResult, Self::VerificationResult];
+
+    /// The input of the table Inputs.
+    #[must_use]
+    pub const fn input(self) -> InputName {
+        match self {
+            Self::StepResult => InputName::StepResult,
+            Self::VerificationResult => InputName::VerificationResult,
+        }
+    }
+}
+
 /// The input of a row: an input of the table Inputs, or a trigger that is no input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputKind {
@@ -249,7 +274,7 @@ pub enum InputKind {
     /// failing a guard of the row of its outcome: taken by I28 and I29 only
     /// (#357, decided by the maintainer on 2026-12-06, review of #435, on the orchestrator's
     /// recommendation under the maintainer's authorization of that day).
-    Refused(InputName),
+    Refused(ResultInput),
     /// Any observation (I0, I36).
     AnyObservation,
     /// Due: the lease of the session ended (`due_events`; S6, I31).
@@ -272,7 +297,8 @@ impl InputKind {
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
-            Self::Input(input) | Self::Refused(input) => input.id(),
+            Self::Input(input) => input.id(),
+            Self::Refused(result) => result.input().id(),
             Self::StepResult(_) => InputName::StepResult.id(),
             Self::AnyObservation => "any_observation",
             Self::LeaseEnded => "lease_ended",
@@ -433,15 +459,16 @@ pub enum Effect {
     ReviewAbandoned,
     /// The resumption of R91 (I2).
     BaseResumed,
-    /// A hold `reconciliation_required` (`pull_request_unlinked`) when the branch or the body
-    /// does not close the issue (I15).
-    UnlinkedHold,
     /// The lease of the session extended (S4).
     LeaseExtended,
     /// The effects apply to one input of the row only, as its column To writes "for a
     /// `<input>`," (I39, I43), or as a rule of one input says (R38 for a check run; the field
     /// `changed_paths` for `branch_changes_observed`).
     ForInput(InputKind, &'static [Effect]),
+    /// The effects of the column To, or of another column, written under a condition of the
+    /// selection, which `decide` evaluates as it evaluates a selector: the hold of an unlinked
+    /// pull request (I15), under the same clause as the records it goes with.
+    If(Select, &'static [Effect]),
 }
 
 /// An entry of the column Recorded: an event, or the events of another row.
@@ -475,6 +502,10 @@ pub enum Record {
     /// The records of the column Recorded written under a condition of the selection, which
     /// `decide` evaluates as it evaluates a selector (I15).
     If(Select, &'static [Record]),
+    /// The records of the column Recorded for one input of the row only, as [`Effect::ForInput`]
+    /// for the effects: `result_rejected` for a refused result and `step_retried` for an
+    /// `executor_failure` (I28, I29).
+    ForInput(InputKind, &'static [Record]),
 }
 
 /// The rows a row is evaluated before.
@@ -696,14 +727,28 @@ const COMPLETES_AN_EXECUTOR_STEP: Transition = Transition {
     ..ROW
 };
 
+/// A `step_result` its step does not accept (I28, I29).
+const REFUSED_STEP_RESULT: InputKind = InputKind::Refused(ResultInput::StepResult);
+/// A `verification_result` its step does not accept (I28, I29).
+const REFUSED_VERIFICATION_RESULT: InputKind = InputKind::Refused(ResultInput::VerificationResult);
+/// An executor failure (I28, I29).
+const EXECUTOR_FAILURE: InputKind = InputKind::Input(InputName::ExecutorFailure);
+
+/// The record of a refused result: `result_rejected` (I28, I29). A named constant, since nested
+/// slices of `Record` cannot be built inside the table on the minimum supported Rust version.
+const REJECTED: &[Record] = &[ev!(ResultRejected)];
+
+/// The record of an executor failure within the retries: `step_retried` (I28, R23).
+const RETRIED: &[Record] = &[ev!(StepRetried)];
+
 /// The row that records a refused result or an executor failure (I28, I29): its sources, its
 /// inputs and its prefix, written once.
 const REJECTS_A_RESULT: Transition = Transition {
     from: X,
     input: &[
-        InputKind::Refused(InputName::StepResult),
-        InputKind::Refused(InputName::VerificationResult),
-        InputKind::Input(InputName::ExecutorFailure),
+        REFUSED_STEP_RESULT,
+        REFUSED_VERIFICATION_RESULT,
+        EXECUTOR_FAILURE,
     ],
     prefix: Prefix::Result,
     ..ROW
@@ -717,6 +762,17 @@ use TransitionId as T;
 
 /// The rows I12, I16, I17, I20 and I54, one of which the checks select (I15, I22, I44).
 const ROW_OF_THE_CHECKS: &[TransitionId] = &[T::I12, T::I16, T::I17, T::I20, T::I54];
+
+/// The clause under which I15 enters and records the hold of a pull request that does not close
+/// its issue (`pull_request_unlinked`): one clause for its effect and its records.
+const UNLINKED: Select = Select::Not(SelectorId::PullRequestClosesIssue);
+
+/// The clause under which I15 chains the row of the checks: the pull request closes its issue.
+const LINKED: Select = Select::Is(SelectorId::PullRequestClosesIssue);
+
+/// The effect I15 applies when the pull request does not close its issue: the hold
+/// `reconciliation_required`. A named constant, for the minimum supported Rust version.
+const UNLINKED_HOLD: &[Effect] = &[Effect::Hold(HoldReason::ReconciliationRequired)];
 
 /// The events I15 records when the pull request does not close its issue: the hold, and no
 /// chained row. A named constant, since nested slices of `Record` cannot be built inside the
@@ -959,14 +1015,14 @@ pub const TRANSITIONS: &[Transition] = &[
         effects: &[
             Effect::PullRequestRecorded,
             Effect::HeadRecorded,
-            Effect::UnlinkedHold,
+            Effect::If(UNLINKED, UNLINKED_HOLD),
             Effect::HoldRemoved(HoldReason::PullRequestClosed),
             Effect::ClosedPullRequestDropped,
         ],
         records: &[
             ev!(PullRequestOpened),
-            Record::If(Select::Not(Sel::PullRequestClosesIssue), UNLINKED_RECORDS),
-            Record::If(Select::Is(Sel::PullRequestClosesIssue), LINKED_RECORDS),
+            Record::If(UNLINKED, UNLINKED_RECORDS),
+            Record::If(LINKED, LINKED_RECORDS),
         ],
         ..ROW
     },
@@ -1242,8 +1298,9 @@ pub const TRANSITIONS: &[Transition] = &[
         effects: &[Effect::DispatchClosed, Effect::RetriesPlusOne],
         records: &[
             ev!(ExecutorCallRecorded),
-            ev!(ResultRejected),
-            ev!(StepRetried),
+            Record::ForInput(REFUSED_STEP_RESULT, REJECTED),
+            Record::ForInput(REFUSED_VERIFICATION_RESULT, REJECTED),
+            Record::ForInput(EXECUTOR_FAILURE, RETRIED),
         ],
         ..REJECTS_A_RESULT
     },
@@ -1259,7 +1316,8 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             ev!(ExecutorCallRecorded),
-            ev!(ResultRejected),
+            Record::ForInput(REFUSED_STEP_RESULT, REJECTED),
+            Record::ForInput(REFUSED_VERIFICATION_RESULT, REJECTED),
             ev!(StepFailed),
             ev!(IssueBlocked),
         ],

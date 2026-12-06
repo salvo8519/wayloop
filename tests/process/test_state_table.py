@@ -13,8 +13,10 @@ What is compared, as section Issue transitions writes it:
 
 - the identifiers of the rows of the tables Issue transitions, Session transitions and Gate
   transitions, and of the table Project transitions, which the core names as outside the slice;
-- for each row, its source states, its inputs, its targets and the events it records with the
-  rows it chains, in the order of the column Recorded; the holds it enters and whether it counts
+- for each row, its source states, its inputs (with the outcome of a `step_result` it takes, and
+  a result its step does not accept named apart, `input_names`), its targets and the events it
+  records with the rows it chains, in the order of the column Recorded, each under the condition
+  or the input it is written for (`RECORD_CONDITIONS`); the holds it enters and whether it counts
   an attempt; its effects, read through one table of phrases (`EFFECT_PHRASES`), every part of
   the column To that names a change of the state included, so that none is dropped; and the
   clauses of its selection, read from the columns From, Input and Guard, with the rows written
@@ -126,6 +128,16 @@ RESULT_INPUTS = {
 }
 
 
+@cache
+def step_result_outcomes() -> tuple[str, ...]:
+    """The outcomes of a `step_result` that the table Inputs lists, in its order: the outcomes
+    that a step may accept (R18); `changes_requested` is not one (#357)."""
+    cells = next(cells for cells in INPUT_ROWS if TICKED.findall(cells[0]) == ["step_result"])
+    listed = re.search(r"outcome ((?:`\w+`(?:, | or )?)+)", unbracketed(cells[2]))
+    assert listed, cells
+    return tuple(TICKED.findall(listed.group(1)))
+
+
 def sources(table: str, cell: str, rows: dict[str, list[str]]) -> list[str]:
     """The source states of a row, as its column From names them."""
     if cell == "(none)":
@@ -199,6 +211,39 @@ def inputs(cell: str, rows: dict[str, list[str]]) -> list[str]:
     if "at once" in text or "a row that chains" in text:
         found.append("chained")
     assert found, cell
+    return found
+
+
+# The words of the column Input that name a result its step does not accept (I28): each result
+# input written before them is the refused result, `refused:<input>` as `state_table.rs` writes
+# `InputKind::Refused`.
+REFUSED = re.compile(r"of a kind or an outcome the step of its dispatch does not accept")
+# The words of the column Input that name every outcome a step accepts (I52), instead of one.
+ACCEPTED_OUTCOMES = "an outcome its step accepts"
+
+
+def input_names(cell: str, rows: dict[str, list[str]]) -> list[str]:
+    """The inputs of a row as the copy names them: `step_result:<outcome>` for each outcome of a
+    `step_result` the row takes, `refused:<input>` for a result its step does not accept, and the
+    name of any other input, as `inputs` reads it."""
+    text = unbracketed(cell)
+    alias = re.match(r"As (I\d+)", text)
+    if alias:
+        return input_names(rows[alias.group(1)][2], rows)
+    refused = REFUSED.search(text)
+    outcomes = re.findall(r"outcome `(\w+)`", text)
+    if ACCEPTED_OUTCOMES in text:
+        assert not outcomes, cell
+        outcomes = list(step_result_outcomes())
+    found: list[str] = []
+    for name in inputs(cell, rows):
+        if refused and name in RESULT_INPUTS and text.find(f"`{name}`") < refused.start():
+            found.append(f"refused:{name}")
+        elif name == "step_result":
+            assert outcomes, f"a `step_result` with no outcome: {cell}"
+            found.extend(f"step_result:{outcome}" for outcome in outcomes)
+        else:
+            found.append(name)
     return found
 
 
@@ -304,34 +349,48 @@ NOT_EVENTS = {
 }
 
 
-# The conditions of the column Recorded under which a part of it is recorded, each with the
-# clause of the selection it names and the extent of the part, as `state_table.rs` writes
-# `Record::If`: `if:<clause>/<record>`. I15 records the hold of an unlinked pull request and stops,
-# and chains the row of the checks only for a pull request that closes the issue.
-RECORD_CONDITIONS: tuple[tuple[str, str], ...] = (
-    (
-        r"when the branch or the body does not close the issue,[^;]*",
-        "not:pull_request_closes_issue",
+# The clause of the selection under which I15 records and enters the hold of an unlinked pull
+# request, as `state_table.rs` writes `Record::If` and `Effect::If`: `if:<clause>/<record>`.
+UNLINKED = "if:not:pull_request_closes_issue"
+# The refused results of I28 and I29, as `state_table.rs` writes `InputKind::Refused`.
+REFUSED_RESULTS = ("refused:step_result", "refused:verification_result")
+
+# The conditions of the column Recorded under which a part of it is recorded, by row: each with
+# the extent of the part and the prefixes of the records it holds, one record per prefix, as
+# `state_table.rs` writes `Record::If` (`if:<clause>/<record>`) and `Record::ForInput`
+# (`<input>/<record>`). I15 records the hold of an unlinked pull request and stops, and chains the
+# row of the checks only for a pull request that closes the issue; I28 records `result_rejected`
+# for a refused result and `step_retried` for an `executor_failure` (R23), and I29
+# `result_rejected` for a refused result only. A pattern that matches nothing fails the reader.
+RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
+    "I15": (
+        (r"when the branch or the body does not close the issue,[^;]*", (UNLINKED,)),
+        (r"when they close it,.*", ("if:pull_request_closes_issue",)),
     ),
-    (r"when they close it,.*", "pull_request_closes_issue"),
-)
+    "I28": (
+        (r"`result_rejected`", REFUSED_RESULTS),
+        (r"`step_retried`", ("executor_failure",)),
+    ),
+    "I29": ((r"`result_rejected` for a refused result", REFUSED_RESULTS),),
+}
 
 
-def recorded(cell: str, kinds: frozenset[str]) -> list[str]:
+def recorded(row: str, cell: str, kinds: frozenset[str]) -> list[str]:
     """The events a row records and the rows it chains, in the order of its column Recorded,
     each under the condition of `RECORD_CONDITIONS` it is written in."""
     text = unbracketed(cell)
     if text == "Nothing":
         return []
-    conditions = [
-        (match.start(), match.end(), clause)
-        for pattern, clause in RECORD_CONDITIONS
-        for match in re.finditer(pattern, text)
-    ]
-    return [
-        next((f"if:{c}/{value}" for start, end, c in conditions if start <= at < end), value)
-        for at, value in recorded_at(text, kinds)
-    ]
+    conditions: list[tuple[int, int, tuple[str, ...]]] = []
+    for pattern, prefixes in RECORD_CONDITIONS.get(row, ()):
+        matches = list(re.finditer(pattern, text))
+        assert matches, f"{row}: the condition of its column Recorded is not written: {pattern}"
+        conditions.extend((match.start(), match.end(), prefixes) for match in matches)
+    found: list[str] = []
+    for at, value in recorded_at(text, kinds):
+        prefixes = next((p for start, end, p in conditions if start <= at < end), ())
+        found.extend([f"{prefix}/{value}" for prefix in prefixes] or [value])
+    return found
 
 
 def recorded_at(text: str, kinds: frozenset[str]) -> list[tuple[int, str]]:
@@ -661,7 +720,7 @@ EFFECT_WORD = re.compile(
 # the release of a checkout (`checkout_released`) and the hold removed with the withdrawal of the
 # question of I46 (I43, I48).
 GUARD_EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    (r"otherwise hold `reconciliation_required`", ("unlinked_hold",)),
+    (r"otherwise hold `reconciliation_required`", (f"{UNLINKED}/hold:reconciliation_required",)),
 )
 RECORDED_EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"the counts of the passing checks reset in `failures`", ("failures_reset",)),
@@ -944,13 +1003,13 @@ def transition_lines(text: str = SPEC) -> list[str]:
                 [
                     f"row {row}",
                     "from " + " ".join(sorted(set(sources(table, cells[1], rows)))),
-                    "input " + " ".join(sorted(set(inputs(cells[2], rows)))),
+                    "input " + " ".join(sorted(set(input_names(cells[2], rows)))),
                     "guards " + (" ".join(guards(row, rows, inputs(cells[2], rows))) or "-"),
                     "before " + before(row, rows),
                     "to " + " ".join(sorted(set(targets(table, cells[5])))),
                     "holds " + (" ".join(sorted(set(holds(cells[5])))) or "-"),
                     "attempt " + ("yes" if "attempt plus one" in cells[5] else "no"),
-                    "records " + (" ".join(recorded(cells[6], kinds)) or "-"),
+                    "records " + (" ".join(recorded(row, cells[6], kinds)) or "-"),
                     "effects " + (" ".join(effects(row, rows, inputs(cells[2], rows))) or "-"),
                     "selectors " + (" ".join(selectors(row, rows, inputs(cells[2], rows))) or "-"),
                 ]
@@ -1039,7 +1098,7 @@ def verifier_rows() -> list[str]:
             for row, cells in rows.items()
             if row.startswith("I")
             and "review" in sources("I", cells[1], rows)
-            and "checklist_events" in recorded(cells[6], catalogue())
+            and "checklist_events" in recorded(row, cells[6], catalogue())
         ),
         key=row_number,
     )
@@ -1086,10 +1145,7 @@ def checklist_lines() -> list[str]:
 def outcome_lines() -> list[str]:
     """The outcomes of a `step_result` of the table Inputs, which the result rows of the table
     Issue transitions are the only ones to take (R18): `changes_requested` is not one (#357)."""
-    cells = next(cells for cells in INPUT_ROWS if TICKED.findall(cells[0]) == ["step_result"])
-    listed = re.search(r"outcome ((?:`\w+`(?:, | or )?)+)", unbracketed(cells[2]))
-    assert listed, cells
-    outcomes = TICKED.findall(listed.group(1))
+    outcomes = step_result_outcomes()
     rows = tables(SPEC, "| # | From |")
     taken = {o for cells in rows for o in re.findall(r"outcome `(\w+)`", unbracketed(cells[2]))}
     assert taken == set(outcomes), (taken, outcomes)
@@ -1266,3 +1322,61 @@ def test_a_selector_exception_fails_when_the_prose_it_transcribes_changes() -> N
     rows["G7"][3] = rows["G7"][3].replace("; otherwise G1", "; otherwise nothing")
     with pytest.raises(AssertionError, match="G1: the prose it transcribes changed"):
         selectors("G1", rows, ["approval_state"])
+
+
+def test_a_change_of_the_outcome_of_a_result_row_fails_with_the_identifier_of_its_row() -> None:
+    # I5 takes the outcome `completed` of a result of `claim`: written as `question_raised`, the
+    # row differs from the copy in its inputs alone, named by I5 (review of #435).
+    cell = "`step_result` (result) of `claim`, outcome `completed`"
+    assert SPEC.count(cell) == 1
+    changed = SPEC.replace(cell, cell.replace("`completed`", "`question_raised`"))
+    found = differences(transition_lines(changed), transition_lines())
+    assert len(found) == 1, found
+    assert found[0].startswith("row I5:"), found
+    spec_line, copy_line = (line.split(": ", 1)[1] for line in found[0].splitlines()[1:])
+    changed_fields = [
+        (a, b)
+        for a, b in zip(spec_line.split(" | "), copy_line.split(" | "), strict=True)
+        if a != b
+    ]
+    assert changed_fields == [("input step_result:question_raised", "input step_result:completed")]
+
+
+def test_a_refused_result_is_read_apart_from_an_accepted_one() -> None:
+    rows = {cells[0]: cells for cells in tables(SPEC, "| # | From |")}
+    assert input_names(rows["I28"][2], rows) == [
+        "refused:step_result",
+        "refused:verification_result",
+        "executor_failure",
+    ]
+    assert input_names(rows["I29"][2], rows) == input_names(rows["I28"][2], rows)
+    assert input_names(rows["I10"][2], rows) == ["verification_result"]
+    assert input_names(rows["I52"][2], rows) == [
+        f"step_result:{outcome}" for outcome in step_result_outcomes()
+    ]
+
+
+def test_a_condition_of_the_column_recorded_that_is_not_written_fails_the_reader() -> None:
+    cell = "`executor_call_recorded` when carried, `step_failed`, `issue_blocked`"
+    with pytest.raises(AssertionError, match="I29: the condition of its column Recorded"):
+        recorded("I29", cell, catalogue())
+
+
+def test_every_row_that_takes_a_result_is_named_by_its_input_in_the_table_inputs() -> None:
+    # The column Used by of the table Inputs names, for each result input, every row of the
+    # transition tables that takes it (review of #435). The check runs one way and on the class
+    # Result only: the column also names rows that apply on behalf of an input without taking it
+    # (I12 after the failure of I11), one cell is shared by every observation of a pull request
+    # and names requirements and project rows, and the rows of the inputs of the table Holds and
+    # of any observation do not name the inputs they take. The project rows are outside the
+    # slice (plan rule 10, Table).
+    rows = {
+        cells[0]: cells for cells in tables(SPEC, "| # | From |") if not cells[0].startswith("P")
+    }
+    for cells in INPUT_ROWS:
+        if cells[1] != "Result":
+            continue
+        used_by = set(expand(unbracketed(cells[3])))
+        for name in TICKED.findall(cells[0]):
+            taking = {row for row, row_cells in rows.items() if name in inputs(row_cells[2], rows)}
+            assert taking <= used_by, (name, sorted(taking - used_by, key=row_number))
