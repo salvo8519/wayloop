@@ -93,7 +93,7 @@ fn stopped(name: &str) -> Stopped {
     let (chain, outcome) = verified(name);
     assert!(chain.refuses_appends(), "{name}");
     let stopped = *outcome.unwrap_err();
-    assert_eq!(stopped.integrity(), Some(Integrity::Broken), "{name}");
+    assert_eq!(stopped.integrity(), Integrity::Broken, "{name}");
     stopped
 }
 

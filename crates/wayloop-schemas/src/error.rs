@@ -25,7 +25,9 @@ use crate::contract::rules::{self, REPORT_ERRORS_MAX};
 use crate::event::Seq;
 use crate::event::values::{Questions, RedoTurns};
 use crate::hash::{CommitSha, Revision};
-use crate::value::{CommonDirPath, ErrorCount, IssueNumber, Line, MilestoneNumber, ProjectPath};
+use crate::value::{
+    CommonDirPath, EngineVersion, ErrorCount, IssueNumber, Line, MilestoneNumber, ProjectPath,
+};
 
 crate::contract_enum! {
     /// Why the engine refused an input, or `internal` when it failed to compute the result: the
@@ -911,17 +913,39 @@ pub const BROKEN_CHAIN: [&FoundCode<BrokenLine>; 6] = [
 
 /// The code of a genesis event whose format version, hash algorithm, canonical form or line
 /// limit the engine does not know, with the reason `enum` and the known values in `expected`
-/// when they can be listed (SPEC-0003 R23). Loading stops. It carries no `found`.
+/// when they can be listed (SPEC-0003 R23). Loading stops, and the ledger is `unsupported`. It
+/// carries no `found`.
 pub const LEDGER_FORMAT_UNKNOWN: Code = Code::new("ledger_format_unknown");
 
+/// The `found` of `event_kind_unknown` and `event_version_unknown` (SPEC-0003 R22, Errors; #441,
+/// decided by the maintainer on 2026-12-06, review of #442): the minimum engine version that
+/// the ledger records, which an engine at least that recent reads. A shape of `found`, which an
+/// output carries, so its object is open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MinimumEngineVersion {
+    /// The minimum engine version the ledger records before the line: that of the last
+    /// `min_engine_version_raised`, or of the genesis event when there is none, and for the
+    /// genesis event its own, in Semantic Versioning.
+    pub min_engine_version: EngineVersion,
+}
+
+impl Found for MinimumEngineVersion {
+    fn found(&self) -> Value {
+        serde_json::to_value(self).unwrap_or_else(|_| Value::Object(serde_json::Map::new()))
+    }
+}
+
 /// The code of an event of a kind the engine does not register, with the reason `enum` and the
-/// registered kinds in `expected` (SPEC-0003 R22). Loading stops. It carries no `found`.
-pub const EVENT_KIND_UNKNOWN: Code = Code::new("event_kind_unknown");
+/// registered kinds in `expected` (SPEC-0003 R22). Loading stops, and the ledger is
+/// `unsupported`; `found` is a [`MinimumEngineVersion`], absent before the genesis event.
+pub const EVENT_KIND_UNKNOWN: FoundCode<MinimumEngineVersion> =
+    FoundCode::new("event_kind_unknown");
 
 /// The code of an event of a version of its kind the engine does not know, with the reason
-/// `enum` and the known versions in `expected` (SPEC-0003 R22). Loading stops. It carries no
-/// `found`.
-pub const EVENT_VERSION_UNKNOWN: Code = Code::new("event_version_unknown");
+/// `enum` and the known versions in `expected` (SPEC-0003 R22). Loading stops, and the ledger
+/// is `unsupported`; `found` is a [`MinimumEngineVersion`], absent before the genesis event.
+pub const EVENT_VERSION_UNKNOWN: FoundCode<MinimumEngineVersion> =
+    FoundCode::new("event_version_unknown");
 
 impl<F> fmt::Debug for FoundCode<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1241,8 +1265,8 @@ mod tests {
             LEDGER_GENESIS.code().clone(),
             LEDGER_TIME_ORDER.code().clone(),
             LEDGER_FORMAT_UNKNOWN,
-            EVENT_KIND_UNKNOWN,
-            EVENT_VERSION_UNKNOWN,
+            EVENT_KIND_UNKNOWN.code().clone(),
+            EVENT_VERSION_UNKNOWN.code().clone(),
         ];
         let broken: Vec<&str> = BROKEN_CHAIN.iter().map(|code| code.code().id()).collect();
         let expected: Vec<&str> = all

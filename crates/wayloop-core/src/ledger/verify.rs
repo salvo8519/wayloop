@@ -31,8 +31,8 @@ use wayloop_schemas::hash::{Revision, Sha256};
 use wayloop_schemas::number::integer;
 use wayloop_schemas::state::Integrity;
 use wayloop_schemas::time::Timestamp;
-use wayloop_schemas::value::{CommonDirPath, Line};
-use wayloop_schemas::{FoundCode, KeptErrors};
+use wayloop_schemas::value::{CommonDirPath, EngineVersion, Line};
+use wayloop_schemas::{FoundCode, KeptErrors, MinimumEngineVersion};
 
 use super::encode::{Last, event_hash, genesis_prev_hash, refused_numbers};
 use super::{
@@ -95,21 +95,27 @@ pub struct TornTail {
     pub seq: Seq,
 }
 
-/// Why verification stopped: the errors of the first line that failed, and whether the chain is
-/// broken, which a code of [`BROKEN_CHAIN`] tells.
+/// Why verification stopped: the errors of the first line that failed, and the integrity of
+/// the ledger they give.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stopped {
     report: ErrorReport,
-    broken: bool,
+    integrity: Integrity,
 }
 
 impl Stopped {
-    /// The stop for `report`, broken when one of its errors has a code of [`BROKEN_CHAIN`].
+    /// The stop for `report`: `broken` when one of its errors has a code of [`BROKEN_CHAIN`],
+    /// `unsupported` otherwise.
     fn new(report: ErrorReport) -> Box<Self> {
         let broken = report
             .errors()
             .any(|error| BROKEN_CHAIN.iter().any(|code| code.code() == error.code()));
-        Box::new(Self { report, broken })
+        let integrity = if broken {
+            Integrity::Broken
+        } else {
+            Integrity::Unsupported
+        };
+        Box::new(Self { report, integrity })
     }
 
     /// Every error of the line that failed, in the order of the checks.
@@ -119,17 +125,14 @@ impl Stopped {
     }
 
     /// The integrity of the ledger: `broken` when an error of the line has the effect "Broken
-    /// chain" of the table Integrity of SPEC-0003 (R4); `None` when loading stopped on a value
-    /// the engine does not know or on an event that breaks its contract (R8, R22, R23), for
-    /// which the specification gives no integrity. Every append is refused in both cases
-    /// ([`Chain::refuses_appends`]).
+    /// chain" of the table Integrity of SPEC-0003 (R4), which a person recovers (R34);
+    /// `unsupported` when loading stopped on a kind, a version or a format the engine does not
+    /// know, or on an event that breaks its contract (R8, R22, R23), which a newer engine reads
+    /// (#441, decided by the maintainer on 2026-12-06, review of #442). Every append is refused
+    /// in both cases ([`Chain::refuses_appends`]).
     #[must_use]
-    pub const fn integrity(&self) -> Option<Integrity> {
-        if self.broken {
-            Some(Integrity::Broken)
-        } else {
-            None
-        }
+    pub const fn integrity(&self) -> Integrity {
+        self.integrity
     }
 }
 
@@ -149,8 +152,8 @@ pub struct Chain<'s> {
     format: Option<LedgerFormat>,
     last: Option<Last>,
     recorded_at: Option<Timestamp>,
-    min_engine_version: Option<String>,
-    stopped: bool,
+    min_engine_version: Option<EngineVersion>,
+    stopped: Option<Integrity>,
 }
 
 /// The place of a line: its segment and its line in it, from 1.
@@ -187,7 +190,7 @@ impl<'s> Chain<'s> {
             last: None,
             recorded_at: None,
             min_engine_version: None,
-            stopped: false,
+            stopped: None,
         }
     }
 
@@ -202,15 +205,15 @@ impl<'s> Chain<'s> {
     /// `min_engine_version_raised`, or of the genesis event when there is none (SPEC-0003 R22);
     /// `None` before the genesis event.
     #[must_use]
-    pub fn min_engine_version(&self) -> Option<&str> {
-        self.min_engine_version.as_deref()
+    pub const fn min_engine_version(&self) -> Option<&EngineVersion> {
+        self.min_engine_version.as_ref()
     }
 
     /// Whether every append is refused: verification stopped at a line, whatever its code
     /// (SPEC-0003 R4, R8, R22, R23).
     #[must_use]
     pub const fn refuses_appends(&self) -> bool {
-        self.stopped
+        self.stopped.is_some()
     }
 
     /// Verifies `bytes`, the segment at `segment`, after the segments already verified; `last`
@@ -227,13 +230,16 @@ impl<'s> Chain<'s> {
         bytes: &[u8],
         last: bool,
     ) -> Result<Option<TornTail>, Box<Stopped>> {
-        if self.stopped {
-            return Err(Stopped::new(ErrorReport::single(Error::internal(
-                "The verification of the ledger stopped at an earlier line.",
-            ))));
+        if let Some(integrity) = self.stopped {
+            return Err(Box::new(Stopped {
+                report: ErrorReport::single(Error::internal(
+                    "The verification of the ledger stopped at an earlier line.",
+                )),
+                integrity,
+            }));
         }
         let outcome = self.lines(segment, bytes, last);
-        self.stopped = outcome.is_err();
+        self.stopped = outcome.as_ref().err().map(|stopped| stopped.integrity);
         outcome
     }
 
@@ -392,10 +398,11 @@ impl<'s> Chain<'s> {
                 None
             };
             // The minimum a genesis event records is its own (R22).
+            let own = payload_text(members, member::MIN_ENGINE_VERSION).map(EngineVersion::new);
             let minimum = if genesis {
-                payload_text(members, member::MIN_ENGINE_VERSION)
+                own.as_ref()
             } else {
-                self.min_engine_version.as_deref()
+                self.min_engine_version.as_ref()
             };
             (format, self.check_kind(&mut push, &parsed, minimum))
         };
@@ -514,16 +521,28 @@ impl<'s> Chain<'s> {
     }
 
     /// Step (8) (R22, R8): the kind is registered and its version known, else loading stops
-    /// with the known values in `expected` and `minimum`, the minimum engine version, in the
-    /// message; then the errors of the event against the schema of its kind, the first ones
+    /// with the known values in `expected` and `minimum`, the minimum engine version, in
+    /// `found` when the ledger records one; then the errors of the event against the schema of its kind, the first ones
     /// kept and the others counted, or, when the schema accepts it, the refusal of its type.
     fn check_kind(
         &self,
         push: &mut impl FnMut(Error),
         parsed: &Parsed<'_>,
-        minimum: Option<&str>,
+        minimum: Option<&EngineVersion>,
     ) -> KeptErrors {
-        let minimum = minimum.unwrap_or("not recorded");
+        let unknown = |code: &FoundCode<MinimumEngineVersion>, message: String, pointer, reason| {
+            match minimum {
+                Some(minimum) => code.error(
+                    message,
+                    pointer,
+                    reason,
+                    &MinimumEngineVersion {
+                        min_engine_version: minimum.clone(),
+                    },
+                ),
+                None => Error::new(code.code().clone(), message, pointer, reason),
+            }
+        };
         let index = text_of(parsed.members, member::KIND).and_then(|kind| {
             EVENTS
                 .binary_search_by(|contract| contract.name.cmp(kind))
@@ -532,13 +551,12 @@ impl<'s> Chain<'s> {
         let registered =
             index.and_then(|index| Some((EVENTS.get(index)?, self.schemas.schemas.get(index)?)));
         let Some((contract, (schema, file))) = registered else {
-            let message = format!(
-                "The kind of the event is not registered by this engine; the ledger records the \
-                 minimum engine version {minimum}."
-            );
+            let message = "The kind of the event is not registered by this engine; a newer \
+                           engine reads it."
+                .to_owned();
             push(
-                Error::new(
-                    EVENT_KIND_UNKNOWN,
+                unknown(
+                    &EVENT_KIND_UNKNOWN,
                     message,
                     Pointer::root().join(member::KIND),
                     Reason::Enum,
@@ -551,13 +569,13 @@ impl<'s> Chain<'s> {
         let version = parsed.members.get(member::SCHEMA_VERSION).and_then(integer);
         if version != Some(i128::from(current)) {
             let message = format!(
-                "The version of the schema of {} is not known to this engine; the ledger records \
-                 the minimum engine version {minimum}.",
+                "The version of the schema of {} is not known to this engine; a newer engine \
+                 reads it.",
                 contract.name
             );
             push(
-                Error::new(
-                    EVENT_VERSION_UNKNOWN,
+                unknown(
+                    &EVENT_VERSION_UNKNOWN,
                     message,
                     Pointer::root().join(member::SCHEMA_VERSION),
                     Reason::Enum,
@@ -591,9 +609,9 @@ impl<'s> Chain<'s> {
         let version = payload_text(parsed.members, member::MIN_ENGINE_VERSION);
         if format.is_some() {
             self.format = format;
-            self.min_engine_version = version.map(str::to_owned);
+            self.min_engine_version = version.map(EngineVersion::new);
         } else if text_of(parsed.members, member::KIND) == Some(MinEngineVersionRaised::KIND.id()) {
-            self.min_engine_version = version.map(str::to_owned);
+            self.min_engine_version = version.map(EngineVersion::new);
         }
         self.recorded_at.clone_from(&parsed.recorded_at);
         self.last = Some(Last { seq, hash });

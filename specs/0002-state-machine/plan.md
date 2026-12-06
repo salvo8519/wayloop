@@ -213,7 +213,7 @@ pub fn next_steps(state: &State, integrity: Integrity, free_workers: u32, verifi
 pub fn genesis(configuration: &Configuration, ledger_id: LedgerId, at: Timestamp)
     -> Result<Vec<Event>, ErrorReport>; // ledger_created, limits_set, policy_set (S2)
 
-pub enum Integrity { Valid, Broken, Regressed }
+pub enum Integrity { Valid, Broken, Regressed, Unsupported } // Unsupported: #441, decided by the maintainer on 2026-12-06, review of #442
 
 pub struct Transition {
     pub id: TransitionId,          // I0 to I54, S1 to S6, G1 to G7, P1 to P17

@@ -509,6 +509,11 @@ crate::contract_enum! {
         Broken = "broken",
         /// A derived file or a publication is ahead of the chain (SPEC-0003 R49).
         Regressed = "regressed",
+        /// The ledger holds a kind, a version or a format that this engine does not know, or an
+        /// event that breaks its contract: a newer engine is needed to read it, not a recovery
+        /// (SPEC-0003 R8, R22, R23; #441, decided by the maintainer on 2026-12-06, review of
+        /// #442).
+        Unsupported = "unsupported",
     }
 }
 
@@ -933,7 +938,8 @@ mod tests {
         assert!(
             RiskTier::Small < RiskTier::Substantial && RiskTier::Substantial < RiskTier::Contract
         );
-        assert_eq!(ids(&Integrity::ALL), ["valid", "broken", "regressed"]);
+        let integrity = ["valid", "broken", "regressed", "unsupported"];
+        assert_eq!(ids(&Integrity::ALL), integrity);
         // SPEC-0002, Project phase: in the order the rows are evaluated.
         assert_eq!(
             ids(&Phase::ALL),

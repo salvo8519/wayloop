@@ -17,8 +17,8 @@ use wayloop_core::ledger::encode::{Last, event_hash, finish, genesis_prev_hash, 
 use wayloop_core::ledger::verify::{Chain, EventSchemas, Stopped, TornTail};
 use wayloop_core::ledger::{
     EVENT_KIND_UNKNOWN, EVENT_SCHEMA, EVENT_TOO_LARGE, EVENT_VERSION_UNKNOWN, FORMAT_VERSION,
-    LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS, LEDGER_LINE_MALFORMED,
-    LEDGER_SEQUENCE_GAP, LINE_LIMIT_BYTES,
+    LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS, LEDGER_HASH_MISMATCH,
+    LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LINE_LIMIT_BYTES,
 };
 use wayloop_core::{Error, Reason, Source};
 use wayloop_schemas::event::Seq;
@@ -26,7 +26,7 @@ use wayloop_schemas::event::kinds::LINE_LIMIT_MIN_BYTES;
 use wayloop_schemas::event::values::ByteLimit;
 use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::state::Integrity;
-use wayloop_schemas::value::{CommonDirPath, Line};
+use wayloop_schemas::value::{CommonDirPath, EngineVersion, Line};
 
 /// The path of the first segment, relative to the git common directory.
 const SEGMENT: &str = "wayloop/ledger/000000000000.jsonl";
@@ -115,9 +115,8 @@ impl Verified {
         self.outcome.as_ref().err().map(AsRef::as_ref)
     }
 
-    fn integrity(&self) -> Option<Integrity> {
-        self.stopped()
-            .map_or(Some(Integrity::Valid), Stopped::integrity)
+    fn integrity(&self) -> Integrity {
+        self.stopped().map_or(Integrity::Valid, Stopped::integrity)
     }
 }
 
@@ -190,7 +189,7 @@ fn ac56_a_ledger_finished_from_its_genesis_event_verifies_to_its_last_event() {
     // The third event is recorded earlier than the second: verification stops on it.
     let text = ledger(events);
     let verified = verify(&segment(), text.as_bytes());
-    assert_eq!(verified.integrity(), Some(Integrity::Broken));
+    assert_eq!(verified.integrity(), Integrity::Broken);
     assert_eq!(verified.chain().last(), Some(finished[1].last()));
     let text = ledger(vec![
         genesis(),
@@ -198,9 +197,15 @@ fn ac56_a_ledger_finished_from_its_genesis_event_verifies_to_its_last_event() {
         renewal("2027-01-15T09:00:05Z"),
     ]);
     let verified = verify(&segment(), text.as_bytes());
-    assert_eq!(verified.integrity(), Some(Integrity::Valid));
+    assert_eq!(verified.integrity(), Integrity::Valid);
     assert_eq!(verified.chain().last().unwrap().seq, Seq::new(2));
-    assert_eq!(verified.chain().min_engine_version(), Some("0.1.0"));
+    assert_eq!(
+        verified
+            .chain()
+            .min_engine_version()
+            .map(EngineVersion::as_str),
+        Some("0.1.0")
+    );
     assert_eq!(verified.torn_tail(), None);
 }
 
@@ -297,7 +302,7 @@ fn ac26_a_number_to_append_is_read_by_value() {
     assert!(text.contains(r#""payload":{"bytes":1000,"#), "{text}");
     assert_eq!(
         verify(&segment(), text.as_bytes()).integrity(),
-        Some(Integrity::Valid)
+        Integrity::Valid
     );
     // A stored line that holds `1000.0` is not canonical.
     let stored = text.replacen(r#""bytes":1000,"#, r#""bytes":1000.0,"#, 1);
@@ -351,7 +356,7 @@ fn a_stored_fraction_is_found_after_any_number_of_integers_out_of_range() {
     let report = verified.stopped().unwrap().report();
     assert_eq!(report.errors().count(), 100);
     assert_eq!(report.omitted().get(), 50);
-    assert_eq!(verified.integrity(), Some(Integrity::Broken));
+    assert_eq!(verified.integrity(), Integrity::Broken);
 }
 
 #[test]
@@ -373,7 +378,7 @@ fn r8_a_stored_event_is_checked_against_the_schema_of_its_kind_and_its_type() {
     assert_eq!(error.reason(), Reason::Range);
     assert_eq!(error.pointer().as_str(), "/payload/bytes");
     assert_eq!(error.location(), Some(&at_line(2)));
-    assert_eq!(verified.integrity(), None);
+    assert_eq!(verified.integrity(), Integrity::Unsupported);
     assert!(verified.chain().refuses_appends());
     // A member that the schema does not know.
     let unknown = event("lease_renewed", AT, &json!({"note": "x"}));
@@ -541,7 +546,7 @@ fn ac12_a_ledger_starts_with_one_genesis_event_of_a_known_format() {
         assert_eq!(error.pointer().as_str(), format!("/payload/{member}"));
         assert_eq!(error.expected(), expected.as_array().map(Vec::as_slice));
         assert_eq!(error.found(), None);
-        assert_eq!(verified.integrity(), None);
+        assert_eq!(verified.integrity(), Integrity::Unsupported);
         assert!(verified.chain().refuses_appends());
     }
     // A line limit below the least limit: no list of accepted values, the bound in the message.
@@ -567,25 +572,31 @@ fn ac17_a_kind_or_a_version_the_engine_does_not_know_stops_loading() {
         ledger(vec![genesis(), raised, future]).as_bytes(),
     );
     let error = verified.stopped().unwrap().report().first().clone();
-    assert_eq!(error.code(), &EVENT_KIND_UNKNOWN);
+    assert_eq!(error.code(), EVENT_KIND_UNKNOWN.code());
     assert_eq!(error.reason(), Reason::Enum);
     assert_eq!(error.pointer().as_str(), "/kind");
     assert!(error.expected().unwrap().contains(&json!("ledger_created")));
-    assert!(error.message().contains("0.3.0"), "{}", error.message());
+    assert_eq!(error.found(), Some(&json!({"min_engine_version": "0.3.0"})));
     assert_eq!(error.location(), Some(&at_line(3)));
-    assert_eq!(verified.integrity(), None);
+    assert_eq!(verified.integrity(), Integrity::Unsupported);
     assert!(verified.chain().refuses_appends());
-    assert_eq!(verified.chain().min_engine_version(), Some("0.3.0"));
+    assert_eq!(
+        verified
+            .chain()
+            .min_engine_version()
+            .map(EngineVersion::as_str),
+        Some("0.3.0")
+    );
     assert_eq!(verified.chain().last().unwrap().seq, Seq::new(1));
 
     let mut later = renewal(AT);
     later.insert("schema_version".to_owned(), 99.into());
     let error = first_error(&ledger(vec![genesis(), later]));
-    assert_eq!(error.code(), &EVENT_VERSION_UNKNOWN);
+    assert_eq!(error.code(), EVENT_VERSION_UNKNOWN.code());
     assert_eq!(error.reason(), Reason::Enum);
     assert_eq!(error.pointer().as_str(), "/schema_version");
     assert_eq!(error.expected(), Some(&[json!(1)][..]));
-    assert!(error.message().contains("0.1.0"), "{}", error.message());
+    assert_eq!(error.found(), Some(&json!({"min_engine_version": "0.1.0"})));
     // A genesis event of an unknown version reports the minimum of its own payload (R22).
     let mut genesis = genesis_with(|payload| {
         payload.insert("min_engine_version".to_owned(), "0.2.0".into());
@@ -593,8 +604,9 @@ fn ac17_a_kind_or_a_version_the_engine_does_not_know_stops_loading() {
     genesis.insert("schema_version".to_owned(), 99.into());
     let verified = verify(&segment(), ledger(vec![genesis]).as_bytes());
     let error = verified.stopped().unwrap().report().first().clone();
-    assert_eq!(error.code(), &EVENT_VERSION_UNKNOWN);
-    assert!(error.message().contains("0.2.0"), "{}", error.message());
+    assert_eq!(error.code(), EVENT_VERSION_UNKNOWN.code());
+    assert_eq!(error.found(), Some(&json!({"min_engine_version": "0.2.0"})));
+    assert_eq!(verified.integrity(), Integrity::Unsupported);
     assert!(verified.chain().refuses_appends());
 }
 
@@ -603,7 +615,7 @@ fn ac65_a_line_without_a_line_feed_is_a_torn_tail_only_at_the_end_of_the_last_se
     let text = ledger(vec![genesis(), renewal(AT)]);
     let cut = text.len() - 20;
     let verified = verify(&segment(), &text.as_bytes()[..cut]);
-    assert_eq!(verified.integrity(), Some(Integrity::Valid));
+    assert_eq!(verified.integrity(), Integrity::Valid);
     let torn = verified.torn_tail().unwrap();
     assert_eq!(torn.line, Line::new(NonZeroU64::new(2).unwrap()));
     assert_eq!(torn.seq, Seq::new(1));
@@ -616,7 +628,7 @@ fn ac65_a_line_without_a_line_feed_is_a_torn_tail_only_at_the_end_of_the_last_se
     let error = stopped.report().first();
     assert_eq!(error.code(), LEDGER_LINE_MALFORMED.code());
     assert_eq!(error.reason(), Reason::Syntax);
-    assert_eq!(stopped.integrity(), Some(Integrity::Broken));
+    assert_eq!(stopped.integrity(), Integrity::Broken);
     assert!(chain.refuses_appends());
     // A malformed line that is not the last line of the segment.
     let lines: Vec<&str> = text.lines().collect();
@@ -664,4 +676,35 @@ fn the_chain_continues_from_one_segment_to_the_next() {
     assert_eq!(stopped.report().first().expected(), Some(&[json!(2)][..]));
     // A chain that stopped is not used again.
     assert!(chain.segment(&segment(), b"", true).is_err());
+}
+
+#[test]
+fn ac2_an_edited_line_whose_hash_was_not_written_again_is_a_hash_mismatch() {
+    // The last line, so that no later `prev_hash` reveals the edit: only the hash does.
+    let text = ledger(vec![genesis(), renewal(AT)]);
+    let edited = text.replacen(r#""issue":12"#, r#""issue":13"#, 1);
+    let error = first_error(&edited);
+    assert_eq!(error.code(), LEDGER_HASH_MISMATCH.code());
+    assert_eq!(error.reason(), Reason::Conflict);
+    assert_eq!(error.pointer().as_str(), "/hash");
+    assert_eq!(error.location(), Some(&at_line(2)));
+    let event: Value = serde_json::from_str(edited.lines().nth(1).unwrap()).unwrap();
+    let computed = event_hash(event.as_object().unwrap());
+    assert_eq!(error.expected(), Some(&[json!(computed.as_str())][..]));
+    assert_eq!(error.found().unwrap()["value"], event["hash"]);
+}
+
+#[test]
+fn ac17_a_first_line_of_an_unknown_kind_has_no_minimum_to_report() {
+    let verified = verify(
+        &segment(),
+        ledger(vec![event("future_kind", AT, &json!({}))]).as_bytes(),
+    );
+    let report = verified.stopped().unwrap().report();
+    let unknown = report
+        .errors()
+        .find(|error| error.code() == EVENT_KIND_UNKNOWN.code())
+        .unwrap();
+    assert_eq!(unknown.found(), None);
+    assert_eq!(verified.integrity(), Integrity::Broken);
 }
