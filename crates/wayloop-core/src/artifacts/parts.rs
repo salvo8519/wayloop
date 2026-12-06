@@ -49,7 +49,6 @@ use wayloop_schemas::artifact::{ArtifactKind, OperationKind, Verification};
 use wayloop_schemas::validate::Status;
 use wayloop_schemas::value::RequirementId;
 
-use super::allocate::{by_value, incremented};
 use super::codes;
 use super::duplicates;
 use super::identifiers::{Carriers, Indexed, first, id_pointer};
@@ -89,9 +88,9 @@ pub fn next_requirement<'r>(
         .map(RequirementId::as_str)
         .filter(|id| format::accepts(Format::RequirementId, id))
         .filter_map(|id| id.strip_prefix(prefix))
-        .max_by(|a, b| by_value(a, b))
+        .max_by(|a, b| format::by_value(a, b))
         .unwrap_or("0");
-    RequirementId::new(format!("{prefix}{}", incremented(highest)))
+    RequirementId::new(format!("{prefix}{}", format::incremented(highest)))
 }
 
 /// The errors of the parts of every artifact of `index` that passed its schema, in the order of

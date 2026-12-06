@@ -4,6 +4,8 @@
 //! Every check works on ASCII and reads the text once; no regular expression is involved. A
 //! fix is offered only when it is a value the format accepts and differs from the text.
 
+use core::cmp::Ordering;
+
 use wayloop_schemas::event::checklist::{ITEM_PREFIX, ItemId};
 use wayloop_schemas::hash::{CommitSha, Sha256, is_lower_hex};
 // The written forms of numbers are shared with the reading of the contract types, so that the
@@ -151,11 +153,15 @@ const fn sequence_prefix(format: Format) -> Option<&'static str> {
 /// one number after one prefix, as an artifact of one type and a milestone do, or when `text`
 /// is not in its form.
 pub(crate) fn identifier_number(format: Format, text: &str) -> Option<&str> {
-    if !matches!(shape(format), Shape::Sequence([_]) | Shape::Milestone) || !accepts(format, text) {
+    let digits = match shape(format) {
+        Shape::Sequence([prefix]) => text.strip_prefix(prefix)?.strip_prefix('-')?,
+        Shape::Milestone => text.strip_prefix(MILESTONE_PREFIX)?,
+        _ => return None,
+    };
+    if !accepts(format, text) {
         return None;
     }
-    let head = text.trim_end_matches(|c: char| c.is_ascii_digit()).len();
-    number(text.get(head..)?)
+    number(digits)
 }
 
 /// The identifier of `format` whose number is `digits`, ASCII digits without a leading zero
@@ -189,6 +195,34 @@ fn milestone_id(digits: &str) -> String {
 
 /// The prefix of a milestone identifier.
 const MILESTONE_PREFIX: &str = "M";
+
+/// The prefix of the identifier of a hand-over record, `HANDOVER-<issue>-<k>`.
+const HANDOVER_PREFIX: &str = "HANDOVER";
+
+/// The order of two decimal numbers written without a leading zero, or `0`: the longer is the
+/// greater, and two of one length compare as text.
+pub(crate) fn by_value(a: &str, b: &str) -> Ordering {
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+/// The decimal number `digits`, ASCII digits without a leading zero or `0`, plus one.
+pub(crate) fn incremented(digits: &str) -> String {
+    let mut bytes: Vec<u8> = digits.bytes().collect();
+    let mut carry = true;
+    for byte in bytes.iter_mut().rev() {
+        if *byte == b'9' {
+            *byte = b'0';
+        } else {
+            *byte += 1;
+            carry = false;
+            break;
+        }
+    }
+    if carry {
+        bytes.insert(0, b'1');
+    }
+    bytes.into_iter().map(char::from).collect()
+}
 
 /// A corrected value for `text`, when one can be derived and `format` accepts it.
 pub(crate) fn fix(format: Format, text: &str) -> Option<String> {
@@ -224,7 +258,8 @@ impl Shape {
                 .strip_prefix(MILESTONE_PREFIX)
                 .is_some_and(|n| n == "0" || is_counter(n)),
             Shape::Handover => text
-                .strip_prefix("HANDOVER-")
+                .strip_prefix(HANDOVER_PREFIX)
+                .and_then(|rest| rest.strip_prefix('-'))
                 .and_then(|rest| rest.split_once('-'))
                 .is_some_and(|(issue, k)| is_counter(issue) && is_counter(k)),
             Shape::Part(prefix) => text.strip_prefix(prefix).is_some_and(is_counter),
@@ -275,9 +310,13 @@ impl Shape {
             Shape::Milestone => after_prefix(text, &["MILESTONE", MILESTONE_PREFIX])
                 .and_then(number)
                 .map(milestone_id),
-            Shape::Handover => after_prefix(text, &["HANDOVER"]).and_then(|rest| {
+            Shape::Handover => after_prefix(text, &[HANDOVER_PREFIX]).and_then(|rest| {
                 let (issue, k) = rest.split_once('-')?;
-                Some(format!("HANDOVER-{}-{}", number(issue)?, number(k)?))
+                Some(format!(
+                    "{HANDOVER_PREFIX}-{}-{}",
+                    number(issue)?,
+                    number(k)?
+                ))
             }),
             Shape::Part(prefix) => part_fix(prefix, text),
             Shape::Item => part_fix(ITEM_PREFIX, text),

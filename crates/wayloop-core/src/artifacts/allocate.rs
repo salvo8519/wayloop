@@ -71,7 +71,7 @@ impl Allocator {
     /// `HANDOVER-<issue>-<k>` is numbered within its issue (SPEC-0001, Identifiers).
     pub fn allocate(&mut self, kind: ArtifactKind) -> Option<String> {
         let number = match self.highest.get(&kind) {
-            Some(highest) => incremented(highest),
+            Some(highest) => format::incremented(highest),
             None if kind == ArtifactKind::Milestone => "0".to_owned(),
             None => "1".to_owned(),
         };
@@ -84,7 +84,7 @@ impl Allocator {
     fn count(&mut self, kind: ArtifactKind, number: &str) {
         match self.highest.get_mut(&kind) {
             Some(highest) => {
-                if by_value(number, highest) == Ordering::Greater {
+                if format::by_value(number, highest) == Ordering::Greater {
                     number.clone_into(highest);
                 }
             }
@@ -93,31 +93,6 @@ impl Allocator {
             }
         }
     }
-}
-
-/// The order of two decimal numbers written without a leading zero, or `0`: the longer is the
-/// greater, and two of one length compare as text.
-pub(super) fn by_value(a: &str, b: &str) -> Ordering {
-    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
-}
-
-/// The decimal number `digits`, ASCII digits without a leading zero or `0`, plus one.
-pub(super) fn incremented(digits: &str) -> String {
-    let mut bytes: Vec<u8> = digits.bytes().collect();
-    let mut carry = true;
-    for byte in bytes.iter_mut().rev() {
-        if *byte == b'9' {
-            *byte = b'0';
-        } else {
-            *byte += 1;
-            carry = false;
-            break;
-        }
-    }
-    if carry {
-        bytes.insert(0, b'1');
-    }
-    bytes.into_iter().map(char::from).collect()
 }
 
 #[cfg(test)]

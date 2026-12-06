@@ -31,8 +31,10 @@ fn ac32_after_task_9999_the_next_is_task_10000() {
 
 #[test]
 fn the_next_identifier_follows_the_highest_number_not_the_highest_text() {
-    let cases: [(&[&str], &str); 6] = [
+    let cases: [(&[&str], &str); 8] = [
+        (&["TASK-0000"], "TASK-0001"),
         (&["TASK-0001"], "TASK-0002"),
+        (&["TASK-0999"], "TASK-1000"),
         (&["TASK-0099"], "TASK-0100"),
         (&["TASK-10000"], "TASK-10001"),
         // Numbers, not texts: TASK-10000 is above TASK-9999, in any order.
@@ -67,23 +69,29 @@ fn a_number_beyond_every_integer_type_is_incremented_as_text() {
 
 #[test]
 fn a_kind_with_no_identifier_yet_starts_at_its_first_number() {
-    for kind in ArtifactKind::ALL {
-        let expected = match kind {
-            ArtifactKind::Handover => None,
-            // Milestones are numbered from M0 (SPEC-0001, Identifiers).
-            ArtifactKind::Milestone => Some("M0".to_owned()),
-            _ => format::numbered(artifact_id_format(kind), "1"),
-        };
-        assert_eq!(next(&[], kind), expected, "{kind}");
+    // Written out, not derived from the format, so that the test is independent of the code
+    // that builds the identifiers. Milestones are numbered from M0 and a hand-over has no
+    // allocator (SPEC-0001, Identifiers).
+    let expected: [(ArtifactKind, Option<&str>); 10] = [
+        (ArtifactKind::Brief, Some("BRIEF-0001")),
+        (ArtifactKind::CouncilReport, Some("COUNCIL-0001")),
+        (ArtifactKind::Gate, Some("GATE-0001")),
+        (ArtifactKind::Milestone, Some("M0")),
+        (ArtifactKind::Epic, Some("EPIC-0001")),
+        (ArtifactKind::Story, Some("STORY-0001")),
+        (ArtifactKind::Specification, Some("SPEC-0001")),
+        (ArtifactKind::Change, Some("CHANGE-0001")),
+        (ArtifactKind::Task, Some("TASK-0001")),
+        (ArtifactKind::Handover, None),
+    ];
+    assert_eq!(
+        expected.map(|(kind, _)| kind),
+        ArtifactKind::ALL,
+        "one row per kind, in the order of ArtifactKind::ALL"
+    );
+    for (kind, id) in expected {
+        assert_eq!(next(&[], kind).as_deref(), id, "{kind}");
     }
-    assert_eq!(
-        next(&[], ArtifactKind::Brief).as_deref(),
-        Some("BRIEF-0001")
-    );
-    assert_eq!(
-        next(&[], ArtifactKind::CouncilReport).as_deref(),
-        Some("COUNCIL-0001")
-    );
 }
 
 #[test]
