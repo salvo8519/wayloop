@@ -273,8 +273,8 @@ mod tests {
         reported,
     };
 
-    /// An input beyond the counted bytes of an input in few bytes of text: one more value than
-    /// the bound allows, each counted [`VALUE_COST_BYTES`] for a text of two bytes. Its canonical
+    /// An input beyond the counted bytes of an input in few bytes of text: more values than the
+    /// bound allows, each counted [`VALUE_COST_BYTES`] for a text of two bytes. Its canonical
     /// JSON, which the envelope hashes, takes about 1 MiB, where one string beyond the bound
     /// takes 64 MiB and most of the time of the unit tests in a debug build (#430). The bound of
     /// one long string is tested where it is counted
