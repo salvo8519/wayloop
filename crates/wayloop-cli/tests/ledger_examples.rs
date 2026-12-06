@@ -42,7 +42,9 @@ fn ac46_each_pull_request_event_of_the_valid_ledger_passes_its_schema() {
         let schema = contract_schema(file.registered, file.direction).unwrap();
         let errors = Schema::load(&schema)
             .unwrap()
-            .validate(&event, Code::new("event_schema"));
+            .validate(&event, Code::new("event_schema"))
+            .kept()
+            .to_vec();
         assert_eq!(errors, [], "{kind}");
         assert_eq!((file.registered.reread)(&event).unwrap(), event, "{kind}");
         kinds.push(kind);

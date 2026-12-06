@@ -2,6 +2,7 @@
 //! AC13, AC36). The specification of this repository normalises with no error in the tests of
 //! `wayloop-runtime`, which read files; the contract cases are in `tests/contract/validate/v1/`.
 
+use core::fmt::Write as _;
 use core::num::NonZeroU64;
 
 use serde_json::{Value, json};
@@ -840,4 +841,59 @@ fn a_closing_fence_may_be_followed_by_tabs() {
     let (_, errors) = normalised(&text);
     let reasons: Vec<Reason> = errors.iter().map(Error::reason).collect();
     assert_eq!(reasons, [Reason::Duplicate], "{errors:?}");
+}
+
+#[test]
+fn a_withheld_member_beyond_the_cap_is_neither_listed_nor_counted() {
+    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
+    // #423: a member the normalisation withheld, for a fault it reports, gives no error of the
+    // schema, listed or counted, whatever the number of errors before it. Each criterion
+    // verified by a judge without a rubric is one error of the schema; the criterion at
+    // `withheld` has a verification with no mapped word. The oracle is the rule: the fault of
+    // the normalisation, then one error per other criterion, the first `REPORT_ERRORS_MAX`
+    // listed and the others counted.
+    let criteria = REPORT_ERRORS_MAX + 20;
+    let withheld = REPORT_ERRORS_MAX + 10;
+    let mut section = String::new();
+    for i in 0..criteria {
+        let verification = if i == withheld {
+            "reading the log"
+        } else {
+            "judge"
+        };
+        writeln!(
+            section,
+            "- **AC{}** (R1): Given a log, when read, then it is shown. Verification: \
+             {verification}.",
+            i + 1
+        )
+        .unwrap();
+    }
+    let (head, rest) = EXAMPLE.split_once("- **AC1**").unwrap();
+    let (_, tail) = rest.split_once("\n## Interfaces").unwrap();
+    let text = format!("{head}{section}\n## Interfaces{tail}");
+    let input = json!({"documents": linked(vec![
+        json!({"format": "markdown", "text": text, "origin": {"file": FILE}})
+    ])});
+    let (outcome, _, _) = crate::artifacts::run_with(&input, &kinds::built().unwrap());
+    let report = outcome.report().unwrap();
+    let every: Vec<(crate::Code, String, Reason)> = core::iter::once((
+        codes::ARTIFACT_SCHEMA,
+        format!("/acceptance_criteria/{withheld}/verification"),
+        Reason::Enum,
+    ))
+    .chain((0..criteria).filter(|i| *i != withheld).map(|i| {
+        (
+            codes::ARTIFACT_SCHEMA,
+            format!("/acceptance_criteria/{i}/rubric"),
+            Reason::Requires,
+        )
+    }))
+    .collect();
+    let listed: Vec<Error> = report.errors().cloned().collect();
+    assert_eq!(found(&listed), every[..REPORT_ERRORS_MAX]);
+    assert_eq!(
+        report.omitted().get(),
+        u64::try_from(every.len() - REPORT_ERRORS_MAX).unwrap()
+    );
 }
