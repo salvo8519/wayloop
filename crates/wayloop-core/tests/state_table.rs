@@ -258,6 +258,15 @@ fn every_guard_names_one_code_of_the_table_errors() {
 }
 
 #[test]
+fn a_rule_is_written_as_its_code() {
+    // A named rule has no spelling of its own: a message that names it writes its code.
+    for rule in RuleId::ALL {
+        assert_eq!(rule.to_string(), rule.code().id());
+    }
+    assert_eq!(RuleId::HeadStale.to_string(), "head_stale");
+}
+
+#[test]
 fn every_refused_or_recorded_code_is_produced_by_a_guard_or_a_rule() {
     // AC55: every code with the severity `refusal` or `recorded` is named by a guard or a named
     // rule. A selector has no code: its type has none.
@@ -354,6 +363,24 @@ fn each_named_condition_is_cited_by_exactly_the_places_of_its_column_cited_by() 
         );
     }
     assert_eq!(expected.len(), ConditionId::ALL.len());
+}
+
+#[test]
+fn a_clause_reads_the_named_condition_it_names_and_a_selector_reads_none() {
+    // `When` and `Unless` read their condition; a selector, the selection of another row and
+    // the clauses of one input read none of their own.
+    const INNER: &[Select] = &[Select::When(ConditionId::StaleHead)];
+    let condition = ConditionId::StaleHead;
+    assert_eq!(Select::When(condition).condition(), Some(condition));
+    assert_eq!(Select::Unless(condition).condition(), Some(condition));
+    for clause in [
+        Select::Is(SelectorId::Held),
+        Select::Not(SelectorId::Held),
+        Select::NotRow(TransitionId::I4),
+        Select::ForInput(InputKind::Chained, INNER),
+    ] {
+        assert_eq!(clause.condition(), None, "{clause:?}");
+    }
 }
 
 #[test]
