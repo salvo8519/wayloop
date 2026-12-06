@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 222fd1539265
+source_hash: 8e2c9ed99e28
 ---
 # Codici di errore del ledger e della macchina a stati
 
@@ -58,7 +58,7 @@ un solo significato:
 | `transition_not_allowed` | `state` | rifiuto, disponibilità | Gli stati da cui la transizione è consentita | Nessuno | Un input che nessuna transizione dello stato corrente accetta, o la presa in carico di una issue `done` o `superseded` |
 | `issue_on_hold` | `state` | disponibilità, rifiuto | Nessuno | Nessuno | La issue ha un blocco: non è pronta e nessun nuovo dispatch parte |
 | `checkout_held` | `conflict` (SPEC-0003 R10) | disponibilità | Nessuno | `{holder, lease_ends_at}`: il detentore del checkout, un identificatore di attore, e la fine del lease della sua sessione, un `Timestamp` | La issue è in checkout presso una sessione |
-| `checkout_not_held` | `state` (SPEC-0003 R48) | rifiuto | Nessuno | Il detentore del checkout della issue, o della sessione nominata; assente quando la issue non ha checkout | Il mittente non detiene il checkout o la sessione su cui agisce |
+| `checkout_not_held` | `state` (SPEC-0003 R48) | rifiuto | Nessuno | Il detentore del checkout della issue, o della sessione nominata, un identificatore di attore; assente quando la issue non ha checkout | Il mittente non detiene il checkout o la sessione su cui agisce |
 | `lane_busy` | `conflict` | disponibilità | Nessuno | La issue che occupa la corsia, un numero di issue | Un'altra issue occupa la corsia della issue, o la corsia che la issue attende |
 | `not_in_lane` | `missing` | disponibilità | Nessuno | Nessuno | La issue non è in nessuna corsia, o la sua area non è un'area della policy registrata |
 | `awaiting_external` | `state` | disponibilità | Nessuno | Nessuno | La issue attende una persona o il tracker, non un agente |

@@ -7,9 +7,9 @@
 //! the core in the same form and compares it with the copy, line by line, each line named by
 //! the identifier of its row: a row added, removed or changed on one side fails with that
 //! identifier (AC54); each line holds the effects and the selectors of the row, so that a row
-//! losing an effect or a selector fails too. It also checks the map of guards and codes both ways (AC55), the named
-//! conditions and the places that cite them, the retired row I40 and the project rows outside
-//! the slice, and the data of the profiles and of the checklists.
+//! losing an effect or a selector fails too. It also checks the map of guards and codes both
+//! ways (AC55), the named conditions and the places that cite them, the retired row I40 and the
+//! project rows outside the slice, and the data of the profiles and of the checklists.
 
 // A test stops at the line that failed: the restriction lints of the shipped code do not apply.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
@@ -106,8 +106,9 @@ fn target(target: Target) -> String {
     }
 }
 
-fn record(record: &Record) -> String {
-    match record {
+/// The names of a record in the copy, `if:<clause>/<record>` for each record of a condition.
+fn record(record: &Record) -> Vec<String> {
+    let name = match record {
         Record::Event(kind) => kind.id().to_owned(),
         Record::ChecklistEvents => "checklist_events".to_owned(),
         Record::ChecklistEventsOf(row) => format!("checklist_events_of:{row}"),
@@ -123,7 +124,30 @@ fn record(record: &Record) -> String {
         }
         Record::ObservedEvent => "observed_event".to_owned(),
         Record::ArtifactTransitions => "artifact_transitions".to_owned(),
+        Record::If(clause, inner) => {
+            let clause = selector(*clause).join(" ");
+            return inner
+                .iter()
+                .flat_map(self::record)
+                .map(|r| format!("if:{clause}/{r}"))
+                .collect();
+        }
+    };
+    vec![name]
+}
+
+/// Every record of a row, the records of each condition included.
+fn records_of(row: &Transition) -> Vec<&'static Record> {
+    fn flat(records: &'static [Record]) -> Vec<&'static Record> {
+        records
+            .iter()
+            .flat_map(|r| match r {
+                Record::If(_, inner) => flat(inner),
+                other => vec![other],
+            })
+            .collect()
     }
+    flat(row.records)
 }
 
 /// The codes of `guard`, a reference resolved to the guards it names; the guards of a failing
@@ -246,7 +270,7 @@ fn render(id: TransitionId) -> String {
         format!("to {}", set(row.to.iter().map(|t| target(*t)))),
         format!("holds {}", set(holds)),
         format!("attempt {}", if attempt { "yes" } else { "no" }),
-        format!("records {}", list(row.records.iter().map(record), " ")),
+        format!("records {}", list(row.records.iter().flat_map(record), " ")),
         format!(
             "effects {}",
             set(row.effects.iter().flat_map(|e| effect(*e)))
@@ -297,7 +321,8 @@ fn the_events_a_row_records_imply_the_effects_that_they_report() {
     for row in TRANSITIONS {
         // The effects of the row for any of its inputs.
         let effects: Vec<Effect> = row.input.iter().flat_map(|i| effects_at(row, *i)).collect();
-        let records = |kind: EventKind| row.records.contains(&Record::Event(kind));
+        let all = records_of(row);
+        let records = |kind: EventKind| all.contains(&&Record::Event(kind));
         let has = |effect: Effect| effects.contains(&effect);
         let holds = effects
             .iter()
@@ -393,7 +418,7 @@ fn effects_at(row: &Transition, input: InputKind) -> Vec<Effect> {
     let mut found = Vec::new();
     for effect in row.effects {
         match effect {
-            Effect::ForInput(on, inner) if same_input(*on, input) => found.extend(*inner),
+            Effect::ForInput(on, inner) if *on == input => found.extend(*inner),
             Effect::ForInput(..) => {}
             other => found.push(*other),
         }
@@ -844,26 +869,13 @@ fn rollback_blocked_is_no_category_yet_so_its_row_stays_not_held() {
 // its negation, a condition and its negation, the selection of a row and that row, and the pairs
 // of section Named conditions that never hold together.
 
-/// The input kinds two inputs of rows can both be: the same input, a result of any outcome and
-/// a result of a given outcome, never a result refused by its guards and one accepted.
-fn same_input(a: InputKind, b: InputKind) -> bool {
-    match (a, b) {
-        (InputKind::StepResult(x), InputKind::StepResult(y)) => {
-            x == y
-                || (x == ResultOutcome::Any && y != ResultOutcome::Refused)
-                || (y == ResultOutcome::Any && x != ResultOutcome::Refused)
-        }
-        _ => a == b,
-    }
-}
-
 /// The clauses of a row for one input: its clauses for every input and those for that input,
 /// with the clauses a selector stands for, and the state as a clause.
 fn clauses_at(row: &Transition, input: InputKind, state: Source) -> Vec<Select> {
     let mut found = Vec::new();
     for select in row.selectors {
         match select {
-            Select::ForInput(on, inner) if same_input(*on, input) => found.extend(clauses(inner)),
+            Select::ForInput(on, inner) if *on == input => found.extend(clauses(inner)),
             Select::ForInput(..) => {}
             other => found.push(*other),
         }
@@ -1123,7 +1135,7 @@ fn no_two_rows_select_the_same_state_and_input() {
             }
             for state in a.from.iter().filter(|s| b.from.contains(s)) {
                 for input in a.input {
-                    for other in b.input.iter().filter(|o| same_input(*input, **o)) {
+                    for other in b.input.iter().filter(|o| *input == **o) {
                         let ca = clauses_at(a, *input, *state);
                         let cb = clauses_at(b, *other, *state);
                         if !exclusive(&ca, &cb)
@@ -1207,4 +1219,140 @@ fn only_a_rejection_or_a_change_request_at_the_recorded_head_returns_a_merge_to_
         "rows that take a review at merge"
     );
     assert_eq!(RuleId::NoEffect.code().id(), "no_effect");
+}
+
+/// The rows that take `input` at `state`.
+fn rows_taking(state: Source, input: InputKind) -> BTreeSet<TransitionId> {
+    TRANSITIONS
+        .iter()
+        .filter(|row| row.from.contains(&state) && row.input.contains(&input))
+        .map(|row| row.id)
+        .collect()
+}
+
+#[test]
+fn a_result_its_step_does_not_accept_is_recorded_by_i28_or_i29_only() {
+    // AC60 (R18), on the table: a result of a kind or an outcome the step of its dispatch does
+    // not accept reaches only I28 or I29, which record `result_rejected` and count a retry
+    // (I28) or hold the issue (I29); no row of an accepted result takes it.
+    use wayloop_schemas::event::machine::InputName;
+    let at = |step| Source::Issue(IssueState::Step(step));
+    let refused_rows = BTreeSet::from([TransitionId::I28, TransitionId::I29]);
+    let verification = InputKind::Input(InputName::VerificationResult);
+    // A `verification_result` for a dispatch of `build`.
+    assert_eq!(
+        rows_taking(at(IssueStep::Build), verification),
+        BTreeSet::new()
+    );
+    assert_eq!(
+        rows_taking(
+            at(IssueStep::Build),
+            InputKind::Refused(InputName::VerificationResult)
+        ),
+        refused_rows
+    );
+    // A `step_result` with `changes_requested` for a dispatch of `checklist`, refuting an item:
+    // no row takes that outcome, so it is refused, and I28 reopens no item.
+    let refused_step = InputKind::Refused(InputName::StepResult);
+    assert_eq!(
+        rows_taking(at(IssueStep::Checklist), refused_step),
+        refused_rows
+    );
+    let i28 = row(TransitionId::I28).unwrap();
+    assert!(!i28.effects.contains(&Effect::ItemsReopened));
+    assert!(i28.effects.contains(&Effect::RetriesPlusOne));
+    for kind in [
+        <wayloop_schemas::event::kinds::ExecutorCallRecorded as Payload>::KIND,
+        <wayloop_schemas::event::kinds::ResultRejected as Payload>::KIND,
+    ] {
+        let name = kind.id().to_owned();
+        assert!(i28.records.contains(&Record::Event(kind)), "{name}");
+    }
+    // A result of `claim` with an outcome other than `completed` goes to I28, not I5.
+    assert_eq!(
+        rows_taking(
+            at(IssueStep::Claim),
+            InputKind::StepResult(ResultOutcome::Completed)
+        ),
+        BTreeSet::from([TransitionId::I5])
+    );
+    assert_eq!(
+        rows_taking(
+            at(IssueStep::Claim),
+            InputKind::StepResult(ResultOutcome::QuestionRaised)
+        ),
+        BTreeSet::new()
+    );
+    assert_eq!(
+        rows_taking(at(IssueStep::Claim), refused_step),
+        refused_rows
+    );
+    // The outcomes of a `step_result` that some row accepts: `completed` and `question_raised`
+    // (section Issue transitions, the introduction of the table).
+    let accepted: BTreeSet<String> = TRANSITIONS
+        .iter()
+        .flat_map(|row| row.input.iter())
+        .filter_map(|input| match input {
+            InputKind::StepResult(outcome) => Some(format!("{outcome:?}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        accepted,
+        BTreeSet::from(["Completed".to_owned(), "QuestionRaised".to_owned()])
+    );
+}
+
+#[test]
+fn an_unlinked_pull_request_records_its_hold_once_and_chains_no_row_of_the_checks() {
+    // I15: a pull request whose branch or body does not close the issue records
+    // `reconciliation_required` and `issue_blocked`, and nothing more: no row of the checks, so
+    // no merge gate, and no `issue_unblocked`.
+    use wayloop_schemas::event::machine::{GateOpened, ReconciliationRequired};
+    let i15 = row(TransitionId::I15).unwrap();
+    let unlinked = Select::Not(SelectorId::PullRequestClosesIssue);
+    let linked = Select::Is(SelectorId::PullRequestClosesIssue);
+    let under = |clause: Select| -> Vec<Record> {
+        i15.records
+            .iter()
+            .filter_map(|r| match r {
+                Record::If(c, inner) if *c == clause => Some(inner.to_vec()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    };
+    let when_unlinked = under(unlinked);
+    let reconciliation = Record::Event(kind::<ReconciliationRequired>());
+    assert_eq!(
+        when_unlinked
+            .iter()
+            .filter(|r| **r == reconciliation)
+            .count(),
+        1
+    );
+    assert!(when_unlinked.contains(&Record::Event(kind::<IssueBlocked>())));
+    for r in &when_unlinked {
+        assert!(
+            !matches!(r, Record::Chain(_) | Record::ChainOneOf(_)),
+            "{r:?}"
+        );
+        assert_ne!(*r, Record::Event(kind::<GateOpened>()));
+        assert_ne!(*r, Record::Event(kind::<IssueUnblocked>()));
+    }
+    // The row of the checks, which may open the merge gate, is chained only when it is linked.
+    let when_linked = under(linked);
+    assert!(when_linked.contains(&Record::ChainOneOf(&[
+        TransitionId::I12,
+        TransitionId::I16,
+        TransitionId::I17,
+        TransitionId::I20,
+        TransitionId::I54
+    ])));
+    for r in i15.records {
+        assert!(
+            !matches!(r, Record::Chain(_) | Record::ChainOneOf(_)),
+            "I15 chains a row outside its conditions: {r:?}"
+        );
+    }
 }

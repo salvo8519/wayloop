@@ -26,6 +26,9 @@ wayloop_schemas::closed_enum! {
         /// `now` is not earlier than the end of the lease of the session (S6, I31)
         /// (#357, decided by the maintainer on 2026-12-06, review of #435).
         LeaseEndReached = "lease_end_reached",
+        /// The branch of the pull request is the branch of the issue and its body closes the
+        /// issue (SPEC-0001 R10; I15).
+        PullRequestClosesIssue = "pull_request_closes_issue",
         /// The issue holds the hold `pull_request_closed`.
         HeldPullRequestClosed = "held_pull_request_closed",
         /// The reopened pull request is the one kept in `closed_pull_request` (I26).
@@ -138,6 +141,7 @@ impl SelectorId {
             | Self::Held
             | Self::HeldPullRequestClosed
             | Self::LeaseEndReached
+            | Self::PullRequestClosesIssue
             | Self::ReopensClosedPullRequest
             | Self::TurnLimitReached
             | Self::NoCoverageUnit

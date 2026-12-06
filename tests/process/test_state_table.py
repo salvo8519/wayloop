@@ -267,6 +267,7 @@ RECORDED = re.compile(
     r"|(?P<task>task to `\w+`)"
     r"|(?:a )?hold `\w+`"
     r"|without `\w+` and `\w+`"
+    r"|no row of the checks and no `\w+`"
     r"|this `\w+`"
     r"|`\w+` of [IS]\d+"
     r"|`(?P<kind>\w+)`"
@@ -303,47 +304,79 @@ NOT_EVENTS = {
 }
 
 
+# The conditions of the column Recorded under which a part of it is recorded, each with the
+# clause of the selection it names and the extent of the part, as `state_table.rs` writes
+# `Record::If`: `if:<clause>/<record>`. I15 records the hold of an unlinked pull request and stops,
+# and chains the row of the checks only for a pull request that closes the issue.
+RECORD_CONDITIONS: tuple[tuple[str, str], ...] = (
+    (
+        r"when the branch or the body does not close the issue,[^;]*",
+        "not:pull_request_closes_issue",
+    ),
+    (r"when they close it,.*", "pull_request_closes_issue"),
+)
+
+
 def recorded(cell: str, kinds: frozenset[str]) -> list[str]:
-    """The events a row records and the rows it chains, in the order of its column Recorded."""
+    """The events a row records and the rows it chains, in the order of its column Recorded,
+    each under the condition of `RECORD_CONDITIONS` it is written in."""
     text = unbracketed(cell)
     if text == "Nothing":
         return []
+    conditions = [
+        (match.start(), match.end(), clause)
+        for pattern, clause in RECORD_CONDITIONS
+        for match in re.finditer(pattern, text)
+    ]
+    return [
+        next((f"if:{c}/{value}" for start, end, c in conditions if start <= at < end), value)
+        for at, value in recorded_at(text, kinds)
+    ]
+
+
+def recorded_at(text: str, kinds: frozenset[str]) -> list[tuple[int, str]]:
+    """The records of the column Recorded `text`, each with its position, in their order."""
     # An event written "last" is recorded after every other event of the row.
     last = re.search(r"`(\w+)` last\b", text)
-    found: list[str] = []
+    found: list[tuple[int, str]] = []
     for match in RECORDED.finditer(text):
+        at = match.start()
         group = match.lastgroup
         value = match.group(group) if group else None
         if group == "of":
-            found.append(f"checklist_events_of:{value}")
+            found.append((at, f"checklist_events_of:{value}"))
         elif group == "through":
-            found.append(f"failing_row_through:{value}")
+            found.append((at, f"failing_row_through:{value}"))
         elif group in ("events", "move"):
-            found.append(f"chain:{value}")
+            found.append((at, f"chain:{value}"))
         elif group == "one_of":
-            found.append("chain:" + "|".join(ROW_ID.findall(value or "")))
+            found.append((at, "chain:" + "|".join(ROW_ID.findall(value or ""))))
         elif group == "task":
-            found.append("artifact_status_changed")
+            found.append((at, "artifact_status_changed"))
         elif group == "kind":
             if value in kinds:
-                found.append(value)
+                found.append((at, value or ""))
             else:
-                assert value in NOT_EVENTS, f"{value} is neither an event nor a known word: {cell}"
+                assert value in NOT_EVENTS, f"{value} is neither an event nor a known word: {text}"
         elif group is not None:
             found.append(
-                {
-                    "checklist": "checklist_events",
-                    "selected": "selected_row",
-                    "moved": "moved_head_row",
-                    "resolution": "resolution_events",
-                    "approval": "approval_row",
-                    "observed": "observed_event",
-                    "cascade": "artifact_transitions",
-                }[group]
+                (
+                    at,
+                    {
+                        "checklist": "checklist_events",
+                        "selected": "selected_row",
+                        "moved": "moved_head_row",
+                        "resolution": "resolution_events",
+                        "approval": "approval_row",
+                        "observed": "observed_event",
+                        "cascade": "artifact_transitions",
+                    }[group],
+                )
             )
-    if last and last.group(1) in found:
-        found.remove(last.group(1))
-        found.append(last.group(1))
+    named = [entry for entry in found if last and entry[1] == last.group(1)]
+    if named:
+        found.remove(named[0])
+        found.append(named[0])
     return found
 
 

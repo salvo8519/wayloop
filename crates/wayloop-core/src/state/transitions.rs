@@ -226,17 +226,15 @@ pub enum Source {
     Gate(GatePhase),
 }
 
-/// The outcomes of a `step_result` that a row takes.
+/// The outcomes of a `step_result` that a step accepts (R18) and a row takes: `completed` for
+/// every step but `verify`, `question_raised` for an executor step (I27). Any other outcome is
+/// [`InputKind::Refused`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultOutcome {
-    /// Any outcome.
-    Any,
     /// The outcome `completed`.
     Completed,
     /// The outcome `question_raised`.
     QuestionRaised,
-    /// A result invalid or failing a guard of the row of its outcome (I28, I29).
-    Refused,
 }
 
 /// The input of a row: an input of the table Inputs, or a trigger that is no input.
@@ -246,6 +244,12 @@ pub enum InputKind {
     Input(InputName),
     /// A `step_result` with the outcomes the row takes.
     StepResult(ResultOutcome),
+    /// A result of the input, `step_result` or `verification_result`, of a kind or an outcome
+    /// the step of its dispatch does not accept (`result_kind_mismatch`, R18), invalid, or
+    /// failing a guard of the row of its outcome: taken by I28 and I29 only
+    /// (#357, decided by the maintainer on 2026-12-06, review of #435, on the orchestrator's
+    /// recommendation under the maintainer's authorization of that day).
+    Refused(InputName),
     /// Any observation (I0, I36).
     AnyObservation,
     /// Due: the lease of the session ended (`due_events`; S6, I31).
@@ -268,7 +272,7 @@ impl InputKind {
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
-            Self::Input(input) => input.id(),
+            Self::Input(input) | Self::Refused(input) => input.id(),
             Self::StepResult(_) => InputName::StepResult.id(),
             Self::AnyObservation => "any_observation",
             Self::LeaseEnded => "lease_ended",
@@ -468,6 +472,9 @@ pub enum Record {
     ObservedEvent,
     /// The artifact transitions of R43.
     ArtifactTransitions,
+    /// The records of the column Recorded written under a condition of the selection, which
+    /// `decide` evaluates as it evaluates a selector (I15).
+    If(Select, &'static [Record]),
 }
 
 /// The rows a row is evaluated before.
@@ -689,6 +696,19 @@ const COMPLETES_AN_EXECUTOR_STEP: Transition = Transition {
     ..ROW
 };
 
+/// The row that records a refused result or an executor failure (I28, I29): its sources, its
+/// inputs and its prefix, written once.
+const REJECTS_A_RESULT: Transition = Transition {
+    from: X,
+    input: &[
+        InputKind::Refused(InputName::StepResult),
+        InputKind::Refused(InputName::VerificationResult),
+        InputKind::Input(InputName::ExecutorFailure),
+    ],
+    prefix: Prefix::Result,
+    ..ROW
+};
+
 use ConditionId as C;
 use GuardId as G;
 use InputName as In;
@@ -762,7 +782,7 @@ pub const TRANSITIONS: &[Transition] = &[
     Transition {
         id: T::I5,
         from: &[CLAIM],
-        input: &[InputKind::StepResult(ResultOutcome::Any)],
+        input: &[InputKind::StepResult(ResultOutcome::Completed)],
         prefix: Prefix::Result,
         guards: &[Guard::Check(G::CheckoutNamesMatch)],
         to: &[to(IssueStep::Reanalysis)],
@@ -936,10 +956,14 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             ev!(PullRequestOpened),
-            ev!(ReconciliationRequired),
-            ev!(IssueBlocked),
-            Record::ChainOneOf(ROW_OF_THE_CHECKS),
-            ev!(IssueUnblocked),
+            Record::If(
+                Select::Not(Sel::PullRequestClosesIssue),
+                &[ev!(ReconciliationRequired), ev!(IssueBlocked)],
+            ),
+            Record::If(
+                Select::Is(Sel::PullRequestClosesIssue),
+                &[Record::ChainOneOf(ROW_OF_THE_CHECKS), ev!(IssueUnblocked)],
+            ),
         ],
         ..ROW
     },
@@ -1208,12 +1232,6 @@ pub const TRANSITIONS: &[Transition] = &[
     },
     Transition {
         id: T::I28,
-        from: X,
-        input: &[
-            InputKind::StepResult(ResultOutcome::Refused),
-            InputKind::Input(In::ExecutorFailure),
-        ],
-        prefix: Prefix::Result,
         selectors: &[
             Select::Is(Sel::DispatchIsOpen),
             Select::Not(Sel::RetriesExhausted),
@@ -1224,16 +1242,10 @@ pub const TRANSITIONS: &[Transition] = &[
             ev!(ResultRejected),
             ev!(StepRetried),
         ],
-        ..ROW
+        ..REJECTS_A_RESULT
     },
     Transition {
         id: T::I29,
-        from: X,
-        input: &[
-            InputKind::StepResult(ResultOutcome::Refused),
-            InputKind::Input(In::ExecutorFailure),
-        ],
-        prefix: Prefix::Result,
         selectors: &[
             Select::Is(Sel::DispatchIsOpen),
             Select::Is(Sel::RetriesExhausted),
@@ -1248,7 +1260,7 @@ pub const TRANSITIONS: &[Transition] = &[
             ev!(StepFailed),
             ev!(IssueBlocked),
         ],
-        ..ROW
+        ..REJECTS_A_RESULT
     },
     Transition {
         id: T::I30,
@@ -1622,7 +1634,10 @@ pub const TRANSITIONS: &[Transition] = &[
     Transition {
         id: T::I52,
         from: &[COUNTER_REVIEW, CHECKLIST, BUILD, REVIEW],
-        input: &[InputKind::StepResult(ResultOutcome::Any)],
+        input: &[
+            InputKind::StepResult(ResultOutcome::Completed),
+            InputKind::StepResult(ResultOutcome::QuestionRaised),
+        ],
         prefix: Prefix::ExecutorResult,
         selectors: &[
             Select::Is(Sel::DispatchIsOpen),

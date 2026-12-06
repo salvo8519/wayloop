@@ -369,7 +369,8 @@ pub enum RuleId {
     /// A command at a revision other than the current one (R41).
     RevisionStale,
     /// A result of a kind or an outcome that the step of its dispatch does not accept, recorded
-    /// by I28 or I29 with `result_rejected` (R18) (#357, decided by the maintainer on 2026-12-06, review of #435).
+    /// by I28 or I29 with `result_rejected` (R18) (#357, decided by the maintainer on
+    /// 2026-12-06, review of #435).
     ResultKindMismatch,
 }
 

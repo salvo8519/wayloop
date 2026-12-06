@@ -54,7 +54,7 @@ why an issue is not ready to be claimed. Each keeps one meaning:
 | `transition_not_allowed` | `state` | refusal, readiness | The states from which the transition is allowed | None | An input that no transition of the current state takes, or a claim of an issue that is `done` or `superseded` |
 | `issue_on_hold` | `state` | readiness, refusal | None | None | The issue has a hold: it is not ready, and no new dispatch starts |
 | `checkout_held` | `conflict` (SPEC-0003 R10) | readiness | None | `{holder, lease_ends_at}`: the holder of the checkout, an actor identifier, and the end of the lease of its session, a `Timestamp` | The issue is checked out by a session |
-| `checkout_not_held` | `state` (SPEC-0003 R48) | refusal | None | The holder of the checkout of the issue, or of the session named; absent when the issue has no checkout | The sender does not hold the checkout or the session it acts on |
+| `checkout_not_held` | `state` (SPEC-0003 R48) | refusal | None | The holder of the checkout of the issue, or of the session named, an actor identifier; absent when the issue has no checkout | The sender does not hold the checkout or the session it acts on |
 | `lane_busy` | `conflict` | readiness | None | The issue that occupies the lane, an issue number | Another issue occupies the lane of the issue, or the lane the issue waits for |
 | `not_in_lane` | `missing` | readiness | None | None | The issue is in no lane, or its area is not an area of the recorded policy |
 | `awaiting_external` | `state` | readiness | None | None | The issue waits for a person or the tracker, not for an agent |
