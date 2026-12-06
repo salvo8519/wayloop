@@ -509,13 +509,15 @@ def result_rows() -> tuple[frozenset[str], tuple[str, ...], tuple[str, ...]]:
 
 
 def expand(listed: str) -> list[str]:
-    """The rows of a list such as `I6 to I9, I13 and I14`, in order."""
+    """The rows of a list such as `I6 to I9, I13 and G4`, in order: a range stays in the table of
+    its first row. An identifier joined to a word by a hyphen names a finding, not a row (the
+    check N-S1 of I46)."""
     rows: list[str] = []
-    for start, end in re.findall(r"(I\d+)(?: to (I\d+))?", listed):
+    for table, start, end in re.findall(r"(?<![\w-])([ISGP])(\d+)(?: to [ISGP](\d+))?", listed):
         if end:
-            rows.extend(f"I{k}" for k in range(int(start[1:]), int(end[1:]) + 1))
+            rows.extend(f"{table}{k}" for k in range(int(start), int(end) + 1))
         else:
-            rows.append(start)
+            rows.append(f"{table}{start}")
     return rows
 
 
@@ -1362,21 +1364,42 @@ def test_a_condition_of_the_column_recorded_that_is_not_written_fails_the_reader
         recorded("I29", cell, catalogue())
 
 
-def test_every_row_that_takes_a_result_is_named_by_its_input_in_the_table_inputs() -> None:
-    # The column Used by of the table Inputs names, for each result input, every row of the
-    # transition tables that takes it (review of #435). The check runs one way and on the class
-    # Result only: the column also names rows that apply on behalf of an input without taking it
-    # (I12 after the failure of I11), one cell is shared by every observation of a pull request
-    # and names requirements and project rows, and the rows of the inputs of the table Holds and
-    # of any observation do not name the inputs they take. The project rows are outside the
-    # slice (plan rule 10, Table).
+def unnamed_rows(text: str = SPEC) -> list[tuple[str, list[str]]]:
+    """For each input of the table Inputs of `text`, the rows of the transition tables that take
+    it and that its column Used by does not name; the project rows are outside the slice (plan
+    rule 10, Table).
+
+    The check runs one way, from the rows to the column: the column also names rows that apply on
+    behalf of an input without taking it (I12 after the failure of I11), one cell is shared by
+    every observation of a pull request and names requirements and project rows, and some cells
+    name what an input feeds rather than rows (readiness, lanes, a gate). The rows of the inputs
+    of the table Holds and of any observation do not name the inputs they take, so they are not
+    read as taking one."""
     rows = {
-        cells[0]: cells for cells in tables(SPEC, "| # | From |") if not cells[0].startswith("P")
+        cells[0]: cells for cells in tables(text, "| # | From |") if not cells[0].startswith("P")
     }
-    for cells in INPUT_ROWS:
-        if cells[1] != "Result":
-            continue
+    taken: dict[str, set[str]] = {}
+    for row, cells in rows.items():
+        for name in inputs(cells[2], rows):
+            taken.setdefault(name, set()).add(row)
+    missing: list[tuple[str, list[str]]] = []
+    for cells in tables(text, "| Input | Class |"):
         used_by = set(expand(unbracketed(cells[3])))
         for name in TICKED.findall(cells[0]):
-            taking = {row for row, row_cells in rows.items() if name in inputs(row_cells[2], rows)}
-            assert taking <= used_by, (name, sorted(taking - used_by, key=row_number))
+            unnamed = taken.get(name, set()) - used_by
+            if unnamed:
+                missing.append((name, sorted(unnamed, key=row_number)))
+    return missing
+
+
+def test_every_row_that_takes_an_input_is_named_by_it_in_the_table_inputs() -> None:
+    # The column Used by of the table Inputs names, for every input of every class, each row of
+    # the transition tables that takes it (review of #435).
+    assert unnamed_rows() == []
+
+
+def test_a_row_missing_from_the_column_used_by_fails_with_its_input() -> None:
+    cell = "| G2, G3, G6, P2, P5, P7, P8, I19"
+    assert SPEC.count(cell) == 1
+    changed = SPEC.replace(cell, cell.replace(" G6,", ""))
+    assert unnamed_rows(changed) == [("approval", ["G6"])]
