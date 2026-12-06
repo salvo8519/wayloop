@@ -409,8 +409,8 @@ def result_rows() -> tuple[frozenset[str], tuple[str, ...], tuple[str, ...]]:
     intro = " ".join(intro.split())
     listed = re.search(r"A result row of an executor step \(([^)]*)\)", intro).group(1)  # type: ignore[union-attr]
     executor = frozenset(expand(listed))
-    every = re.search(r"Every result row has, before its own guards, (.*?); a result row", intro)
-    more = re.search(r"also has, after those two, (.*?); and its column Recorded", intro)
+    every = re.search(r"Every result row has, before its own guards, (.*?) only;", intro)
+    more = re.search(r"also has, after it, (.*?); and its column Recorded", intro)
     result = tuple(c for c in in_brackets(every.group(1)) if c in CODES)  # type: ignore[union-attr]
     executor_more = tuple(c for c in in_brackets(more.group(1)) if c in CODES)  # type: ignore[union-attr]
     return executor, result, result + executor_more
@@ -440,10 +440,6 @@ GUARD_WORDS = re.compile(
 )
 
 
-# The rows whose "As I6" is read without the guard on the items (see `own_guards`).
-WITHOUT_ITEMS = {"I13"}
-
-
 def own_guards(row: str, rows: dict[str, list[str]]) -> list[str]:
     """The codes of the guards of a row, in the order of its column Guard, without the guards
     that every result row has: each code written in brackets, and each reference resolved to the
@@ -454,11 +450,8 @@ def own_guards(row: str, rows: dict[str, list[str]]) -> list[str]:
     events: list[tuple[int, list[str]]] = []
     for match in GUARD_WORDS.finditer(cell):
         group = match.lastgroup
-        if group == "without" or (group == "alias" and row in WITHOUT_ITEMS):
-            # R69 and the row of `checklist_items_unchecked` in section Errors name only I6, I8
-            # and I9: "As I6" of I13 is read without the guard on the items. A question parked
-            # for the maintainer (#357).
-            alias = match.group("w") or match.group("alias")
+        if group == "without":
+            alias = match.group("w")
             named = [c for c in own_guards(alias, rows) if c != ITEMS_UNCHECKED]
         elif group == "alias":
             named = own_guards(match.group("alias"), rows)
@@ -652,11 +645,6 @@ CHECKS_AT_THE_RECORDED_HEAD = re.compile(
     r"`pull_request_checks_completed`[^;]*? at the recorded head"
 )
 
-# The field `changed_paths` holds "the paths of the latest `branch_changes_observed`" (section
-# State): every row of that input records them, whether or not its column To writes it (I43 and
-# I48 do not; a question for the maintainer, #357).
-CHANGED_PATHS = "| `changed_paths` | The paths of the latest `branch_changes_observed`"
-
 # A clause of the column To bound to one input of the row, up to the end of the clause: "for a
 # `<input>`," (I39, I43).
 FOR_INPUT = re.compile(r"\bfor a `(?P<input>\w+)`[^;]*")
@@ -671,8 +659,7 @@ def effects(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> l
     """The effects of a row, sorted: the phrases of its column To, every part of which that
     names a change of the state must be read, each bound to its input after "for a `<input>`,";
     the effects written in its columns Guard and Recorded; the close of the dispatch of a result
-    row by its own result; the update of `checks` of R38 and the record of `changed_paths`, each
-    bound to its input."""
+    row by its own result; and the update of `checks` of R38, bound to its input."""
     cells = rows[row]
     result_row = bool(set(inputs_of_row) & RESULT_INPUTS)
     closed = "dispatch_closed" if result_row else "dispatch_cancelled"
@@ -696,9 +683,6 @@ def effects(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> l
         found.append("dispatch_closed")
     if CHECKS_AT_THE_RECORDED_HEAD.search(unbracketed(input_cell(row, rows))):
         found.append(scoped("checks_updated", "pull_request_checks_completed", inputs_of_row))
-    if "branch_changes_observed" in inputs_of_row:
-        assert CHANGED_PATHS in SPEC, "the definition of `changed_paths` changed"
-        found.append(scoped("changed_paths_recorded", "branch_changes_observed", inputs_of_row))
     return sorted(set(found))
 
 
@@ -778,6 +762,7 @@ GUARD_SELECTORS: tuple[tuple[str, tuple[str, ...]], ...] = (
         r" reserve",
         ("turn_limit_reached",),
     ),
+    (r"`now` not earlier than the end of the lease", ("lease_end_reached",)),
     (r"limits of R27 not reached", ("not:attempt_limits_reached",)),
     (r"limits of R27 reached", ("attempt_limits_reached",)),
     (
@@ -1053,10 +1038,12 @@ def checklist_lines() -> list[str]:
         if outside.startswith("The engine"):
             who, at = "engine", ROW_ID.findall(outside)
         else:
-            # A verifier of `review` answers the item in the result of its dispatch: the rows of a
-            # result at `review` whose column Recorded writes the checklist events.
+            # A verifier of `review` answers the item in the result of its dispatch: the rows
+            # written, which are the rows of a result at `review` whose column Recorded writes the
+            # checklist events.
             assert outside.startswith("A verifier of `review`"), cells
-            who, at = "agent", verifier_rows()
+            who, at = "agent", ROW_ID.findall(unbracketed(outside))
+            assert at == verifier_rows(), (at, verifier_rows())
         parts = [f"evidence {kind}", f"outside {who} " + " ".join(at)]
         parts.append("review " + ("engine " + " ".join(ROW_ID.findall(review)) if review else "-"))
         lines.append(" | ".join(part.strip() for part in parts))
@@ -1215,7 +1202,8 @@ def test_an_effect_after_for_a_input_is_bound_to_that_input() -> None:
         "`branch_changes_observed` or `pull_request_synchronized`",
         "None",
         "Engine",
-        "`verify`, `verified_head` cleared; for a `pull_request_synchronized`, the head recorded",
+        "`verify`, `verified_head` cleared; for a `branch_changes_observed`, `changed_paths`"
+        " recorded with their head; for a `pull_request_synchronized`, the head recorded",
         "Nothing",
     ]
     inputs_of_row = ["branch_changes_observed", "pull_request_synchronized"]

@@ -287,8 +287,10 @@ impl InputKind {
 pub enum Prefix {
     /// No guard before those of the row.
     None,
-    /// A result row: the dispatch current (R21) and a kind and an outcome that the step of the
-    /// dispatch accepts (R18).
+    /// A result row: the dispatch current (R21) only; a result of a kind or an outcome that its
+    /// step does not accept is recorded by I28 or I29
+    /// ([`RuleId::ResultKindMismatch`](super::guards::RuleId::ResultKindMismatch); #357, decided
+    /// by the maintainer on 2026-12-06, review of #435).
     Result,
     /// A result row of an executor step (I6 to I9, I13, I14, I27, I38, I52): those of a result,
     /// then the context of the dispatch (R84), the items admitted (R68, R71) and, for a dispatch
@@ -302,10 +304,9 @@ impl Prefix {
     pub const fn guards(self) -> &'static [GuardId] {
         match self {
             Self::None => &[],
-            Self::Result => &[GuardId::DispatchCurrent, GuardId::ResultKindAccepted],
+            Self::Result => &[GuardId::DispatchCurrent],
             Self::ExecutorResult => &[
                 GuardId::DispatchCurrent,
-                GuardId::ResultKindAccepted,
                 GuardId::ContextFresh,
                 GuardId::ChecklistItemsAdmitted,
                 GuardId::ItemsDueAnswered,
@@ -935,6 +936,8 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             ev!(PullRequestOpened),
+            ev!(ReconciliationRequired),
+            ev!(IssueBlocked),
             Record::ChainOneOf(ROW_OF_THE_CHECKS),
             ev!(IssueUnblocked),
         ],
@@ -1261,6 +1264,7 @@ pub const TRANSITIONS: &[Transition] = &[
         id: T::I31,
         from: N,
         input: &[InputKind::LeaseEnded],
+        selectors: &[Select::Is(Sel::LeaseEndReached)],
         effects: &[Effect::Released, Effect::DispatchCancelled],
         records: &[ev!(CheckoutReleased), ev!(ArtifactStatusChanged)],
         ..ROW
@@ -1769,6 +1773,7 @@ pub const TRANSITIONS: &[Transition] = &[
         id: T::S6,
         from: &[SESSION_OPEN],
         input: &[InputKind::LeaseEnded],
+        selectors: &[Select::Is(Sel::LeaseEndReached)],
         to: &[Target::Session(SessionPhase::Abandoned)],
         records: &[Record::Chain(T::I31), ev!(SessionEnded)],
         ..ROW

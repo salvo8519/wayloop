@@ -23,8 +23,6 @@ wayloop_schemas::closed_enum! {
     pub enum GuardId {
         /// The result answers the open dispatch of its issue (R21).
         DispatchCurrent = "dispatch_current",
-        /// The kind and the outcome of the result are accepted by the step of its dispatch (R18).
-        ResultKindAccepted = "result_kind_accepted",
         /// The context the result names is its dispatch (R84).
         ContextFresh = "context_fresh",
         /// Every item of the checklist part of the result is one that section Checklists admits
@@ -165,7 +163,6 @@ impl GuardId {
     pub fn code(self) -> Code {
         match self {
             Self::DispatchCurrent => codes::DISPATCH_STALE,
-            Self::ResultKindAccepted => codes::RESULT_KIND_MISMATCH,
             Self::ContextFresh => CONTEXT_NOT_FRESH,
             Self::ChecklistItemsAdmitted | Self::RefutationAdmitted => CHECKLIST_ITEM_INVALID,
             Self::ItemsDueAnswered => CHECKLIST_CONFIRMATION_MISSING,
@@ -232,7 +229,6 @@ impl GuardId {
             Self::ResultHeadIsVerified => Some(ConditionId::MovedAfterVerify),
             Self::ChecksGreen => Some(ConditionId::RequiredChecksGreen),
             Self::DispatchCurrent
-            | Self::ResultKindAccepted
             | Self::ContextFresh
             | Self::ChecklistItemsAdmitted
             | Self::ItemsDueAnswered
@@ -372,6 +368,9 @@ pub enum RuleId {
     NoEffect,
     /// A command at a revision other than the current one (R41).
     RevisionStale,
+    /// A result of a kind or an outcome that the step of its dispatch does not accept, recorded
+    /// by I28 or I29 with `result_rejected` (R18) (#357, decided by the maintainer on 2026-12-06, review of #435).
+    ResultKindMismatch,
 }
 
 impl RuleId {
@@ -396,6 +395,7 @@ impl RuleId {
         Self::HeadStale,
         Self::NoEffect,
         Self::RevisionStale,
+        Self::ResultKindMismatch,
     ];
 
     /// The one code of the rule. An error of a code with a shape of `found` is built from its
@@ -423,6 +423,7 @@ impl RuleId {
             Self::HeadStale => codes::HEAD_STALE,
             Self::NoEffect => codes::NO_EFFECT,
             Self::RevisionStale => codes::REVISION_STALE,
+            Self::ResultKindMismatch => codes::RESULT_KIND_MISMATCH,
         }
     }
 
@@ -448,6 +449,7 @@ impl RuleId {
             | Self::ProjectStepNotApplicable
             | Self::NoActiveSprint
             | Self::NoEffect
+            | Self::ResultKindMismatch
             | Self::RevisionStale => None,
         }
     }

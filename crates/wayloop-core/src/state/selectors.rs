@@ -23,6 +23,9 @@ wayloop_schemas::closed_enum! {
         AtPullRequest = "at_pull_request",
         /// The issue holds at least one hold.
         Held = "held",
+        /// `now` is not earlier than the end of the lease of the session (S6, I31)
+        /// (#357, decided by the maintainer on 2026-12-06, review of #435).
+        LeaseEndReached = "lease_end_reached",
         /// The issue holds the hold `pull_request_closed`.
         HeldPullRequestClosed = "held_pull_request_closed",
         /// The reopened pull request is the one kept in `closed_pull_request` (I26).
@@ -134,6 +137,7 @@ impl SelectorId {
             | Self::AtPullRequest
             | Self::Held
             | Self::HeldPullRequestClosed
+            | Self::LeaseEndReached
             | Self::ReopensClosedPullRequest
             | Self::TurnLimitReached
             | Self::NoCoverageUnit

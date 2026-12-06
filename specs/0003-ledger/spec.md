@@ -1022,7 +1022,7 @@ not ready (SPEC-0002 R19).
 | R39 | `publication_author` | `requires` | warning |
 | R41 | `summary_mismatch` | `conflict` | warning |
 | R42 | `ruling_unknown` | `missing` | refusal |
-| R10 | `checkout_held` | `conflict` | refusal, readiness |
+| R10 | `checkout_held` | `conflict` | readiness, as SPEC-0002 defines it (#357, decided by the maintainer on 2026-12-06, review of #435) |
 | R12 | `handover_budget` | `length` | refusal |
 | R48 | `checkout_not_held` | `state` | refusal |
 | R49, R50 | `ledger_regressed` | `conflict` | refusal of every append |
@@ -1037,7 +1037,7 @@ other code of this table carries it (second counter-review S5):
 | Every code whose effect is "Broken chain" in section Integrity (R4) | `{value, seq, revision}`: the value found at the pointer, a scalar (a string, a number or a boolean), absent when the line does not parse (the scalar: #355, decided by the maintainer on 2026-11-28); the `seq` of the line as stored, absent when it cannot be read; and the revision of the last valid event, absent when no event before the line is valid |
 | `checkout_held` (R10) | `{holder, lease_ends_at}`: the holder of the checkout and the end of the lease of its session, a `Timestamp` |
 | `handover_budget` (R12) | The measured size, in size tokens, an integer |
-| `checkout_not_held` (R48) | The holder of the checkout of the issue, or of the session named, a handle; absent when the issue has no checkout |
+| `checkout_not_held` (R48) | The holder of the checkout of the issue, or of the session named, an actor identifier (`ActorId`) (#357, decided by the maintainer on 2026-12-06, review of #435); absent when the issue has no checkout |
 
 ## Examples
 
