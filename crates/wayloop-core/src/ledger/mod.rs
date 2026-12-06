@@ -19,6 +19,7 @@ pub use wayloop_schemas::{
     BROKEN_CHAIN, BrokenLine, EVENT_KIND_UNKNOWN, EVENT_SCHEMA, EVENT_TOO_LARGE,
     EVENT_VERSION_UNKNOWN, LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS,
     LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LEDGER_TIME_ORDER,
+    UNSUPPORTED,
 };
 
 pub mod checklist;
@@ -67,7 +68,8 @@ pub mod member {
 /// The most bytes of a line, its final line feed included, given the line limit of the ledger,
 /// `None` for the genesis event, whose own limit is not read yet: the genesis event is measured
 /// against the least limit of any ledger, [`LINE_LIMIT_MIN_BYTES`]. One rule, which finishing
-/// and verification both read (an open question for SPEC-0003 R59).
+/// and verification both read (SPEC-0003, Hashing rule, step 2; #441, decided by the maintainer
+/// on 2026-12-06, review of #442).
 #[must_use]
 pub fn line_limit(of_the_ledger: Option<u64>) -> u64 {
     of_the_ledger.unwrap_or(LINE_LIMIT_MIN_BYTES)

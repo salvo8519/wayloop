@@ -93,7 +93,7 @@ fn stopped(name: &str) -> Stopped {
     let (chain, outcome) = verified(name);
     assert!(chain.refuses_appends(), "{name}");
     let stopped = *outcome.unwrap_err();
-    assert_eq!(stopped.integrity(), Integrity::Broken, "{name}");
+    assert_eq!(stopped.integrity(), Some(Integrity::Broken), "{name}");
     stopped
 }
 
@@ -299,6 +299,9 @@ fn ac11_a_line_hashed_again_breaks_the_chain_at_the_next_line() {
     .unwrap();
     assert_eq!(error.found().unwrap()["revision"], rehashed["hash"]);
     assert_eq!(error.expected(), Some(&[rehashed["hash"].clone()][..]));
+    // One place: no other pointer of the line and no other document (review of #442).
+    assert_eq!(error.pointers(), None);
+    assert_eq!(error.related(), None);
 }
 
 #[test]

@@ -5,18 +5,26 @@
 //! line that fails, with every error of that line: (1) a line ends with a line feed, and the
 //! last line of the last segment without one is a torn tail, ignored; (2) its size is within the
 //! line limit, checked before it is parsed; (3) it is UTF-8, parses as JSON, holds only numbers
-//! whose value is an integer and equals its canonical form; (4) its `hash` is correct; (5) its
-//! `seq` is one more than the previous, and the first event is the only genesis event; (6) its
-//! `prev_hash` is the `hash` of the previous line; (7) its `recorded_at` is not earlier than that
-//! of the previous line; (8) its kind and version are known, and it validates against the
-//! schema of its kind and reads into its type. The genesis event gives the format of the
+//! whose value is an integer within `SAFE_INTEGER` in magnitude, the fractions reported first,
+//! and equals its canonical form; (4) its `hash` is correct; (5) its `seq` is one more than the
+//! previous, and the first event is the only genesis event; (6) its `prev_hash` is the `hash` of
+//! the previous line; (7) its `recorded_at` is not earlier than that of the previous line; (8)
+//! its kind is a string and its version an integer from 1, both known, and it validates against
+//! the schema of its kind and reads into its type. The genesis event gives the format of the
 //! ledger, which the engine must know (R23), and its line limit, which every later line keeps.
+//!
+//! The integrity of a ledger that stops is read from the codes of the line, from two lists of
+//! `wayloop-schemas`: `broken` for a code of [`BROKEN_CHAIN`] or `event_schema`, a damaged line
+//! that a person recovers; otherwise `unsupported` for a code of [`UNSUPPORTED`], a well-formed
+//! value that a newer engine reads; otherwise none, a failure of the engine (#441, decided by
+//! the maintainer on 2026-12-06, review of #442).
 //!
 //! Each line is read once, the search for its line feed is bounded by the line limit, and the
 //! schemas of the kinds are loaded once into [`EventSchemas`] and shared, so the work is linear
 //! in the size of the ledger. Earlier versions of a kind and their migration (R8) come with the
 //! first kind at version 2; every kind this engine registers is at version 1.
 
+use core::cmp::Ordering;
 use core::convert::Infallible;
 use core::num::NonZeroU64;
 
@@ -32,16 +40,17 @@ use wayloop_schemas::number::integer;
 use wayloop_schemas::state::Integrity;
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::{CommonDirPath, EngineVersion, Line};
-use wayloop_schemas::{FoundCode, KeptErrors, MinimumEngineVersion};
+use wayloop_schemas::{Code, Format, FoundCode, KeptErrors, MinimumEngineVersion};
 
 use super::encode::{Last, event_hash, genesis_prev_hash, refused_numbers};
 use super::{
     BROKEN_CHAIN, BrokenLine, EVENT_KIND_UNKNOWN, EVENT_SCHEMA, EVENT_VERSION_UNKNOWN,
     FORMAT_VERSION, LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS,
     LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LEDGER_TIME_ORDER,
-    line_limit, member,
+    UNSUPPORTED, line_limit, member,
 };
 use crate::canonical::canonical_json;
+use crate::schema::format::accepts;
 use crate::schema::{Schema, contract_schema};
 use crate::{Error, ErrorReport, Pointer, Reason, Source};
 
@@ -100,20 +109,24 @@ pub struct TornTail {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stopped {
     report: ErrorReport,
-    integrity: Integrity,
+    integrity: Option<Integrity>,
 }
 
 impl Stopped {
-    /// The stop for `report`: `broken` when one of its errors has a code of [`BROKEN_CHAIN`],
-    /// `unsupported` otherwise.
+    /// The stop for `report`: `broken` when one of its errors has a code of [`BROKEN_CHAIN`] or
+    /// is `event_schema`; otherwise `unsupported` when one has a code of [`UNSUPPORTED`];
+    /// otherwise none, a failure of the engine.
     fn new(report: ErrorReport) -> Box<Self> {
-        let broken = report
-            .errors()
-            .any(|error| BROKEN_CHAIN.iter().any(|code| code.code() == error.code()));
-        let integrity = if broken {
-            Integrity::Broken
+        let any =
+            |listed: &dyn Fn(&Code) -> bool| report.errors().any(|error| listed(error.code()));
+        let integrity = if any(&|code| {
+            *code == EVENT_SCHEMA || BROKEN_CHAIN.iter().any(|broken| broken.code() == code)
+        }) {
+            Some(Integrity::Broken)
+        } else if any(&|code| UNSUPPORTED.contains(&code)) {
+            Some(Integrity::Unsupported)
         } else {
-            Integrity::Unsupported
+            None
         };
         Box::new(Self { report, integrity })
     }
@@ -125,13 +138,15 @@ impl Stopped {
     }
 
     /// The integrity of the ledger: `broken` when an error of the line has the effect "Broken
-    /// chain" of the table Integrity of SPEC-0003 (R4), which a person recovers (R34);
-    /// `unsupported` when loading stopped on a kind, a version or a format the engine does not
-    /// know, or on an event that breaks its contract (R8, R22, R23), which a newer engine reads
-    /// (#441, decided by the maintainer on 2026-12-06, review of #442). Every append is refused
-    /// in both cases ([`Chain::refuses_appends`]).
+    /// chain" of the table Integrity of SPEC-0003 (R4), an event that breaks its contract
+    /// included (R8), which a person recovers (R34); `unsupported` when loading stopped on a
+    /// well-formed kind, version or format the engine does not know (R22, R23), which a newer
+    /// engine reads; `None` when the report holds only a failure of the engine, the reason
+    /// `internal`, which the loader reports as such, exit code 5 (ADR 0009 C7), and never
+    /// passes to `next_steps` (#441, decided by the maintainer on 2026-12-06, review of #442).
+    /// Every append is refused in each case ([`Chain::refuses_appends`]).
     #[must_use]
-    pub const fn integrity(&self) -> Integrity {
+    pub const fn integrity(&self) -> Option<Integrity> {
         self.integrity
     }
 }
@@ -153,7 +168,7 @@ pub struct Chain<'s> {
     last: Option<Last>,
     recorded_at: Option<Timestamp>,
     min_engine_version: Option<EngineVersion>,
-    stopped: Option<Integrity>,
+    stopped: bool,
 }
 
 /// The place of a line: its segment and its line in it, from 1.
@@ -179,6 +194,19 @@ struct Parsed<'a> {
     recorded_at: Option<Timestamp>,
 }
 
+/// What step (8) reads from the steps before it.
+struct Header<'a> {
+    /// The minimum engine version the ledger records before the line, the `found` of an
+    /// unknown kind or version; `None` before the genesis event.
+    minimum: Option<&'a EngineVersion>,
+    /// Whether `ledger_genesis` already reported the `kind` of the line, so that a missing or
+    /// ill-typed kind is reported once.
+    kind_reported: bool,
+    /// Whether the event is checked against the schema of its kind: not for a genesis event of
+    /// a format the engine does not know.
+    validate: bool,
+}
+
 impl<'s> Chain<'s> {
     /// A chain with no event verified yet, whose events are checked against `schemas`: its
     /// first line must be the genesis event.
@@ -190,7 +218,7 @@ impl<'s> Chain<'s> {
             last: None,
             recorded_at: None,
             min_engine_version: None,
-            stopped: None,
+            stopped: false,
         }
     }
 
@@ -213,7 +241,7 @@ impl<'s> Chain<'s> {
     /// (SPEC-0003 R4, R8, R22, R23).
     #[must_use]
     pub const fn refuses_appends(&self) -> bool {
-        self.stopped.is_some()
+        self.stopped
     }
 
     /// Verifies `bytes`, the segment at `segment`, after the segments already verified; `last`
@@ -223,23 +251,23 @@ impl<'s> Chain<'s> {
     ///
     /// The [`Stopped`] of the first line that fails, with every error of that line and its
     /// `source` `{ledger, line}`; the chain then refuses appends, and a later call stops at once
-    /// with a failure of the engine.
+    /// with a failure of the engine, which has no integrity.
     pub fn segment(
         &mut self,
         segment: &CommonDirPath,
         bytes: &[u8],
         last: bool,
     ) -> Result<Option<TornTail>, Box<Stopped>> {
-        if let Some(integrity) = self.stopped {
+        if self.stopped {
             return Err(Box::new(Stopped {
                 report: ErrorReport::single(Error::internal(
                     "The verification of the ledger stopped at an earlier line.",
                 )),
-                integrity,
+                integrity: None,
             }));
         }
         let outcome = self.lines(segment, bytes, last);
-        self.stopped = outcome.as_ref().err().map(|stopped| stopped.integrity);
+        self.stopped = outcome.is_err();
         outcome
     }
 
@@ -349,23 +377,33 @@ impl<'s> Chain<'s> {
                 return Err(self.malformed(place, &message, Reason::Syntax, None));
             }
         };
-        // A number whose value is not an integer, every one of them, in a list of its own; an
-        // integer beyond the safe range is refused by the schema of step (8).
+        // Every number refused by the rule of numbers (R29): the numbers whose value is not an
+        // integer, then the integers beyond the safe range, each in a list of its own, so that
+        // the integers never hide a fraction (#441, decided by the maintainer on 2026-12-06,
+        // review of #442).
         let mut fractions = KeptErrors::default();
-        refused_numbers(&event, |pointer, reason, _| {
-            if reason == Reason::Type {
-                let Ok(()) = fractions.push_with(|| {
-                    let error = self.broken_error(
-                        &LEDGER_LINE_MALFORMED,
-                        "The line holds a number whose value is not an integer.",
-                        pointer.clone(),
-                        Reason::Type,
-                        Some(&event),
-                    );
-                    Ok::<_, Infallible>(error.with_location(place.source()))
-                });
-            }
+        let mut ranges = KeptErrors::default();
+        refused_numbers(&event, |pointer, reason, message| {
+            let list = if reason == Reason::Type {
+                &mut fractions
+            } else {
+                &mut ranges
+            };
+            let Ok(()) = list.push_with(|| {
+                let error = self.broken_error(
+                    &LEDGER_LINE_MALFORMED,
+                    message,
+                    pointer.clone(),
+                    reason,
+                    Some(&event),
+                );
+                Ok::<_, Infallible>(error.with_location(place.source()))
+            });
         });
+        let (kept, counted) = ranges.into_parts();
+        fractions.extend(kept);
+        let counted_all = fractions.omit(counted);
+        debug_assert!(counted_all, "the errors counted follow a full list");
         if let Some(report) = fractions.into_report() {
             return Err(Stopped::new(report));
         }
@@ -392,19 +430,32 @@ impl<'s> Chain<'s> {
             let genesis = self.check_genesis(&mut push, &parsed);
             self.check_prev_hash(&mut push, &parsed);
             self.check_time(&mut push, &parsed);
+            // The format of a genesis event: unknown, or not read when a value is ill-formed,
+            // which the schema of its kind reports.
             let format = if genesis {
-                genesis_format(members).map_err(|error| push(*error)).ok()
+                genesis_format(members).map_err(|error| push(*error))
             } else {
-                None
+                Ok(None)
             };
-            // The minimum a genesis event records is its own (R22).
-            let own = payload_text(members, member::MIN_ENGINE_VERSION).map(EngineVersion::new);
-            let minimum = if genesis {
-                own.as_ref()
-            } else {
-                self.min_engine_version.as_ref()
+            // The minimum a genesis event records is its own (R22), when it is a version.
+            let own = payload_text(members, member::MIN_ENGINE_VERSION)
+                .filter(|text| accepts(Format::SemanticVersion, text))
+                .map(EngineVersion::new);
+            let header = Header {
+                minimum: if genesis {
+                    own.as_ref()
+                } else {
+                    self.min_engine_version.as_ref()
+                },
+                // The first line names no genesis event: `ledger_genesis` already reported its
+                // `kind`.
+                kind_reported: self.last.is_none() && !genesis,
+                // A ledger of a format the engine does not know is not read against the
+                // schemas of this engine: the format is reported once (review of #442).
+                validate: format.is_ok(),
             };
-            (format, self.check_kind(&mut push, &parsed, minimum))
+            let schema_errors = self.check_kind(&mut push, &parsed, &header);
+            (format.ok().flatten(), schema_errors)
         };
         let (kept, counted) = schema_errors.into_parts();
         for error in kept {
@@ -412,6 +463,11 @@ impl<'s> Chain<'s> {
         }
         let counted_all = errors.omit(counted);
         debug_assert!(counted_all, "the errors counted follow a full list");
+        if format.is_none() && self.last.is_none() && errors.is_empty() {
+            let message =
+                "The schema of the genesis event accepts an event whose format is not read.";
+            errors.push(Error::internal(message).with_location(place.source()));
+        }
         if let Some(report) = errors.into_report() {
             return Err(Stopped::new(report));
         }
@@ -520,34 +576,43 @@ impl<'s> Chain<'s> {
         }
     }
 
-    /// Step (8) (R22, R8): the kind is registered and its version known, else loading stops
-    /// with the known values in `expected` and `minimum`, the minimum engine version, in
-    /// `found` when the ledger records one; then the errors of the event against the schema of its kind, the first ones
-    /// kept and the others counted, or, when the schema accepts it, the refusal of its type.
+    /// Step (8) (R22, R8): the kind is a string and the version an integer from 1, else
+    /// `event_schema` with the reason `missing`, `type` or `range` (#441, decided by the
+    /// maintainer on 2026-12-06, review of #442); the kind is registered and its version known,
+    /// else loading stops with the known values in `expected` and the minimum engine version of
+    /// `header`, when the ledger records one, in `found`; then, when `header` says so, the errors
+    /// of the event against the schema of its kind, the first ones kept and the others counted,
+    /// or, when the schema accepts it, the refusal of its type.
     fn check_kind(
         &self,
         push: &mut impl FnMut(Error),
         parsed: &Parsed<'_>,
-        minimum: Option<&EngineVersion>,
+        header: &Header<'_>,
     ) -> KeptErrors {
-        let unknown = |code: &FoundCode<MinimumEngineVersion>, message: String, pointer, reason| {
-            match minimum {
+        let unknown = |code: &FoundCode<MinimumEngineVersion>, message: String, name: &str| {
+            let pointer = Pointer::root().join(name);
+            match header.minimum {
                 Some(minimum) => code.error(
                     message,
                     pointer,
-                    reason,
-                    &MinimumEngineVersion {
-                        min_engine_version: minimum.clone(),
-                    },
+                    Reason::Enum,
+                    &MinimumEngineVersion::new(minimum.clone()),
                 ),
-                None => Error::new(code.code().clone(), message, pointer, reason),
+                None => Error::new(code.code().clone(), message, pointer, Reason::Enum),
             }
         };
-        let index = text_of(parsed.members, member::KIND).and_then(|kind| {
-            EVENTS
-                .binary_search_by(|contract| contract.name.cmp(kind))
-                .ok()
-        });
+        let (kind, version) = match well_formed_header(parsed.members, header.kind_reported) {
+            Ok(header) => header,
+            Err(error) => {
+                if let Some(error) = error {
+                    push(*error);
+                }
+                return KeptErrors::default();
+            }
+        };
+        let index = EVENTS
+            .binary_search_by(|contract| contract.name.cmp(kind))
+            .ok();
         let registered =
             index.and_then(|index| Some((EVENTS.get(index)?, self.schemas.schemas.get(index)?)));
         let Some((contract, (schema, file))) = registered else {
@@ -555,33 +620,37 @@ impl<'s> Chain<'s> {
                            engine reads it."
                 .to_owned();
             push(
-                unknown(
-                    &EVENT_KIND_UNKNOWN,
-                    message,
-                    Pointer::root().join(member::KIND),
-                    Reason::Enum,
-                )
-                .with_expected(EVENTS.iter().map(|contract| contract.name)),
+                unknown(&EVENT_KIND_UNKNOWN, message, member::KIND)
+                    .with_expected(EVENTS.iter().map(|contract| contract.name)),
             );
             return KeptErrors::default();
         };
         let current = contract.version.get();
-        let version = parsed.members.get(member::SCHEMA_VERSION).and_then(integer);
-        if version != Some(i128::from(current)) {
-            let message = format!(
-                "The version of the schema of {} is not known to this engine; a newer engine \
-                 reads it.",
-                contract.name
-            );
-            push(
-                unknown(
-                    &EVENT_VERSION_UNKNOWN,
-                    message,
-                    Pointer::root().join(member::SCHEMA_VERSION),
-                    Reason::Enum,
-                )
-                .with_expected([current]),
-            );
+        match version.cmp(&i128::from(current)) {
+            Ordering::Greater => {
+                let message = format!(
+                    "The version of the schema of {} is not known to this engine; a newer \
+                     engine reads it.",
+                    contract.name
+                );
+                push(
+                    unknown(&EVENT_VERSION_UNKNOWN, message, member::SCHEMA_VERSION)
+                        .with_expected([current]),
+                );
+                return KeptErrors::default();
+            }
+            // An earlier version is migrated after its hash is checked (R8); the migrations
+            // come with the first kind at version 2, so none is reached today.
+            Ordering::Less => {
+                push(Error::internal(format!(
+                    "The version {version} of {} has no migration to its current version.",
+                    contract.name
+                )));
+                return KeptErrors::default();
+            }
+            Ordering::Equal => {}
+        }
+        if !header.validate {
             return KeptErrors::default();
         }
         let errors = schema.validate(parsed.event, EVENT_SCHEMA);
@@ -618,6 +687,53 @@ impl<'s> Chain<'s> {
     }
 }
 
+/// The first part of step (8): the `kind` of the event, a string, and its `schema_version`, an
+/// integer from 1. A missing or ill-typed member, or a version below 1, is `event_schema` with
+/// the reason `missing`, `type` or `range` (#441, decided by the maintainer on 2026-12-06,
+/// review of #442); `Err(None)` when the kind is not a string and `kind_reported` says that an
+/// earlier step reported it.
+fn well_formed_header(
+    members: &Map<String, Value>,
+    kind_reported: bool,
+) -> Result<(&str, i128), Option<Box<Error>>> {
+    let damaged = |name: &str, reason, message: &str| {
+        let pointer = Pointer::root().join(name);
+        Some(Box::new(Error::new(EVENT_SCHEMA, message, pointer, reason)))
+    };
+    let kind = match members.get(member::KIND) {
+        Some(Value::String(kind)) => kind,
+        _ if kind_reported => return Err(None),
+        None => {
+            return Err(damaged(
+                member::KIND,
+                Reason::Missing,
+                "The event has no kind.",
+            ));
+        }
+        Some(_) => {
+            let message = "The kind of the event is not a string.";
+            return Err(damaged(member::KIND, Reason::Type, message));
+        }
+    };
+    let name = member::SCHEMA_VERSION;
+    match members.get(name).map(integer) {
+        None => Err(damaged(
+            name,
+            Reason::Missing,
+            "The event has no schema version.",
+        )),
+        Some(None) => {
+            let message = "The schema version of the event is not an integer.";
+            Err(damaged(name, Reason::Type, message))
+        }
+        Some(Some(version)) if version < 1 => {
+            let message = "The schema version of the event is below 1.";
+            Err(damaged(name, Reason::Range, message))
+        }
+        Some(Some(version)) => Ok((kind, version)),
+    }
+}
+
 /// The text of the member `name` of `members`, when it is a string.
 fn text_of<'a>(members: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     members.get(name).and_then(Value::as_str)
@@ -632,45 +748,50 @@ fn payload_text<'a>(members: &'a Map<String, Value>, name: &str) -> Option<&'a s
 }
 
 /// The format of the ledger whose genesis event has `members` (R23): a format version, a hash
-/// algorithm and a canonical form the engine knows, and a line limit of at least
-/// [`LINE_LIMIT_MIN_BYTES`].
-fn genesis_format(members: &Map<String, Value>) -> Result<LedgerFormat, Box<Error>> {
+/// algorithm and a canonical form the engine knows, and its line limit. A value that is not
+/// well-formed (a format version that is not an integer from 1, an algorithm or a form that is
+/// not a string, a line limit that is not an integer of at least [`LINE_LIMIT_MIN_BYTES`])
+/// gives `Ok(None)`: the event breaks its schema, which step (8) reports as `event_schema`
+/// (#441, decided by the maintainer on 2026-12-06, review of #442). A well-formed value the
+/// engine does not know is `ledger_format_unknown`.
+fn genesis_format(members: &Map<String, Value>) -> Result<Option<LedgerFormat>, Box<Error>> {
     let payload = members.get(member::PAYLOAD);
     let get = |name: &str| payload.and_then(|payload| payload.get(name));
-    let unknown = |name: &str, message: String| {
+    let id = |name: &str| get(name).and_then(Value::as_str);
+    let well_formed = (
+        get(member::FORMAT_VERSION)
+            .and_then(integer)
+            .filter(|version| *version >= 1),
+        id(member::HASH_ALGORITHM),
+        id(member::CANONICALIZATION),
+        get(member::LINE_LIMIT_BYTES)
+            .and_then(Value::as_u64)
+            .filter(|limit| *limit >= LINE_LIMIT_MIN_BYTES),
+    );
+    let (Some(version), Some(algorithm), Some(canonicalization), Some(line_limit)) = well_formed
+    else {
+        return Ok(None);
+    };
+    let unknown = |name: &str, message: &str| {
         let pointer = Pointer::root().join(member::PAYLOAD).join(name);
         Error::new(LEDGER_FORMAT_UNKNOWN, message, pointer, Reason::Enum)
     };
-    if get(member::FORMAT_VERSION).and_then(integer) != Some(i128::from(FORMAT_VERSION)) {
-        let message = "The format version of the ledger is not known to this engine.".to_owned();
-        return Err(Box::new(
-            unknown(member::FORMAT_VERSION, message).with_expected([FORMAT_VERSION]),
-        ));
+    if version != i128::from(FORMAT_VERSION) {
+        let message = "The format version of the ledger is not known to this engine.";
+        let error = unknown(member::FORMAT_VERSION, message).with_expected([FORMAT_VERSION]);
+        return Err(Box::new(error));
     }
-    let id = |name: &str| get(name).and_then(Value::as_str);
-    if id(member::HASH_ALGORITHM).is_none_or(|id| HashAlgorithm::from_id(id).is_none()) {
-        let message = "The hash algorithm of the ledger is not known to this engine.".to_owned();
-        return Err(Box::new(
-            unknown(member::HASH_ALGORITHM, message)
-                .with_expected(HashAlgorithm::ALL.iter().map(|a| a.id())),
-        ));
+    if HashAlgorithm::from_id(algorithm).is_none() {
+        let message = "The hash algorithm of the ledger is not known to this engine.";
+        let error = unknown(member::HASH_ALGORITHM, message)
+            .with_expected(HashAlgorithm::ALL.iter().map(|a| a.id()));
+        return Err(Box::new(error));
     }
-    if id(member::CANONICALIZATION).is_none_or(|id| Canonicalization::from_id(id).is_none()) {
-        let message = "The canonical form of the ledger is not known to this engine.".to_owned();
-        return Err(Box::new(
-            unknown(member::CANONICALIZATION, message)
-                .with_expected(Canonicalization::ALL.iter().map(|c| c.id())),
-        ));
+    if Canonicalization::from_id(canonicalization).is_none() {
+        let message = "The canonical form of the ledger is not known to this engine.";
+        let error = unknown(member::CANONICALIZATION, message)
+            .with_expected(Canonicalization::ALL.iter().map(|c| c.id()));
+        return Err(Box::new(error));
     }
-    let line_limit = get(member::LINE_LIMIT_BYTES)
-        .and_then(Value::as_u64)
-        .filter(|limit| *limit >= LINE_LIMIT_MIN_BYTES);
-    let Some(line_limit) = line_limit else {
-        let message = format!(
-            "The line limit of the ledger is not an integer of at least {LINE_LIMIT_MIN_BYTES} \
-             bytes."
-        );
-        return Err(Box::new(unknown(member::LINE_LIMIT_BYTES, message)));
-    };
-    Ok(LedgerFormat { line_limit })
+    Ok(Some(LedgerFormat { line_limit }))
 }
