@@ -428,6 +428,10 @@ GUARD_WORDS = re.compile(
 )
 
 
+# The rows whose "As I6" is read without the guard on the items (see `own_guards`).
+WITHOUT_ITEMS = {"I13"}
+
+
 def own_guards(row: str, rows: dict[str, list[str]]) -> list[str]:
     """The codes of the guards of a row, in the order of its column Guard, without the guards
     that every result row has: each code written in brackets, and each reference resolved to the
@@ -442,6 +446,15 @@ def own_guards(row: str, rows: dict[str, list[str]]) -> list[str]:
         if group == "without":
             named = [
                 c for c in own_guards(match.group("w"), rows) if c != "checklist_items_unchecked"
+            ]
+        elif group == "alias" and row in WITHOUT_ITEMS:
+            # R69 and the row of `checklist_items_unchecked` in section Errors name only I6, I8
+            # and I9: "As I6" of I13 is read without the guard on the items. A question parked
+            # for the maintainer (#357).
+            named = [
+                c
+                for c in own_guards(match.group("alias"), rows)
+                if c != "checklist_items_unchecked"
             ]
         elif group == "alias":
             named = own_guards(match.group("alias"), rows)
@@ -458,7 +471,15 @@ def own_guards(row: str, rows: dict[str, list[str]]) -> list[str]:
             }[group or ""]
         events.append((match.start(), named))
     events.extend((index, [word]) for index, word in bracketed_words(cell) if word in codes)
-    return [code for _, named in sorted(events, key=lambda e: e[0]) for code in named]
+    # "For a `<input>`, ..." binds the codes after it, to the end of the cell, to that input.
+    bound = re.search(r"\bFor a `(\w+)`,", cell)
+    if bound:
+        assert bound.group(1) in INPUTS, cell
+    return [
+        f"{code}@{bound.group(1)}" if bound and index > bound.start() else code
+        for index, named in sorted(events, key=lambda e: e[0])
+        for code in named
+    ]
 
 
 def guards(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> list[str]:

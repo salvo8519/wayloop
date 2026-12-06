@@ -11,30 +11,12 @@
 //! or reused (ADR 0009 C8). A code whose row in the table Errors gives a shape of `found` is a
 //! [`FoundCode`] of that shape.
 
-use serde_json::{Value, json};
 use wayloop_schemas::hash::DispatchRef;
-use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::tokens::SizeTokens;
 use wayloop_schemas::value::{ActorId, IssueNumber};
-use wayloop_schemas::{Found, FoundCode};
+use wayloop_schemas::{CheckoutHolder, FoundCode};
 
 use crate::Code;
-
-/// The shape of `found` of `checkout_held` (SPEC-0003 R10, table of the shapes of `found`): the
-/// holder of the checkout and the end of the lease of its session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CheckoutHolder {
-    /// The holder of the checkout.
-    pub holder: ActorId,
-    /// The end of the lease of the session that holds it.
-    pub lease_ends_at: Timestamp,
-}
-
-impl Found for CheckoutHolder {
-    fn found(&self) -> Value {
-        json!({"holder": self.holder.found(), "lease_ends_at": self.lease_ends_at.found()})
-    }
-}
 
 /// An input without the field its class requires, or with a field of another class (R4).
 pub const INPUT_CLASS: Code = Code::new("input_class");

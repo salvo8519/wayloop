@@ -624,13 +624,14 @@ const X: &[Source] = N_EXCEPT_OPEN.split_at(N_EXCEPT_OPEN.len() - 1).0;
 /// `N` other than `pull_request`, the state before `merge`.
 const N_EXCEPT_PULL_REQUEST: &[Source] = &without(N, N.len() - 2);
 
-/// The states of `states`, ten of them, other than the one at `index`, in their order.
+/// The states of `N`, `STATES - 2` of them, other than the one at `index`, in their order:
+/// `STATES - 3` states.
 #[expect(
     clippy::indexing_slicing,
     reason = "evaluated when compiled: an index out of bounds does not compile"
 )]
-const fn without(states: &[Source], index: usize) -> [Source; 9] {
-    let mut kept = [OPEN; 9];
+const fn without(states: &[Source], index: usize) -> [Source; STATES - 3] {
+    let mut kept = [OPEN; STATES - 3];
     let mut i = 0;
     let mut k = 0;
     while i < states.len() {
@@ -876,7 +877,7 @@ pub const TRANSITIONS: &[Transition] = &[
         prefix: Prefix::ExecutorResult,
         selectors: &[Select::Is(Sel::LensPendingOrAllCovered)],
         guards: &[
-            Guard::OfRow(T::I6),
+            Guard::Check(G::ResultSchemaValid),
             Guard::Check(G::VotePerUnit),
             Guard::Check(G::VerdictCommitCurrent),
             Guard::Check(G::VerdictTreeClean),
@@ -1022,8 +1023,15 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         selectors: &[
             Select::ForInput(
+                InputKind::Input(In::Approval),
+                &[Select::Not(Sel::DecisionApprove)],
+            ),
+            Select::ForInput(
                 InputKind::Input(In::PullRequestReviewSubmitted),
-                &[Select::Is(Sel::ObservedAtRecordedHead)],
+                &[
+                    Select::Is(Sel::ChangesRequested),
+                    Select::Is(Sel::ObservedAtRecordedHead),
+                ],
             ),
             Select::Not(Sel::AttemptLimitsReached),
         ],

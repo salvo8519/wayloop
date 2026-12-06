@@ -24,8 +24,9 @@ use wayloop_core::state::transitions::{
     ABSENT, Before, Effect, Guard, InputKind, OUTSIDE, RETIRED, Record, ResultOutcome, Source,
     TRANSITIONS, Target, Transition, TransitionId, pending, row,
 };
+use wayloop_schemas::IssueStep;
 use wayloop_schemas::contract::EVENTS;
-use wayloop_schemas::state::{AutonomyProfile, CyclePhase, EvidenceKind, GateKind};
+use wayloop_schemas::state::{AutonomyProfile, CyclePhase, EvidenceKind, GateKind, IssueState};
 
 /// The copy of the tables of the specification.
 const COPY: &str = include_str!("state_table.txt");
@@ -119,7 +120,8 @@ fn record(record: &Record) -> String {
 fn guard_codes(guard: Guard) -> Vec<String> {
     let codes = |guards: &[GuardId]| guards.iter().map(|g| g.code().id().to_owned()).collect();
     match guard {
-        Guard::Check(guard) | Guard::ForInput(_, guard) => vec![guard.code().id().to_owned()],
+        Guard::Check(guard) => vec![guard.code().id().to_owned()],
+        Guard::ForInput(input, guard) => vec![format!("{}@{}", guard.code(), input.id())],
         Guard::OfRow(id) => row(id)
             .unwrap()
             .guards
@@ -288,7 +290,7 @@ fn result_head_mismatch_is_the_code_of_the_guards_of_i10_and_i44_only() {
     let mut rows = BTreeSet::new();
     for row in TRANSITIONS {
         for guard in row.guards() {
-            if let Guard::Check(guard) = guard {
+            if let Guard::Check(guard) | Guard::ForInput(_, guard) = guard {
                 if guard.code().id() == "result_head_mismatch" {
                     rows.insert(row.id);
                 }
@@ -306,7 +308,7 @@ fn every_guard_is_used_by_a_row_by_readiness_or_by_the_subject_guards() {
     }
     for row in TRANSITIONS {
         for guard in row.guards() {
-            if let Guard::Check(guard) = guard {
+            if let Guard::Check(guard) | Guard::ForInput(_, guard) = guard {
                 used.insert(guard);
             }
         }
@@ -370,14 +372,17 @@ fn each_named_condition_is_cited_by_exactly_the_places_of_its_column_cited_by() 
 #[test]
 fn a_row_names_every_condition_its_selectors_and_guards_read() {
     for row in TRANSITIONS {
-        let read =
-            row.selectors
-                .iter()
-                .filter_map(|s| s.condition())
-                .chain(row.guards().filter_map(|g| match g {
-                    Guard::Check(guard) => guard.condition(),
-                    _ => None,
-                }));
+        let mut read: Vec<ConditionId> = Vec::new();
+        for select in clauses(row.selectors) {
+            read.extend(select.condition());
+            if let Select::Is(selector) | Select::Not(selector) = select {
+                read.extend(selector.conditions());
+            }
+        }
+        read.extend(row.guards().filter_map(|g| match g {
+            Guard::Check(guard) | Guard::ForInput(_, guard) => guard.condition(),
+            _ => None,
+        }));
         for condition in read {
             assert!(
                 row.conditions.contains(&condition),
@@ -582,10 +587,7 @@ fn clauses_at(row: &Transition, input: InputKind, state: Source) -> Vec<Select> 
         })
         .collect();
     found.extend(implied);
-    let at_pull_request = state
-        == Source::Issue(wayloop_schemas::state::IssueState::Step(
-            wayloop_schemas::IssueStep::PullRequest,
-        ));
+    let at_pull_request = state == Source::Issue(IssueState::Step(IssueStep::PullRequest));
     found.push(if at_pull_request {
         Select::Is(SelectorId::AtPullRequest)
     } else {
@@ -611,26 +613,124 @@ const EXCLUSIVE_CONDITIONS: &[(ConditionId, ConditionId)] = &[
         ConditionId::RequiredChecksGreen,
         ConditionId::RequiredCheckFailed,
     ),
-    (ConditionId::StaleHead, ConditionId::NewHead),
 ];
 
-/// Pairs of selectors that never hold together, by their definition: a head is at most one of
-/// the recorded head, a stale head and a head not in `heads`; a lens still to vote is never the
-/// last lens with a unit not `covered`; a tally with a unit `uncovered` is not one without.
+/// Where a head stands against the heads of the pull request (section Named conditions).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// The recorded head, the last entry of `heads` (invariant 10).
+    Recorded,
+    /// A head of `heads` other than the recorded head.
+    Earlier,
+    /// A head not in `heads`.
+    Outside,
+}
+
+/// The conclusion of a required check in `checks`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Run {
+    Success,
+    Failure,
+    Pending,
+}
+
+/// The state that the named conditions of `EXCLUSIVE_CONDITIONS` read, small enough to
+/// enumerate: an independent oracle of their definitions, so that a pair is exclusive only when
+/// no state makes both hold.
+#[derive(Debug, Clone, Copy)]
+struct World {
+    pull_request: bool,
+    verified: Option<At>,
+    observed: At,
+    required: [Option<Run>; 2],
+}
+
+impl World {
+    /// Every state, without the ones invariant 10 rules out: with no pull request, `heads` is
+    /// empty, so every head is outside it.
+    fn all() -> Vec<Self> {
+        let at = [At::Recorded, At::Earlier, At::Outside];
+        let runs = [
+            None,
+            Some(Run::Success),
+            Some(Run::Failure),
+            Some(Run::Pending),
+        ];
+        let mut all = Vec::new();
+        for pull_request in [false, true] {
+            for verified in [
+                None,
+                Some(At::Recorded),
+                Some(At::Earlier),
+                Some(At::Outside),
+            ] {
+                for observed in at {
+                    for first in runs {
+                        for second in runs {
+                            let heads_empty = !pull_request
+                                && (verified.is_some_and(|v| v != At::Outside)
+                                    || observed != At::Outside);
+                            if !heads_empty {
+                                all.push(Self {
+                                    pull_request,
+                                    verified,
+                                    observed,
+                                    required: [first, second],
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        all
+    }
+
+    /// Whether the named condition holds, as section Named conditions defines it.
+    fn holds(self, condition: ConditionId) -> bool {
+        let required = self.required.iter().flatten();
+        match condition {
+            ConditionId::AtVerifiedHead => self.pull_request && self.verified == Some(At::Recorded),
+            ConditionId::MovedAfterVerify => {
+                self.pull_request && self.verified == Some(At::Earlier)
+            }
+            ConditionId::VerifiedHeadUnpublished => self.verified == Some(At::Outside),
+            ConditionId::RequiredChecksGreen => required.clone().all(|r| *r == Run::Success),
+            ConditionId::RequiredCheckFailed => required.clone().any(|r| *r == Run::Failure),
+            ConditionId::StaleHead => self.observed == At::Earlier,
+            ConditionId::NewHead => self.observed != At::Recorded,
+            // Paired with no condition: add it to the model when a pair names it.
+            ConditionId::AwaitingRequiredChecks => {
+                panic!("awaiting_required_checks is not in the model of `World`; add it")
+            }
+        }
+    }
+}
+
+#[test]
+fn the_exclusive_conditions_never_hold_together_in_a_model_of_their_definitions() {
+    for (p, q) in EXCLUSIVE_CONDITIONS {
+        let both = World::all()
+            .into_iter()
+            .find(|w| w.holds(*p) && w.holds(*q));
+        assert!(
+            both.is_none(),
+            "{} and {} hold together in {both:?}",
+            p.id(),
+            q.id()
+        );
+    }
+}
+
+/// Pairs of selectors that never hold together, by their definition: the recorded head is in
+/// `heads`; a tally with a unit `uncovered` is not one without (I38). A lens still to vote
+/// excludes a tally only at the last lens, a rule of `excluded_by_definition`.
 const EXCLUSIVE_SELECTORS: &[(SelectorId, SelectorId)] = &[
     (
         SelectorId::ObservedAtRecordedHead,
         SelectorId::HeadNotInHeads,
     ),
     (SelectorId::TallyUncovered, SelectorId::TallyNeedsValidation),
-    (
-        SelectorId::LensPendingOrAllCovered,
-        SelectorId::TallyUncovered,
-    ),
-    (
-        SelectorId::LensPendingOrAllCovered,
-        SelectorId::TallyNeedsValidation,
-    ),
 ];
 
 /// Whether the clauses `a` and `b` of two rows never hold together.
@@ -662,25 +762,43 @@ fn exclusive(a: &[Select], b: &[Select]) -> bool {
     false
 }
 
-/// Whether the definitions of three selectors exclude the clauses: a check run that decides
-/// nothing yet, or at an unpublished head (I51), against a decided run at a published head; a
-/// run at a stale head against one at the recorded head; at `merge`, no failure against a
-/// failure; at `review`, the head of `verified_head` against another; the failure of the guards
-/// of G2 to G4 (G6) against a row whose guards pass.
-fn excluded_by_definition(a: &Transition, ca: &[Select], b: &Transition, cb: &[Select]) -> bool {
+/// Whether the definitions of some selectors exclude the clauses at `state`: a check run that
+/// decides nothing yet, or at an unpublished head (I51), against a decided run at a published
+/// head; a run at a stale head against one at the recorded head or at a head not in `heads`; a
+/// lens still to vote, or a tally with every unit `covered`, against the last lens with a unit
+/// `uncovered` or `needs_validation`; at `merge` only, no failure against a failure; at `review`
+/// only, the head of `verified_head` against another; the failure of the guards of G2 to G4 (G6)
+/// against a row whose guards pass.
+fn excluded_by_definition(
+    a: &Transition,
+    ca: &[Select],
+    b: &Transition,
+    cb: &[Select],
+    state: Source,
+) -> bool {
+    let at = |step| state == Source::Issue(IssueState::Step(step));
     let decided = |c: &[Select]| {
         (c.contains(&Select::When(ConditionId::RequiredChecksGreen))
             || c.contains(&Select::When(ConditionId::RequiredCheckFailed)))
             && c.contains(&Select::Unless(ConditionId::VerifiedHeadUnpublished))
+    };
+    let last_lens_not_covered = |c: &[Select]| {
+        c.contains(&Select::Is(SelectorId::LastLens))
+            && (c.contains(&Select::Is(SelectorId::TallyUncovered))
+                || c.contains(&Select::Is(SelectorId::TallyNeedsValidation)))
     };
     let pairs = |x: &[Select], y: &[Select]| {
         (x.contains(&Select::Is(SelectorId::ChecksUndecidedOrUnpublished)) && decided(y))
             || (x.contains(&Select::When(ConditionId::StaleHead))
                 && (y.contains(&Select::Is(SelectorId::ObservedAtRecordedHead))
                     || y.contains(&Select::Is(SelectorId::HeadNotInHeads))))
-            || (x.contains(&Select::Is(SelectorId::NoFailureAtMerge))
+            || (x.contains(&Select::Is(SelectorId::LensPendingOrAllCovered))
+                && last_lens_not_covered(y))
+            || (at(IssueStep::Merge)
+                && x.contains(&Select::Is(SelectorId::NoFailureAtMerge))
                 && y.contains(&Select::When(ConditionId::RequiredCheckFailed)))
-            || (x.contains(&Select::Is(SelectorId::ReviewAtVerifiedHead))
+            || (at(IssueStep::Review)
+                && x.contains(&Select::Is(SelectorId::ReviewAtVerifiedHead))
                 && y.contains(&Select::Not(SelectorId::ObservedHeadIsVerified)))
     };
     let fails = |r: &Transition, other: &Transition| {
@@ -714,7 +832,7 @@ fn no_two_rows_select_the_same_state_and_input() {
                         let cb = clauses_at(b, *other, *state);
                         if !exclusive(&ca, &cb)
                             && !exclusive(&cb, &ca)
-                            && !excluded_by_definition(a, &ca, b, &cb)
+                            && !excluded_by_definition(a, &ca, b, &cb, *state)
                         {
                             overlaps.push(format!(
                                 "{} and {} at {} on {}",
@@ -736,8 +854,9 @@ fn no_two_rows_select_the_same_state_and_input() {
 #[test]
 fn checkout_held_carries_the_holder_and_the_end_of_its_lease() {
     // SPEC-0003 R10, table of the shapes of `found`: `{holder, lease_ends_at}`.
-    use wayloop_core::state::codes::{CHECKOUT_HELD, CheckoutHolder};
+    use wayloop_core::state::codes::CHECKOUT_HELD;
     use wayloop_core::{Pointer, Reason};
+    use wayloop_schemas::CheckoutHolder;
     let found: wayloop_schemas::time::Timestamp =
         serde_json::from_value(serde_json::json!("2026-11-30T10:00:00Z")).unwrap();
     let holder = CheckoutHolder {
@@ -751,4 +870,45 @@ fn checkout_held_carries_the_holder_and_the_end_of_its_lease() {
             &serde_json::json!({"holder": "agent-lane-1", "lease_ends_at": "2026-11-30T10:00:00Z"})
         )
     );
+}
+
+#[test]
+fn only_a_rejection_or_a_change_request_at_the_recorded_head_returns_a_merge_to_build() {
+    // Section Gates and approval states: only an approval rejecting the merge gate, or a review
+    // `changes_requested` at the recorded head, rejects it (I19); any other review has no effect
+    // and is recorded as `input_ignored` with `no_effect`, the rule of section Input classes.
+    use wayloop_schemas::event::machine::InputName;
+    let i19 = row(TransitionId::I19).unwrap();
+    let merge = Source::Issue(IssueState::Step(IssueStep::Merge));
+    let approval = clauses_at(i19, InputKind::Input(InputName::Approval), merge);
+    assert!(
+        approval.contains(&Select::Not(SelectorId::DecisionApprove)),
+        "I19 selects an approval that approves the merge gate: {approval:?}"
+    );
+    let review = InputKind::Input(InputName::PullRequestReviewSubmitted);
+    let clauses = clauses_at(i19, review, merge);
+    for needed in [
+        SelectorId::ChangesRequested,
+        SelectorId::ObservedAtRecordedHead,
+    ] {
+        assert!(
+            clauses.contains(&Select::Is(needed)),
+            "I19 selects a review without {}: {clauses:?}",
+            needed.id()
+        );
+    }
+    // No other row takes a review at `merge` but the stale one of I23.
+    let others: Vec<TransitionId> = TRANSITIONS
+        .iter()
+        .filter(|r| {
+            r.id != TransitionId::I19 && r.from.contains(&merge) && r.input.contains(&review)
+        })
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(
+        others,
+        [TransitionId::I23],
+        "rows that take a review at merge"
+    );
+    assert_eq!(RuleId::NoEffect.code().id(), "no_effect");
 }

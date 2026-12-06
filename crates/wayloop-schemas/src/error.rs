@@ -24,7 +24,10 @@ use crate::Format;
 use crate::contract::rules::{self, REPORT_ERRORS_MAX};
 use crate::event::values::{Questions, RedoTurns};
 use crate::hash::CommitSha;
-use crate::value::{CommonDirPath, ErrorCount, IssueNumber, Line, MilestoneNumber, ProjectPath};
+use crate::time::Timestamp;
+use crate::value::{
+    ActorId, CommonDirPath, ErrorCount, IssueNumber, Line, MilestoneNumber, ProjectPath,
+};
 
 crate::contract_enum! {
     /// Why the engine refused an input, or `internal` when it failed to compute the result: the
@@ -686,6 +689,26 @@ pub trait Found {
 impl Found for i64 {
     fn found(&self) -> Value {
         (*self).into()
+    }
+}
+
+/// The shape of `found` of `checkout_held` (SPEC-0003 R10, table of the shapes of `found`;
+/// SPEC-0002 R19): the holder of the checkout and the end of the lease of its session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CheckoutHolder {
+    /// The holder of the checkout, the identifier of the agent of its session.
+    pub holder: ActorId,
+    /// The end of the lease of the session that holds the checkout.
+    pub lease_ends_at: Timestamp,
+}
+
+/// The holder and the end of its lease, as the shape serialises.
+impl Found for CheckoutHolder {
+    fn found(&self) -> Value {
+        // Two value forms that serialise as strings: writing cannot fail, and null is the value
+        // a shape never writes, which `FoundCode::error` asserts.
+        serde_json::to_value(self).unwrap_or(Value::Null)
     }
 }
 

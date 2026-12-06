@@ -28,7 +28,8 @@ named! {
         TurnLimitReached = "turn_limit_reached",
         /// The task has no coverage unit (I46).
         NoCoverageUnit = "no_coverage_unit",
-        /// Every check of the `verification_result` passed (I10, I11).
+        /// Every check of the `verification_result` and every item that `verify` confirms passed
+        /// (I10, I11; R70).
         VerificationPassed = "verification_passed",
         /// The limits of R27 are reached by the failure.
         AttemptLimitsReached = "attempt_limits_reached",
@@ -88,8 +89,10 @@ named! {
         HandoverCarried = "handover_carried",
         /// The approval or the answer fails the guards of G2 to G4 (G6).
         GuardsFail = "guards_fail",
-        /// The approval approves its gate, decision `approve` (G2, G3).
+        /// The approval approves its gate, decision `approve` (G2, G3, I19).
         DecisionApprove = "decision_approve",
+        /// The review has the state `changes_requested` (I19).
+        ChangesRequested = "changes_requested",
         /// The gate is of the kind `question` (G4).
         QuestionGate = "question_gate",
         /// The gate class of the subject is not in the effective set of person gates (R60) and
@@ -151,6 +154,7 @@ impl SelectorId {
             | Self::HandoverCarried
             | Self::GuardsFail
             | Self::DecisionApprove
+            | Self::ChangesRequested
             | Self::QuestionGate
             | Self::GateClassWaived
             | Self::SubjectGuardsHold

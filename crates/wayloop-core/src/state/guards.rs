@@ -304,8 +304,10 @@ pub const READY: &[GuardId] = &[
     GuardId::IssueBudgetAvailable,
 ];
 
-/// The guards of the removal of a hold by an input of the table Holds (I32): every removal by
-/// a person is by an approver (R14), whose answer to a question has the guards of G4.
+/// The guards of the removal of a hold by a person, an input of the table Holds (I32): the
+/// actor is a recorded approver (R14). Only that guard is held here; it applies to a removal by a
+/// person only, not to a removal by `plan_observed` or by `limits_set`, and the answer to a
+/// question keeps the guards of G4.
 pub const HOLDS_TABLE: &[GuardId] = &[GuardId::ActorIsApprover];
 
 /// The subject guards checked on approval, by gate kind: the column of the table Approval states
