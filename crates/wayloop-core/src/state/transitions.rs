@@ -718,6 +718,15 @@ use TransitionId as T;
 /// The rows I12, I16, I17, I20 and I54, one of which the checks select (I15, I22, I44).
 const ROW_OF_THE_CHECKS: &[TransitionId] = &[T::I12, T::I16, T::I17, T::I20, T::I54];
 
+/// The events I15 records when the pull request does not close its issue: the hold, and no
+/// chained row. A named constant, since nested slices of `Record` cannot be built inside the
+/// table on the minimum supported Rust version.
+const UNLINKED_RECORDS: &[Record] = &[ev!(ReconciliationRequired), ev!(IssueBlocked)];
+
+/// The events I15 records when the pull request closes its issue: the row of the checks it
+/// selects, then `issue_unblocked`.
+const LINKED_RECORDS: &[Record] = &[Record::ChainOneOf(ROW_OF_THE_CHECKS), ev!(IssueUnblocked)];
+
 /// The transition table of the slice: the rows of the tables Issue transitions, Session
 /// transitions and Gate transitions of SPEC-0002, in that order (R54).
 pub const TRANSITIONS: &[Transition] = &[
@@ -956,14 +965,8 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             ev!(PullRequestOpened),
-            Record::If(
-                Select::Not(Sel::PullRequestClosesIssue),
-                &[ev!(ReconciliationRequired), ev!(IssueBlocked)],
-            ),
-            Record::If(
-                Select::Is(Sel::PullRequestClosesIssue),
-                &[Record::ChainOneOf(ROW_OF_THE_CHECKS), ev!(IssueUnblocked)],
-            ),
+            Record::If(Select::Not(Sel::PullRequestClosesIssue), UNLINKED_RECORDS),
+            Record::If(Select::Is(Sel::PullRequestClosesIssue), LINKED_RECORDS),
         ],
         ..ROW
     },
