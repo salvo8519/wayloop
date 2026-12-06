@@ -141,13 +141,14 @@ within the time budget of plan rule 10.
 
 ## Step 2: ledger encoding in the core (#50, part 2)
 
-- [ ] **T3 Encode, hash, finish and verify ledger lines in the core**
+- [x] **T3 Encode, hash, finish and verify ledger lines in the core**
   - Covers: SPEC-0003 R2, R4, R22 (the minimum from the last `min_engine_version_raised`, B9), R23, R29, R57 to R60, hashing rule, integrity table, section Examples (regeneration of the ledger fixtures, second counter-review B11); SPEC-0002 R1 (finished events, item 1); SPEC-0003 AC2, AC10, AC11, AC12 (genesis and format, without `wayloop init`), AC17, AC26, AC49, AC50, AC56, AC57, AC58, AC65 (malformed line that is not the last); SPEC-0002 AC58 (finishing). Issue: new issue (D1), part of #50.
   - Files: `specs/0003-ledger/examples/` (the ledger fixtures `ledger.*.jsonl`, regenerated, and the script that regenerates them), `specs/0003-ledger/spec.md` (the revision of AC56, the line numbers of AC2, AC10, AC11, AC15, AC50, AC58 and of the table of section Examples, and the removal of the note that the fixtures are not normative), `crates/wayloop-core/src/ledger/{mod,encode,verify}.rs`, `crates/wayloop-core/src/lib.rs`, `crates/wayloop-core/tests/` (fixtures of `specs/0003-ledger/examples/`).
   - Tests first: first, as its own commit, regenerate the ledger fixtures to the amended payloads, with the kinds that 0.1.0 registers only (no `ruling_recorded`, `summary_recorded` or `summary_published`), a first `policy_set` with `project_name` after the first `limits_set`, no `budgets.intake`, the external identifier `plan:<previous>:<sha>:<part>` with `previous_plan_sha256`, `model_turns`, and the release `awaiting_checks` caused by the `step_result` of `pull_request` (its `dispatch`, not an `external_id`), with a script that does not use the crates under test, and state the new revision in AC56; then one test per AC above, with the regenerated files as fixtures; `finish(events, last)` gives consecutive `seq`, chained `prev_hash` and hashes that verify; `Integrity` is `broken` with the first broken line in `found`. The summary fixtures stay as they are, outside the slice (#52).
   - Verification: TDD, contract test, property test (AC57).
   - Depends on: T2b.
   - Size: M. Maintainer (crates).
+  - Done in #441. The regenerated ledger keeps the `ruling_recorded` of the ruling of the hand-over, after `handover_recorded` and in the order of S2: R65 registers the kind from 0.1.0 since T2d (#393), and R80 records it, so the parenthetical above, written before that amendment, no longer lists a kind that 0.1.0 does not register. The tests that read the fixtures are in `crates/wayloop-cli/tests/ledger_examples.rs`, beside the test of AC46, since a test of the core reads no file and a crate embeds no file outside its folder; the tests on ledgers built with `finish` are in `crates/wayloop-core/tests/ledger_lines.rs`. The check of a payload against the schema of its kind (R8, step 8 of the verification of a line) is left to the loader of T9.
 
 ## Step 3: artifact transitions as data (#347)
 

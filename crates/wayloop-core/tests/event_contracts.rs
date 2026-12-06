@@ -34,9 +34,10 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use wayloop_core::ledger::EVENT_SCHEMA;
 use wayloop_core::ledger::checklist::Checklist;
 use wayloop_core::schema::{Schema, contract_schema};
-use wayloop_core::{Code, Error, Pointer, Reason};
+use wayloop_core::{Error, Pointer, Reason};
 use wayloop_schemas::contract::{Area, CONTRACTS, Contract, EVENTS, PULL_REQUEST_RESULT, Part};
 use wayloop_schemas::event::checklist::{
     ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemRefuted, ChecklistItemsDefined,
@@ -568,7 +569,7 @@ fn errors(contract: &Contract, document: &Value) -> Vec<Error> {
     let schema = contract_schema(file.registered, file.direction).unwrap();
     let errors = Schema::load(&schema)
         .unwrap()
-        .validate(document, Code::new("event_schema"))
+        .validate(document, EVENT_SCHEMA)
         .kept()
         .to_vec();
     // In draft 2020-12 a format is an annotation, so the oracle judges every document whose
