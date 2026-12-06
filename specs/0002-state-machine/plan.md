@@ -49,7 +49,7 @@ byte-identical state. That covers the four scenarios of
 | R28 | The hold only; its removal by `limits_set` is given by a fixture |
 | R29 | Provider tokens for the sprint and milestone scopes, and `budget_exhausted` |
 | R30 to R39 | |
-| R41, R42 | R42 with the stop reasons of the slice, `ledger_broken` and `awaiting_checks` included |
+| R41, R42 | R42 with the stop reasons of the slice, `ledger_broken`, `ledger_unsupported` and `awaiting_checks` included |
 | R43 | The claim cascade and `done` |
 | R44, R49 (tier `substantial`), R52, R53 | |
 | R54 to R59 | The patterns of section Plan rules |

@@ -818,7 +818,7 @@ pub const CONTEXT_NOT_FRESH: Code = Code::new("context_not_fresh");
 
 /// The `found` of every code whose effect is a broken chain (SPEC-0003 R4, Errors, section
 /// Integrity): the value found at the pointer, a scalar, absent when the line does not parse or
-/// the value is not a scalar; the `seq` of the line as stored, absent when it cannot be read;
+/// the value at the pointer is not a scalar; the `seq` of the line as stored, absent when it cannot be read;
 /// and the revision of the last valid event, absent when no event before the line is valid.
 /// A shape of `found`, which an output carries, so its object is open.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -861,7 +861,10 @@ impl Found for BrokenLine {
 /// The code of an event that breaks its contract (SPEC-0003 R1, R5, R9, R29, R45, R56, R64,
 /// Errors): the schema of its kind, a rule of its type (`conflict`, `duplicate`), or a number
 /// read by value, `type` for a number whose value is not an integer and `range` for an integer
-/// beyond `SAFE_INTEGER` in magnitude, at the pointer of the value. It carries no `found`.
+/// beyond `SAFE_INTEGER` in magnitude, at the pointer of the value. On a stored line it breaks
+/// the chain, as a damaged event, and a missing or ill-typed `kind` or `schema_version` is
+/// reported with it (R8, R22; #441, decided by the maintainer on 2026-12-06, review of #442).
+/// It carries no `found`, on an append as on a stored line.
 pub const EVENT_SCHEMA: Code = Code::new("event_schema");
 
 /// The code of an event whose line would exceed the line limit of the ledger, with the reason
@@ -871,8 +874,9 @@ pub const EVENT_TOO_LARGE: Code = Code::new("event_too_large");
 
 /// The code of a stored line over the line limit (reason `length`, not parsed), not UTF-8, not
 /// JSON or not canonical, or ending without a line feed where one is required (reason `syntax`),
-/// or holding a number whose value is not an integer (reason `type`) (SPEC-0003 R59, R29,
-/// Integrity). The chain is broken; `found` is a [`BrokenLine`].
+/// or holding a number whose value is not an integer (reason `type`) or an integer beyond
+/// `SAFE_INTEGER` in magnitude (reason `range`) (SPEC-0003 R59, R29, Integrity; the range: #441,
+/// decided by the maintainer on 2026-12-06, review of #442). The chain is broken; `found` is a [`BrokenLine`].
 pub const LEDGER_LINE_MALFORMED: FoundCode<BrokenLine> = FoundCode::new("ledger_line_malformed");
 
 /// The code of a line whose stored `hash` is not the hash of its event, with the reason
@@ -899,9 +903,10 @@ pub const LEDGER_GENESIS: FoundCode<BrokenLine> = FoundCode::new("ledger_genesis
 /// reason `range` (SPEC-0003 R27, Integrity). The chain is broken; `found` is a [`BrokenLine`].
 pub const LEDGER_TIME_ORDER: FoundCode<BrokenLine> = FoundCode::new("ledger_time_order");
 
-/// The codes whose effect is "Broken chain" in the table Integrity of SPEC-0003: every append is
-/// refused until a person recovers the ledger (R4, R34). One list, which the verification of
-/// the core reads.
+/// The codes whose effect is "Broken chain" in the table Integrity of SPEC-0003 and whose
+/// `found` is a [`BrokenLine`]: every append is refused until a person recovers the ledger (R4,
+/// R34). `event_schema` on a stored line breaks the chain too, without a `found` (R8). One list,
+/// which the verification of the core reads, next to [`UNSUPPORTED`].
 pub const BROKEN_CHAIN: [&FoundCode<BrokenLine>; 6] = [
     &LEDGER_LINE_MALFORMED,
     &LEDGER_HASH_MISMATCH,
@@ -911,10 +916,11 @@ pub const BROKEN_CHAIN: [&FoundCode<BrokenLine>; 6] = [
     &LEDGER_TIME_ORDER,
 ];
 
-/// The code of a genesis event whose format version, hash algorithm, canonical form or line
-/// limit the engine does not know, with the reason `enum` and the known values in `expected`
-/// when they can be listed (SPEC-0003 R23). Loading stops, and the ledger is `unsupported`. It
-/// carries no `found`.
+/// The code of a genesis event whose format version, hash algorithm or canonical form is
+/// well-formed and not known to the engine, with the reason `enum` and the known values in
+/// `expected` (SPEC-0003 R23). Loading stops, and the ledger is `unsupported`; a value of the
+/// wrong type, or a line limit below the least limit, is `event_schema` (#441, decided by the
+/// maintainer on 2026-12-06, review of #442). It carries no `found`.
 pub const LEDGER_FORMAT_UNKNOWN: Code = Code::new("ledger_format_unknown");
 
 /// The `found` of `event_kind_unknown` and `event_version_unknown` (SPEC-0003 R22, Errors; #441,
@@ -925,8 +931,16 @@ pub const LEDGER_FORMAT_UNKNOWN: Code = Code::new("ledger_format_unknown");
 pub struct MinimumEngineVersion {
     /// The minimum engine version the ledger records before the line: that of the last
     /// `min_engine_version_raised`, or of the genesis event when there is none, and for the
-    /// genesis event its own, in Semantic Versioning.
-    pub min_engine_version: EngineVersion,
+    /// genesis event its own when it is a Semantic Version, in Semantic Versioning.
+    min_engine_version: EngineVersion,
+}
+
+impl MinimumEngineVersion {
+    /// The shape with `min_engine_version`.
+    #[must_use]
+    pub const fn new(min_engine_version: EngineVersion) -> Self {
+        Self { min_engine_version }
+    }
 }
 
 impl Found for MinimumEngineVersion {
@@ -946,6 +960,17 @@ pub const EVENT_KIND_UNKNOWN: FoundCode<MinimumEngineVersion> =
 /// is `unsupported`; `found` is a [`MinimumEngineVersion`], absent before the genesis event.
 pub const EVENT_VERSION_UNKNOWN: FoundCode<MinimumEngineVersion> =
     FoundCode::new("event_version_unknown");
+
+/// The codes whose effect is "Unsupported ledger" in the table Integrity of SPEC-0003: a
+/// well-formed kind, schema version or format of the ledger that this engine does not know
+/// (R22, R23). Loading stops and every append is refused; a newer engine reads the ledger, so
+/// it is never recovered (#441, decided by the maintainer on 2026-12-06, review of #442). One
+/// list, which the verification of the core reads, next to [`BROKEN_CHAIN`].
+pub const UNSUPPORTED: [&Code; 3] = [
+    &LEDGER_FORMAT_UNKNOWN,
+    &EVENT_KIND_UNKNOWN.code,
+    &EVENT_VERSION_UNKNOWN.code,
+];
 
 impl<F> fmt::Debug for FoundCode<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1253,7 +1278,9 @@ mod tests {
             BROKEN_CHAIN, BrokenLine, EVENT_KIND_UNKNOWN, EVENT_SCHEMA, EVENT_TOO_LARGE,
             EVENT_VERSION_UNKNOWN, LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS,
             LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LEDGER_TIME_ORDER,
+            MinimumEngineVersion, UNSUPPORTED,
         };
+        use crate::value::EngineVersion;
         // Every code of the table Errors of SPEC-0003 that this crate defines for the ledger.
         let all = [
             EVENT_SCHEMA,
@@ -1275,6 +1302,24 @@ mod tests {
             .filter(|id| id.starts_with("ledger_") && *id != LEDGER_FORMAT_UNKNOWN.id())
             .collect();
         assert_eq!(broken, expected);
+        // The codes of an unsupported ledger: a well-formed value this engine does not know
+        // (#441, decided by the maintainer on 2026-12-06, review of #442). `event_schema` is in
+        // neither list: it breaks the chain without a `found`.
+        let unsupported: Vec<&str> = UNSUPPORTED.iter().map(|code| code.id()).collect();
+        assert_eq!(
+            unsupported,
+            [
+                LEDGER_FORMAT_UNKNOWN.id(),
+                EVENT_KIND_UNKNOWN.code().id(),
+                EVENT_VERSION_UNKNOWN.code().id()
+            ]
+        );
+        assert!(
+            all.iter()
+                .all(|code| !(broken.contains(&code.id()) && unsupported.contains(&code.id())))
+        );
+        let minimum = MinimumEngineVersion::new(EngineVersion::new("0.3.0"));
+        assert_eq!(minimum.found(), json!({"min_engine_version": "0.3.0"}));
         // The shape of `found` leaves out what is absent and keeps only a scalar.
         let revision = crate::hash::Revision::new(Sha256::from_digest(&[2; 32]));
         let seq = Some(crate::event::Seq::new(4));

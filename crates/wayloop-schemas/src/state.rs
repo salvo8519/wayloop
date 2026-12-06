@@ -505,14 +505,15 @@ crate::contract_enum! {
     pub enum Integrity {
         /// The chain of the ledger verified.
         Valid = "valid",
-        /// The chain of the ledger is broken (SPEC-0003 R4).
+        /// The chain of the ledger is broken, or an event breaks its contract (SPEC-0003 R4,
+        /// R8; #441, decided by the maintainer on 2026-12-06, review of #442).
         Broken = "broken",
         /// A derived file or a publication is ahead of the chain (SPEC-0003 R49).
         Regressed = "regressed",
-        /// The ledger holds a kind, a version or a format that this engine does not know, or an
-        /// event that breaks its contract: a newer engine is needed to read it, not a recovery
-        /// (SPEC-0003 R8, R22, R23; #441, decided by the maintainer on 2026-12-06, review of
-        /// #442).
+        /// The ledger holds a well-formed kind, schema version or format that this engine does
+        /// not know: a newer engine is needed to read it, not a recovery; the loop stops with
+        /// `ledger_unsupported` (SPEC-0003 R22, R23; #441, decided by the maintainer on
+        /// 2026-12-06, review of #442). An event that breaks its contract is damage, `broken`.
         Unsupported = "unsupported",
     }
 }
@@ -559,6 +560,10 @@ crate::closed_enum! {
         NoActiveSprint = "no_active_sprint",
         /// The ledger is broken or regressed; no action is proposed (R42).
         LedgerBroken = "ledger_broken",
+        /// The ledger holds a kind, a version or a format that this engine does not know; no
+        /// action is proposed, and the engine must be upgraded to read it (R42; SPEC-0003 R22,
+        /// R23; #441, decided by the maintainer on 2026-12-06, review of #442).
+        LedgerUnsupported = "ledger_unsupported",
         /// An approver paused the whole loop (R77; #376).
         LoopPaused = "loop_paused",
         /// No identity that the runtime can dispatch is admissible as the verifier of
@@ -1119,6 +1124,7 @@ mod tests {
                 "awaiting_checks",
                 "no_active_sprint",
                 "ledger_broken",
+                "ledger_unsupported",
                 "loop_paused",
                 "independent_agent_unavailable",
             ]
