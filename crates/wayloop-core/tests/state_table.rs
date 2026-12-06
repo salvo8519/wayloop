@@ -1287,20 +1287,30 @@ fn a_result_its_step_does_not_accept_is_recorded_by_i28_or_i29_only() {
         rows_taking(at(IssueStep::Claim), refused_step),
         refused_rows
     );
-    // The outcomes of a `step_result` that some row accepts: `completed` and `question_raised`
-    // (section Issue transitions, the introduction of the table).
+    // The outcomes of a `step_result` that the rows take are those of the table Inputs, as the
+    // copy holds them: `completed` and `question_raised`, never `changes_requested`, which only
+    // the engine records in `step_completed` (I14, I52).
     let accepted: BTreeSet<String> = TRANSITIONS
         .iter()
         .flat_map(|row| row.input.iter())
         .filter_map(|input| match input {
-            InputKind::StepResult(outcome) => Some(format!("{outcome:?}")),
+            InputKind::StepResult(outcome) => Some(outcome_id(*outcome).to_owned()),
             _ => None,
         })
         .collect();
     assert_eq!(
-        accepted,
-        BTreeSet::from(["Completed".to_owned(), "QuestionRaised".to_owned()])
+        format!("outcomes step_result | {}", set(accepted)),
+        copy()["outcomes step_result"]
     );
+}
+
+/// The name of an outcome of a `step_result` in the copy. The match names every outcome, so a
+/// new outcome fails to compile until the copy can name it.
+fn outcome_id(outcome: ResultOutcome) -> &'static str {
+    match outcome {
+        ResultOutcome::Completed => "completed",
+        ResultOutcome::QuestionRaised => "question_raised",
+    }
 }
 
 #[test]

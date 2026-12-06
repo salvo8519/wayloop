@@ -1083,10 +1083,24 @@ def checklist_lines() -> list[str]:
     return lines
 
 
+def outcome_lines() -> list[str]:
+    """The outcomes of a `step_result` of the table Inputs, which the result rows of the table
+    Issue transitions are the only ones to take (R18): `changes_requested` is not one (#357)."""
+    cells = next(cells for cells in INPUT_ROWS if TICKED.findall(cells[0]) == ["step_result"])
+    listed = re.search(r"outcome ((?:`\w+`(?:, | or )?)+)", unbracketed(cells[2]))
+    assert listed, cells
+    outcomes = TICKED.findall(listed.group(1))
+    rows = tables(SPEC, "| # | From |")
+    taken = {o for cells in rows for o in re.findall(r"outcome `(\w+)`", unbracketed(cells[2]))}
+    assert taken == set(outcomes), (taken, outcomes)
+    return ["outcomes step_result | " + " ".join(sorted(outcomes))]
+
+
 def specification_lines() -> list[str]:
     """Every line the copy must hold, in its order."""
     return [
         *transition_lines(),
+        *outcome_lines(),
         *condition_lines(),
         *code_lines(),
         *profile_lines(),
