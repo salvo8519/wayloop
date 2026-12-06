@@ -99,6 +99,7 @@ milestones:
           - { issue: 427, title: "Mutation slices of a pull request fit the job timeout", status: done }
           - { issue: 429, title: "Mutation testing reports a caught mutant as caught, not as a timeout", status: done }
           - { issue: 430, title: "Unit tests of the core run in a few seconds", status: open }
+          - { issue: 444, title: "PR hygiene runs on pull_request after GitHub blocked pull_request_target", status: done }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
