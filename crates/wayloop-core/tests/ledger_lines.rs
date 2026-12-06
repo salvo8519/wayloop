@@ -1,0 +1,466 @@
+//! The lines of the ledger in the core (SPEC-0002 T3): finishing the events to append and
+//! verifying the lines of a ledger (SPEC-0003 R2, R4, R22, R23, R29, R57 to R60; SPEC-0002 R1).
+//! The fixtures of `specs/0003-ledger/examples/` are read by the tests of `wayloop-cli`
+//! (`tests/ledger_examples.rs`), since a test of the core reads no file; the tests here build
+//! their ledgers with [`finish`].
+// A test stops at the line that failed: the restriction lints of the shipped code do not apply.
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+use core::num::NonZeroU64;
+
+use proptest::prelude::*;
+use serde_json::{Map, Value, json};
+use sha2::Digest as _;
+use wayloop_core::canonical::canonical_json;
+use wayloop_core::ledger::encode::{Last, event_hash, finish, genesis_prev_hash, integer_errors};
+use wayloop_core::ledger::verify::{Chain, verify};
+use wayloop_core::ledger::{
+    EVENT_KIND_UNKNOWN, EVENT_SCHEMA, EVENT_TOO_LARGE, EVENT_VERSION_UNKNOWN, FORMAT_VERSION,
+    LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS, LEDGER_LINE_MALFORMED,
+    LEDGER_SEQUENCE_GAP, LINE_LIMIT_BYTES,
+};
+use wayloop_core::{Error, Reason, Source};
+use wayloop_schemas::event::Seq;
+use wayloop_schemas::event::kinds::LINE_LIMIT_MIN_BYTES;
+use wayloop_schemas::event::values::ByteLimit;
+use wayloop_schemas::hash::Sha256;
+use wayloop_schemas::state::Integrity;
+use wayloop_schemas::value::{CommonDirPath, Line};
+
+/// The path of the first segment, relative to the git common directory.
+const SEGMENT: &str = "wayloop/ledger/000000000000.jsonl";
+
+/// The time of the events of the tests.
+const AT: &str = "2027-01-15T09:00:00Z";
+
+fn segment() -> CommonDirPath {
+    CommonDirPath::new(SEGMENT)
+}
+
+fn limit(bytes: u64) -> ByteLimit {
+    ByteLimit::new(NonZeroU64::new(bytes).unwrap())
+}
+
+fn object(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(members) => members,
+        other => panic!("not an object: {other}"),
+    }
+}
+
+/// The genesis event of the tests, without `seq`, `prev_hash` and `hash`, with `payload` changed
+/// by `change`.
+fn genesis_with(change: impl FnOnce(&mut Map<String, Value>)) -> Map<String, Value> {
+    let mut event = object(json!({
+        "kind": "ledger_created", "schema_version": 1, "recorded_at": AT,
+        "actor": {"kind": "engine", "id": "wayloop"},
+        "input_hash": "d30bbf4301770f51bde2304313de574d603d6a5a19f625ef5a8069006476b1b8",
+        "payload": {
+            "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+            "format_version": FORMAT_VERSION, "hash_algorithm": "sha256",
+            "canonicalization": "rfc8785", "line_limit_bytes": LINE_LIMIT_BYTES,
+            "min_engine_version": "0.1.0"
+        }
+    }));
+    change(event["payload"].as_object_mut().unwrap());
+    event
+}
+
+fn genesis() -> Map<String, Value> {
+    genesis_with(|_| {})
+}
+
+/// An event of the kind `kind` with `payload`, recorded at `at`.
+fn event(kind: &str, at: &str, payload: &Value) -> Map<String, Value> {
+    object(json!({
+        "kind": kind, "schema_version": 1, "recorded_at": at,
+        "actor": {"kind": "engine", "id": "wayloop"}, "payload": payload
+    }))
+}
+
+fn renewal(at: &str) -> Map<String, Value> {
+    let mut renewal = event("lease_renewed", at, &json!({}));
+    renewal.insert(
+        "session".to_owned(),
+        "session-5b0c7a1e-2027-01-15-01".into(),
+    );
+    renewal.insert("issue".to_owned(), 12.into());
+    renewal
+}
+
+/// The text of the ledger of `events`, finished from the genesis event.
+fn ledger(events: Vec<Map<String, Value>>) -> String {
+    finish(events, None, limit(LINE_LIMIT_BYTES))
+        .unwrap()
+        .iter()
+        .map(|finished| finished.line().to_owned())
+        .collect()
+}
+
+/// The first error that stops the verification of `text`.
+fn first_error(text: &str) -> Error {
+    let verified = verify(&segment(), text.as_bytes());
+    verified.stopped().unwrap().report().first().clone()
+}
+
+fn at_line(n: u64) -> Source {
+    Source::Ledger {
+        ledger: segment(),
+        line: Line::new(NonZeroU64::new(n).unwrap()),
+    }
+}
+
+#[test]
+fn spec_0002_ac58_finished_events_follow_the_last_event_and_verify() {
+    let h41 = Sha256::from_digest(&[41; 32]);
+    let last = Last {
+        seq: Seq::new(41),
+        hash: h41.clone(),
+    };
+    let at = "2027-01-15T10:00:00Z";
+    let drafts = vec![renewal(at), renewal(at), renewal(at)];
+    let finished = finish(drafts, Some(&last), limit(LINE_LIMIT_BYTES)).unwrap();
+    let mut previous = h41;
+    for (finished, seq) in finished.iter().zip(42..) {
+        let line = finished.line();
+        assert!(line.ends_with('\n') && !line.trim_end_matches('\n').contains('\n'));
+        let written: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(written["seq"], seq);
+        assert_eq!(written["prev_hash"], previous.as_str());
+        assert_eq!(written["recorded_at"], at);
+        let hash = event_hash(written.as_object().unwrap());
+        assert_eq!(written["hash"], hash.as_str());
+        assert_eq!(finished.last().seq, Seq::new(seq));
+        assert_eq!(finished.last().hash, hash);
+        assert_eq!(format!("{}\n", canonical_json(&written)), line);
+        previous = hash;
+    }
+    assert_eq!(finished.last().unwrap().last().seq, Seq::new(44));
+}
+
+#[test]
+fn ac56_a_ledger_finished_from_its_genesis_event_verifies_to_its_last_event() {
+    let events = vec![genesis(), renewal("2027-01-15T09:00:05Z"), renewal(AT)];
+    let drafts = events.clone();
+    let finished = finish(drafts, None, limit(LINE_LIMIT_BYTES)).unwrap();
+    let first: Value = serde_json::from_str(finished[0].line()).unwrap();
+    assert_eq!(first["seq"], 0);
+    assert_eq!(first["prev_hash"], genesis_prev_hash().as_str());
+    assert_eq!(genesis_prev_hash().as_str(), "0".repeat(64));
+    // The third event is recorded earlier than the second: verification stops on it.
+    let text = ledger(events);
+    let verified = verify(&segment(), text.as_bytes());
+    assert_eq!(verified.integrity(), Some(Integrity::Broken));
+    assert_eq!(verified.chain().last(), Some(finished[1].last()));
+    let text = ledger(vec![
+        genesis(),
+        renewal(AT),
+        renewal("2027-01-15T09:00:05Z"),
+    ]);
+    let verified = verify(&segment(), text.as_bytes());
+    assert_eq!(verified.integrity(), Some(Integrity::Valid));
+    assert_eq!(verified.chain().last().unwrap().seq, Seq::new(2));
+    assert_eq!(verified.chain().min_engine_version(), Some("0.1.0"));
+    assert_eq!(verified.torn_tail(), None);
+}
+
+#[test]
+fn ac57_property_the_hash_ignores_the_order_of_the_members_and_their_hash() {
+    // A fixed case before the property: the hash of R58 by an independent SHA-256.
+    let event = object(json!({"seq": 1, "kind": "lease_renewed", "hash": "x", "payload": {}}));
+    let body = r#"{"kind":"lease_renewed","payload":{},"seq":1}"#;
+    let digest = sha2::Sha256::digest(body.as_bytes());
+    assert_eq!(event_hash(&event), Sha256::from_digest(&digest.into()));
+}
+
+/// A JSON value of the members of an event: integers within the safe range, strings with
+/// accented letters, booleans, and nested objects and arrays.
+fn member_value() -> impl Strategy<Value = Value> {
+    let leaf = prop_oneof![
+        any::<bool>().prop_map(Value::from),
+        (-9_007_199_254_740_991_i64..=9_007_199_254_740_991).prop_map(Value::from),
+        "[a-zàèéìòù ]{0,8}".prop_map(Value::from),
+    ];
+    leaf.prop_recursive(3, 16, 4, |inner| {
+        prop_oneof![
+            prop::collection::vec(inner.clone(), 0..4).prop_map(Value::from),
+            prop::collection::btree_map("[a-z_é]{1,6}", inner, 0..4)
+                .prop_map(|members| Value::Object(members.into_iter().collect())),
+        ]
+    })
+}
+
+/// The members of an event, each key once, in a random order.
+fn shuffled_members() -> impl Strategy<Value = Vec<(String, Value)>> {
+    prop::collection::btree_map("[a-z_é]{1,8}", member_value(), 1..8)
+        .prop_flat_map(|members| Just(members.into_iter().collect::<Vec<_>>()).prop_shuffle())
+}
+
+proptest! {
+    #[test]
+    fn ac57_any_order_of_the_members_gives_one_hash(
+        members in shuffled_members(),
+        hash in "[0-9a-f]{64}",
+    ) {
+        // The members written as JSON text in the shuffled order, with a `hash` member.
+        let mut written: Vec<String> = members
+            .iter()
+            .map(|(key, value)| {
+                let key = serde_json::to_string(key).unwrap();
+                let value = serde_json::to_string(value).unwrap();
+                format!("{key}:{value}")
+            })
+            .collect();
+        written.push(format!("\"hash\":\"{hash}\""));
+        let text = format!("{{{}}}", written.join(","));
+        let permuted: Value = serde_json::from_str(&text).unwrap();
+        let ordered = Value::Object(members.into_iter().collect());
+        let expected = sha2::Sha256::digest(canonical_json(&ordered).as_bytes());
+        let expected = Sha256::from_digest(&expected.into());
+        prop_assert_eq!(event_hash(permuted.as_object().unwrap()), expected.clone());
+        prop_assert_eq!(event_hash(ordered.as_object().unwrap()), expected);
+    }
+}
+
+#[test]
+fn ac26_a_number_to_append_is_read_by_value() {
+    for (number, reason) in [
+        (json!(1.5), Reason::Type),
+        (json!(9_007_199_254_740_992_u64), Reason::Range),
+        (json!(-9_007_199_254_740_992_i64), Reason::Range),
+    ] {
+        let draft = event("lease_renewed", AT, &json!({"duration_ms": number}));
+        let report = finish(vec![genesis(), draft], None, limit(LINE_LIMIT_BYTES)).unwrap_err();
+        let error = report.first();
+        assert_eq!(error.code(), &EVENT_SCHEMA);
+        assert_eq!(error.reason(), reason);
+        assert_eq!(error.pointer().as_str(), "/payload/duration_ms");
+        assert!(
+            error.message().contains("event 2 of the 2"),
+            "{}",
+            error.message()
+        );
+        assert_eq!(error.found(), None);
+    }
+    let one: Value = serde_json::from_str("1.0").unwrap();
+    let thousand: Value = serde_json::from_str("1e3").unwrap();
+    let draft = event("lease_renewed", AT, &json!({"a": one, "b": [thousand]}));
+    let text = ledger(vec![genesis(), draft]);
+    assert!(text.contains(r#""payload":{"a":1,"b":[1000]}"#), "{text}");
+    assert_eq!(
+        verify(&segment(), text.as_bytes()).integrity(),
+        Some(Integrity::Valid)
+    );
+    // A stored line that holds `1.0` is not canonical.
+    let stored = text.replacen(r#""a":1,"#, r#""a":1.0,"#, 1);
+    let error = first_error(&stored);
+    assert_eq!(error.code(), LEDGER_LINE_MALFORMED.code());
+    assert_eq!(error.reason(), Reason::Syntax);
+    assert_eq!(error.location(), Some(&at_line(2)));
+    // A stored number whose value is not an integer is refused with `type`, at its pointer.
+    let stored = text.replacen(r#""a":1,"#, r#""a":1.5,"#, 1);
+    let error = first_error(&stored);
+    assert_eq!(error.code(), LEDGER_LINE_MALFORMED.code());
+    assert_eq!(error.reason(), Reason::Type);
+    assert_eq!(error.pointer().as_str(), "/payload/a");
+}
+
+#[test]
+fn every_number_beyond_the_rule_is_reported_in_one_pass() {
+    let value: Value = serde_json::from_str(r#"{"a": [1, 2.5, {"b~/": 1e300}], "c": 3}"#).unwrap();
+    let errors = integer_errors(&value);
+    let found: Vec<(&str, Reason)> = errors
+        .kept()
+        .iter()
+        .map(|error| (error.pointer().as_str(), error.reason()))
+        .collect();
+    assert_eq!(
+        found,
+        [("/a/1", Reason::Type), ("/a/2/b~0~1", Reason::Range)]
+    );
+}
+
+#[test]
+fn an_event_whose_line_exceeds_the_limit_is_refused_before_it_is_hashed() {
+    let small = limit(LINE_LIMIT_MIN_BYTES);
+    let note = "x".repeat(usize::try_from(LINE_LIMIT_MIN_BYTES).unwrap());
+    let draft = event("lease_renewed", AT, &json!({"note": note}));
+    let error = finish(vec![draft], None, small)
+        .unwrap_err()
+        .first()
+        .clone();
+    assert_eq!(error.code(), &EVENT_TOO_LARGE);
+    assert_eq!(error.reason(), Reason::Length);
+    assert_eq!(error.pointer().as_str(), "");
+    // The measure is exact: a line of the limit is accepted, one byte more is refused.
+    let base = finish(
+        vec![event("lease_renewed", AT, &json!({"note": ""}))],
+        None,
+        small,
+    )
+    .unwrap();
+    let room = usize::try_from(LINE_LIMIT_MIN_BYTES).unwrap() - base[0].line().len();
+    let fits = event("lease_renewed", AT, &json!({"note": "x".repeat(room)}));
+    let finished = finish(vec![fits], None, small).unwrap();
+    assert_eq!(
+        finished[0].line().len(),
+        usize::try_from(LINE_LIMIT_MIN_BYTES).unwrap()
+    );
+    let over = event("lease_renewed", AT, &json!({"note": "x".repeat(room + 1)}));
+    assert!(finish(vec![over], None, small).is_err());
+}
+
+#[test]
+fn ac58_a_line_above_the_line_limit_is_refused_without_being_parsed() {
+    let small = genesis_with(|payload| {
+        payload.insert("line_limit_bytes".to_owned(), LINE_LIMIT_MIN_BYTES.into());
+    });
+    let text = ledger(vec![small]);
+    // One byte above the limit with its line feed, and not JSON: `length`, never `syntax`.
+    let over = "{".repeat(usize::try_from(LINE_LIMIT_MIN_BYTES).unwrap());
+    let error = first_error(&format!("{text}{over}\n"));
+    assert_eq!(error.code(), LEDGER_LINE_MALFORMED.code());
+    assert_eq!(error.reason(), Reason::Length);
+    assert_eq!(error.location(), Some(&at_line(2)));
+    let found = error.found().unwrap();
+    assert_eq!(found.get("value"), None);
+    assert_eq!(found.get("seq"), None);
+    assert!(found["revision"].is_string());
+    // The first line is bounded before the genesis event gives the limit.
+    let error = first_error(&format!("{over}\n"));
+    assert_eq!(error.reason(), Reason::Length);
+    assert_eq!(error.location(), Some(&at_line(1)));
+}
+
+#[test]
+fn ac12_a_ledger_starts_with_one_genesis_event_of_a_known_format() {
+    // The first event is another kind.
+    let error = first_error(&ledger(vec![renewal(AT)]));
+    assert_eq!(error.code(), LEDGER_GENESIS.code());
+    assert_eq!(error.reason(), Reason::Missing);
+    assert_eq!(error.pointer().as_str(), "/kind");
+    assert_eq!(error.expected(), Some(&[json!("ledger_created")][..]));
+    // A second genesis event.
+    let error = first_error(&ledger(vec![genesis(), genesis()]));
+    assert_eq!(error.code(), LEDGER_GENESIS.code());
+    assert_eq!(error.reason(), Reason::Conflict);
+    assert_eq!(error.location(), Some(&at_line(2)));
+    // A hash algorithm, a format version and a canonical form the engine does not know.
+    for (member, value, expected) in [
+        ("hash_algorithm", json!("sha512"), json!(["sha256"])),
+        ("format_version", json!(2), json!([1])),
+        ("canonicalization", json!("jcs2"), json!(["rfc8785"])),
+    ] {
+        let text = ledger(vec![genesis_with(|payload| {
+            payload.insert(member.to_owned(), value);
+        })]);
+        let verified = verify(&segment(), text.as_bytes());
+        let error = verified.stopped().unwrap().report().first().clone();
+        assert_eq!(error.code(), &LEDGER_FORMAT_UNKNOWN, "{member}");
+        assert_eq!(error.reason(), Reason::Enum);
+        assert_eq!(error.pointer().as_str(), format!("/payload/{member}"));
+        assert_eq!(error.expected(), expected.as_array().map(Vec::as_slice));
+        assert_eq!(error.found(), None);
+        assert_eq!(verified.integrity(), None);
+    }
+}
+
+#[test]
+fn ac17_a_kind_or_a_version_the_engine_does_not_know_stops_loading() {
+    let raised = event(
+        "min_engine_version_raised",
+        AT,
+        &json!({"min_engine_version": "0.3.0", "kind": "future_kind", "schema_version": 1}),
+    );
+    let future = event("future_kind", AT, &json!({}));
+    let verified = verify(
+        &segment(),
+        ledger(vec![genesis(), raised, future]).as_bytes(),
+    );
+    let error = verified.stopped().unwrap().report().first().clone();
+    assert_eq!(error.code(), &EVENT_KIND_UNKNOWN);
+    assert_eq!(error.reason(), Reason::Enum);
+    assert_eq!(error.pointer().as_str(), "/kind");
+    assert!(error.expected().unwrap().contains(&json!("ledger_created")));
+    assert!(error.message().contains("0.3.0"), "{}", error.message());
+    assert_eq!(error.location(), Some(&at_line(3)));
+    assert_eq!(verified.integrity(), None);
+    assert_eq!(verified.chain().min_engine_version(), Some("0.3.0"));
+    assert_eq!(verified.chain().last().unwrap().seq, Seq::new(1));
+
+    let mut later = renewal(AT);
+    later.insert("schema_version".to_owned(), 99.into());
+    let error = first_error(&ledger(vec![genesis(), later]));
+    assert_eq!(error.code(), &EVENT_VERSION_UNKNOWN);
+    assert_eq!(error.reason(), Reason::Enum);
+    assert_eq!(error.pointer().as_str(), "/schema_version");
+    assert_eq!(error.expected(), Some(&[json!(1)][..]));
+    assert!(error.message().contains("0.1.0"), "{}", error.message());
+}
+
+#[test]
+fn ac65_a_line_without_a_line_feed_is_a_torn_tail_only_at_the_end_of_the_last_segment() {
+    let text = ledger(vec![genesis(), renewal(AT)]);
+    let cut = text.len() - 20;
+    let verified = verify(&segment(), &text.as_bytes()[..cut]);
+    assert_eq!(verified.integrity(), Some(Integrity::Valid));
+    let torn = verified.torn_tail().unwrap();
+    assert_eq!(torn.line, Line::new(NonZeroU64::new(2).unwrap()));
+    assert_eq!(torn.seq, Seq::new(1));
+    assert_eq!(torn.offset, text.find('\n').unwrap() + 1);
+    // The same bytes in a segment that is not the last: the line is malformed.
+    let mut chain = Chain::new();
+    let stopped = chain
+        .segment(&segment(), &text.as_bytes()[..cut], false)
+        .unwrap_err();
+    let error = stopped.report().first();
+    assert_eq!(error.code(), LEDGER_LINE_MALFORMED.code());
+    assert_eq!(error.reason(), Reason::Syntax);
+    assert!(stopped.is_broken());
+    // A malformed line that is not the last line of the segment.
+    let lines: Vec<&str> = text.lines().collect();
+    let broken = format!("{}\nnot json\n{}\n", lines[0], lines[1]);
+    let error = first_error(&broken);
+    assert_eq!(error.code(), LEDGER_LINE_MALFORMED.code());
+    assert_eq!(error.reason(), Reason::Syntax);
+    assert_eq!(error.location(), Some(&at_line(2)));
+}
+
+#[test]
+fn the_chain_continues_from_one_segment_to_the_next() {
+    let text = ledger(vec![genesis(), renewal(AT), renewal(AT)]);
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let first: String = lines[..2].concat();
+    let next = CommonDirPath::new("wayloop/ledger/000000000002.jsonl");
+    let mut chain = Chain::new();
+    assert_eq!(chain.segment(&segment(), first.as_bytes(), false), Ok(None));
+    assert_eq!(chain.segment(&next, lines[2].as_bytes(), true), Ok(None));
+    assert_eq!(chain.last().unwrap().seq, Seq::new(2));
+    // A segment that starts again from 0 is refused at its first line.
+    let mut chain = Chain::new();
+    chain.segment(&segment(), first.as_bytes(), false).unwrap();
+    let stopped = chain.segment(&next, first.as_bytes(), true).unwrap_err();
+    let codes: Vec<&str> = stopped
+        .report()
+        .errors()
+        .map(|error| error.code().id())
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            LEDGER_SEQUENCE_GAP.code().id(),
+            LEDGER_CHAIN_BROKEN.code().id(),
+            LEDGER_GENESIS.code().id()
+        ]
+    );
+    assert_eq!(
+        stopped.report().first().location(),
+        Some(&Source::Ledger {
+            ledger: next,
+            line: Line::new(NonZeroU64::MIN)
+        })
+    );
+    assert_eq!(stopped.report().first().expected(), Some(&[json!(2)][..]));
+    // A chain that stopped is not used again.
+    assert!(chain.segment(&segment(), b"", true).is_err());
+}
