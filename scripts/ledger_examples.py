@@ -41,8 +41,10 @@ NON_CANONICAL_LINE = 3
 REMOVED_LINE = 7
 OUT_OF_ORDER_LINE = 9
 OUT_OF_ORDER_TIME = "2027-01-15T11:00:00Z"
-EDITED_WORKTREE = "wayloop-13"
-# The torn tail keeps the last line up to the first digits of its `sha256`, without line feed.
+# The edit of the line `EDITED_LINE`: the member of its payload and the value written there.
+EDITED_MEMBER = ("mode", "unattended")
+# The torn tail keeps the last line up to the first digits of its `hash`, without line feed.
+TORN_MEMBER = '"hash":"'
 TORN_DIGITS = 4
 
 Event = dict[str, Any]
@@ -128,7 +130,8 @@ def fixtures(source: str) -> dict[str, str]:
     out = {VALID: lines(valid)}
 
     edited = copy(valid)
-    edited[EDITED_LINE - 1]["payload"]["worktree"] = EDITED_WORKTREE
+    member, value = EDITED_MEMBER
+    edited[EDITED_LINE - 1]["payload"][member] = value
     out["ledger.edited-line.invalid.jsonl"] = lines(edited)
 
     rehashed = copy(edited)
@@ -149,7 +152,7 @@ def fixtures(source: str) -> dict[str, str]:
     out["ledger.time-order.invalid.jsonl"] = lines(chained(late, OUT_OF_ORDER_LINE - 1))
 
     last = canonical(valid[-1])
-    cut = last.index('"sha256":"') + len('"sha256":"') + TORN_DIGITS
+    cut = last.index(TORN_MEMBER) + len(TORN_MEMBER) + TORN_DIGITS
     out["ledger.torn-tail.invalid.jsonl"] = lines(valid[:-1]) + last[:cut]
     return out
 

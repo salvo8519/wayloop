@@ -148,7 +148,7 @@ cites its question.
 - **AC12** (R57, R23): Given `wayloop init` on a new clone, when the ledger is created, then line 1 is `ledger_created` with `seq` 0, `prev_hash` of 64 zeros, `format_version` 1 and `line_limit_bytes` 65,536; given a ledger whose first event is another kind, or that holds a second genesis event, then it is refused with the code `ledger_genesis`; given a genesis event with `hash_algorithm` `sha512`, then it is refused with the code `ledger_format_unknown` and the reason `enum`. Verification: TDD.
 - **AC13** (R18, R24): Given a ledger of N events in which each of two sessions holds a checkout of its own issue, a test binary of the runtime and two processes of it in two worktrees of one clone, each sending 1,000 `lease_renewal_requested` commands of its own session through the writer, with a clock that never ends a lease, when both finish, then the ledger holds N + 2,000 events in one valid chain, every acknowledged event is present once, and no event was appended by `due_events`; the test runs in CI on Linux, macOS and Windows. Verification: end-to-end (append path named: section 3 of the counter-review).
 - **AC14** (R19, R52): Given an expected revision after which an event named the issue of the command, when a command that changes state runs, then it is refused with `revision_stale` and the reason `stale` (SPEC-0002 Errors) and the ledger is unchanged; given an expected revision after which only events of other issues were recorded, then the command is accepted; given that accepted command, then an event on its issue that makes its expected revision stale, when the command is retried with the same `input_hash` in the same session, then the result of its recorded events is returned, nothing is appended and no `revision_stale` is reported; given two `lease_renewal_requested` of one session with the same `input_hash`, then two `lease_renewed` are recorded (second counter-review B8). Verification: TDD.
-- **AC15** (R20): Given `examples/ledger.torn-tail.invalid.jsonl`, when a reader loads it, then the partial line is ignored and nothing is moved; when the writer next takes the lock, then the partial line is moved to the quarantine, a `torn_tail_discarded` event follows line 31, the chain is valid and a warning `ledger_torn_tail` is reported; given a malformed line that is not the last one, then nothing is moved and the error of R59 is reported. Verification: TDD.
+- **AC15** (R20): Given `examples/ledger.torn-tail.invalid.jsonl`, when a reader loads it, then the partial line is ignored and nothing is moved; when the writer next takes the lock, then the partial line is moved to the quarantine, a `torn_tail_discarded` event follows line 23, the chain is valid and a warning `ledger_torn_tail` is reported; given a malformed line that is not the last one, then nothing is moved and the error of R59 is reported. Verification: TDD.
 - **AC16** (R21): Given an executor result that misses a required field, when it is returned, then a `result_rejected` event is recorded with the error pointer and the hash of the stored output, the retries of the step increase by one, and the state differs from the previous one only in the retries, the closed dispatch and the last event `(seq, hash)`; given the retries at their limit, then the hold `executor_failure` is added too (counter-review item 79). Verification: TDD.
 - **AC17** (R22): Given an event of kind `future_kind` or of `schema_version` 99, when the ledger is loaded, then loading stops with the codes `event_kind_unknown` or `event_version_unknown`, the reason `enum`, the known values in `expected` and the recorded minimum engine version, and an append is refused. Verification: TDD.
 - **AC18** (R8): Given a ledger fixture with events of schema version 1 of a kind whose current version is 2, when it is loaded, then every event is migrated in memory, the hash is checked on the stored bytes, the files are unchanged byte for byte, and the projection equals that of the same ledger written in version 2. Verification: TDD, with one fixture per released version.
@@ -189,7 +189,7 @@ cites its question.
 - **AC53** (R53): Given a ledger whose minimum engine version is 0.1.0, when an engine of version 0.3.0 first appends a kind introduced in 0.3.0, then `min_engine_version_raised` with 0.3.0 precedes it; when an engine of version 0.2.0 loads that ledger, then it stops with the code `event_kind_unknown` and reports 0.3.0, read from the `min_engine_version_raised` it knows; given an engine of version 0.1.0, then it does the same, since 0.1.0 registers `min_engine_version_raised` (second counter-review B9). Verification: TDD.
 - **AC54** (R55): Given a tracker holding a published hand-over and an issue summary of issue 12, a forged summary from another account and a new clone, when `wayloop init` runs, then two `publication_imported` events are recorded, the forged one is ignored, the next hand-over is `HANDOVER-12-2` and the resume pack of issue 12 holds the imported ones. Verification: TDD.
 - **AC55** (R56): Given a hand-over whose `files_touched` holds `/etc/passwd`, `../x` or a path in NFD, when submitted, then each is refused with its pointer; given a ruling whose text holds a marker of R38, a run of four backticks and a tracker handle, when the summary is rendered, then the marker is escaped, the fence is longer than four backticks and the handle notifies nobody. Verification: TDD.
-- **AC56** (R2, R57, R58, R59, R60): Given `examples/ledger.valid.jsonl`, when it is verified, then it passes, every line is canonical, every `prev_hash` equals the `hash` of the previous line, no lease ends between two events of one session, and the revision is `27765ee853d32a87cf9a58811891449fa18c103f1ea96854c95deb9e059c0c0c`, which task T3 replaces with the revision of the regenerated fixture (section Examples, second counter-review B11). Verification: contract test.
+- **AC56** (R2, R57, R58, R59, R60): Given `examples/ledger.valid.jsonl`, when it is verified, then it passes, every line is canonical, every `prev_hash` equals the `hash` of the previous line, no lease ends between two events of one session, and the revision is `fa0cd1906ed41653cfaa94f53ff3cad4492b7ce6010f3a5b956253436e5c2a02`, the revision of the fixture regenerated by task T3 of `specs/0002-state-machine/tasks.md` (section Examples, second counter-review B11; #441). Verification: contract test.
 - **AC57** (R58): Given any event object and any permutation of the order of its members, when hashed, then the hash is the same and equals the SHA-256 of the canonical bytes without `hash`. Verification: property test.
 - **AC58** (R59): Given `examples/ledger.non-canonical.invalid.jsonl`, when it is loaded, then the error has the code `ledger_line_malformed`, the reason `syntax` and `source` `{ledger, line}` with line 3; given a line one byte above the line limit, then the reason is `length` and the line is not parsed. Verification: TDD.
 - **AC59** (R15): Given a review result whose vote cites `{role: code, file: crates/a.rs, line: 10, end_line: 20}` and `{role: test, file: crates/a.rs, line: 40, end_line: 52}`, produced on the head of the branch with a clean working tree, when it is accepted, then its `coverage_verdict` holds that `commit`, `dirty` `false` and the two citations as given; given a vote without `commit` or without `dirty`, then the result is recorded as `result_rejected` with the reason `missing` at the pointer of the field. Verification: TDD.
@@ -1044,47 +1044,47 @@ other code of this table carries it (second counter-review S5):
 `examples/` holds fixtures computed with the hashing rule above, and `.gitattributes` keeps
 their bytes as written on every platform. The ledgers form one story: issue 12 worked in two
 sessions by two executors, a ruling, a failed and a passed check run on two heads, the wait at
-`merge`, a review, the merge, the summaries and their publications. They hold the kinds owned by
-this specification plus the `limits_set` and `plan_observed` of SPEC-0002 that the leases, the
-budgets and the milestone membership read; the other kinds of SPEC-0002, such as the steps and
-the gates, change no summary and are left out.
+`merge`, a review and the merge. They hold the kinds owned by this specification plus the
+`limits_set`, `policy_set` and `plan_observed` of SPEC-0002 that `wayloop init`, the leases, the
+budgets and the milestone membership record; the other kinds of SPEC-0002, such as the steps and
+the gates, are left out.
 
-The ledger fixtures were written before the amendments of 2026-11-25 and contradict them
-(second counter-review B11): in `ledger.valid.jsonl`, line 2 carries `budgets.intake`, which is
-removed, and lacks the `policy_set` with `project_name` that `wayloop init` records (SPEC-0002
-`genesis`); line 3 carries the external identifier `plan:<sha>:1` without
-`previous_plan_sha256`, where the form is now `plan:<previous>:<sha>:<part>`, and carries
-`specifications` and `requirements`, now `specification` (#356); lines 6, 9 and 20
-carry `turns`, now `model_turns`; line 23 carries the reason `awaiting_merge`, which is removed,
-and a release caused by `check_suite:5002`, where SPEC-0002 I44 now releases the checkout at the
-result of the `pull_request` step; and the file holds `ruling_recorded`, `summary_recorded` and
-`summary_published`, which 0.1.0 does not register. Every ledger derived from it inherits these
-lines. Until task T3 of `specs/0002-state-machine/tasks.md` regenerates them with the hashing
-rule, to the amended payloads and with the kinds that 0.1.0 registers only, and states the new
-revision in AC56 and the new line numbers in AC2, AC10, AC11, AC15, AC50, AC58 and in the table
-below, the ledger fixtures, their line numbers and the revision of AC56 are not normative
-(decided by the maintainer on 2026-11-25, second counter-review B11). The regenerated ledger keeps
-a line with accented letters stored as UTF-8. The summary fixtures and the lines that cite them
-are rewritten by the task that builds the summaries (#52).
+The ledger fixtures were regenerated by task T3 of `specs/0002-state-machine/tasks.md` (#441) to
+the amendments of 2026-11-25 and 2026-11-29 (second counter-review B11), with
+`scripts/ledger_examples.py`, which hashes them independently of the crates under test: they hold
+only kinds that 0.1.0 registers (R65); `wayloop init` records `ledger_created`, the first
+`limits_set`, without `budgets.intake`, and the first `policy_set`, with `project_name` (SPEC-0002
+`genesis`); the plan observation carries the external identifier `plan:<previous>:<sha>:<part>`
+and `specification`; a new head carries `pull_request:<number>:head:<previous_sha>:<sha>`; the
+executor calls carry `model_turns`; the hand-over of the first session is followed by the
+`ruling_recorded` of its ruling, then the release and the session end, in the order of SPEC-0002
+S2 (R80); and the second session releases its checkout with the reason `awaiting_checks` at the
+result of its `pull_request` step, caused by the `dispatch` of that step (SPEC-0002 I44). The
+fixtures, their line numbers and the revision of AC56 are normative. The summary fixtures are
+outside the slice and stay as they were written: no line of the regenerated ledger cites them,
+and the task that builds the summaries (#52) rewrites them with the lines that record and publish
+them.
 
 | File | Expected result |
 | --- | --- |
-| `ledger.valid.jsonl` | Valid; 32 events; revision of AC56; no lease ends between two events of one session (not normative until T3 regenerates it) |
+| `ledger.valid.jsonl` | Valid; 24 events; revision of AC56; no lease ends between two events of one session |
 | `ledger.edited-line.invalid.jsonl` | Line 5 payload changed without a new hash: `ledger_hash_mismatch` at line 5 |
 | `ledger.rehashed-line.invalid.jsonl` | Line 5 changed and hashed again: `ledger_chain_broken` at line 6, `pointers` naming line 5 |
 | `ledger.sequence-gap.invalid.jsonl` | Line 7 removed: `ledger_sequence_gap` at line 7, expected 6 |
 | `ledger.non-canonical.invalid.jsonl` | Line 3 with white space: `ledger_line_malformed`, `syntax`, line 3 |
 | `ledger.time-order.invalid.jsonl` | Line 9 with a `recorded_at` earlier than line 8, hashed again with the lines after it: `ledger_time_order` at line 9 |
-| `ledger.torn-tail.invalid.jsonl` | Line 32 cut without its line feed: ignored by readers; `ledger_torn_tail` warning and 31 valid events after the repair |
-| `summary.session.handed-over.valid.json` | Session summary with a hand-over; its SHA-256 is in line 15 |
-| `summary.issue.handed-over.valid.json` | Issue summary at the end of that session; line 16 |
-| `summary.session.completed.valid.json` | Session that ended while the issue waited at `merge`, without a hand-over; line 25 |
-| `summary.issue.awaiting-merge.valid.json` | Issue summary at the end of that session; line 26 |
-| `summary.issue.merged.valid.json` | Issue summary after the merge; line 29, published in line 31 |
-| `summary.milestone.valid.json` | Milestone summary of M1; line 30, published in line 32 |
+| `ledger.torn-tail.invalid.jsonl` | Line 24 cut without its line feed: ignored by readers; `ledger_torn_tail` warning and 23 valid events after the repair |
+| `summary.session.handed-over.valid.json` | Session summary with a hand-over |
+| `summary.issue.handed-over.valid.json` | Issue summary at the end of that session |
+| `summary.session.completed.valid.json` | Session that ended while the issue waited at `merge`, without a hand-over |
+| `summary.issue.awaiting-merge.valid.json` | Issue summary at the end of that session |
+| `summary.issue.merged.valid.json` | Issue summary after the merge |
+| `summary.milestone.valid.json` | Milestone summary of M1 |
 | `canonicalization.vectors.json` | Vectors of AC49: inputs, canonical forms and hashes, and refused inputs with their reason |
 
-The hand-over is published in line 17. Line 7 holds accented letters, stored as UTF-8.
+Lines 12 and 13, the hand-over and its ruling, hold accented letters, stored as UTF-8. Line 5,
+`session_started`, is the line that `ledger.edited-line.invalid.jsonl` and
+`ledger.rehashed-line.invalid.jsonl` change.
 
 ## Alignment with SPEC-0002
 

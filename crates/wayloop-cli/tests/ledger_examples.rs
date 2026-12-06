@@ -23,32 +23,55 @@ use wayloop_schemas::contract::EVENTS;
 /// The valid ledger of the examples of SPEC-0003.
 const LEDGER_VALID: &str = "../../specs/0003-ledger/examples/ledger.valid.jsonl";
 
-#[test]
-fn ac46_each_pull_request_event_of_the_valid_ledger_passes_its_schema() {
+/// The events of the valid ledger, in order.
+fn valid_events() -> Vec<Value> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(LEDGER_VALID);
     let text = fs::read_to_string(path).unwrap();
-    let mut kinds = Vec::new();
-    for line in text.lines() {
-        let event: Value = serde_json::from_str(line).unwrap();
-        let kind = event["kind"].as_str().unwrap().to_owned();
-        if !kind.starts_with("pull_request_") {
-            continue;
-        }
-        let contract = EVENTS
-            .iter()
-            .find(|c| c.name == kind)
-            .unwrap_or_else(|| panic!("{kind} is not registered"));
-        let file = contract.files[0];
-        let schema = contract_schema(file.registered, file.direction).unwrap();
-        let errors = Schema::load(&schema)
-            .unwrap()
-            .validate(&event, Code::new("event_schema"))
-            .kept()
-            .to_vec();
-        assert_eq!(errors, [], "{kind}");
-        assert_eq!((file.registered.reread)(&event).unwrap(), event, "{kind}");
-        kinds.push(kind);
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// Asserts that `event` passes the schema of its kind, which this version registers, and reads
+/// back into its type unchanged; gives its kind.
+fn assert_valid_event(event: &Value) -> String {
+    let kind = event["kind"].as_str().unwrap().to_owned();
+    let contract = EVENTS
+        .iter()
+        .find(|c| c.name == kind)
+        .unwrap_or_else(|| panic!("{kind} is not registered"));
+    let file = contract.files[0];
+    let schema = contract_schema(file.registered, file.direction).unwrap();
+    let errors = Schema::load(&schema)
+        .unwrap()
+        .validate(event, Code::new("event_schema"))
+        .kept()
+        .to_vec();
+    assert_eq!(errors, [], "{kind}");
+    assert_eq!(&(file.registered.reread)(event).unwrap(), event, "{kind}");
+    kind
+}
+
+#[test]
+fn every_event_of_the_valid_ledger_is_of_a_registered_kind_and_passes_its_schema() {
+    // The ledger fixtures hold only the kinds that 0.1.0 registers, with the amended payloads
+    // (SPEC-0002 T3; SPEC-0003 section Examples, second counter-review B11).
+    for event in valid_events() {
+        assert_valid_event(&event);
     }
+}
+
+#[test]
+fn ac46_each_pull_request_event_of_the_valid_ledger_passes_its_schema() {
+    let mut kinds: Vec<String> = valid_events()
+        .iter()
+        .filter(|event| {
+            event["kind"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("pull_request_"))
+        })
+        .map(assert_valid_event)
+        .collect();
     kinds.sort();
     kinds.dedup();
     assert_eq!(
