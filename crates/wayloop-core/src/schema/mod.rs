@@ -120,8 +120,8 @@
 //! their pointer; the others are counted (#423). The pointer of an error is a copy of the path
 //! walked to the value, so a key above many wrong values is copied at most that many times. A
 //! caller that decides from the errors gives a [`Scope`]: pointers whose errors are left out,
-//! pointers whose format errors come last, and pointers whose refusal it reads; the scope
-//! applies to every error, kept or counted, so that the cap changes no decision.
+//! the pointer and the reason whose errors come last, and pointers whose refusal it reads; the
+//! scope applies to every error, kept or counted, so that the cap changes no decision.
 
 use core::fmt;
 use std::collections::BTreeSet;
@@ -283,18 +283,7 @@ impl Schema {
     /// given, whether its error is kept or only counted (#423).
     #[must_use]
     pub fn validate_in(&self, document: &Value, code: Code, scope: &Scope<'_>) -> Found {
-        let mut checker = check::Checker {
-            schema: &self.compiled,
-            code,
-            errors: KeptErrors::default(),
-            naming: false,
-            scope,
-            last: Vec::new(),
-            watched_refused: scope.nothing_refused(),
-            left_out: false,
-            #[cfg(test)]
-            written: 0,
-        };
+        let mut checker = check::Checker::new(&self.compiled, code, scope);
         checker.check(self.compiled.root, document, &mut Pointer::root());
         checker.errors.extend(checker.last);
         Found {
@@ -313,9 +302,9 @@ pub struct Scope<'a> {
     /// Pointers whose errors are left out, neither kept nor counted: another fault, reported
     /// elsewhere, stands for them.
     pub withheld: &'a BTreeSet<Pointer>,
-    /// Pointers and reasons whose errors come after every other error, in the order found:
-    /// the errors of a later stage that the schema finds.
-    pub last: &'a [(Pointer, Reason)],
+    /// The pointer and the reason whose errors come after every other error, in the order
+    /// found: the errors of a later stage that the schema finds.
+    pub last: Option<&'a (Pointer, Reason)>,
     /// Pointers whose refusal the caller reads: an error at one of them, kept or counted.
     pub watched: &'a [Pointer],
 }
@@ -328,7 +317,7 @@ impl Default for Scope<'_> {
     fn default() -> Self {
         Self {
             withheld: &NOTHING_WITHHELD,
-            last: &[],
+            last: None,
             watched: &[],
         }
     }

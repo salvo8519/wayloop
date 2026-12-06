@@ -392,18 +392,11 @@ fn the_meta_schema_refuses_an_input_hash_that_is_not_a_digest() {
     .unwrap();
     let schema = contract_schema(named("Meta"), Direction::Output).unwrap();
     let schema = Schema::load(&schema).unwrap();
-    assert_eq!(
-        schema
-            .validate(&meta, Code::new("contract"))
-            .kept()
-            .to_vec(),
-        []
-    );
+    assert_eq!(schema.validate(&meta, Code::new("contract")).kept(), []);
     let errors = |meta: &Value| -> Vec<(String, Reason)> {
         schema
             .validate(meta, Code::new("contract"))
             .kept()
-            .to_vec()
             .iter()
             .map(|e| (e.pointer().to_string(), e.reason()))
             .collect()
