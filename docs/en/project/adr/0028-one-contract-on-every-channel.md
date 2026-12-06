@@ -71,9 +71,11 @@ Option 3.
   ledger and layers give the same envelope on every channel, so a command that reads state
   answers the same on every channel for one ledger. The pointers of the errors of a layer are
   those of `config show` and point into the fifth argument, not into the input of the command.
-  The channel reconciler passes the layers of a case as its member `config`; the drivers of the
-  command line and of the MCP server pass it in place of what they would read, and a case with
-  layers goes only to the channels that accept them (SPEC-0004 R37, Q31).
+  The channel reconciler passes the layers of a case as its member `config`, only to the entry
+  point, to the command line in-process and to the driver of the MCP server, which pass it in
+  place of what they would read; never to the built binary or to an SDK. The built binary runs
+  only the cases without `config`, with a working directory without `wayloop.toml`, an empty
+  home folder and no `WAYLOOP_` variable (SPEC-0004 R37, Q31, Q35).
 
 ## Consequences
 
