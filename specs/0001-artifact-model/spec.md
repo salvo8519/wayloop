@@ -201,7 +201,10 @@ merge, and both artifacts that carry the identifier are refused, each error poin
 other (R14). The branch that is not yet merged then takes a new identifier before it merges (Q4).
 
 Milestones are numbered from `M0`, without leading zeros. The number records the order of
-creation, not the order of delivery: moving a milestone in the plan never renumbers it.
+creation, not the order of delivery: moving a milestone in the plan never renumbers it. The
+first identifier of a type with a sequence is `<PREFIX>-0001`; a `<PREFIX>-0000` found in the
+set counts for the highest number, but is never allocated (#270, decided by the maintainer on
+2026-12-06, review of #437).
 
 Hand-over identifiers need no allocator: the engine writes `HANDOVER-<issue>-<k>`, where `k`
 is the next number of the hand-overs of that issue. Only the holder of the checkout can end a
