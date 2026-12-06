@@ -639,8 +639,10 @@ impl<'s> Chain<'s> {
                 );
                 return KeptErrors::default();
             }
-            // An earlier version is migrated after its hash is checked (R8); the migrations
-            // come with the first kind at version 2, so none is reached today.
+            // An earlier version is migrated after its hash is checked (R8); until the first
+            // migration exists, an earlier version is a failure of the engine, the reason
+            // `internal` (#441, applying the decision of the maintainer of 2026-12-06, review
+            // of #442).
             Ordering::Less => {
                 push(Error::internal(format!(
                     "The version {version} of {} has no migration to its current version.",
@@ -748,50 +750,55 @@ fn payload_text<'a>(members: &'a Map<String, Value>, name: &str) -> Option<&'a s
 }
 
 /// The format of the ledger whose genesis event has `members` (R23): a format version, a hash
-/// algorithm and a canonical form the engine knows, and its line limit. A value that is not
-/// well-formed (a format version that is not an integer from 1, an algorithm or a form that is
-/// not a string, a line limit that is not an integer of at least [`LINE_LIMIT_MIN_BYTES`])
-/// gives `Ok(None)`: the event breaks its schema, which step (8) reports as `event_schema`
-/// (#441, decided by the maintainer on 2026-12-06, review of #442). A well-formed value the
-/// engine does not know is `ledger_format_unknown`.
+/// algorithm and a canonical form the engine knows, and its line limit. A well-formed value the
+/// engine does not know is `ledger_format_unknown`, and no other genesis value is then checked:
+/// the format version is read first, and a format version that is an integer from 1 other than
+/// [`FORMAT_VERSION`] is reported whatever the other values are; with the current format
+/// version, a hash algorithm or a canonical form that is a string the engine does not know is
+/// reported whatever the line limit is (#441, decided by the maintainer on 2026-12-06, on the
+/// orchestrator's recommendation under the maintainer's authorization of that day). Otherwise a
+/// value that is not well-formed (a format version that is not an integer from 1, an algorithm
+/// or a form that is not a string, a line limit that is not an integer of at least
+/// [`LINE_LIMIT_MIN_BYTES`]) gives `Ok(None)`: the event breaks its schema, which step (8)
+/// reports as `event_schema` (#441, decided by the maintainer on 2026-12-06, review of #442).
 fn genesis_format(members: &Map<String, Value>) -> Result<Option<LedgerFormat>, Box<Error>> {
     let payload = members.get(member::PAYLOAD);
     let get = |name: &str| payload.and_then(|payload| payload.get(name));
     let id = |name: &str| get(name).and_then(Value::as_str);
-    let well_formed = (
-        get(member::FORMAT_VERSION)
-            .and_then(integer)
-            .filter(|version| *version >= 1),
-        id(member::HASH_ALGORITHM),
-        id(member::CANONICALIZATION),
-        get(member::LINE_LIMIT_BYTES)
-            .and_then(Value::as_u64)
-            .filter(|limit| *limit >= LINE_LIMIT_MIN_BYTES),
-    );
-    let (Some(version), Some(algorithm), Some(canonicalization), Some(line_limit)) = well_formed
-    else {
-        return Ok(None);
-    };
     let unknown = |name: &str, message: &str| {
         let pointer = Pointer::root().join(member::PAYLOAD).join(name);
         Error::new(LEDGER_FORMAT_UNKNOWN, message, pointer, Reason::Enum)
+    };
+    let Some(version) = get(member::FORMAT_VERSION)
+        .and_then(integer)
+        .filter(|version| *version >= 1)
+    else {
+        return Ok(None);
     };
     if version != i128::from(FORMAT_VERSION) {
         let message = "The format version of the ledger is not known to this engine.";
         let error = unknown(member::FORMAT_VERSION, message).with_expected([FORMAT_VERSION]);
         return Err(Box::new(error));
     }
-    if HashAlgorithm::from_id(algorithm).is_none() {
+    let algorithm = id(member::HASH_ALGORITHM);
+    if algorithm.is_some_and(|algorithm| HashAlgorithm::from_id(algorithm).is_none()) {
         let message = "The hash algorithm of the ledger is not known to this engine.";
         let error = unknown(member::HASH_ALGORITHM, message)
             .with_expected(HashAlgorithm::ALL.iter().map(|a| a.id()));
         return Err(Box::new(error));
     }
-    if Canonicalization::from_id(canonicalization).is_none() {
+    let canonicalization = id(member::CANONICALIZATION);
+    if canonicalization.is_some_and(|form| Canonicalization::from_id(form).is_none()) {
         let message = "The canonical form of the ledger is not known to this engine.";
         let error = unknown(member::CANONICALIZATION, message)
             .with_expected(Canonicalization::ALL.iter().map(|c| c.id()));
         return Err(Box::new(error));
     }
-    Ok(Some(LedgerFormat { line_limit }))
+    let line_limit = get(member::LINE_LIMIT_BYTES)
+        .and_then(Value::as_u64)
+        .filter(|limit| *limit >= LINE_LIMIT_MIN_BYTES);
+    match (algorithm, canonicalization, line_limit) {
+        (Some(_), Some(_), Some(line_limit)) => Ok(Some(LedgerFormat { line_limit })),
+        _ => Ok(None),
+    }
 }

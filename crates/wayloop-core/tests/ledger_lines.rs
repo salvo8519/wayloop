@@ -639,6 +639,46 @@ fn ac12_a_ledger_starts_with_one_genesis_event_of_a_known_format() {
         assert_eq!(verified.integrity(), Integrity::Unsupported);
         assert!(verified.chain().refuses_appends());
     }
+    // A well-formed format value the engine does not know makes the ledger unsupported and is
+    // never reported with damage: a format version it does not know is read first and no other
+    // genesis value is checked, and with the current format version an unknown hash algorithm
+    // or canonical form is reported whatever the other values are (#441, decided by the
+    // maintainer on 2026-12-06).
+    for (unknown, changes) in [
+        (
+            "format_version",
+            [
+                ("format_version", json!(2)),
+                ("line_limit_bytes", json!(100)),
+            ],
+        ),
+        (
+            "format_version",
+            [("format_version", json!(2)), ("hash_algorithm", json!(256))],
+        ),
+        (
+            "hash_algorithm",
+            [
+                ("hash_algorithm", json!("sha512")),
+                ("line_limit_bytes", json!(100)),
+            ],
+        ),
+    ] {
+        let text = ledger(vec![genesis_with(|payload| {
+            for (member, value) in changes {
+                payload.insert(member.to_owned(), value);
+            }
+        })]);
+        let verified = verify(&segment(), text.as_bytes());
+        let report = verified.stopped().unwrap().report();
+        assert_eq!(verified.codes(), [LEDGER_FORMAT_UNKNOWN.id()], "{unknown}");
+        assert_eq!(
+            report.first().pointer().as_str(),
+            format!("/payload/{unknown}")
+        );
+        assert_eq!(verified.integrity(), Integrity::Unsupported, "{unknown}");
+        assert!(verified.chain().refuses_appends());
+    }
     // A value that is not a format at all, such as a line limit below the least limit or a
     // format version of the wrong type, breaks the schema of the genesis event: a damaged
     // event, never an unsupported one (#441, decided by the maintainer on 2026-12-06, review of
@@ -826,4 +866,22 @@ fn ac17_a_first_line_of_an_unknown_kind_has_no_minimum_to_report() {
         .unwrap();
     assert_eq!(unknown.found(), None);
     assert_eq!(verified.integrity(), Integrity::Broken);
+}
+
+#[test]
+fn ac17_a_line_with_a_broken_code_and_an_unknown_kind_is_broken() {
+    // The damage is recovered first, so a line that holds both is broken (section Integrity;
+    // #441, review of #442).
+    let future = event("future_kind", AT, &json!({}));
+    let text = ledger(vec![genesis()]) + &stored_line(future, 1, &"0".repeat(64));
+    let verified = verify(&segment(), text.as_bytes());
+    assert_eq!(
+        verified.codes(),
+        [
+            LEDGER_CHAIN_BROKEN.code().id(),
+            EVENT_KIND_UNKNOWN.code().id()
+        ]
+    );
+    assert_eq!(verified.integrity(), Integrity::Broken);
+    assert!(verified.chain().refuses_appends());
 }

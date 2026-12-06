@@ -818,8 +818,9 @@ pub const CONTEXT_NOT_FRESH: Code = Code::new("context_not_fresh");
 
 /// The `found` of every code whose effect is a broken chain (SPEC-0003 R4, Errors, section
 /// Integrity): the value found at the pointer, a scalar, absent when the line does not parse or
-/// the value at the pointer is not a scalar; the `seq` of the line as stored, absent when it cannot be read;
-/// and the revision of the last valid event, absent when no event before the line is valid.
+/// the value at the pointer is not a scalar; the `seq` of the line as stored, absent when it
+/// cannot be read; and the revision of the last valid event, absent when no event before the
+/// line is valid.
 /// A shape of `found`, which an output carries, so its object is open.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct BrokenLine {
@@ -876,7 +877,8 @@ pub const EVENT_TOO_LARGE: Code = Code::new("event_too_large");
 /// JSON or not canonical, or ending without a line feed where one is required (reason `syntax`),
 /// or holding a number whose value is not an integer (reason `type`) or an integer beyond
 /// `SAFE_INTEGER` in magnitude (reason `range`) (SPEC-0003 R59, R29, Integrity; the range: #441,
-/// decided by the maintainer on 2026-12-06, review of #442). The chain is broken; `found` is a [`BrokenLine`].
+/// decided by the maintainer on 2026-12-06, review of #442). The chain is broken; `found` is a
+/// [`BrokenLine`].
 pub const LEDGER_LINE_MALFORMED: FoundCode<BrokenLine> = FoundCode::new("ledger_line_malformed");
 
 /// The code of a line whose stored `hash` is not the hash of its event, with the reason
@@ -1303,8 +1305,7 @@ mod tests {
             .collect();
         assert_eq!(broken, expected);
         // The codes of an unsupported ledger: a well-formed value this engine does not know
-        // (#441, decided by the maintainer on 2026-12-06, review of #442). `event_schema` is in
-        // neither list: it breaks the chain without a `found`.
+        // (#441, decided by the maintainer on 2026-12-06, review of #442).
         let unsupported: Vec<&str> = UNSUPPORTED.iter().map(|code| code.id()).collect();
         assert_eq!(
             unsupported,
@@ -1314,9 +1315,30 @@ mod tests {
                 EVENT_VERSION_UNKNOWN.code().id()
             ]
         );
-        assert!(
-            all.iter()
-                .all(|code| !(broken.contains(&code.id()) && unsupported.contains(&code.id())))
+        // The three groups of the integrity of a stopped ledger (section Integrity): a broken
+        // chain, the codes of `BROKEN_CHAIN` and `event_schema`, which breaks the chain without
+        // a `found`; an unsupported ledger, the codes of `UNSUPPORTED`; and neither, a code that
+        // never stops loading (`event_too_large` refuses an append). Every ledger code falls in
+        // exactly one of them (#441, review of #442).
+        let (schema, too_large) = (EVENT_SCHEMA, EVENT_TOO_LARGE);
+        let broken_group: Vec<&str> = broken.iter().copied().chain([schema.id()]).collect();
+        let neither = [too_large.id()];
+        for code in &all {
+            let groups = [
+                broken_group.contains(&code.id()),
+                unsupported.contains(&code.id()),
+                neither.contains(&code.id()),
+            ];
+            assert_eq!(
+                groups.iter().filter(|member| **member).count(),
+                1,
+                "{}",
+                code.id()
+            );
+        }
+        assert_eq!(
+            broken_group.len() + unsupported.len() + neither.len(),
+            all.len()
         );
         let minimum = MinimumEngineVersion::new(EngineVersion::new("0.3.0"));
         assert_eq!(minimum.found(), json!({"min_engine_version": "0.3.0"}));
