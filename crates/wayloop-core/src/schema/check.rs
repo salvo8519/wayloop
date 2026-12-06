@@ -70,7 +70,7 @@ pub(super) struct Checker<'s> {
     pub(super) errors: KeptErrors,
     /// What the caller asks beyond the errors.
     pub(super) scope: &'s Scope<'s>,
-    /// The errors of a pointer and a reason of [`Scope::last`], reported after every other one.
+    /// The errors of the pointer and the reason of [`Scope::last`], reported after every other one.
     pub(super) last: Vec<Error>,
     /// For each pointer of [`Scope::watched`], whether an error was found at it.
     pub(super) watched_refused: Vec<bool>,
@@ -83,14 +83,30 @@ pub(super) struct Checker<'s> {
     pub(super) written: usize,
 }
 
-impl Checker<'_> {
+impl<'s> Checker<'s> {
+    /// A checker of `schema` that reports with `code` within `scope`, before any error.
+    pub(super) fn new(schema: &'s Compiled, code: Code, scope: &'s Scope<'s>) -> Self {
+        Self {
+            schema,
+            code,
+            errors: KeptErrors::default(),
+            scope,
+            last: Vec::new(),
+            watched_refused: scope.nothing_refused(),
+            left_out: false,
+            naming: false,
+            #[cfg(test)]
+            written: 0,
+        }
+    }
+
     /// Reports an error of `reason` at `pointer` with the text `message`, completed by
     /// `details`. It is the only place where the pointer the checker walks with is copied
     /// (#416), and it copies it only while the list of errors has room: once the list is full,
     /// the error is counted and neither it, its message nor its pointer is built, so that the
     /// work stays linear in the size of the document whatever the number of errors (#423). The
     /// scope applies to every error, kept or counted: an error at a withheld pointer is left
-    /// out, a watched pointer is marked refused, and an error of a pointer and a reason of
+    /// out, a watched pointer is marked refused, and an error of the pointer and the reason of
     /// [`Scope::last`] waits for the end of the check.
     fn report(
         &mut self,
@@ -119,10 +135,9 @@ impl Checker<'_> {
         };
         if scope
             .last
-            .iter()
-            .any(|(at, r)| *r == reason && at == pointer)
+            .is_some_and(|(at, r)| *r == reason && at == pointer)
         {
-            // The pointer equals one of the scope, given by the caller: its copy is bounded.
+            // The pointer equals that of the scope, given by the caller: its copy is bounded.
             self.last.push(build());
         } else {
             let pushed = self.errors.push_with(|| Ok::<_, Infallible>(build()));

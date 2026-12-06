@@ -32,13 +32,14 @@ use wayloop_schemas::{
 
 use super::identifiers::{self, Indexed};
 use super::input::{self, Body, Entry, Input, Place};
-use super::kinds::{self, Asked, Checked, Kind, Loaded};
+use super::kinds::{self, Checked, Kind, Loaded};
 use super::locations::MAX_PROJECT_BYTES;
 use super::naming::{self, Named, Pointers};
 use super::titles::{self, Titled};
 use super::{areas, links, parts, statuses};
 use super::{checks, codes, markdown};
 use crate::command::COMMAND_INPUT;
+use crate::schema::Scope;
 use crate::schema::closest::closest;
 use crate::{Check, Error, Pointer, Reason};
 
@@ -139,7 +140,7 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         validation
             .defaults_applied
             .append(&mut normalisation.defaults_applied);
-        let ((summary, read), counted) = check_document(
+        let ((summary, read), by_schema) = check_document(
             entry,
             kinds,
             &mut validation,
@@ -148,8 +149,8 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
             &watched,
         );
         let found = validation.errors.get_mut(first..).unwrap_or_default();
-        let id_refused = naming::refused(&id, found, &counted);
-        let title_refused = naming::refused(pointers.title(), found, &counted);
+        let id_refused = naming::refused(&id, found, &by_schema);
+        let title_refused = naming::refused(pointers.title(), found, &by_schema);
         // One rule for the links (decided by the maintainer on 2026-11-25): a document with an
         // error of its own, of the schema or of the normalisation of its Markdown, is not
         // checked for links, and stays a target.
@@ -180,7 +181,7 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         }
         let own = validation.errors.get(first..).unwrap_or_default();
         named.extend(naming::named(
-            document, entry, &summary, own, &counted, &pointers,
+            document, entry, &summary, own, &by_schema, &pointers,
         ));
         validation.documents.push(summary);
     }
@@ -220,11 +221,12 @@ fn check_document<'w>(
     watched: &'w [Pointer],
 ) -> (Summarised, Vec<&'w Pointer>) {
     let checked_from = validation.errors.len();
-    let asked = Asked {
+    let scope = Scope {
         withheld: &normalisation.withheld,
         watched,
+        ..Scope::default()
     };
-    let (summarised, watched_refused) = check_entry(entry, kinds, validation, beyond_set, &asked);
+    let (summarised, watched_refused) = check_entry(entry, kinds, validation, beyond_set, &scope);
     let checked = validation.errors.split_off(checked_from);
     validation
         .errors
@@ -516,14 +518,14 @@ type Summarised = (DocumentSummary, Option<Map<String, Value>>);
 
 /// Checks one entry, adding what it found to `validation`, and gives its summary with the
 /// document read into its contract type when it is an artifact that passed its schema. Its
-/// schema is checked as `asked` says; when the schema refuses the document, the refusal of each
-/// watched pointer of `asked` is given too.
+/// schema is checked within `scope`; when the schema refuses the document, the refusal of each
+/// watched pointer of `scope` is given too.
 fn check_entry(
     entry: &Entry,
     kinds: &[Loaded],
     validation: &mut Validation,
     beyond_set: &mut BeyondSet,
-    asked: &Asked<'_>,
+    scope: &Scope<'_>,
 ) -> (Summarised, Option<Vec<bool>>) {
     let origin = entry.given.clone();
     let located = |error: Error| entry.locate(error);
@@ -549,7 +551,7 @@ fn check_entry(
         } => {
             let refusal = if let Some(loaded) = kinds.iter().find(|k| k.input == Some(*input_kind))
             {
-                match checked(loaded, document, validation, located, asked) {
+                match checked(loaded, document, validation, located, scope) {
                     Ok(read) => {
                         let summarised = summary(Some(&read), Some(*input_kind), origin);
                         return ((summarised, None), None);
@@ -596,7 +598,7 @@ fn check_entry(
             };
             let artifact = kinds.iter().find(|k| k.input.is_none() && k.id == kind);
             let refusal = if let Some(loaded) = artifact {
-                match checked(loaded, document, validation, located, asked) {
+                match checked(loaded, document, validation, located, scope) {
                     Ok(read) => {
                         let summarised = summary(Some(&read), None, origin);
                         return ((summarised, Some(read)), None);
@@ -648,18 +650,18 @@ fn normalised(entry: &Entry) -> (Cow<'_, Entry>, markdown::Normalised) {
     (Cow::Owned(document), normalisation)
 }
 
-/// Checks `document` against the schemas of its type `loaded` as `asked` says, adding its
+/// Checks `document` against the schemas of its type `loaded` within `scope`, adding its
 /// errors, located by `located`, or the failure of the engine to `validation`; gives the
 /// document read into its contract type when it is valid, otherwise the refusal of each watched
-/// pointer of `asked` when the schema refused the document.
+/// pointer of `scope` when the schema refused the document.
 fn checked(
     loaded: &Loaded,
     document: &Map<String, Value>,
     validation: &mut Validation,
     located: impl Fn(Error) -> Error,
-    asked: &Asked<'_>,
+    scope: &Scope<'_>,
 ) -> Result<Map<String, Value>, Option<Vec<bool>>> {
-    match loaded.check(document, asked) {
+    match loaded.check(document, scope) {
         Checked::Valid(current) => match read_document(loaded, current) {
             Ok(read) => return Ok(read),
             Err(failure) => validation.failures.push(*failure),

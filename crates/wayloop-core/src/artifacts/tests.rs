@@ -11,6 +11,7 @@ use core::num::{NonZeroU32, NonZeroU64};
 
 use serde_json::{Map, Value, json};
 use wayloop_schemas::artifact::ArtifactKind;
+use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
 use wayloop_schemas::contract::{
     Area, BRIEF, COMMIT, CONTRACTS, Contract, Embedded, HANDOVER, PULL_REQUEST, Part, VALIDATE,
     reread,
@@ -20,11 +21,12 @@ use wayloop_schemas::value::{IssueNumber, Line, MilestoneNumber, ProjectPath};
 use wayloop_schemas::{NotDoneReason, Related, Source};
 
 use super::input::{self, Input};
-use super::kinds::{self, Asked, Checked, Kind, Migration};
+use super::kinds::{self, Checked, Kind, Migration};
 use super::locations::{LOCATIONS, Location};
 use super::{checks, codes, run_with, validate_with};
 use crate::command::COMMAND_INPUT;
 use crate::envelope::without_nulls;
+use crate::schema::Scope;
 use crate::schema::tests::oracle;
 use crate::{
     Code, Command, Context, Error, INTERNAL_ERROR, IssueStep, Pointer, Reason, run, run_json,
@@ -139,13 +141,7 @@ pub(super) fn read(documents: Vec<Value>) -> Input {
 
 /// The canonical `input`, read after it passed the input schema and its rules.
 pub(super) fn read_input(input: Value) -> Input {
-    assert_eq!(
-        input_schema()
-            .validate(&input, COMMAND_INPUT)
-            .kept()
-            .to_vec(),
-        []
-    );
+    assert_eq!(input_schema().validate(&input, COMMAND_INPUT).kept(), []);
     assert_eq!(input::rules(&input), []);
     input::read(&input).unwrap()
 }
@@ -1460,7 +1456,7 @@ fn object(value: Value) -> Map<String, Value> {
 }
 
 fn check_sample(document: Value) -> Checked {
-    sample().check(&object(document), &Asked::default())
+    sample().check(&object(document), &Scope::default())
 }
 
 #[test]
@@ -1626,7 +1622,7 @@ fn a_migration_that_gives_an_invalid_document_is_a_failure_of_the_engine() {
         .unwrap()
         .remove(0);
     let document = object(json!({"kind": "sample", "schema_version": 1, "name": "x"}));
-    let Checked::Failed(failure) = loaded.check(&document, &Asked::default()) else {
+    let Checked::Failed(failure) = loaded.check(&document, &Scope::default()) else {
         panic!("failure expected");
     };
     assert_eq!(*failure.code(), INTERNAL_ERROR);
@@ -1929,13 +1925,7 @@ fn a_project_without_any_location_gives_a_warning_and_the_check_runs() {
     // AC37: discovery outside the root of a project finds no folder and no file.
     for (locations, warned) in [(json!([]), true), (json!(["specs"]), false)] {
         let input = json!({"documents": [], "locations": locations});
-        assert_eq!(
-            input_schema()
-                .validate(&input, COMMAND_INPUT)
-                .kept()
-                .to_vec(),
-            []
-        );
+        assert_eq!(input_schema().validate(&input, COMMAND_INPUT).kept(), []);
         let validation = validate(&input::read(&input).unwrap());
         assert_eq!(validation.errors, []);
         assert!(validation.checks.contains(&checks::ARTIFACT_LOCATIONS));
@@ -2287,11 +2277,7 @@ fn every_error_of_a_document_carries_its_index_and_errors_of_the_input_none() {
 
 fn refused_input(input: &Value) -> Vec<(String, Reason, Option<Vec<String>>)> {
     let schema = input_schema();
-    assert_eq!(
-        schema.validate(input, COMMAND_INPUT).kept().to_vec(),
-        [],
-        "{input}"
-    );
+    assert_eq!(schema.validate(input, COMMAND_INPUT).kept(), [], "{input}");
     let errors = input::rules(input);
     errors
         .iter()
@@ -2447,11 +2433,7 @@ fn the_schema_keys_lines_by_pointers_and_takes_line_numbers_from_1() {
     ] {
         let one = json!({"documents": [{"format": "document", "document": {},
             "origin": {"file": "a.yaml"}, "lines": {key: line}}]});
-        let core = input_schema()
-            .validate(&one, COMMAND_INPUT)
-            .kept()
-            .to_vec()
-            .is_empty();
+        let core = input_schema().validate(&one, COMMAND_INPUT).is_empty();
         assert_eq!(oracle.is_valid(&one), core, "{key}: {line}");
     }
 }
@@ -3210,7 +3192,6 @@ fn a_title_longer_than_the_schema_allows_is_not_read_by_the_title_stage() {
 
 #[test]
 fn errors_of_a_schema_beyond_the_cap_of_the_report_are_counted_not_lost() {
-    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
     // A document with more wrong values than a report lists, then another refused document:
     // the schema checker builds the first errors only, and the report counts every other one.
     let wrong = 250;
@@ -3288,7 +3269,6 @@ fn first_document(validation: &super::Validation) -> Vec<(Code, String, Reason)>
 
 #[test]
 fn a_format_error_of_the_id_comes_after_every_error_of_the_schema_whatever_their_number() {
-    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
     // #423: the format error of `/id` belongs to the identifier stage, after every error of the
     // schema; with more errors than a report lists, it is counted, never listed in place of an
     // error of the schema. The oracle is the rule itself: every error in stage order, the first
@@ -3331,7 +3311,6 @@ fn with_unknown(document: Value, count: usize) -> Value {
 
 #[test]
 fn a_refused_member_beyond_the_cap_keeps_its_document_out_of_the_stages_that_read_it() {
-    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
     // #423: a document whose `/id` or `/title` is refused does not enter the identifier and
     // title stages, and a member of an input the naming stage reads is not read when refused,
     // even when that error is only counted beyond the cap of a report. Each variant puts more

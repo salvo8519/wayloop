@@ -11,7 +11,6 @@
 //! which is the version the later checks read.
 
 use core::num::NonZeroU32;
-use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 use wayloop_schemas::KeptErrors;
@@ -228,7 +227,7 @@ pub(crate) enum Checked {
         errors: Vec<Error>,
         /// The errors of the schema found after `errors` was full.
         omitted: u64,
-        /// For each pointer of [`Asked::watched`], whether an error was found at it, kept in
+        /// For each pointer of [`Scope::watched`], whether an error was found at it, kept in
         /// `errors` or only counted.
         watched_refused: Vec<bool>,
     },
@@ -258,17 +257,16 @@ impl Loaded {
     /// Checks `document`, of this type, against the schema of its `schema_version` and
     /// migrates it to the current version (R16), an artifact or an input alike; a schema error
     /// has the code of the type, `artifact_schema` except for the hand-over input. The errors
-    /// at the withheld pointers of `asked` are left out, and the refusal of its watched pointers
+    /// at the withheld pointers of `scope` are left out, and the refusal of its watched pointers
     /// is given; the format error of `id`, of the identifier stage, comes after every other
-    /// error of the schema, kept or counted (#423).
-    pub(crate) fn check(&self, document: &Map<String, Value>, asked: &Asked<'_>) -> Checked {
-        let identifier_format = [identifier_format()];
+    /// error of the schema, kept or counted (#423): the check sets [`Scope::last`] itself, in
+    /// place of that of `scope`.
+    pub(crate) fn check(&self, document: &Map<String, Value>, scope: &Scope<'_>) -> Checked {
+        let rule = &identifier_format();
         let scope = &Scope {
-            withheld: asked.withheld,
-            last: &identifier_format,
-            watched: asked.watched,
+            last: Some(rule),
+            ..*scope
         };
-        let [rule] = &identifier_format;
         let code = &self.code;
         let at = Pointer::root().join(SCHEMA_VERSION);
         let value = Value::Object(document.clone());
@@ -283,11 +281,7 @@ impl Loaded {
                 "The version {version} is beyond the accepted range of integers, \
                  plus or minus {SAFE_INTEGER}."
             );
-            return Checked::Refused {
-                errors: vec![Error::new(code.clone(), message, at, Reason::Range)],
-                omitted: 0,
-                watched_refused: scope.nothing_refused(),
-            };
+            return single(Error::new(code.clone(), message, at, Reason::Range), scope);
         }
         let found = usize::try_from(version)
             .ok()
@@ -311,11 +305,7 @@ impl Loaded {
                 Reason::Enum,
             )
             .with_expected(known);
-            return Checked::Refused {
-                errors: vec![error],
-                omitted: 0,
-                watched_refused: scope.nothing_refused(),
-            };
+            return single(error, scope);
         };
         let found = schema.validate_in(&value, code.clone(), scope);
         if !found.is_valid() {
@@ -339,31 +329,21 @@ impl Loaded {
     }
 }
 
-/// What a caller asks of [`Loaded::check`] beyond the errors of a document (#423).
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Asked<'a> {
-    /// The pointers whose errors are left out: members a fault reported elsewhere stands for.
-    pub(crate) withheld: &'a BTreeSet<Pointer>,
-    /// The pointers whose refusal the caller reads, whether their error is kept or counted.
-    pub(crate) watched: &'a [Pointer],
-}
-
-impl Default for Asked<'_> {
-    /// Nothing withheld and nothing watched, as in the default [`Scope`].
-    fn default() -> Self {
-        let nothing = Scope::default();
-        Self {
-            withheld: nothing.withheld,
-            watched: nothing.watched,
-        }
-    }
-}
-
 /// The format error of `id`, at its pointer and with its reason: an error of the identifier
 /// stage that the schema finds (SPEC-0001 R14). The check puts it last and [`identifier`]
 /// gives it its code, from this one value.
 fn identifier_format() -> (Pointer, Reason) {
     (identifiers::id_pointer(), Reason::Syntax)
+}
+
+/// The refusal of a document by the one `error` of a check that the schema pass did not reach,
+/// within `scope`: no other error, and no watched pointer refused.
+fn single(error: Error, scope: &Scope<'_>) -> Checked {
+    Checked::Refused {
+        errors: vec![error],
+        omitted: 0,
+        watched_refused: scope.nothing_refused(),
+    }
 }
 
 /// The refusal of a document with what its schema `found`. The errors are in the order of the
