@@ -1,5 +1,5 @@
-//! Verification of the lines of a ledger (SPEC-0003, Hashing rule and Integrity; R4, R22, R23,
-//! R57 to R60).
+//! Verification of the lines of a ledger (SPEC-0003, Hashing rule and Integrity; R4, R8, R22,
+//! R23, R57 to R60).
 //!
 //! The lines are checked in the order of the hashing rule, and verification stops at the first
 //! line that fails, with every error of that line: (1) a line ends with a line feed, and the
@@ -8,23 +8,25 @@
 //! whose value is an integer and equals its canonical form; (4) its `hash` is correct; (5) its
 //! `seq` is one more than the previous, and the first event is the only genesis event; (6) its
 //! `prev_hash` is the `hash` of the previous line; (7) its `recorded_at` is not earlier than that
-//! of the previous line; (8) its kind and version are known. The genesis event gives the format
-//! of the ledger, which the engine must know (R23), and its line limit, which every later line
-//! keeps.
+//! of the previous line; (8) its kind and version are known, and it validates against the
+//! schema of its kind and reads into its type. The genesis event gives the format of the
+//! ledger, which the engine must know (R23), and its line limit, which every later line keeps.
 //!
-//! Each line is read once and each scan is bounded by the line limit, so the work is linear in
-//! the size of the ledger. The checks of a payload against the schema of its kind (R8) are not
-//! made here: the loader makes them with the schema interpreter on the events that pass.
+//! Each line is read once, the search for its line feed is bounded by the line limit, and the
+//! schemas of the kinds are loaded once into [`EventSchemas`] and shared, so the work is linear
+//! in the size of the ledger. Earlier versions of a kind and their migration (R8) come with the
+//! first kind at version 2; every kind this engine registers is at version 1.
 
+use core::convert::Infallible;
 use core::num::NonZeroU64;
 
 use serde_json::{Map, Value};
 
-use wayloop_schemas::contract::{Contract, EVENTS};
+use wayloop_schemas::contract::{ContractFile, EVENTS};
 use wayloop_schemas::event::kinds::{
     Canonicalization, HashAlgorithm, LINE_LIMIT_MIN_BYTES, LedgerCreated, MinEngineVersionRaised,
 };
-use wayloop_schemas::event::{Payload, Seq};
+use wayloop_schemas::event::{Payload, Seq, refusal_reason};
 use wayloop_schemas::hash::{Revision, Sha256};
 use wayloop_schemas::number::integer;
 use wayloop_schemas::state::Integrity;
@@ -32,14 +34,54 @@ use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::{CommonDirPath, Line};
 use wayloop_schemas::{FoundCode, KeptErrors};
 
-use super::encode::{Last, event_hash, genesis_prev_hash};
+use super::encode::{Last, event_hash, genesis_prev_hash, refused_numbers};
 use super::{
-    BrokenLine, EVENT_KIND_UNKNOWN, EVENT_VERSION_UNKNOWN, FORMAT_VERSION, LEDGER_CHAIN_BROKEN,
-    LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS, LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED,
-    LEDGER_SEQUENCE_GAP, LEDGER_TIME_ORDER, member,
+    BROKEN_CHAIN, BrokenLine, EVENT_KIND_UNKNOWN, EVENT_SCHEMA, EVENT_VERSION_UNKNOWN,
+    FORMAT_VERSION, LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS,
+    LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LEDGER_TIME_ORDER,
+    line_limit, member,
 };
 use crate::canonical::canonical_json;
-use crate::{Code, Error, ErrorReport, Pointer, Reason, Source};
+use crate::schema::{Schema, contract_schema};
+use crate::{Error, ErrorReport, Pointer, Reason, Source};
+
+/// The schema of every kind this engine registers, loaded once, in the order of the contracts of
+/// the events, with the file that reads a document back into its type. It is built once and
+/// shared by every [`Chain`].
+#[derive(Debug, Clone)]
+pub struct EventSchemas {
+    schemas: Vec<(Schema, ContractFile)>,
+}
+
+impl EventSchemas {
+    /// Loads the schema of the current version of every registered kind.
+    ///
+    /// # Errors
+    ///
+    /// A failure of the engine when a contract has no file or its schema does not load.
+    pub fn load() -> Result<Self, Box<Error>> {
+        let schemas = EVENTS
+            .iter()
+            .map(|contract| {
+                let failed = |why: String| {
+                    Box::new(Error::internal(format!(
+                        "The schema of the event kind {} cannot be loaded: {why}.",
+                        contract.name
+                    )))
+                };
+                let file = *contract
+                    .files
+                    .first()
+                    .ok_or_else(|| failed("it has no file".to_owned()))?;
+                let schema = contract_schema(file.registered, file.direction)
+                    .map_err(|fault| failed(fault.to_string()))?;
+                let schema = Schema::load(&schema).map_err(|fault| failed(fault.to_string()))?;
+                Ok((schema, file))
+            })
+            .collect::<Result<_, Box<Error>>>()?;
+        Ok(Self { schemas })
+    }
+}
 
 /// The last line of the last segment, written without its line feed: a torn tail, which every
 /// reader ignores and only the writer repairs (SPEC-0003 R20).
@@ -54,7 +96,7 @@ pub struct TornTail {
 }
 
 /// Why verification stopped: the errors of the first line that failed, and whether the chain is
-/// broken, which a code of the table Integrity of SPEC-0003 tells.
+/// broken, which a code of [`BROKEN_CHAIN`] tells.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stopped {
     report: ErrorReport,
@@ -62,17 +104,32 @@ pub struct Stopped {
 }
 
 impl Stopped {
+    /// The stop for `report`, broken when one of its errors has a code of [`BROKEN_CHAIN`].
+    fn new(report: ErrorReport) -> Box<Self> {
+        let broken = report
+            .errors()
+            .any(|error| BROKEN_CHAIN.iter().any(|code| code.code() == error.code()));
+        Box::new(Self { report, broken })
+    }
+
     /// Every error of the line that failed, in the order of the checks.
     #[must_use]
     pub const fn report(&self) -> &ErrorReport {
         &self.report
     }
 
-    /// Whether an error of the line has the effect "Broken chain" of the table Integrity of
-    /// SPEC-0003: every append is refused until a person recovers the ledger (R4, R34).
+    /// The integrity of the ledger: `broken` when an error of the line has the effect "Broken
+    /// chain" of the table Integrity of SPEC-0003 (R4); `None` when loading stopped on a value
+    /// the engine does not know or on an event that breaks its contract (R8, R22, R23), for
+    /// which the specification gives no integrity. Every append is refused in both cases
+    /// ([`Chain::refuses_appends`]).
     #[must_use]
-    pub const fn is_broken(&self) -> bool {
-        self.broken
+    pub const fn integrity(&self) -> Option<Integrity> {
+        if self.broken {
+            Some(Integrity::Broken)
+        } else {
+            None
+        }
     }
 }
 
@@ -86,8 +143,9 @@ struct LedgerFormat {
 /// The chain of a ledger as far as it is verified: its format, its last valid event and the
 /// minimum engine version it records. Its segments are given in order with
 /// [`Chain::segment`], so that the `seq` and the chain continue from one segment to the next.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Chain {
+#[derive(Debug, Clone)]
+pub struct Chain<'s> {
+    schemas: &'s EventSchemas,
     format: Option<LedgerFormat>,
     last: Option<Last>,
     recorded_at: Option<Timestamp>,
@@ -111,11 +169,26 @@ impl Place<'_> {
     }
 }
 
-impl Chain {
-    /// A chain with no event verified yet: its first line must be the genesis event.
+/// A parsed line, with what the checks of steps (4) to (8) read from it, read once.
+struct Parsed<'a> {
+    event: &'a Value,
+    members: &'a Map<String, Value>,
+    recorded_at: Option<Timestamp>,
+}
+
+impl<'s> Chain<'s> {
+    /// A chain with no event verified yet, whose events are checked against `schemas`: its
+    /// first line must be the genesis event.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new(schemas: &'s EventSchemas) -> Self {
+        Self {
+            schemas,
+            format: None,
+            last: None,
+            recorded_at: None,
+            min_engine_version: None,
+            stopped: false,
+        }
     }
 
     /// The last valid event: its `seq` and its `hash`, the revision of the ledger; `None` while
@@ -133,14 +206,21 @@ impl Chain {
         self.min_engine_version.as_deref()
     }
 
+    /// Whether every append is refused: verification stopped at a line, whatever its code
+    /// (SPEC-0003 R4, R8, R22, R23).
+    #[must_use]
+    pub const fn refuses_appends(&self) -> bool {
+        self.stopped
+    }
+
     /// Verifies `bytes`, the segment at `segment`, after the segments already verified; `last`
     /// tells whether it is the last segment of the ledger, whose last line may be a torn tail.
     ///
     /// # Errors
     ///
     /// The [`Stopped`] of the first line that fails, with every error of that line and its
-    /// `source` `{ledger, line}`; the chain is then not used again, and a later call stops at
-    /// once with a failure of the engine.
+    /// `source` `{ledger, line}`; the chain then refuses appends, and a later call stops at once
+    /// with a failure of the engine.
     pub fn segment(
         &mut self,
         segment: &CommonDirPath,
@@ -148,19 +228,17 @@ impl Chain {
         last: bool,
     ) -> Result<Option<TornTail>, Box<Stopped>> {
         if self.stopped {
-            return Err(Box::new(Stopped {
-                report: ErrorReport::single(Error::internal(
-                    "The verification of the ledger stopped at an earlier line.",
-                )),
-                broken: false,
-            }));
+            return Err(Stopped::new(ErrorReport::single(Error::internal(
+                "The verification of the ledger stopped at an earlier line.",
+            ))));
         }
         let outcome = self.lines(segment, bytes, last);
         self.stopped = outcome.is_err();
         outcome
     }
 
-    /// The lines of a segment, in order.
+    /// The lines of a segment, in order. The search for the line feed of a line looks at no
+    /// more bytes than the line limit: a line feed further on would end a line over the limit.
     fn lines(
         &mut self,
         segment: &CommonDirPath,
@@ -175,7 +253,18 @@ impl Chain {
                 segment,
                 line: Line::new(number),
             };
-            let Some(end) = rest.iter().position(|byte| *byte == b'\n') else {
+            // (1) and (2): the line feed, within the line limit, before the line is parsed.
+            let limit = line_limit(self.format.map(|format| format.line_limit));
+            let window = usize::try_from(limit).unwrap_or(usize::MAX);
+            let searched = rest.get(..window).unwrap_or(rest);
+            let Some(end) = searched.iter().position(|byte| *byte == b'\n') else {
+                if rest.len() >= window {
+                    let message = format!(
+                        "The line takes more than the line limit of {limit} bytes, its line \
+                         feed included; it is not read."
+                    );
+                    return Err(self.malformed(&place, &message, Reason::Length, None));
+                }
                 if last {
                     return Ok(Some(TornTail {
                         line: place.line,
@@ -185,14 +274,9 @@ impl Chain {
                 }
                 let message = "The line ends without a line feed, and it is not the last line \
                                of the last segment.";
-                return Err(stopped(self.malformed(
-                    &place,
-                    message,
-                    Reason::Syntax,
-                    None,
-                )));
+                return Err(self.malformed(&place, message, Reason::Syntax, None));
             };
-            self.line(&place, rest.get(..end).unwrap_or_default())?;
+            self.line(&place, searched.get(..end).unwrap_or_default())?;
             offset = offset.saturating_add(end).saturating_add(1);
             number = number.saturating_add(1);
         }
@@ -211,31 +295,22 @@ impl Chain {
         self.last.as_ref().map(Last::revision)
     }
 
-    /// The most bytes of a line: the limit of the genesis event, and for the genesis event
-    /// itself, before its limit is read, the least limit of any ledger.
-    fn line_limit(&self) -> u64 {
-        self.format
-            .map_or(LINE_LIMIT_MIN_BYTES, |format| format.line_limit)
-    }
-
-    /// An error of [`LEDGER_LINE_MALFORMED`] at the root of the line at `place`.
+    /// The stop for one error of [`LEDGER_LINE_MALFORMED`] at the root of the line at `place`.
     fn malformed(
         &self,
         place: &Place<'_>,
         message: &str,
         reason: Reason,
         event: Option<&Value>,
-    ) -> Vec<Error> {
-        vec![
-            self.broken_error(
-                &LEDGER_LINE_MALFORMED,
-                message,
-                Pointer::root(),
-                reason,
-                event,
-            )
-            .with_location(place.source()),
-        ]
+    ) -> Box<Stopped> {
+        let error = self.broken_error(
+            &LEDGER_LINE_MALFORMED,
+            message,
+            Pointer::root(),
+            reason,
+            event,
+        );
+        Stopped::new(ErrorReport::single(error.with_location(place.source())))
     }
 
     /// An error of a code of a broken chain, with its `found`: the scalar of `event` at
@@ -257,208 +332,211 @@ impl Chain {
         code.error(message, pointer, reason, &found)
     }
 
-    /// Verifies one line, `text` without its line feed, and makes its event the last valid one.
+    /// Verifies one line, `text` without its line feed and within the line limit, and makes
+    /// its event the last valid one.
     fn line(&mut self, place: &Place<'_>, text: &[u8]) -> Result<(), Box<Stopped>> {
-        // (2) The size, its line feed included, before the line is parsed.
-        let limit = self.line_limit();
-        let size = text.len().saturating_add(1);
-        if u64::try_from(size).map_or(true, |size| size > limit) {
-            let message = format!(
-                "The line takes {size} bytes, more than the line limit of {limit} bytes; it is \
-                 not read."
-            );
-            return Err(stopped(self.malformed(
-                place,
-                &message,
-                Reason::Length,
-                None,
-            )));
-        }
         // (3) UTF-8, JSON, integers and the canonical form.
         let event: Value = match serde_json::from_slice(text) {
             Ok(event) => event,
             Err(error) => {
                 let message = format!("The line is not UTF-8 JSON: {error}.");
-                return Err(stopped(self.malformed(
-                    place,
-                    &message,
-                    Reason::Syntax,
-                    None,
-                )));
+                return Err(self.malformed(place, &message, Reason::Syntax, None));
             }
         };
-        let fractions: Vec<Error> = super::encode::integer_errors(&event)
-            .kept()
-            .iter()
-            .filter(|error| error.reason() == Reason::Type)
-            .map(|error| {
-                self.broken_error(
-                    &LEDGER_LINE_MALFORMED,
-                    "The line holds a number whose value is not an integer.",
-                    error.pointer().clone(),
-                    Reason::Type,
-                    Some(&event),
-                )
-                .with_location(place.source())
-            })
-            .collect();
-        if !fractions.is_empty() {
-            return Err(stopped(fractions));
+        // A number whose value is not an integer, every one of them, in a list of its own; an
+        // integer beyond the safe range is refused by the schema of step (8).
+        let mut fractions = KeptErrors::default();
+        refused_numbers(&event, |pointer, reason, _| {
+            if reason == Reason::Type {
+                let Ok(()) = fractions.push_with(|| {
+                    let error = self.broken_error(
+                        &LEDGER_LINE_MALFORMED,
+                        "The line holds a number whose value is not an integer.",
+                        pointer.clone(),
+                        Reason::Type,
+                        Some(&event),
+                    );
+                    Ok::<_, Infallible>(error.with_location(place.source()))
+                });
+            }
+        });
+        if let Some(report) = fractions.into_report() {
+            return Err(Stopped::new(report));
         }
         let Some(members) = event.as_object() else {
             let message = "The line does not hold an event, a JSON object.";
-            return Err(stopped(self.malformed(
-                place,
-                message,
-                Reason::Syntax,
-                None,
-            )));
+            return Err(self.malformed(place, message, Reason::Syntax, None));
         };
         if canonical_json(&event).as_bytes() != text {
             let message = "The line is not the canonical JSON of its event (RFC 8785).";
-            return Err(stopped(self.malformed(
-                place,
-                message,
-                Reason::Syntax,
-                Some(&event),
-            )));
+            return Err(self.malformed(place, message, Reason::Syntax, Some(&event)));
         }
-        // (4) to (8): every error of the line.
-        let mut errors = KeptErrors::default();
+        // (4) to (8): every error of the line, in the order of the hashing rule.
+        let parsed = Parsed {
+            event: &event,
+            members,
+            recorded_at: text_of(members, member::RECORDED_AT).and_then(Timestamp::parse),
+        };
         let hash = event_hash(members);
-        self.check_chain(&mut errors, &event, members, &hash);
-        let genesis = self.check_genesis(&mut errors, &event, members);
-        self.check_kind(&mut errors, members);
-        if genesis {
-            if let Err(error) = genesis_format(members) {
-                errors.push(*error);
-            }
+        let mut errors = KeptErrors::default();
+        let (format, schema_errors) = {
+            let mut push = |error: Error| errors.push(error.with_location(place.source()));
+            self.check_hash(&mut push, &parsed, &hash);
+            self.check_seq(&mut push, &parsed);
+            let genesis = self.check_genesis(&mut push, &parsed);
+            self.check_prev_hash(&mut push, &parsed);
+            self.check_time(&mut push, &parsed);
+            let format = if genesis {
+                genesis_format(members).map_err(|error| push(*error)).ok()
+            } else {
+                None
+            };
+            // The minimum a genesis event records is its own (R22).
+            let minimum = if genesis {
+                payload_text(members, member::MIN_ENGINE_VERSION)
+            } else {
+                self.min_engine_version.as_deref()
+            };
+            (format, self.check_kind(&mut push, &parsed, minimum))
+        };
+        let (kept, counted) = schema_errors.into_parts();
+        for error in kept {
+            errors.push(error.with_location(place.source()));
         }
-        let (kept, _) = errors.into_parts();
-        if !kept.is_empty() {
-            let kept = kept
-                .into_iter()
-                .map(|error| error.with_location(place.source()))
-                .collect();
-            return Err(stopped(kept));
+        let counted_all = errors.omit(counted);
+        debug_assert!(counted_all, "the errors counted follow a full list");
+        if let Some(report) = errors.into_report() {
+            return Err(Stopped::new(report));
         }
-        self.keep(members, genesis, hash);
+        self.keep(&parsed, format, hash);
         Ok(())
     }
 
-    /// Steps (4), (5) for `seq`, (6) and (7) of the hashing rule on the line `event`, whose
-    /// computed hash is `hash`.
-    fn check_chain(
-        &self,
-        errors: &mut KeptErrors,
-        event: &Value,
-        members: &Map<String, Value>,
-        hash: &Sha256,
-    ) {
-        let text = |name: &str| members.get(name).and_then(Value::as_str);
-        if text(member::HASH) != Some(hash.as_str()) {
-            errors.push(
+    /// Step (4): the stored `hash` is the hash of the event, `hash` (R58).
+    fn check_hash(&self, push: &mut impl FnMut(Error), parsed: &Parsed<'_>, hash: &Sha256) {
+        if text_of(parsed.members, member::HASH) != Some(hash.as_str()) {
+            push(
                 self.broken_error(
                     &LEDGER_HASH_MISMATCH,
                     "The stored hash is not the hash of the event.",
                     Pointer::root().join(member::HASH),
                     Reason::Conflict,
-                    Some(event),
+                    Some(parsed.event),
                 )
                 .with_expected([hash.as_str()]),
             );
         }
+    }
+
+    /// Step (5) for `seq`: one more than that of the previous event, 0 for the first (R60).
+    fn check_seq(&self, push: &mut impl FnMut(Error), parsed: &Parsed<'_>) {
         let seq = self.next_seq();
-        if members.get(member::SEQ).and_then(Value::as_u64) != Some(seq.get()) {
-            errors.push(
+        if parsed.members.get(member::SEQ).and_then(Value::as_u64) != Some(seq.get()) {
+            push(
                 self.broken_error(
                     &LEDGER_SEQUENCE_GAP,
                     "The sequence number is not one more than that of the previous event.",
                     Pointer::root().join(member::SEQ),
                     Reason::Range,
-                    Some(event),
+                    Some(parsed.event),
                 )
                 .with_expected([seq.get()]),
             );
-        }
-        let previous = self
-            .last
-            .as_ref()
-            .map_or_else(genesis_prev_hash, |last| last.hash.clone());
-        if text(member::PREV_HASH) != Some(previous.as_str()) {
-            errors.push(
-                self.broken_error(
-                    &LEDGER_CHAIN_BROKEN,
-                    "The previous hash is not the hash of the previous event.",
-                    Pointer::root().join(member::PREV_HASH),
-                    Reason::Conflict,
-                    Some(event),
-                )
-                .with_expected([previous.as_str()]),
-            );
-        }
-        let recorded_at = text(member::RECORDED_AT).and_then(Timestamp::parse);
-        let earlier = match (&self.recorded_at, &recorded_at) {
-            (Some(before), Some(now)) => now < before,
-            _ => false,
-        };
-        if earlier {
-            errors.push(self.broken_error(
-                &LEDGER_TIME_ORDER,
-                "The event was recorded earlier than the previous event.",
-                Pointer::root().join(member::RECORDED_AT),
-                Reason::Range,
-                Some(event),
-            ));
         }
     }
 
     /// Step (5) for the genesis event (R57): the first event is the genesis event, and no other
     /// is. Whether the line is the genesis event of the ledger.
-    fn check_genesis(
-        &self,
-        errors: &mut KeptErrors,
-        event: &Value,
-        members: &Map<String, Value>,
-    ) -> bool {
+    fn check_genesis(&self, push: &mut impl FnMut(Error), parsed: &Parsed<'_>) -> bool {
         let genesis = LedgerCreated::KIND;
-        let is_genesis = members.get(member::KIND).and_then(Value::as_str) == Some(genesis.id());
+        let is_genesis = text_of(parsed.members, member::KIND) == Some(genesis.id());
         let kind = Pointer::root().join(member::KIND);
         match (self.last.is_none(), is_genesis) {
             (true, true) => return true,
-            (true, false) => errors.push(
+            (true, false) => push(
                 self.broken_error(
                     &LEDGER_GENESIS,
                     "The first event of a ledger is its genesis event.",
                     kind,
                     Reason::Missing,
-                    Some(event),
+                    Some(parsed.event),
                 )
                 .with_expected([genesis.id()]),
             ),
-            (false, true) => errors.push(self.broken_error(
+            (false, true) => push(self.broken_error(
                 &LEDGER_GENESIS,
                 "A ledger holds one genesis event, its first.",
                 kind,
                 Reason::Conflict,
-                Some(event),
+                Some(parsed.event),
             )),
             (false, false) => {}
         }
         false
     }
 
-    /// Step (8) (R22): the kind is registered and its version known, else loading stops with the
-    /// known values in `expected` and the minimum engine version in the message.
-    fn check_kind(&self, errors: &mut KeptErrors, members: &Map<String, Value>) {
-        let minimum = self.min_engine_version.as_deref().unwrap_or("not recorded");
-        let kind = members.get(member::KIND).and_then(Value::as_str);
-        let Some(contract) = kind.and_then(registered) else {
+    /// Step (6): `prev_hash` is the hash of the previous event, 64 zeros for the first (R2).
+    fn check_prev_hash(&self, push: &mut impl FnMut(Error), parsed: &Parsed<'_>) {
+        let previous = self
+            .last
+            .as_ref()
+            .map_or_else(genesis_prev_hash, |last| last.hash.clone());
+        if text_of(parsed.members, member::PREV_HASH) != Some(previous.as_str()) {
+            push(
+                self.broken_error(
+                    &LEDGER_CHAIN_BROKEN,
+                    "The previous hash is not the hash of the previous event.",
+                    Pointer::root().join(member::PREV_HASH),
+                    Reason::Conflict,
+                    Some(parsed.event),
+                )
+                .with_expected([previous.as_str()]),
+            );
+        }
+    }
+
+    /// Step (7): `recorded_at` is not earlier than that of the previous event (R27). A time
+    /// that is not a `Timestamp` is refused by the schema in step (8).
+    fn check_time(&self, push: &mut impl FnMut(Error), parsed: &Parsed<'_>) {
+        let earlier = match (&self.recorded_at, &parsed.recorded_at) {
+            (Some(before), Some(now)) => now < before,
+            _ => false,
+        };
+        if earlier {
+            push(self.broken_error(
+                &LEDGER_TIME_ORDER,
+                "The event was recorded earlier than the previous event.",
+                Pointer::root().join(member::RECORDED_AT),
+                Reason::Range,
+                Some(parsed.event),
+            ));
+        }
+    }
+
+    /// Step (8) (R22, R8): the kind is registered and its version known, else loading stops
+    /// with the known values in `expected` and `minimum`, the minimum engine version, in the
+    /// message; then the errors of the event against the schema of its kind, the first ones
+    /// kept and the others counted, or, when the schema accepts it, the refusal of its type.
+    fn check_kind(
+        &self,
+        push: &mut impl FnMut(Error),
+        parsed: &Parsed<'_>,
+        minimum: Option<&str>,
+    ) -> KeptErrors {
+        let minimum = minimum.unwrap_or("not recorded");
+        let index = text_of(parsed.members, member::KIND).and_then(|kind| {
+            EVENTS
+                .binary_search_by(|contract| contract.name.cmp(kind))
+                .ok()
+        });
+        let registered =
+            index.and_then(|index| Some((EVENTS.get(index)?, self.schemas.schemas.get(index)?)));
+        let Some((contract, (schema, file))) = registered else {
             let message = format!(
                 "The kind of the event is not registered by this engine; the ledger records the \
                  minimum engine version {minimum}."
             );
-            errors.push(
+            push(
                 Error::new(
                     EVENT_KIND_UNKNOWN,
                     message,
@@ -467,81 +545,72 @@ impl Chain {
                 )
                 .with_expected(EVENTS.iter().map(|contract| contract.name)),
             );
-            return;
+            return KeptErrors::default();
         };
         let current = contract.version.get();
-        let version = members.get(member::SCHEMA_VERSION).and_then(integer);
-        if !version.is_some_and(|version| (1..=i128::from(current)).contains(&version)) {
+        let version = parsed.members.get(member::SCHEMA_VERSION).and_then(integer);
+        if version != Some(i128::from(current)) {
             let message = format!(
                 "The version of the schema of {} is not known to this engine; the ledger records \
                  the minimum engine version {minimum}.",
                 contract.name
             );
-            errors.push(
+            push(
                 Error::new(
                     EVENT_VERSION_UNKNOWN,
                     message,
                     Pointer::root().join(member::SCHEMA_VERSION),
                     Reason::Enum,
                 )
-                .with_expected(1..=current),
+                .with_expected([current]),
             );
+            return KeptErrors::default();
         }
+        let errors = schema.validate(parsed.event, EVENT_SCHEMA);
+        if !errors.is_empty() {
+            return errors;
+        }
+        let mut errors = KeptErrors::default();
+        if let Err(refused) = (file.registered.reread)(parsed.event) {
+            let message = refused.to_string();
+            errors.push(match refusal_reason(&message) {
+                Some(reason) => Error::new(EVENT_SCHEMA, message, Pointer::root(), reason),
+                None => Error::internal(format!(
+                    "The schema of {} accepts an event that its type refuses: {message}.",
+                    contract.name
+                )),
+            });
+        }
+        errors
     }
 
-    /// Makes the event of a verified line the last valid one, and reads the format or the
-    /// minimum engine version it gives.
-    fn keep(&mut self, members: &Map<String, Value>, genesis: bool, hash: Sha256) {
+    /// Makes the event of a verified line the last valid one, with `format`, the format of a
+    /// genesis event, and the minimum engine version it gives.
+    fn keep(&mut self, parsed: &Parsed<'_>, format: Option<LedgerFormat>, hash: Sha256) {
         let seq = self.next_seq();
-        let payload = members.get(member::PAYLOAD);
-        let version = payload
-            .and_then(|payload| payload.get("min_engine_version"))
-            .and_then(Value::as_str);
-        let kind = members.get(member::KIND).and_then(Value::as_str);
-        if genesis {
-            self.format = genesis_format(members).ok();
+        let version = payload_text(parsed.members, member::MIN_ENGINE_VERSION);
+        if format.is_some() {
+            self.format = format;
             self.min_engine_version = version.map(str::to_owned);
-        } else if kind == Some(MinEngineVersionRaised::KIND.id()) {
+        } else if text_of(parsed.members, member::KIND) == Some(MinEngineVersionRaised::KIND.id()) {
             self.min_engine_version = version.map(str::to_owned);
         }
-        self.recorded_at = members
-            .get(member::RECORDED_AT)
-            .and_then(Value::as_str)
-            .and_then(Timestamp::parse);
+        self.recorded_at.clone_from(&parsed.recorded_at);
         self.last = Some(Last { seq, hash });
     }
 }
 
-/// The contract of the registered kind `kind`, found by halving: the contracts of the events
-/// are in the byte order of their kinds.
-fn registered(kind: &str) -> Option<&'static Contract> {
-    EVENTS
-        .binary_search_by(|contract| contract.name.cmp(kind))
-        .ok()
-        .and_then(|index| EVENTS.get(index))
+/// The text of the member `name` of `members`, when it is a string.
+fn text_of<'a>(members: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
+    members.get(name).and_then(Value::as_str)
 }
 
-/// The stop for `errors`, broken when one of them has the effect "Broken chain".
-fn stopped(errors: Vec<Error>) -> Box<Stopped> {
-    let broken = errors.iter().any(|error| is_broken_chain(error.code()));
-    let report = ErrorReport::from_errors(errors).unwrap_or_else(|| {
-        ErrorReport::single(Error::internal("A line stopped without an error."))
-    });
-    Box::new(Stopped { report, broken })
-}
-
-/// Whether `code` has the effect "Broken chain" in the table Integrity of SPEC-0003.
-fn is_broken_chain(code: &Code) -> bool {
-    [
-        &LEDGER_LINE_MALFORMED,
-        &LEDGER_HASH_MISMATCH,
-        &LEDGER_SEQUENCE_GAP,
-        &LEDGER_CHAIN_BROKEN,
-        &LEDGER_GENESIS,
-        &LEDGER_TIME_ORDER,
-    ]
-    .iter()
-    .any(|broken| broken.code() == code)
+/// The text of the member `name` of the payload of `members`, when it is a string.
+fn payload_text<'a>(members: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
+    members
+        .get(member::PAYLOAD)
+        .and_then(|payload| payload.get(name))
+        .and_then(Value::as_str)
 }
 
 /// The format of the ledger whose genesis event has `members` (R23): a format version, a hash
@@ -550,105 +619,40 @@ fn is_broken_chain(code: &Code) -> bool {
 fn genesis_format(members: &Map<String, Value>) -> Result<LedgerFormat, Box<Error>> {
     let payload = members.get(member::PAYLOAD);
     let get = |name: &str| payload.and_then(|payload| payload.get(name));
-    let unknown = |name: &str, expected: Vec<Value>, message: &str| {
+    let unknown = |name: &str, message: String| {
         let pointer = Pointer::root().join(member::PAYLOAD).join(name);
-        Box::new(
-            Error::new(LEDGER_FORMAT_UNKNOWN, message, pointer, Reason::Enum)
-                .with_expected(expected),
-        )
+        Error::new(LEDGER_FORMAT_UNKNOWN, message, pointer, Reason::Enum)
     };
-    if get("format_version").and_then(integer) != Some(i128::from(FORMAT_VERSION)) {
-        return Err(unknown(
-            "format_version",
-            vec![FORMAT_VERSION.into()],
-            "The format version of the ledger is not known to this engine.",
+    if get(member::FORMAT_VERSION).and_then(integer) != Some(i128::from(FORMAT_VERSION)) {
+        let message = "The format version of the ledger is not known to this engine.".to_owned();
+        return Err(Box::new(
+            unknown(member::FORMAT_VERSION, message).with_expected([FORMAT_VERSION]),
         ));
     }
-    let text = |name: &str| get(name).and_then(Value::as_str);
-    if text("hash_algorithm").is_none_or(|id| HashAlgorithm::from_id(id).is_none()) {
-        return Err(unknown(
-            "hash_algorithm",
-            HashAlgorithm::ALL.iter().map(|a| a.id().into()).collect(),
-            "The hash algorithm of the ledger is not known to this engine.",
+    let id = |name: &str| get(name).and_then(Value::as_str);
+    if id(member::HASH_ALGORITHM).is_none_or(|id| HashAlgorithm::from_id(id).is_none()) {
+        let message = "The hash algorithm of the ledger is not known to this engine.".to_owned();
+        return Err(Box::new(
+            unknown(member::HASH_ALGORITHM, message)
+                .with_expected(HashAlgorithm::ALL.iter().map(|a| a.id())),
         ));
     }
-    if text("canonicalization").is_none_or(|id| Canonicalization::from_id(id).is_none()) {
-        return Err(unknown(
-            "canonicalization",
-            Canonicalization::ALL
-                .iter()
-                .map(|c| c.id().into())
-                .collect(),
-            "The canonical form of the ledger is not known to this engine.",
+    if id(member::CANONICALIZATION).is_none_or(|id| Canonicalization::from_id(id).is_none()) {
+        let message = "The canonical form of the ledger is not known to this engine.".to_owned();
+        return Err(Box::new(
+            unknown(member::CANONICALIZATION, message)
+                .with_expected(Canonicalization::ALL.iter().map(|c| c.id())),
         ));
     }
-    let line_limit = get("line_limit_bytes")
+    let line_limit = get(member::LINE_LIMIT_BYTES)
         .and_then(Value::as_u64)
         .filter(|limit| *limit >= LINE_LIMIT_MIN_BYTES);
     let Some(line_limit) = line_limit else {
-        return Err(unknown(
-            "line_limit_bytes",
-            Vec::new(),
-            "The line limit of the ledger is not an integer of at least 4,096 bytes.",
-        ));
+        let message = format!(
+            "The line limit of the ledger is not an integer of at least {LINE_LIMIT_MIN_BYTES} \
+             bytes."
+        );
+        return Err(Box::new(unknown(member::LINE_LIMIT_BYTES, message)));
     };
     Ok(LedgerFormat { line_limit })
-}
-
-/// The verification of a ledger of one segment, `bytes` at `segment`, which is its last.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Verified {
-    chain: Chain,
-    torn_tail: Option<TornTail>,
-    stopped: Option<Stopped>,
-}
-
-impl Verified {
-    /// The chain as far as it verified.
-    #[must_use]
-    pub const fn chain(&self) -> &Chain {
-        &self.chain
-    }
-
-    /// The torn tail of the segment, ignored; `None` when its last line ends with a line feed.
-    #[must_use]
-    pub const fn torn_tail(&self) -> Option<&TornTail> {
-        self.torn_tail.as_ref()
-    }
-
-    /// Why verification stopped; `None` when every line verified.
-    #[must_use]
-    pub const fn stopped(&self) -> Option<&Stopped> {
-        self.stopped.as_ref()
-    }
-
-    /// The integrity of the ledger: `valid` when every line verified, `broken` when a line
-    /// breaks the chain (R4); `None` when loading stopped on a value the engine does not know
-    /// (R22, R23), for which the specification gives no integrity.
-    #[must_use]
-    pub fn integrity(&self) -> Option<Integrity> {
-        match &self.stopped {
-            None => Some(Integrity::Valid),
-            Some(stopped) if stopped.broken => Some(Integrity::Broken),
-            Some(_) => None,
-        }
-    }
-}
-
-/// Verifies a ledger of one segment, `bytes` at `segment`, the last segment of the ledger.
-#[must_use]
-pub fn verify(segment: &CommonDirPath, bytes: &[u8]) -> Verified {
-    let mut chain = Chain::new();
-    match chain.segment(segment, bytes, true) {
-        Ok(torn_tail) => Verified {
-            chain,
-            torn_tail,
-            stopped: None,
-        },
-        Err(stopped) => Verified {
-            chain,
-            torn_tail: None,
-            stopped: Some(*stopped),
-        },
-    }
 }

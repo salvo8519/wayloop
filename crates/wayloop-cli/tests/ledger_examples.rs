@@ -24,11 +24,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::num::NonZeroU64;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 use wayloop_core::canonical::canonical_json;
 use wayloop_core::ledger::encode::{event_hash, integer_errors};
-use wayloop_core::ledger::verify::{Verified, verify};
+use wayloop_core::ledger::verify::{Chain, EventSchemas, Stopped, TornTail};
 use wayloop_core::ledger::{
     EVENT_SCHEMA, FORMAT_VERSION, LEDGER_CHAIN_BROKEN, LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED,
     LEDGER_SEQUENCE_GAP, LEDGER_TIME_ORDER, LINE_LIMIT_BYTES,
@@ -73,16 +74,32 @@ fn valid_events() -> Vec<Value> {
         .collect()
 }
 
-/// The verification of the ledger fixture `name`, as the one segment of a ledger.
-fn verified(name: &str) -> Verified {
-    verify(&CommonDirPath::new(SEGMENT), &example(name))
+/// The schemas of the kinds, loaded once for every test.
+fn schemas() -> &'static EventSchemas {
+    static SCHEMAS: OnceLock<EventSchemas> = OnceLock::new();
+    SCHEMAS.get_or_init(|| EventSchemas::load().unwrap())
+}
+
+/// The chain of the ledger fixture `name`, verified as the one segment of a ledger, and the
+/// outcome of that segment.
+fn verified(name: &str) -> (Chain<'static>, Result<Option<TornTail>, Box<Stopped>>) {
+    let mut chain = Chain::new(schemas());
+    let outcome = chain.segment(&CommonDirPath::new(SEGMENT), &example(name), true);
+    (chain, outcome)
+}
+
+/// The stop of the verification of the fixture `name`, which breaks the chain.
+fn stopped(name: &str) -> Stopped {
+    let (chain, outcome) = verified(name);
+    assert!(chain.refuses_appends(), "{name}");
+    let stopped = *outcome.unwrap_err();
+    assert_eq!(stopped.integrity(), Some(Integrity::Broken), "{name}");
+    stopped
 }
 
 /// The first error that stops the verification of the fixture `name`, which breaks the chain.
 fn broken(name: &str) -> Error {
-    let verified = verified(name);
-    assert_eq!(verified.integrity(), Some(Integrity::Broken), "{name}");
-    verified.stopped().unwrap().report().first().clone()
+    stopped(name).report().first().clone()
 }
 
 /// The source of the line `n` of the segment of a fixture.
@@ -149,10 +166,10 @@ fn ac46_each_pull_request_event_of_the_valid_ledger_passes_its_schema() {
 
 #[test]
 fn ac56_the_valid_ledger_verifies_to_its_revision() {
-    let verified = verified(LEDGER_VALID);
-    assert_eq!(verified.integrity(), Some(Integrity::Valid));
-    assert_eq!(verified.torn_tail(), None);
-    let last = verified.chain().last().unwrap();
+    let (chain, outcome) = verified(LEDGER_VALID);
+    assert_eq!(outcome, Ok(None));
+    assert!(!chain.refuses_appends());
+    let last = chain.last().unwrap();
     assert_eq!(last.seq, Seq::new(23));
     assert_eq!(last.hash.as_str(), REVISION);
     // Every line is canonical, and every `prev_hash` is the `hash` of the line before it.
@@ -246,9 +263,8 @@ fn ac2_an_edited_line_is_a_hash_mismatch_at_that_line() {
 
 #[test]
 fn ac10_a_removed_line_is_a_sequence_gap_at_its_place() {
-    let verified = verified("ledger.sequence-gap.invalid.jsonl");
-    assert_eq!(verified.integrity(), Some(Integrity::Broken));
-    let report = verified.stopped().unwrap().report();
+    let stopped = stopped("ledger.sequence-gap.invalid.jsonl");
+    let report = stopped.report();
     let error = report.first();
     assert_eq!(error.code(), LEDGER_SEQUENCE_GAP.code());
     assert_eq!(error.reason(), Reason::Range);
@@ -305,12 +321,12 @@ fn ac58_a_line_with_white_space_is_not_canonical() {
 
 #[test]
 fn ac15_a_reader_ignores_the_torn_tail() {
-    let verified = verified("ledger.torn-tail.invalid.jsonl");
-    assert_eq!(verified.integrity(), Some(Integrity::Valid));
-    let torn = verified.torn_tail().unwrap();
+    let (chain, outcome) = verified("ledger.torn-tail.invalid.jsonl");
+    let torn = outcome.unwrap().unwrap();
     assert_eq!(torn.line, Line::new(NonZeroU64::new(24).unwrap()));
     assert_eq!(torn.seq, Seq::new(23));
-    assert_eq!(verified.chain().last().unwrap().seq, Seq::new(22));
+    assert_eq!(chain.last().unwrap().seq, Seq::new(22));
+    assert!(!chain.refuses_appends());
 }
 
 #[test]

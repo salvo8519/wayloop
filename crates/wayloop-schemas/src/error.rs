@@ -22,8 +22,9 @@ use serde_json::Value;
 
 use crate::Format;
 use crate::contract::rules::{self, REPORT_ERRORS_MAX};
+use crate::event::Seq;
 use crate::event::values::{Questions, RedoTurns};
-use crate::hash::CommitSha;
+use crate::hash::{CommitSha, Revision};
 use crate::value::{CommonDirPath, ErrorCount, IssueNumber, Line, MilestoneNumber, ProjectPath};
 
 crate::contract_enum! {
@@ -813,6 +814,115 @@ pub const QUESTION_LIMIT: FoundCode<Questions> = FoundCode::new("question_limit"
 /// names is not the dispatch it answers. It carries no `found`.
 pub const CONTEXT_NOT_FRESH: Code = Code::new("context_not_fresh");
 
+/// The `found` of every code whose effect is a broken chain (SPEC-0003 R4, Errors, section
+/// Integrity): the value found at the pointer, a scalar, absent when the line does not parse or
+/// the value is not a scalar; the `seq` of the line as stored, absent when it cannot be read;
+/// and the revision of the last valid event, absent when no event before the line is valid.
+/// A shape of `found`, which an output carries, so its object is open.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct BrokenLine {
+    /// The value found at the pointer of the error, a string, a number or a boolean; absent when
+    /// the line does not parse or the value there is not a scalar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<Value>,
+    /// The `seq` of the line as stored; absent when it cannot be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seq: Option<Seq>,
+    /// The revision of the last valid event, 64 lower-case hexadecimal digits; absent when no
+    /// event before the line is valid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<Revision>,
+}
+
+impl BrokenLine {
+    /// The shape with `value` when it is a scalar (a string, a number or a boolean), `seq` and
+    /// `revision`.
+    #[must_use]
+    pub fn new(value: Option<&Value>, seq: Option<Seq>, revision: Option<Revision>) -> Self {
+        let value = value
+            .filter(|value| matches!(value, Value::String(_) | Value::Number(_) | Value::Bool(_)))
+            .cloned();
+        Self {
+            value,
+            seq,
+            revision,
+        }
+    }
+}
+
+impl Found for BrokenLine {
+    fn found(&self) -> Value {
+        serde_json::to_value(self).unwrap_or_else(|_| Value::Object(serde_json::Map::new()))
+    }
+}
+
+/// The code of an event that breaks its contract (SPEC-0003 R1, R5, R9, R29, R45, R56, R64,
+/// Errors): the schema of its kind, a rule of its type (`conflict`, `duplicate`), or a number
+/// read by value, `type` for a number whose value is not an integer and `range` for an integer
+/// beyond `SAFE_INTEGER` in magnitude, at the pointer of the value. It carries no `found`.
+pub const EVENT_SCHEMA: Code = Code::new("event_schema");
+
+/// The code of an event whose line would exceed the line limit of the ledger, with the reason
+/// `length` (SPEC-0003 R59, Errors): `decide` records a result whose event would exceed it as
+/// `result_rejected` and refuses a command. It carries no `found`.
+pub const EVENT_TOO_LARGE: Code = Code::new("event_too_large");
+
+/// The code of a stored line over the line limit (reason `length`, not parsed), not UTF-8, not
+/// JSON or not canonical, or ending without a line feed where one is required (reason `syntax`),
+/// or holding a number whose value is not an integer (reason `type`) (SPEC-0003 R59, R29,
+/// Integrity). The chain is broken; `found` is a [`BrokenLine`].
+pub const LEDGER_LINE_MALFORMED: FoundCode<BrokenLine> = FoundCode::new("ledger_line_malformed");
+
+/// The code of a line whose stored `hash` is not the hash of its event, with the reason
+/// `conflict` and the computed hash in `expected` (SPEC-0003 R58). The chain is broken; `found`
+/// is a [`BrokenLine`].
+pub const LEDGER_HASH_MISMATCH: FoundCode<BrokenLine> = FoundCode::new("ledger_hash_mismatch");
+
+/// The code of a line whose `seq` is not one more than that of the line before it, with the
+/// reason `range` and the expected `seq` in `expected` (SPEC-0003 R60). The chain is broken;
+/// `found` is a [`BrokenLine`].
+pub const LEDGER_SEQUENCE_GAP: FoundCode<BrokenLine> = FoundCode::new("ledger_sequence_gap");
+
+/// The code of a line whose `prev_hash` is not the `hash` of the line before it, with the
+/// reason `conflict` and that hash in `expected` (SPEC-0003 R2, R4). The chain is broken;
+/// `found` is a [`BrokenLine`].
+pub const LEDGER_CHAIN_BROKEN: FoundCode<BrokenLine> = FoundCode::new("ledger_chain_broken");
+
+/// The code of a ledger whose first event is not the genesis event (reason `missing`, the kind
+/// of the genesis event in `expected`) or that holds a second one (reason `conflict`)
+/// (SPEC-0003 R57). The chain is broken; `found` is a [`BrokenLine`].
+pub const LEDGER_GENESIS: FoundCode<BrokenLine> = FoundCode::new("ledger_genesis");
+
+/// The code of a line whose `recorded_at` is earlier than that of the line before it, with the
+/// reason `range` (SPEC-0003 R27, Integrity). The chain is broken; `found` is a [`BrokenLine`].
+pub const LEDGER_TIME_ORDER: FoundCode<BrokenLine> = FoundCode::new("ledger_time_order");
+
+/// The codes whose effect is "Broken chain" in the table Integrity of SPEC-0003: every append is
+/// refused until a person recovers the ledger (R4, R34). One list, which the verification of
+/// the core reads.
+pub const BROKEN_CHAIN: [&FoundCode<BrokenLine>; 6] = [
+    &LEDGER_LINE_MALFORMED,
+    &LEDGER_HASH_MISMATCH,
+    &LEDGER_SEQUENCE_GAP,
+    &LEDGER_CHAIN_BROKEN,
+    &LEDGER_GENESIS,
+    &LEDGER_TIME_ORDER,
+];
+
+/// The code of a genesis event whose format version, hash algorithm, canonical form or line
+/// limit the engine does not know, with the reason `enum` and the known values in `expected`
+/// when they can be listed (SPEC-0003 R23). Loading stops. It carries no `found`.
+pub const LEDGER_FORMAT_UNKNOWN: Code = Code::new("ledger_format_unknown");
+
+/// The code of an event of a kind the engine does not register, with the reason `enum` and the
+/// registered kinds in `expected` (SPEC-0003 R22). Loading stops. It carries no `found`.
+pub const EVENT_KIND_UNKNOWN: Code = Code::new("event_kind_unknown");
+
+/// The code of an event of a version of its kind the engine does not know, with the reason
+/// `enum` and the known versions in `expected` (SPEC-0003 R22). Loading stops. It carries no
+/// `found`.
+pub const EVENT_VERSION_UNKNOWN: Code = Code::new("event_version_unknown");
+
 impl<F> fmt::Debug for FoundCode<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("FoundCode").field(&self.code).finish()
@@ -1112,6 +1222,52 @@ mod tests {
     use crate::tokens::SizeTokens;
     use crate::value::{CommonDirPath, IssueNumber, Line, MilestoneNumber, ProjectPath};
     use serde_json::json;
+
+    #[test]
+    fn every_ledger_code_of_a_broken_chain_is_listed_once() {
+        use super::{
+            BROKEN_CHAIN, BrokenLine, EVENT_KIND_UNKNOWN, EVENT_SCHEMA, EVENT_TOO_LARGE,
+            EVENT_VERSION_UNKNOWN, LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS,
+            LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LEDGER_TIME_ORDER,
+        };
+        // Every code of the table Errors of SPEC-0003 that this crate defines for the ledger.
+        let all = [
+            EVENT_SCHEMA,
+            EVENT_TOO_LARGE,
+            LEDGER_LINE_MALFORMED.code().clone(),
+            LEDGER_HASH_MISMATCH.code().clone(),
+            LEDGER_SEQUENCE_GAP.code().clone(),
+            LEDGER_CHAIN_BROKEN.code().clone(),
+            LEDGER_GENESIS.code().clone(),
+            LEDGER_TIME_ORDER.code().clone(),
+            LEDGER_FORMAT_UNKNOWN,
+            EVENT_KIND_UNKNOWN,
+            EVENT_VERSION_UNKNOWN,
+        ];
+        let broken: Vec<&str> = BROKEN_CHAIN.iter().map(|code| code.code().id()).collect();
+        let expected: Vec<&str> = all
+            .iter()
+            .map(Code::id)
+            .filter(|id| id.starts_with("ledger_") && *id != LEDGER_FORMAT_UNKNOWN.id())
+            .collect();
+        assert_eq!(broken, expected);
+        // The shape of `found` leaves out what is absent and keeps only a scalar.
+        let revision = crate::hash::Revision::new(Sha256::from_digest(&[2; 32]));
+        let seq = Some(crate::event::Seq::new(4));
+        let found = BrokenLine::new(Some(&json!("abc")), seq, Some(revision.clone()));
+        assert_eq!(
+            found.found(),
+            json!({"value": "abc", "seq": 4, "revision": revision.as_str()})
+        );
+        assert_eq!(
+            BrokenLine::new(Some(&json!({"a": 1})), None, None).found(),
+            json!({})
+        );
+        assert_eq!(
+            serde_json::from_value::<BrokenLine>(json!({"seq": 4})).unwrap(),
+            BrokenLine::new(None, seq, None)
+        );
+    }
 
     const STALE_REVISION: Code = Code::new("stale_revision");
     const DELTA_CONFLICT: Code = Code::new("delta_conflict");

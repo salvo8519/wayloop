@@ -18,7 +18,7 @@ use wayloop_schemas::event::values::ByteLimit;
 use wayloop_schemas::hash::{Revision, Sha256};
 use wayloop_schemas::number::{integer, is_safe};
 
-use super::{EVENT_SCHEMA, EVENT_TOO_LARGE, member};
+use super::{EVENT_SCHEMA, EVENT_TOO_LARGE, line_limit, member};
 use crate::canonical::canonical_json;
 use crate::sha256::sha256;
 use crate::{Error, ErrorReport, Pointer, Reason};
@@ -102,7 +102,9 @@ fn hash_of(canonical: &str) -> Sha256 {
 /// `hash`; any `seq`, `prev_hash` or `hash` a draft holds is replaced. Before an event is hashed
 /// its numbers are checked by value (SPEC-0003 R29), so that `1.0` and `1e3` are written `1`
 /// and `1000`, and its line is measured against `limit`, the line limit of the ledger, its final
-/// line feed included (R59). The work is linear in the size of the drafts.
+/// line feed included (R59); the genesis event, finished when there is no `last`, is measured
+/// against the bound of [`line_limit`], as the reader measures it. The work is linear in the size
+/// of the drafts.
 ///
 /// # Errors
 ///
@@ -141,7 +143,7 @@ pub fn finish(
         }
         let body = canonical_json(&event);
         let bytes = body.len().saturating_add(HASH_AND_LINE_FEED_BYTES);
-        let limit = limit.get().get();
+        let limit = line_limit(before.map(|_| limit.get().get()));
         if u64::try_from(bytes).map_or(true, |bytes| bytes > limit) {
             let message = format!(
                 "The line of the {place} takes {bytes} bytes, more than the line limit of the \
@@ -196,12 +198,28 @@ enum Step<'a> {
 /// The errors of the numbers of `value` read by value (SPEC-0003 R29; plan of SPEC-0001,
 /// Numbers): [`EVENT_SCHEMA`] with the reason `type` at a number whose value is not an integer
 /// and `range` at an integer beyond `SAFE_INTEGER` in magnitude, in document order, the first
-/// ones kept and the others counted. The walk keeps a stack of its own and one pointer that it
-/// extends and shortens as it enters and leaves a value, so the work is linear in the size of
-/// `value` whatever its depth; a pointer is copied only for an error that is kept.
+/// ones kept and the others counted.
 #[must_use]
 pub fn integer_errors(value: &Value) -> KeptErrors {
     let mut errors = KeptErrors::default();
+    refused_numbers(value, |pointer, reason, message| {
+        let Ok(()) = errors.push_with(|| {
+            Ok::<_, Infallible>(Error::new(EVENT_SCHEMA, message, pointer.clone(), reason))
+        });
+    });
+    errors
+}
+
+/// Calls `refused` with the pointer, the reason and the message of each number of `value` that
+/// the rule of numbers refuses (SPEC-0003 R29), in document order: `type` for a number whose
+/// value is not an integer, `range` for an integer beyond `SAFE_INTEGER` in magnitude. The walk
+/// keeps a stack of its own and one pointer that it extends and shortens as it enters and
+/// leaves a value, so the work is linear in the size of `value` whatever its depth; the caller
+/// copies the pointer only for an error it keeps.
+pub(crate) fn refused_numbers(
+    value: &Value,
+    mut refused: impl FnMut(&Pointer, Reason, &'static str),
+) {
     let mut pointer = Pointer::root();
     let mut stack = vec![Visit::Value(value, None)];
     while let Some(visit) = stack.pop() {
@@ -220,27 +238,16 @@ pub fn integer_errors(value: &Value) -> KeptErrors {
             stack.push(Visit::Leave);
         }
         match value {
-            Value::Number(_) => {
-                let refused = match integer(value) {
-                    None => Some((Reason::Type, "The number is not an integer.")),
-                    Some(n) if !is_safe(n) => Some((
-                        Reason::Range,
-                        "The integer is beyond 2^53 - 1 in magnitude, the range in which a \
-                         double holds every integer exactly.",
-                    )),
-                    Some(_) => None,
-                };
-                if let Some((reason, message)) = refused {
-                    let Ok(()) = errors.push_with(|| {
-                        Ok::<_, Infallible>(Error::new(
-                            EVENT_SCHEMA,
-                            message,
-                            pointer.clone(),
-                            reason,
-                        ))
-                    });
-                }
-            }
+            Value::Number(_) => match integer(value) {
+                None => refused(&pointer, Reason::Type, "The number is not an integer."),
+                Some(n) if !is_safe(n) => refused(
+                    &pointer,
+                    Reason::Range,
+                    "The integer is beyond 2^53 - 1 in magnitude, the range in which a double \
+                     holds every integer exactly.",
+                ),
+                Some(_) => {}
+            },
             Value::Array(items) => stack.extend(
                 items
                     .iter()
@@ -258,5 +265,4 @@ pub fn integer_errors(value: &Value) -> KeptErrors {
             Value::Null | Value::Bool(_) | Value::String(_) => {}
         }
     }
-    errors
 }

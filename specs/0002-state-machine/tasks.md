@@ -148,7 +148,7 @@ within the time budget of plan rule 10.
   - Verification: TDD, contract test, property test (AC57).
   - Depends on: T2b.
   - Size: M. Maintainer (crates).
-  - Done in #441. The regenerated ledger keeps the `ruling_recorded` of the ruling of the hand-over, after `handover_recorded` and in the order of S2: R65 registers the kind from 0.1.0 since T2d (#393), and R80 records it, so the parenthetical above, written before that amendment, no longer lists a kind that 0.1.0 does not register. The tests that read the fixtures are in `crates/wayloop-cli/tests/ledger_examples.rs`, beside the test of AC46, since a test of the core reads no file and a crate embeds no file outside its folder; the tests on ledgers built with `finish` are in `crates/wayloop-core/tests/ledger_lines.rs`. The check of a payload against the schema of its kind (R8, step 8 of the verification of a line) is left to the loader of T9.
+  - Done in #441. The regenerated ledger keeps the `ruling_recorded` of the ruling of the hand-over, after `handover_recorded` and in the order of S2: R65 registers the kind from 0.1.0 since T2d (#393), and R80 records it, so the parenthetical above, written before that amendment, no longer lists a kind that 0.1.0 does not register. The tests that read the fixtures are in `crates/wayloop-cli/tests/ledger_examples.rs`, beside the test of AC46, since a test of the core reads no file and a crate embeds no file outside its folder; the tests on ledgers built with `finish` are in `crates/wayloop-core/tests/ledger_lines.rs`. Step 8 of the verification of a line checks the payload against the schema of its kind and its type in the core, with the schemas loaded once (R8; review of #442).
 
 ## Step 3: artifact transitions as data (#347)
 
