@@ -158,17 +158,17 @@ fn precedence(before: Before) -> String {
     }
 }
 
-/// The name of an effect in the copy. The match names every effect, so a new effect fails to
-/// compile until the copy can name it.
-fn effect(effect: Effect) -> String {
+/// The names of an effect in the copy, `<input>/<effect>` for each effect of one input. The match
+/// names every effect, so a new effect fails to compile until the copy can name it.
+fn effect(effect: Effect) -> Vec<String> {
     let name = match effect {
         Effect::CheckedOut => "checked_out",
         Effect::Released => "released",
         Effect::DispatchOpened => "dispatch_opened",
         Effect::DispatchClosed => "dispatch_closed",
         Effect::DispatchCancelled => "dispatch_cancelled",
-        Effect::Hold(reason) => return format!("hold:{}", reason.id()),
-        Effect::HoldRemoved(reason) => return format!("hold_removed:{}", reason.id()),
+        Effect::Hold(reason) => return vec![format!("hold:{}", reason.id())],
+        Effect::HoldRemoved(reason) => return vec![format!("hold_removed:{}", reason.id())],
         Effect::NamedHoldRemoved => "named_hold_removed",
         Effect::HoldsCleared => "holds_cleared",
         Effect::AttemptPlusOne => "attempt_plus_one",
@@ -197,8 +197,15 @@ fn effect(effect: Effect) -> String {
         Effect::BaseResumed => "base_resumed",
         Effect::UnlinkedHold => "unlinked_hold",
         Effect::LeaseExtended => "lease_extended",
+        Effect::ForInput(input, inner) => {
+            return inner
+                .iter()
+                .flat_map(|e| self::effect(*e))
+                .map(|e| format!("{}/{e}", input.id()))
+                .collect();
+        }
     };
-    name.to_owned()
+    vec![name.to_owned()]
 }
 
 /// The names of a clause of the selection in the copy: `<selector>`, `not:<selector>`,
@@ -240,7 +247,10 @@ fn render(id: TransitionId) -> String {
         format!("holds {}", set(holds)),
         format!("attempt {}", if attempt { "yes" } else { "no" }),
         format!("records {}", list(row.records.iter().map(record), " ")),
-        format!("effects {}", set(row.effects.iter().map(|e| effect(*e)))),
+        format!(
+            "effects {}",
+            set(row.effects.iter().flat_map(|e| effect(*e)))
+        ),
         format!(
             "selectors {}",
             set(row.selectors.iter().flat_map(|s| selector(*s)))
@@ -285,14 +295,14 @@ fn the_events_a_row_records_imply_the_effects_that_they_report() {
     // result or a failure causes comes with its event.
     let mut wrong = Vec::new();
     for row in TRANSITIONS {
+        // The effects of the row for any of its inputs.
+        let effects: Vec<Effect> = row.input.iter().flat_map(|i| effects_at(row, *i)).collect();
         let records = |kind: EventKind| row.records.contains(&Record::Event(kind));
-        let has = |effect: Effect| row.effects.contains(&effect);
-        let holds = row
-            .effects
+        let has = |effect: Effect| effects.contains(&effect);
+        let holds = effects
             .iter()
             .any(|e| matches!(e, Effect::Hold(_) | Effect::UnlinkedHold));
-        let removes = row
-            .effects
+        let removes = effects
             .iter()
             .any(|e| matches!(e, Effect::HoldRemoved(_) | Effect::NamedHoldRemoved));
         let result_row = row.prefix != Prefix::None;
@@ -376,6 +386,94 @@ fn the_events_a_row_records_imply_the_effects_that_they_report() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The effects of a row for one input: its effects for every input and those for that input.
+fn effects_at(row: &Transition, input: InputKind) -> Vec<Effect> {
+    let mut found = Vec::new();
+    for effect in row.effects {
+        match effect {
+            Effect::ForInput(on, inner) if same_input(*on, input) => found.extend(*inner),
+            Effect::ForInput(..) => {}
+            other => found.push(*other),
+        }
+    }
+    found
+}
+
+/// Pairs of effects that write the same field. A row holds both only where the pair is listed
+/// in `ORDERED_PAIRS`, with the order in which `apply` (T15) applies them.
+const CONFLICTING_PAIRS: &[(Effect, Effect)] = &[
+    (Effect::HeadRecorded, Effect::ChecksUpdated),
+    (Effect::HeadPending, Effect::HeadPendingCleared),
+    (Effect::VerifiedHeadSet, Effect::VerifiedHeadCleared),
+    (
+        Effect::PullRequestPassCompleted,
+        Effect::PullRequestPassCleared,
+    ),
+    (Effect::CheckedOut, Effect::Released),
+    (Effect::DispatchOpened, Effect::DispatchClosed),
+    (Effect::DispatchOpened, Effect::DispatchCancelled),
+    (Effect::DispatchClosed, Effect::DispatchCancelled),
+    (
+        Effect::ClosedPullRequestRestored,
+        Effect::PullRequestClosedKept,
+    ),
+    (
+        Effect::ClosedPullRequestRestored,
+        Effect::ClosedPullRequestDropped,
+    ),
+];
+
+/// The pairs of `CONFLICTING_PAIRS` that a row may hold, first applied first: I39 records the
+/// head of a check run as `seen_checks` says, then updates `checks` with the run (R38), and I26
+/// restores `closed_pull_request` as the pull request, then drops it.
+const ORDERED_PAIRS: &[(Effect, Effect)] = &[
+    (Effect::HeadRecorded, Effect::ChecksUpdated),
+    (
+        Effect::ClosedPullRequestRestored,
+        Effect::ClosedPullRequestDropped,
+    ),
+];
+
+#[test]
+fn no_row_repeats_an_effect_or_writes_one_field_twice_out_of_a_stated_order() {
+    let mut wrong = Vec::new();
+    for row in TRANSITIONS {
+        for input in row.input {
+            let effects = effects_at(row, *input);
+            for (i, a) in effects.iter().enumerate() {
+                if effects.iter().skip(i + 1).any(|b| b == a) {
+                    wrong.push(format!("{} on {}: {a:?} twice", row.id, input.id()));
+                }
+            }
+            for (a, b) in CONFLICTING_PAIRS {
+                if effects.contains(a) && effects.contains(b) && !ORDERED_PAIRS.contains(&(*a, *b))
+                {
+                    wrong.push(format!("{} on {}: {a:?} and {b:?}", row.id, input.id()));
+                }
+            }
+            for reason in HoldReason::ALL {
+                let pair = (Effect::Hold(reason), Effect::HoldRemoved(reason));
+                if effects.contains(&pair.0) && effects.contains(&pair.1) {
+                    wrong.push(format!("{} on {}: {pair:?}", row.id, input.id()));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Each ordered pair writes one field and is held by a row.
+    for pair in ORDERED_PAIRS {
+        assert!(CONFLICTING_PAIRS.contains(pair), "{pair:?}");
+        assert!(
+            TRANSITIONS.iter().any(|row| row
+                .input
+                .iter()
+                .any(|i| effects_at(row, *i).contains(&pair.0)
+                    && effects_at(row, *i).contains(&pair.1))),
+            "{pair:?} is held by no row"
+        );
+    }
 }
 
 #[test]

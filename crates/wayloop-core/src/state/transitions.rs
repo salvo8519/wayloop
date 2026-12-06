@@ -395,7 +395,8 @@ pub enum Effect {
     HeadPending,
     /// `head_pending` cleared.
     HeadPendingCleared,
-    /// `checks` updated by the run.
+    /// `checks` updated by the run (R38). In a row that also records the head (I39), applied
+    /// after [`Effect::HeadRecorded`]: the head first, as `seen_checks` says, then the run.
     ChecksUpdated,
     /// The conclusions kept in `pending_checks`.
     PendingChecksKept,
@@ -432,6 +433,10 @@ pub enum Effect {
     UnlinkedHold,
     /// The lease of the session extended (S4).
     LeaseExtended,
+    /// The effects apply to one input of the row only, as its column To writes "for a
+    /// `<input>`," (I39, I43), or as a rule of one input says (R38 for a check run; the field
+    /// `changed_paths` for `branch_changes_observed`).
+    ForInput(InputKind, &'static [Effect]),
 }
 
 /// An entry of the column Recorded: an event, or the events of another row.
@@ -621,7 +626,7 @@ const N: &[Source] = ANY.split_at(NON_TERMINAL).0;
 const N_EXCEPT_OPEN: &[Source] = N.split_at(1).1;
 /// `X`: any state from `claim` to `pull_request`, `N` without `open` and `merge`, the last.
 const X: &[Source] = N_EXCEPT_OPEN.split_at(N_EXCEPT_OPEN.len() - 1).0;
-/// `N` other than `pull_request` (I41).
+/// `N` other than `pull_request` (I42).
 const N_EXCEPT_PULL_REQUEST: &[Source] = &[
     OPEN,
     CLAIM,
@@ -1158,6 +1163,7 @@ pub const TRANSITIONS: &[Transition] = &[
         to: &[to(IssueStep::PullRequest), Target::Same],
         effects: &[
             Effect::ClosedPullRequestRestored,
+            Effect::ClosedPullRequestDropped,
             Effect::HeadRecorded,
             Effect::HeadPendingCleared,
             Effect::NamedHoldRemoved,
@@ -1401,8 +1407,17 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::HeadRecorded,
             Effect::DispatchCancelled,
             Effect::VerifiedHeadCleared,
-            Effect::HoldRemoved(HoldReason::PullRequestClosed),
-            Effect::ClosedPullRequestDropped,
+            Effect::ForInput(
+                InputKind::Input(In::PullRequestOpened),
+                &[
+                    Effect::HoldRemoved(HoldReason::PullRequestClosed),
+                    Effect::ClosedPullRequestDropped,
+                ],
+            ),
+            Effect::ForInput(
+                InputKind::Input(In::PullRequestChecksCompleted),
+                &[Effect::ChecksUpdated],
+            ),
         ],
         records: &[
             Record::ObservedEvent,
@@ -1452,9 +1467,20 @@ pub const TRANSITIONS: &[Transition] = &[
         effects: &[
             Effect::DispatchCancelled,
             Effect::VerifiedHeadCleared,
-            Effect::HoldRemoved(HoldReason::ReconciliationRequired),
-            Effect::HeadRecorded,
-            Effect::HeadPendingCleared,
+            // Applied while the question of I46 is pending, with its `gate_withdrawn`
+            // (`review_left`): the predicate is checked by `apply` (T15).
+            Effect::HoldRemoved(HoldReason::Question),
+            Effect::ForInput(
+                InputKind::Input(In::BranchChangesObserved),
+                &[
+                    Effect::HoldRemoved(HoldReason::ReconciliationRequired),
+                    Effect::ChangedPathsRecorded,
+                ],
+            ),
+            Effect::ForInput(
+                InputKind::Input(In::PullRequestSynchronized),
+                &[Effect::HeadRecorded, Effect::HeadPendingCleared],
+            ),
         ],
         records: &[
             Record::ObservedEvent,
@@ -1534,6 +1560,9 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::ChangedPathsRecorded,
             Effect::PullRequestPassCleared,
             Effect::HoldRemoved(HoldReason::ReconciliationRequired),
+            // Applied while the question of I46 is pending, with its `gate_withdrawn`
+            // (`review_left`): the predicate is checked by `apply` (T15).
+            Effect::HoldRemoved(HoldReason::Question),
         ],
         records: &[
             ev!(BranchChangesObserved),
@@ -1624,6 +1653,7 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[Select::Is(Sel::StatusOrLaneConflict)],
         to: &[Target::SelectedRow],
         effects: &[
+            Effect::ChangedPathsRecorded,
             Effect::Hold(HoldReason::ReconciliationRequired),
             Effect::Hold(HoldReason::Question),
         ],
@@ -1654,7 +1684,13 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::Not(Sel::ItemsConfirmedOrDropped),
         ],
         conditions: &[C::AtVerifiedHead, C::RequiredChecksGreen],
-        effects: &[Effect::Hold(HoldReason::ReconciliationRequired)],
+        effects: &[
+            Effect::ForInput(
+                InputKind::Input(In::PullRequestChecksCompleted),
+                &[Effect::ChecksUpdated],
+            ),
+            Effect::Hold(HoldReason::ReconciliationRequired),
+        ],
         records: &[
             ev!(PullRequestChecksCompleted),
             ev!(ReconciliationRequired),

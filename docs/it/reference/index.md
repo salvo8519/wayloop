@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: f572ebe8a16e
+source_hash: 1b075c6ba6c1
 ---
 # Riferimento
 
@@ -92,7 +92,8 @@ le costanti `kind` e `schema_version` del suo contratto. I tipi registrati sono
 `step_retried`, `step_started` e `torn_tail_discarded`. Un tipo non registrato non viene letto.
 Ogni modifica di una versione rilasciata di un contratto di evento è una nuova versione, anche
 quando è additiva, perché un motore precedente rifiuta un membro che non conosce. I codici di
-errore portati dagli eventi sono in [Codici di errore degli eventi del ledger](errors.md).
+errore portati dagli eventi, e quelli delle guardie della macchina a stati, sono in
+[Codici di errore del ledger e della macchina a stati](errors.md).
 
 L'identificativo di una voce di una checklist è nel formato con nome `item-id`, `C` e un numero
 da 1 a 4294967295 senza zeri iniziali, e gli elenchi di identificativi sono ordinati per quel

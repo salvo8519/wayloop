@@ -157,7 +157,10 @@ wayloop_schemas::closed_enum! {
 }
 
 impl GuardId {
-    /// The one code of the guard, a code of the table Errors (R55).
+    /// The one code of the guard, a code of the table Errors (R55). An error of a code with a
+    /// shape of `found` is built from its [`FoundCode`](wayloop_schemas::FoundCode) constant in
+    /// [`codes`], never from this [`Code`], so that `decide` (T15) sets `found` in
+    /// its shape (AC44, AC45).
     #[must_use]
     pub fn code(self) -> Code {
         match self {
@@ -395,7 +398,9 @@ impl RuleId {
         Self::RevisionStale,
     ];
 
-    /// The one code of the rule.
+    /// The one code of the rule. An error of a code with a shape of `found` is built from its
+    /// [`FoundCode`](wayloop_schemas::FoundCode) constant in [`codes`], as for a
+    /// guard (AC44, AC45).
     #[must_use]
     pub fn code(self) -> Code {
         match self {

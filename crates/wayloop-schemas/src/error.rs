@@ -719,8 +719,8 @@ impl Found for CheckoutHolder {
 /// ```compile_fail,E0308
 /// use wayloop_schemas::{FoundCode, Pointer, Reason};
 /// use wayloop_schemas::value::IssueNumber;
-/// const LANE_BUSY: FoundCode<IssueNumber> = FoundCode::new("lane_busy");
-/// LANE_BUSY.error("Lane busy.", Pointer::root(), Reason::Conflict, &5_i64);
+/// const OCCUPIED_BY: FoundCode<IssueNumber> = FoundCode::new("example_occupied_by");
+/// OCCUPIED_BY.error("Occupied.", Pointer::root(), Reason::Conflict, &5_i64);
 /// ```
 pub struct FoundCode<F> {
     code: Code,
@@ -1135,9 +1135,11 @@ mod tests {
     use crate::value::{CommonDirPath, IssueNumber, Line, MilestoneNumber, ProjectPath};
     use serde_json::json;
 
-    const STALE_REVISION: Code = Code::new("stale_revision");
-    const DELTA_CONFLICT: Code = Code::new("delta_conflict");
-    const TRANSITION_REFUSED: Code = Code::new("transition_refused");
+    // Codes of the tests only, spelt so that no code of a specification has their name: a code
+    // of the engine is declared once, with the rule that produces it (AGENTS.md, Hard rules).
+    const FIXTURE_STALE: Code = Code::new("fixture_stale");
+    const FIXTURE_CONFLICT: Code = Code::new("fixture_conflict");
+    const FIXTURE_REFUSED: Code = Code::new("fixture_refused");
 
     // Exhaustive: a new variant does not compile until it gets a position here, and then
     // the test fails until ALL lists it in that position.
@@ -1269,7 +1271,7 @@ mod tests {
     #[test]
     fn it_is_a_standard_error_without_a_source() {
         let error: Box<dyn std::error::Error> = Box::new(Error::new(
-            STALE_REVISION,
+            FIXTURE_STALE,
             "The revision is stale.",
             at("/revision"),
             Reason::Stale,
@@ -1277,7 +1279,7 @@ mod tests {
         assert!(error.source().is_none());
         assert_eq!(
             error.to_string(),
-            "stale_revision: stale at /revision: The revision is stale."
+            "fixture_stale: stale at /revision: The revision is stale."
         );
     }
 
@@ -1321,7 +1323,7 @@ mod tests {
         // ADR 0009 C2: absent means not given, [] means none (SPEC-0001 R13: no status is
         // allowed out of a terminal one).
         let error = Error::new(
-            TRANSITION_REFUSED,
+            FIXTURE_REFUSED,
             "A done task does not change status.",
             at("/status"),
             Reason::State,
@@ -1333,7 +1335,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&error).unwrap(),
             json!({
-                "code": "transition_refused",
+                "code": "fixture_refused",
                 "message": "A done task does not change status.",
                 "pointer": "/status",
                 "pointers": [],
@@ -1345,7 +1347,7 @@ mod tests {
 
     fn conflict() -> Error {
         Error::new(
-            DELTA_CONFLICT,
+            FIXTURE_CONFLICT,
             "Two operations change R2.",
             at("/operations/1"),
             Reason::Conflict,
@@ -1371,7 +1373,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&error).unwrap(),
             json!({
-                "code": "delta_conflict",
+                "code": "fixture_conflict",
                 "message": "Two operations change R2.",
                 "pointer": "/operations/1",
                 "pointers": ["/operations/0", "/operations/1"],
@@ -1511,12 +1513,14 @@ mod tests {
         }
     }
 
-    // Codes with a shape of `found`, as their rows in SPEC-0002 and SPEC-0003 give it; the
-    // constants of the engine are declared with the code that refuses, these are test copies.
-    const LANE_BUSY: FoundCode<IssueNumber> = FoundCode::new("lane_busy");
-    const DISPATCH_OPEN: FoundCode<DispatchRef> = FoundCode::new("dispatch_open");
-    const HANDOVER_BUDGET: FoundCode<SizeTokens> = FoundCode::new("handover_budget");
-    const LIMIT_RANGE: FoundCode<i64> = FoundCode::new("limit_range");
+    // Codes of the tests only, one per shape of `found` that SPEC-0002 and SPEC-0003 give (an
+    // issue number, a dispatch, a size in size tokens, an integer). They are spelt so that no
+    // code of a specification has their name: the codes of the engine are declared once, in
+    // `wayloop_core::state::codes`.
+    const ISSUE_SHAPE: FoundCode<IssueNumber> = FoundCode::new("fixture_issue");
+    const DISPATCH_SHAPE: FoundCode<DispatchRef> = FoundCode::new("fixture_dispatch");
+    const SIZE_SHAPE: FoundCode<SizeTokens> = FoundCode::new("fixture_size");
+    const INTEGER_SHAPE: FoundCode<i64> = FoundCode::new("fixture_integer");
 
     #[test]
     fn found_is_left_out_when_absent_and_never_null() {
@@ -1534,41 +1538,44 @@ mod tests {
 
     #[test]
     fn found_is_set_by_its_code_in_the_shape_of_the_code() {
-        // SPEC-0002 R19: `lane_busy` carries the issue that occupies the lane.
-        let busy = LANE_BUSY.error(
+        // An issue number, the shape of `lane_busy` (SPEC-0002 R19).
+        let busy = ISSUE_SHAPE.error(
             "Issue 7 occupies the lane.",
             at("/issue"),
             Reason::Conflict,
             &IssueNumber::new(number(7)),
         );
-        assert_eq!(busy.code(), LANE_BUSY.code());
-        assert_eq!(busy.code().id(), "lane_busy");
+        assert_eq!(busy.code(), ISSUE_SHAPE.code());
+        assert_eq!(busy.code().id(), "fixture_issue");
         assert_eq!(busy.found(), Some(&json!(7)));
         let written = serde_json::to_value(&busy).unwrap();
         assert_eq!(written["found"], json!(7));
         assert_eq!(serde_json::from_value::<Error>(written).unwrap(), busy);
-        // SPEC-0002 I3: `dispatch_open` carries the open dispatch, a digest.
+        // A dispatch, a digest: the shape of `dispatch_open` (SPEC-0002 I3).
         let hash = Sha256::from_digest(&[3; 32]);
-        let open = DISPATCH_OPEN.error(
+        let open = DISPATCH_SHAPE.error(
             "A dispatch is open.",
             at("/issue"),
             Reason::State,
             &DispatchRef::new(hash.clone()),
         );
         assert_eq!(open.found(), Some(&json!(hash.as_str())));
-        // SPEC-0003 R12: `handover_budget` carries the measured size, in size tokens.
-        let budget = HANDOVER_BUDGET.error(
+        // A size in size tokens: the shape of `handover_budget` (SPEC-0003 R12).
+        let budget = SIZE_SHAPE.error(
             "Too large.",
             Pointer::root(),
             Reason::Length,
             &SizeTokens::new(1_300),
         );
         assert_eq!(budget.found(), Some(&json!(1_300)));
-        // SPEC-0002 R53: `limit_range` carries the value given, which may be negative.
-        let limit = LIMIT_RANGE.error("Too small.", at("/limits/attempts"), Reason::Range, &-1);
+        // An integer, which may be negative: the shape of `limit_range` (SPEC-0002 R53).
+        let limit = INTEGER_SHAPE.error("Too small.", at("/limits/attempts"), Reason::Range, &-1);
         assert_eq!(limit.found(), Some(&json!(-1)));
         assert_eq!((-1_i64).found(), json!(-1));
-        assert_eq!(format!("{LANE_BUSY:?}"), r#"FoundCode(Code("lane_busy"))"#);
+        assert_eq!(
+            format!("{ISSUE_SHAPE:?}"),
+            r#"FoundCode(Code("fixture_issue"))"#
+        );
     }
 
     /// A shape that breaks the contract of [`Found`]: it writes null.
@@ -1688,7 +1695,7 @@ mod tests {
 
     #[test]
     fn a_report_of_one_error_lists_it_once_in_errors() {
-        let only = Error::new(STALE_REVISION, "Stale.", at("/revision"), Reason::Stale);
+        let only = Error::new(FIXTURE_STALE, "Stale.", at("/revision"), Reason::Stale);
         let report = ErrorReport::from_errors([only.clone()]).unwrap();
         assert_eq!(report.errors().collect::<Vec<_>>(), [&only]);
         assert_eq!(
@@ -1701,7 +1708,7 @@ mod tests {
     fn a_full_report_serialises_its_fields_in_the_order_of_c3() {
         let report = ErrorReport::from_errors([conflict()]).unwrap();
         let error = concat!(
-            r#""code":"delta_conflict","message":"Two operations change R2.","#,
+            r#""code":"fixture_conflict","message":"Two operations change R2.","#,
             r#""pointer":"/operations/1","pointers":["/operations/0","/operations/1"],"#,
             r#""reason":"conflict","expected":[1,"two"],"fix":"removed","#,
             r#""source":{"file":"specs/0001-artifact-model/spec.md","line":42}"#,

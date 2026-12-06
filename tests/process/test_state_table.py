@@ -511,11 +511,19 @@ def consume(text: str, phrases: tuple[tuple[str, tuple[str, ...]], ...]) -> tupl
     """The values of the phrases found in `text`, in the order of `phrases`, and `text` with
     each phrase found blanked, so that a later and shorter phrase never reads a part of an
     earlier one. Each phrase is a regular expression; `{r}` in a value is the group `r`."""
-    found: list[str] = []
+    found, rest = consume_at(text, phrases)
+    return [value for _, value in found], rest
+
+
+def consume_at(
+    text: str, phrases: tuple[tuple[str, tuple[str, ...]], ...]
+) -> tuple[list[tuple[int, str]], str]:
+    """As `consume`, each value with the position of its phrase in `text`."""
+    found: list[tuple[int, str]] = []
     for pattern, values in phrases:
         for match in re.finditer(pattern, text):
             groups = {name: value for name, value in match.groupdict().items() if value}
-            found.extend(value.format(**groups) for value in values)
+            found.extend((match.start(), value.format(**groups)) for value in values)
             text = text[: match.start()] + " " * (match.end() - match.start()) + text[match.end() :]
     return found, text
 
@@ -536,23 +544,30 @@ EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         r"`closed_pull_request` restored as `pull_request` with its head, `heads`, `checks`,"
         r" `seen_checks` and `head_pending` as recorded at the close, and dropped",
-        ("closed_pull_request_restored",),
+        ("closed_pull_request_restored", "closed_pull_request_dropped"),
     ),
     (
         r"that head is then recorded as by a `pull_request_synchronized`",
         ("head_recorded", "head_pending_cleared"),
     ),
+    # Notes and conditions, each with its row: they name no effect of their own.
+    # I26: the events recorded, and the effects of the row of a moved head (`moved_head_row`).
     (r"the only observed event recorded is `pull_request_reopened`", ()),
     (r"its observed event is not recorded and no synthetic event is added", ()),
     (r"the effects of that row apply", ()),
     (r"against the restored pull request", ()),
+    # I3: the condition of `items_due`.
+    # I53: the effects of the row it selects (`selected_row`); G7: the effects of the approval.
     (r"The state and the effects of the row I\d+, I\d+ or I\d+ that the observation selects", ()),
     (r"the effect of `approved` of its kind", ()),
+    # I10: a condition of the target `pull_request`. I32: a condition of the target.
     (r"the changed paths at that head are recorded", ()),
     (r"`no_unit_acknowledged` is set", ()),
+    # I39, I43, I51; I42; I51: what does not change.
     (r"no attempt counted", ()),
     (r"no `attempt_failed` and no count of R27 changes", ()),
     (r"no count of R27 changed", ()),
+    # I19: the pull request stays. I49: the checks are applied later, by I44.
     (r"pull request kept", ()),
     (r"applied by I44 when the dispatch closes", ()),
     (r"dispatch closed and kept in `cancelled_dispatches`", ("dispatch_cancelled",)),
@@ -637,34 +652,42 @@ CHECKS_AT_THE_RECORDED_HEAD = re.compile(
     r"`pull_request_checks_completed`[^;]*? at the recorded head"
 )
 
-# The rows whose effects in the core differ from the reading of the specification, each a
-# question parked for the maintainer (#357), with the effects the reading adds (`+`) or drops
-# (`-`) to equal the core. A test keeps each entry needed.
-EFFECT_EXCEPTIONS: dict[str, tuple[str, ...]] = {
-    # R38 reads as an update of `checks` by every check run at the recorded head; the core does
-    # not update `checks` for I39 (which sets `checks` for the head as `seen_checks` says) nor
-    # for I54.
-    "I39": ("-checks_updated",),
-    "I54": ("-checks_updated",),
-    # The column Recorded removes the hold `question` of I46 with the withdrawal of its gate; the
-    # core has no such effect in I43 and I48.
-    "I43": ("-hold_removed:question",),
-    # The same, and the core records the changed paths in I48, which its column To does not
-    # write (I50 does).
-    "I48": ("-hold_removed:question", "+changed_paths_recorded"),
-}
+# The field `changed_paths` holds "the paths of the latest `branch_changes_observed`" (section
+# State): every row of that input records them, whether or not its column To writes it (I43 and
+# I48 do not; a question for the maintainer, #357).
+CHANGED_PATHS = "| `changed_paths` | The paths of the latest `branch_changes_observed`"
+
+# A clause of the column To bound to one input of the row, up to the end of the clause: "for a
+# `<input>`," (I39, I43).
+FOR_INPUT = re.compile(r"\bfor a `(?P<input>\w+)`[^;]*")
+
+
+def scoped(value: str, input_name: str, inputs_of_row: list[str]) -> str:
+    """`value` bound to `input_name`, as `<input>/<effect>`, when the row has another input."""
+    return f"{input_name}/{value}" if len(inputs_of_row) > 1 else value
 
 
 def effects(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> list[str]:
     """The effects of a row, sorted: the phrases of its column To, every part of which that
-    names a change of the state must be read; the effects written in its columns Guard and
-    Recorded; the close of the dispatch of a result row by its own result; the update of
-    `checks` of R38; then the exceptions of `EFFECT_EXCEPTIONS`."""
+    names a change of the state must be read, each bound to its input after "for a `<input>`,";
+    the effects written in its columns Guard and Recorded; the close of the dispatch of a result
+    row by its own result; the update of `checks` of R38 and the record of `changed_paths`, each
+    bound to its input."""
     cells = rows[row]
     result_row = bool(set(inputs_of_row) & RESULT_INPUTS)
     closed = "dispatch_closed" if result_row else "dispatch_cancelled"
-    found, rest = consume(unbracketed(cells[5]), EFFECT_PHRASES)
-    found = [closed if value == CLOSED else value for value in found]
+    text = unbracketed(cells[5])
+    scopes = [
+        (match.start(), match.end(), match.group("input"))
+        for match in FOR_INPUT.finditer(text)
+        if match.group("input") in inputs_of_row
+    ]
+    read, rest = consume_at(text, EFFECT_PHRASES)
+    found: list[str] = []
+    for at, value in read:
+        value = closed if value == CLOSED else value
+        bound = [name for start, end, name in scopes if start <= at < end]
+        found.append(f"{bound[0]}/{value}" if bound else value)
     left = EFFECT_WORD.search(rest)
     assert not left, f"{row}: a part of the column To that names an effect is not read: {rest!r}"
     found.extend(consume(unbracketed(cells[3]), GUARD_EFFECT_PHRASES)[0])
@@ -672,14 +695,10 @@ def effects(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> l
     if result_row:
         found.append("dispatch_closed")
     if CHECKS_AT_THE_RECORDED_HEAD.search(unbracketed(input_cell(row, rows))):
-        found.append("checks_updated")
-    for change in EFFECT_EXCEPTIONS.get(row, ()):
-        if change.startswith("+"):
-            assert change[1:] not in found, f"{row}: the exception {change} is not needed"
-            found.append(change[1:])
-        else:
-            assert change[1:] in found, f"{row}: the exception {change} is not needed"
-            found = [value for value in found if value != change[1:]]
+        found.append(scoped("checks_updated", "pull_request_checks_completed", inputs_of_row))
+    if "branch_changes_observed" in inputs_of_row:
+        assert CHANGED_PATHS in SPEC, "the definition of `changed_paths` changed"
+        found.append(scoped("changed_paths_recorded", "branch_changes_observed", inputs_of_row))
     return sorted(set(found))
 
 
@@ -824,26 +843,39 @@ CHECK_RUN_AT_THE_PULL_REQUEST = frozenset(
 )
 
 # The rows whose selectors the specification writes only in prose that the phrases above cannot
-# read reliably: each with the clauses that prose states, transcribed, and the reason.
-SELECTOR_EXCEPTIONS: dict[str, tuple[str, ...]] = {
+# read reliably: each with the row, the column and the words of the prose it transcribes, which a
+# test keeps in the specification, and the clauses that prose states.
+SELECTOR_EXCEPTIONS: dict[str, tuple[tuple[str, int, tuple[str, ...]], tuple[str, ...]]] = {
     # The column Input binds each clause to one input of four, and `verified_head_unpublished`
-    # only in brackets: `pull_request_opened` or `pull_request_synchronized` "at a head other
-    # than `verified_head`"; "at `pull_request` with a pull request recorded and no dispatch,
-    # `pull_request_checks_completed` at the recorded head while `moved_after_verify` and
-    # `required_checks_green` hold (under `verified_head_unpublished`, I51 instead)"; "at once
-    # ... under `moved_after_verify`".
+    # only in brackets.
     "I39": (
-        "chained/when:moved_after_verify",
-        "pull_request_checks_completed/at_pull_request",
-        "pull_request_checks_completed/check_run_at_the_pull_request",
-        "pull_request_checks_completed/unless:verified_head_unpublished",
-        "pull_request_checks_completed/when:moved_after_verify",
-        "pull_request_checks_completed/when:required_checks_green",
-        "pull_request_opened/not:observed_head_is_verified",
-        "pull_request_synchronized/not:observed_head_is_verified",
+        (
+            "I39",
+            2,
+            (
+                "`pull_request_opened` or `pull_request_synchronized` at the branch of the issue,"
+                " at a head other than `verified_head`",
+                "at `pull_request` with a pull request recorded and no dispatch,"
+                " `pull_request_checks_completed` at the recorded head while `moved_after_verify`"
+                " and `required_checks_green` hold",
+                "(under `verified_head_unpublished`, I51 instead",
+                "or, at once, the issue reaching `pull_request` with no dispatch",
+                "under `moved_after_verify` (section Named conditions)",
+            ),
+        ),
+        (
+            "chained/when:moved_after_verify",
+            "pull_request_checks_completed/at_pull_request",
+            "pull_request_checks_completed/check_run_at_the_pull_request",
+            "pull_request_checks_completed/unless:verified_head_unpublished",
+            "pull_request_checks_completed/when:moved_after_verify",
+            "pull_request_checks_completed/when:required_checks_green",
+            "pull_request_opened/not:observed_head_is_verified",
+            "pull_request_synchronized/not:observed_head_is_verified",
+        ),
     ),
-    # G1 is selected when G7 is not: written "otherwise G1" in the column Guard of G7.
-    "G1": ("not_row:G7",),
+    # G1 is selected when G7 is not: written in the column Guard of G7.
+    "G1": (("G7", 3, ("; otherwise G1",)), ("not_row:G7",)),
 }
 
 
@@ -851,7 +883,12 @@ def selectors(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) ->
     """The selectors of a row, sorted: the phrases of its columns From, Input and Guard, or the
     clauses of `SELECTOR_EXCEPTIONS`."""
     if row in SELECTOR_EXCEPTIONS:
-        return sorted(SELECTOR_EXCEPTIONS[row])
+        (source, column, prose), transcribed = SELECTOR_EXCEPTIONS[row]
+        for words in prose:
+            assert words in rows[source][column], (
+                f"{row}: the prose it transcribes changed: {words}"
+            )
+        return sorted(transcribed)
     found = [
         *consume(unbracketed(from_cell(row, rows)), FROM_SELECTORS)[0],
         *consume(unbracketed(input_cell(row, rows)), INPUT_SELECTORS)[0],
@@ -1152,10 +1189,8 @@ def test_a_phrase_read_once_is_not_read_again_by_a_shorter_phrase() -> None:
 
 def test_every_exception_names_a_row_of_the_tables() -> None:
     rows = {cells[0] for cells in tables(SPEC, "| # | From |")}
-    assert set(EFFECT_EXCEPTIONS) <= rows
     assert set(SELECTOR_EXCEPTIONS) <= rows
-    for changes in EFFECT_EXCEPTIONS.values():
-        assert all(change[0] in "+-" for change in changes), changes
+    assert all(source in rows for (source, _, _), _ in SELECTOR_EXCEPTIONS.values())
 
 
 def test_the_clauses_of_a_check_run_at_the_pull_request_are_read_as_one() -> None:
@@ -1171,3 +1206,28 @@ def test_the_clauses_of_a_check_run_at_the_pull_request_are_read_as_one() -> Non
     assert selectors("I99", {"I99": cells}, ["pull_request_checks_completed"]) == [
         "check_run_at_the_pull_request"
     ]
+
+
+def test_an_effect_after_for_a_input_is_bound_to_that_input() -> None:
+    cells = [
+        "I99",
+        "`review`",
+        "`branch_changes_observed` or `pull_request_synchronized`",
+        "None",
+        "Engine",
+        "`verify`, `verified_head` cleared; for a `pull_request_synchronized`, the head recorded",
+        "Nothing",
+    ]
+    inputs_of_row = ["branch_changes_observed", "pull_request_synchronized"]
+    assert effects("I99", {"I99": cells}, inputs_of_row) == [
+        "branch_changes_observed/changed_paths_recorded",
+        "pull_request_synchronized/head_recorded",
+        "verified_head_cleared",
+    ]
+
+
+def test_a_selector_exception_fails_when_the_prose_it_transcribes_changes() -> None:
+    rows = {cells[0]: list(cells) for cells in tables(SPEC, "| # | From |")}
+    rows["G7"][3] = rows["G7"][3].replace("; otherwise G1", "; otherwise nothing")
+    with pytest.raises(AssertionError, match="G1: the prose it transcribes changed"):
+        selectors("G1", rows, ["approval_state"])
