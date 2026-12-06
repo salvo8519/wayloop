@@ -95,31 +95,12 @@ pub const NOT_HELD: &[(&str, &str)] = &[(
     "the category comes with SPEC-0023",
 )];
 
-/// A condition of the floor on the merge gate (R61, R66, R78): while it holds, the merge is a
-/// person gate in every profile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MergeFloor {
-    /// A changed path is security-sensitive, `wayloop.toml` always among them (R66).
-    SecuritySensitivePath,
-    /// The pull request uses a rule waiver that no recorded approver gave (R66).
-    UnapprovedRuleWaiver,
-    /// The recorded policy lists no required check (R78).
-    NoRequiredCheck,
-}
-
 /// The gate classes of the floor (R61): a person gate in every profile, never waived.
 pub const FLOOR: &[GateClass] = &[
     GateClass::Kind(GateKind::Configuration),
     GateClass::Question(QuestionCategory::SecuritySensitiveAction),
     GateClass::Question(QuestionCategory::IrreversibleAction),
     GateClass::NoCoverageUnit,
-];
-
-/// The conditions of the floor on the merge gate (R61).
-pub const MERGE_FLOOR: [MergeFloor; 3] = [
-    MergeFloor::SecuritySensitivePath,
-    MergeFloor::UnapprovedRuleWaiver,
-    MergeFloor::NoRequiredCheck,
 ];
 
 /// What `profile` does with `class`, from the table: a person gate for a class of the floor; none

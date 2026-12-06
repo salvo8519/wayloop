@@ -5,8 +5,8 @@
 //!   transition of the tables Issue transitions, Session transitions and Gate transitions, with
 //!   its identifier, source states, input, selectors, guards, target with its effects, and the
 //!   events it records with its chained rows (R54). The project transitions P1 to P17 are
-//!   outside the slice until R45 to R48 are built, and the retired row I40 is absent; both are
-//!   named in [`transitions::ABSENT`].
+//!   outside the slice until R45 to R48 are built ([`transitions::LAST_PROJECT_ROW`]), and the
+//!   retired row I40 is absent ([`transitions::RETIRED`]).
 //! - [`guards`]: every guard of a row, each with exactly one code of the table Errors, and the
 //!   named rules that produce the other codes of that table (R55).
 //! - [`selectors`]: the conditions that choose between rows of one source state and input,
@@ -37,42 +37,3 @@ pub mod guards;
 pub mod profiles;
 pub mod selectors;
 pub mod transitions;
-
-/// A closed set of names of the state machine, each with its spelling in the specification:
-/// the enum, `ALL` in the order of declaration, `id()`, and `Display` as the spelling. The one
-/// pattern of the identifiers of this module (ADR 0030).
-macro_rules! named {
-    (
-        $(#[$meta:meta])*
-        pub enum $name:ident {
-            $( $(#[$doc:meta])* $variant:ident = $id:literal, )+
-        }
-    ) => {
-        $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub enum $name {
-            $( $(#[$doc])* $variant, )+
-        }
-
-        impl $name {
-            /// Every value, in the order of declaration.
-            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
-
-            /// The spelling of the value in the specification.
-            #[must_use]
-            pub const fn id(self) -> &'static str {
-                match self {
-                    $( Self::$variant => $id, )+
-                }
-            }
-        }
-
-        impl ::core::fmt::Display for $name {
-            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                f.write_str(self.id())
-            }
-        }
-    };
-}
-
-pub(crate) use named;

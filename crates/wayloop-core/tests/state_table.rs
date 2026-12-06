@@ -21,12 +21,12 @@ use wayloop_core::state::guards::{GuardId, HOLDS_TABLE, READY, RuleId, subject_g
 use wayloop_core::state::profiles::{Decision, FLOOR, GateClass, NOT_HELD, PROFILES, decision};
 use wayloop_core::state::selectors::{Select, SelectorId};
 use wayloop_core::state::transitions::{
-    ABSENT, Before, Effect, Guard, InputKind, OUTSIDE, RETIRED, Record, ResultOutcome, Source,
+    Before, Effect, Guard, InputKind, LAST_PROJECT_ROW, RETIRED, Record, ResultOutcome, Source,
     TRANSITIONS, Target, Transition, TransitionId, pending, row,
 };
-use wayloop_schemas::IssueStep;
 use wayloop_schemas::contract::EVENTS;
 use wayloop_schemas::state::{AutonomyProfile, CyclePhase, EvidenceKind, GateKind, IssueState};
+use wayloop_schemas::{IssueStep, RESULT_HEAD_MISMATCH};
 
 /// The copy of the tables of the specification.
 const COPY: &str = include_str!("state_table.txt");
@@ -66,13 +66,13 @@ fn set(words: impl IntoIterator<Item = String>) -> String {
     words.into_iter().collect::<Vec<_>>().join(" ")
 }
 
-/// `words` in order, joined by spaces; `-` when there is none.
-fn list(words: impl IntoIterator<Item = String>) -> String {
+/// `words` in order, joined by `separator`; `-` when there is none.
+fn list(words: impl IntoIterator<Item = String>, separator: &str) -> String {
     let words: Vec<String> = words.into_iter().collect();
     if words.is_empty() {
         return "-".to_owned();
     }
-    words.join(" ")
+    words.join(separator)
 }
 
 fn source(source: Source) -> String {
@@ -143,7 +143,7 @@ fn precedence(before: Before) -> String {
     match before {
         Before::None => "-".to_owned(),
         Before::All => "all".to_owned(),
-        Before::Rows(rows) => list(rows.iter().map(|row| row.id().to_owned())),
+        Before::Rows(rows) => list(rows.iter().map(|row| row.id().to_owned()), " "),
     }
 }
 
@@ -162,12 +162,12 @@ fn render(id: TransitionId) -> String {
             "input {}",
             set(row.input.iter().map(|i| InputKind::id(*i).to_owned()))
         ),
-        format!("guards {}", list(row.guards().flat_map(guard_codes))),
+        format!("guards {}", list(row.guards().flat_map(guard_codes), " ")),
         format!("before {}", precedence(row.before)),
         format!("to {}", set(row.to.iter().map(|t| target(*t)))),
         format!("holds {}", set(holds)),
         format!("attempt {}", if attempt { "yes" } else { "no" }),
-        format!("records {}", list(row.records.iter().map(record))),
+        format!("records {}", list(row.records.iter().map(record), " ")),
     ]
     .join(" | ")
 }
@@ -201,42 +201,30 @@ fn every_identifier_has_one_row_in_the_order_of_the_tables() {
 }
 
 #[test]
-fn the_retired_row_and_the_project_rows_are_absent_and_never_chained() {
-    // The retired row I40 keeps its number and is absent; no row chains it. P1 to P17 are named
-    // as absent until R45 to R48 are built (plan rule 10, Table).
-    let outside = copy()["outside P1"].clone();
-    let projects: Vec<&str> = ABSENT
+fn the_retired_row_and_the_project_rows_are_absent() {
+    // The retired row I40 keeps its number and is absent; P1 to P17 are absent until R45 to R48
+    // are built (plan rule 10, Table). A row chained or named by another row is a row of the
+    // table, by its type, so neither is ever chained.
+    let projects: Vec<String> = (1..=LAST_PROJECT_ROW).map(|k| format!("P{k}")).collect();
+    assert_eq!(
+        copy()["outside P1"],
+        format!("outside {}", projects.join(" "))
+    );
+    assert_eq!(RETIRED, ["I40"]);
+    for id in projects
         .iter()
-        .filter(|(_, why)| *why == OUTSIDE)
-        .map(|(id, _)| *id)
-        .collect();
-    assert_eq!(outside, format!("outside {}", projects.join(" ")));
-    assert_eq!(ABSENT[0], ("I40", RETIRED));
-    for (id, _) in ABSENT {
-        assert!(TransitionId::ALL.iter().all(|t| t.id() != *id), "{id}");
-    }
-    for row in TRANSITIONS {
-        for record in row.records {
-            let chained: &[TransitionId] = match record {
-                Record::Chain(id) | Record::ChecklistEventsOf(id) => std::slice::from_ref(id),
-                Record::ChainOneOf(ids) => ids,
-                _ => &[],
-            };
-            // Every chained row is a row of the table, so I40 and the project rows are never
-            // chained.
-            for id in chained {
-                assert!(TRANSITIONS.iter().any(|r| r.id == *id), "{}: {id}", row.id);
-            }
-        }
+        .map(String::as_str)
+        .chain(RETIRED.iter().copied())
+    {
+        assert!(TransitionId::from_id(id).is_none(), "{id}");
     }
 }
 
 #[test]
-fn every_row_a_row_names_is_a_row_of_the_table() {
+fn no_row_names_its_own_guards() {
     for row in TRANSITIONS {
         for guard in row.guards {
             if let Guard::OfRow(id) = guard {
-                assert!(TRANSITIONS.iter().any(|r| r.id == *id), "{}", row.id);
                 assert_ne!(*id, row.id);
             }
         }
@@ -291,7 +279,7 @@ fn result_head_mismatch_is_the_code_of_the_guards_of_i10_and_i44_only() {
     for row in TRANSITIONS {
         for guard in row.guards() {
             if let Guard::Check(guard) | Guard::ForInput(_, guard) = guard {
-                if guard.code().id() == "result_head_mismatch" {
+                if guard.code().id() == RESULT_HEAD_MISMATCH.code().id() {
                     rows.insert(row.id);
                 }
             }
@@ -331,32 +319,31 @@ fn each_named_condition_is_cited_by_exactly_the_places_of_its_column_cited_by() 
     for condition in ConditionId::ALL {
         let mut rows: Vec<TransitionId> = TRANSITIONS
             .iter()
-            .filter(|row| row.conditions.contains(condition))
+            .filter(|row| row.conditions.contains(&condition))
             .map(|row| row.id)
             .collect();
         rows.sort_by_key(|id| order(*id));
         let codes = GuardId::ALL
             .iter()
-            .filter(|g| g.condition() == Some(*condition))
+            .filter(|g| g.condition() == Some(condition))
             .map(|g| g.code().id().to_owned())
             .chain(
                 RuleId::ALL
                     .iter()
-                    .filter(|r| r.condition() == Some(*condition))
+                    .filter(|r| r.condition() == Some(condition))
                     .map(|r| r.code().id().to_owned()),
             );
         let elsewhere = condition.cited_elsewhere();
         let line = [
             format!("condition {condition}"),
-            format!("rows {}", list(rows.iter().map(|id| id.id().to_owned()))),
+            format!(
+                "rows {}",
+                list(rows.iter().map(|id| id.id().to_owned()), " ")
+            ),
             format!("errors {}", set(codes)),
             format!(
                 "elsewhere {}",
-                if elsewhere.is_empty() {
-                    "-".to_owned()
-                } else {
-                    elsewhere.join("; ")
-                }
+                list(elsewhere.iter().map(|place| (*place).to_owned()), "; ")
             ),
         ]
         .join(" | ");
@@ -469,18 +456,18 @@ fn the_cycle_phases_and_the_evidence_kinds_equal_their_tables() {
     let expected = copy();
     for row in CYCLE_PHASES {
         let checked = match row.checked_by {
-            CheckedBy::Results(steps) => list(steps.iter().map(|s| s.id().to_owned())),
+            CheckedBy::Results(steps) => list(steps.iter().map(|s| s.id().to_owned()), " "),
             CheckedBy::Engine => "engine".to_owned(),
         };
         let line = [
             format!("phase {}", row.phase),
             format!(
                 "states {}",
-                list(row.states.iter().map(|s| s.id().to_owned()))
+                list(row.states.iter().map(|s| s.id().to_owned()), " ")
             ),
             format!(
                 "left {}",
-                list(row.left_at.iter().map(|t| t.id().to_owned()))
+                list(row.left_at.iter().map(|t| t.id().to_owned()), " ")
             ),
             format!("checked {checked}"),
         ]

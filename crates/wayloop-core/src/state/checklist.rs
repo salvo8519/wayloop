@@ -76,16 +76,6 @@ pub const CYCLE_PHASES: [PhaseRow; 4] = [
     },
 ];
 
-/// The cycle phase of `state`; none for `open`, `claim`, `done` and `superseded`, which hold no
-/// item.
-#[must_use]
-pub fn phase_of(state: IssueState) -> Option<CyclePhase> {
-    CYCLE_PHASES
-        .iter()
-        .find(|row| row.states.contains(&state))
-        .map(|row| row.phase)
-}
-
 /// Who confirms an item, and at which rows (table Evidence kinds, column Confirmed by).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Confirmation {

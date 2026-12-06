@@ -5,9 +5,7 @@
 //! name it, and the codes that cite it are those of the guards and rules whose
 //! [`condition`](super::guards::GuardId::condition) it is.
 
-use super::named;
-
-named! {
+wayloop_schemas::closed_enum! {
     /// A named condition of section Named conditions.
     pub enum ConditionId {
         /// `h` differs from the recorded head; a head already in `heads` other than the recorded

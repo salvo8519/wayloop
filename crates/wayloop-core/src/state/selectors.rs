@@ -5,10 +5,9 @@
 //! dispatch, a hold, or the head an observation names. The predicates come with task T15.
 
 use super::conditions::ConditionId;
-use super::named;
 use super::transitions::{InputKind, TransitionId};
 
-named! {
+wayloop_schemas::closed_enum! {
     /// A selector: a named predicate without a code.
     pub enum SelectorId {
         /// A pull request is recorded for the issue.

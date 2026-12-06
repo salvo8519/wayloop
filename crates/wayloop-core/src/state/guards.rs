@@ -15,11 +15,10 @@ use wayloop_schemas::{
 
 use super::codes;
 use super::conditions::ConditionId;
-use super::named;
 use crate::Code;
 use crate::artifacts::codes::{HANDOVER_INPUT, TRANSITION_REFUSED};
 
-named! {
+wayloop_schemas::closed_enum! {
     /// A guard of a row of the transition table: a named predicate with one code (R55).
     pub enum GuardId {
         /// The result answers the open dispatch of its issue (R21).

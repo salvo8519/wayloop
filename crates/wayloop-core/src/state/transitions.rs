@@ -10,9 +10,9 @@
 //! The rows are the specification as written. A column that names several outcomes holds them
 //! all: `to` lists every target a row can reach and `records` every event and chained row, each
 //! as the column writes it, in order; which of them applies is decided by the predicates of task
-//! T15. The project transitions are outside the slice and the retired row I40 is absent from the
-//! table ([`ABSENT`]); a retired row keeps its number, which is never reused (decided by the
-//! maintainer on 2026-11-28, final check 6).
+//! T15. The project transitions are outside the slice ([`LAST_PROJECT_ROW`]) and the retired row
+//! I40 is absent from the table ([`RETIRED`]); a retired row keeps its number, which is never
+//! reused (decided by the maintainer on 2026-11-28, final check 6).
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::checklist::{
@@ -35,10 +35,9 @@ use wayloop_schemas::state::{HoldReason, IssueState};
 
 use super::conditions::ConditionId;
 use super::guards::GuardId;
-use super::named;
 use super::selectors::{Select, SelectorId};
 
-named! {
+wayloop_schemas::closed_enum! {
     /// The identifier of a row of the table (R54): `I<k>`, `S<k>` or `G<k>`. A retired row keeps
     /// its number and has no identifier here.
     pub enum TransitionId {
@@ -179,36 +178,15 @@ named! {
     }
 }
 
-/// The rows of the tables of SPEC-0002 that the table does not hold, with the reason: the
-/// retired row I40, whose number is never reused, and the project transitions, outside the
-/// slice until R45 to R48 are built (plan rule 10, Table).
-pub const ABSENT: &[(&str, &str)] = &[
-    ("I40", RETIRED),
-    ("P1", OUTSIDE),
-    ("P2", OUTSIDE),
-    ("P3", OUTSIDE),
-    ("P4", OUTSIDE),
-    ("P5", OUTSIDE),
-    ("P6", OUTSIDE),
-    ("P7", OUTSIDE),
-    ("P8", OUTSIDE),
-    ("P9", OUTSIDE),
-    ("P10", OUTSIDE),
-    ("P11", OUTSIDE),
-    ("P12", OUTSIDE),
-    ("P13", OUTSIDE),
-    ("P14", OUTSIDE),
-    ("P15", OUTSIDE),
-    ("P16", OUTSIDE),
-    ("P17", OUTSIDE),
-];
+/// The retired rows of the tables of SPEC-0002: absent from the table, their numbers never
+/// reused.
+pub const RETIRED: &[&str] = &["I40"];
 
-/// The reason of a retired row in [`ABSENT`].
-pub const RETIRED: &str = "retired";
-/// The reason of a row outside the slice in [`ABSENT`].
-pub const OUTSIDE: &str = "outside the slice";
+/// The number of the last project transition, `P17`: the project transitions `P1` to `P17` are
+/// absent from the table, outside the slice until R45 to R48 are built (plan rule 10, Table).
+pub const LAST_PROJECT_ROW: u32 = 17;
 
-named! {
+wayloop_schemas::closed_enum! {
     /// The state of a session (section Sessions): `none` before `session_started`.
     pub enum SessionPhase {
         /// No session yet.
@@ -222,7 +200,7 @@ named! {
     }
 }
 
-named! {
+wayloop_schemas::closed_enum! {
     /// The state of a gate (section Gates and approval states): `none` before `gate_opened`,
     /// and after a waiver, which opens no gate.
     pub enum GatePhase {
@@ -613,36 +591,48 @@ const fn every_state() -> [Source; STATES] {
     all
 }
 
-/// Any state, in the order of the cycle.
-const ANY: &[Source] = &every_state();
-/// `N`: any non-terminal state, `ANY` without the two terminal states, `done` and `superseded`.
-const N: &[Source] = ANY.split_at(STATES - 2).0;
-/// `N` except `open`, the first state.
-const N_EXCEPT_OPEN: &[Source] = N.split_at(1).1;
-/// `X`: any state from `claim` to `pull_request`, `N` without `open` and `merge`, the last.
-const X: &[Source] = N_EXCEPT_OPEN.split_at(N_EXCEPT_OPEN.len() - 1).0;
-/// `N` other than `pull_request`, the state before `merge`.
-const N_EXCEPT_PULL_REQUEST: &[Source] = &without(N, N.len() - 2);
-
-/// The states of `N`, `STATES - 2` of them, other than the one at `index`, in their order:
-/// `STATES - 3` states.
+/// The number of non-terminal issue states, read from [`IssueState::is_terminal`]; the
+/// assertion below keeps the terminal states last, so `N` is the start of `ANY`.
 #[expect(
     clippy::indexing_slicing,
     reason = "evaluated when compiled: an index out of bounds does not compile"
 )]
-const fn without(states: &[Source], index: usize) -> [Source; STATES - 3] {
-    let mut kept = [OPEN; STATES - 3];
+const NON_TERMINAL: usize = {
+    let mut count = 0;
     let mut i = 0;
-    let mut k = 0;
-    while i < states.len() {
-        if i != index {
-            kept[k] = states[i];
-            k += 1;
+    while i < STATES {
+        if !IssueState::ALL[i].is_terminal() {
+            assert!(
+                i == count,
+                "a terminal issue state comes before a non-terminal one"
+            );
+            count += 1;
         }
         i += 1;
     }
-    kept
-}
+    count
+};
+
+/// Any state, in the order of the cycle.
+const ANY: &[Source] = &every_state();
+/// `N`: any non-terminal state.
+const N: &[Source] = ANY.split_at(NON_TERMINAL).0;
+/// `N` except `open`, the first state.
+const N_EXCEPT_OPEN: &[Source] = N.split_at(1).1;
+/// `X`: any state from `claim` to `pull_request`, `N` without `open` and `merge`, the last.
+const X: &[Source] = N_EXCEPT_OPEN.split_at(N_EXCEPT_OPEN.len() - 1).0;
+/// `N` other than `pull_request` (I41).
+const N_EXCEPT_PULL_REQUEST: &[Source] = &[
+    OPEN,
+    CLAIM,
+    REANALYSIS,
+    COUNTER_REVIEW,
+    CHECKLIST,
+    BUILD,
+    VERIFY,
+    REVIEW,
+    MERGE,
+];
 
 /// The executor steps: the steps whose start counts a turn (table Issue states).
 const EXECUTOR_STEPS: &[Source] = &[REANALYSIS, COUNTER_REVIEW, CHECKLIST, BUILD, REVIEW];
@@ -1089,16 +1079,13 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::Not(Sel::DispatchIsOpen),
             Select::Is(Sel::ObservedHeadIsVerified),
         ],
-        guards: &[Guard::Check(G::NewHead)],
-        conditions: &[C::NewHead],
         to: &[to(IssueStep::PullRequest)],
-        effects: &[Effect::HeadRecorded, Effect::HeadPendingCleared],
         records: &[
             ev!(PullRequestSynchronized),
             ev!(GateWithdrawn),
             Record::ChainOneOf(ROW_OF_THE_CHECKS),
         ],
-        ..ROW
+        ..RECORDS_A_NEW_HEAD
     },
     Transition {
         id: T::I23,
