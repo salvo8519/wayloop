@@ -329,8 +329,10 @@ impl Chain {
         self.check_chain(&mut errors, &event, members, &hash);
         let genesis = self.check_genesis(&mut errors, &event, members);
         self.check_kind(&mut errors, members);
-        if genesis && let Err(error) = genesis_format(members) {
-            errors.push(*error);
+        if genesis {
+            if let Err(error) = genesis_format(members) {
+                errors.push(*error);
+            }
         }
         let (kept, _) = errors.into_parts();
         if !kept.is_empty() {
@@ -396,9 +398,11 @@ impl Chain {
             );
         }
         let recorded_at = text(member::RECORDED_AT).and_then(Timestamp::parse);
-        if let (Some(before), Some(now)) = (&self.recorded_at, &recorded_at)
-            && now < before
-        {
+        let earlier = match (&self.recorded_at, &recorded_at) {
+            (Some(before), Some(now)) => now < before,
+            _ => false,
+        };
+        if earlier {
             errors.push(self.broken_error(
                 &LEDGER_TIME_ORDER,
                 "The event was recorded earlier than the previous event.",
