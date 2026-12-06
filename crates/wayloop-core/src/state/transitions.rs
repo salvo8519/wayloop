@@ -699,6 +699,7 @@ pub const TRANSITIONS: &[Transition] = &[
         id: T::I0,
         from: ANY,
         input: &[InputKind::AnyObservation],
+        selectors: &[Select::Is(Sel::ExternalIdRecorded)],
         before: Before::All,
         ..ROW
     },
@@ -1320,6 +1321,7 @@ pub const TRANSITIONS: &[Transition] = &[
         id: T::I36,
         from: &[DONE, SUPERSEDED],
         input: &[InputKind::AnyObservation],
+        selectors: &[Select::Is(Sel::InconsistentWithTerminalState)],
         records: &[ev!(ReconciliationRequired)],
         ..ROW
     },

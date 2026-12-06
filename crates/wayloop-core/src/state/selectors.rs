@@ -10,6 +10,11 @@ use super::transitions::{InputKind, TransitionId};
 wayloop_schemas::closed_enum! {
     /// A selector: a named predicate without a code.
     pub enum SelectorId {
+        /// The `external_id` of the observation is already recorded (R33, I0).
+        ExternalIdRecorded = "external_id_recorded",
+        /// The observation is not consistent with the terminal state of the issue, `done` or
+        /// `superseded` (I36).
+        InconsistentWithTerminalState = "inconsistent_with_terminal_state",
         /// A pull request is recorded for the issue.
         PullRequestRecorded = "pull_request_recorded",
         /// A dispatch of the issue is open.
@@ -122,7 +127,9 @@ impl SelectorId {
                 ConditionId::RequiredCheckFailed,
                 ConditionId::VerifiedHeadUnpublished,
             ],
-            Self::PullRequestRecorded
+            Self::ExternalIdRecorded
+            | Self::InconsistentWithTerminalState
+            | Self::PullRequestRecorded
             | Self::DispatchIsOpen
             | Self::AtPullRequest
             | Self::Held

@@ -695,7 +695,6 @@ impl Found for i64 {
 /// The shape of `found` of `checkout_held` (SPEC-0003 R10, table of the shapes of `found`;
 /// SPEC-0002 R19): the holder of the checkout and the end of the lease of its session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct CheckoutHolder {
     /// The holder of the checkout, the identifier of the agent of its session.
     pub holder: ActorId,

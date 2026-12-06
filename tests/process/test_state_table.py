@@ -15,7 +15,10 @@ What is compared, as section Issue transitions writes it:
   transitions, and of the table Project transitions, which the core names as outside the slice;
 - for each row, its source states, its inputs, its targets and the events it records with the
   rows it chains, in the order of the column Recorded; the holds it enters and whether it counts
-  an attempt;
+  an attempt; its effects, read through one table of phrases (`EFFECT_PHRASES`), every part of
+  the column To that names a change of the state included, so that none is dropped; and the
+  clauses of its selection, read from the columns From, Input and Guard, with the rows written
+  only in prose listed apart (`SELECTOR_EXCEPTIONS`);
 - the named conditions with the places that cite them (section Named conditions);
 - the codes of section Errors with their severity;
 - the table Profiles, the table Cycle phases and the column Confirmed by of the table Evidence
@@ -504,16 +507,375 @@ def before(row: str, rows: dict[str, list[str]]) -> str:
     return " ".join(expand(priority.group(1))) if priority else "-"
 
 
+def consume(text: str, phrases: tuple[tuple[str, tuple[str, ...]], ...]) -> tuple[list[str], str]:
+    """The values of the phrases found in `text`, in the order of `phrases`, and `text` with
+    each phrase found blanked, so that a later and shorter phrase never reads a part of an
+    earlier one. Each phrase is a regular expression; `{r}` in a value is the group `r`."""
+    found: list[str] = []
+    for pattern, values in phrases:
+        for match in re.finditer(pattern, text):
+            groups = {name: value for name, value in match.groupdict().items() if value}
+            found.extend(value.format(**groups) for value in values)
+            text = text[: match.start()] + " " * (match.end() - match.start()) + text[match.end() :]
+    return found, text
+
+
+# The effects of the column To, each phrase of the specification with the effects it names, in the
+# order the reader tries them; the names are those of `Effect` in `transitions.rs`, as the test
+# `state_table.rs` writes them. A phrase that names no effect maps to nothing: a target, a
+# condition or a note. "Dispatch closed" is the close of the dispatch by its own result in a
+# result row, and its cancellation otherwise (I33: "every other row that closes a dispatch by
+# another input keeps it there too").
+CLOSED = "dispatch_closed_or_cancelled"
+EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        r"the resumption of R91: .*?with no event of its own; `base_moved` and `awaited_lane`"
+        r" cleared",
+        ("base_resumed",),
+    ),
+    (
+        r"`closed_pull_request` restored as `pull_request` with its head, `heads`, `checks`,"
+        r" `seen_checks` and `head_pending` as recorded at the close, and dropped",
+        ("closed_pull_request_restored",),
+    ),
+    (
+        r"that head is then recorded as by a `pull_request_synchronized`",
+        ("head_recorded", "head_pending_cleared"),
+    ),
+    (r"the only observed event recorded is `pull_request_reopened`", ()),
+    (r"its observed event is not recorded and no synthetic event is added", ()),
+    (r"the effects of that row apply", ()),
+    (r"against the restored pull request", ()),
+    (r"The state and the effects of the row I\d+, I\d+ or I\d+ that the observation selects", ()),
+    (r"the effect of `approved` of its kind", ()),
+    (r"the changed paths at that head are recorded", ()),
+    (r"`no_unit_acknowledged` is set", ()),
+    (r"no attempt counted", ()),
+    (r"no `attempt_failed` and no count of R27 changes", ()),
+    (r"no count of R27 changed", ()),
+    (r"pull request kept", ()),
+    (r"applied by I44 when the dispatch closes", ()),
+    (r"dispatch closed and kept in `cancelled_dispatches`", ("dispatch_cancelled",)),
+    (r"dispatch closed", (CLOSED,)),
+    (r"not checked out", ("released",)),
+    (r"checked out", ("checked_out",)),
+    (r"dispatch open", ("dispatch_opened",)),
+    (
+        r"`items_due` set to the items of the kind `requirement` checked and not confirmed",
+        ("items_due_set",),
+    ),
+    (
+        r"a hold `(?P<r>\w+)` removed with `closed_pull_request`",
+        ("hold_removed:{r}", "closed_pull_request_dropped"),
+    ),
+    (
+        r"while the hold `(?P<r>\w+)` remains, that hold removed with `closed_pull_request`",
+        ("hold_removed:{r}", "closed_pull_request_dropped"),
+    ),
+    (
+        r"a hold `(?P<r>\w+)` with the code `status_change_unapproved` removed",
+        ("hold_removed:{r}",),
+    ),
+    (r"\b[Hh]old removed", ("named_hold_removed",)),
+    (r"That hold removed", ("named_hold_removed",)),
+    (r"\bhold `(?P<r>\w+)`", ("hold:{r}",)),
+    (r"\bholds cleared", ("holds_cleared",)),
+    (r"\battempt plus one", ("attempt_plus_one",)),
+    (r"\bretries plus one", ("retries_plus_one",)),
+    (r"`agent_questions` plus one", ("agent_questions_plus_one",)),
+    (r"\bhead recorded", ("head_recorded",)),
+    (r"`checks` set for that head as the field `seen_checks` says", ("head_recorded",)),
+    (r"`head_pending` false", ("head_pending_cleared",)),
+    (r"`head_pending`", ("head_pending",)),
+    (r"`checks` updated", ("checks_updated",)),
+    (r"conclusions kept in `pending_checks`", ("pending_checks_kept",)),
+    (
+        r"the conclusions of a check run are applied to `seen_checks` at its head",
+        ("seen_checks_kept",),
+    ),
+    (r"`verified_head` set to that head", ("verified_head_set",)),
+    (r"`verified_head` cleared", ("verified_head_cleared",)),
+    (r"pull request recorded", ("pull_request_recorded",)),
+    (r"pull request cleared and kept in `closed_pull_request`", ("pull_request_closed_kept",)),
+    (r"`closed_pull_request` deleted", ("closed_pull_request_dropped",)),
+    (r"`pull_request_step_completed` set", ("pull_request_step_completed",)),
+    (r"`pull_request_pass_completed` set", ("pull_request_pass_completed",)),
+    (r"`pull_request_pass_completed` cleared", ("pull_request_pass_cleared",)),
+    (r"`changed_paths` recorded with their head", ("changed_paths_recorded",)),
+    (r"the items of R71 reopened", ("items_reopened",)),
+    (r"the review step abandoned and `panel_repeated` cleared", ("review_abandoned",)),
+    (r"lease extended", ("lease_extended",)),
+)
+
+# A word that names a change of the state: a part of the column To that holds one and that no
+# phrase of `EFFECT_PHRASES` read fails the reader, so that no effect is dropped.
+EFFECT_WORD = re.compile(
+    r"\b(?:hold|holds cleared|checked out|dispatch open|dispatch closed|attempt|plus one|"
+    r"cleared|set|recorded|removed|kept|restored|deleted|dropped|updated|reopened|"
+    r"step abandoned|extended|false|reset|counted)\b|`head_pending`|`checks`"
+)
+
+# The effects that the specification writes in a column other than To: the hold of an unlinked
+# pull request in the column Guard of I15, and in the column Recorded the reset of `failures` (I10),
+# the release of a checkout (`checkout_released`) and the hold removed with the withdrawal of the
+# question of I46 (I43, I48).
+GUARD_EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (r"otherwise hold `reconciliation_required`", ("unlinked_hold",)),
+)
+RECORDED_EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (r"the counts of the passing checks reset in `failures`", ("failures_reset",)),
+    (r"`checkout_released`", ("released",)),
+    (
+        r"when the question of I46 is pending, `gate_withdrawn` for it, its hold removed",
+        ("hold_removed:question",),
+    ),
+)
+
+# R38: "THE ENGINE SHALL record the conclusion of every required check at the head it ran on": a
+# check run at the recorded head updates `checks`, written in the column Input.
+CHECKS_AT_THE_RECORDED_HEAD = re.compile(
+    r"`pull_request_checks_completed`[^;]*? at the recorded head"
+)
+
+# The rows whose effects in the core differ from the reading of the specification, each a
+# question parked for the maintainer (#357), with the effects the reading adds (`+`) or drops
+# (`-`) to equal the core. A test keeps each entry needed.
+EFFECT_EXCEPTIONS: dict[str, tuple[str, ...]] = {
+    # R38 reads as an update of `checks` by every check run at the recorded head; the core does
+    # not update `checks` for I39 (which sets `checks` for the head as `seen_checks` says) nor
+    # for I54.
+    "I39": ("-checks_updated",),
+    "I54": ("-checks_updated",),
+    # The column Recorded removes the hold `question` of I46 with the withdrawal of its gate; the
+    # core has no such effect in I43 and I48.
+    "I43": ("-hold_removed:question",),
+    # The same, and the core records the changed paths in I48, which its column To does not
+    # write (I50 does).
+    "I48": ("-hold_removed:question", "+changed_paths_recorded"),
+}
+
+
+def effects(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> list[str]:
+    """The effects of a row, sorted: the phrases of its column To, every part of which that
+    names a change of the state must be read; the effects written in its columns Guard and
+    Recorded; the close of the dispatch of a result row by its own result; the update of
+    `checks` of R38; then the exceptions of `EFFECT_EXCEPTIONS`."""
+    cells = rows[row]
+    result_row = bool(set(inputs_of_row) & RESULT_INPUTS)
+    closed = "dispatch_closed" if result_row else "dispatch_cancelled"
+    found, rest = consume(unbracketed(cells[5]), EFFECT_PHRASES)
+    found = [closed if value == CLOSED else value for value in found]
+    left = EFFECT_WORD.search(rest)
+    assert not left, f"{row}: a part of the column To that names an effect is not read: {rest!r}"
+    found.extend(consume(unbracketed(cells[3]), GUARD_EFFECT_PHRASES)[0])
+    found.extend(consume(unbracketed(cells[6]), RECORDED_EFFECT_PHRASES)[0])
+    if result_row:
+        found.append("dispatch_closed")
+    if CHECKS_AT_THE_RECORDED_HEAD.search(unbracketed(input_cell(row, rows))):
+        found.append("checks_updated")
+    for change in EFFECT_EXCEPTIONS.get(row, ()):
+        if change.startswith("+"):
+            assert change[1:] not in found, f"{row}: the exception {change} is not needed"
+            found.append(change[1:])
+        else:
+            assert change[1:] in found, f"{row}: the exception {change} is not needed"
+            found = [value for value in found if value != change[1:]]
+    return sorted(set(found))
+
+
+def input_cell(row: str, rows: dict[str, list[str]]) -> str:
+    """The column Input of a row, with "As I<k>" replaced by the column Input of that row."""
+    text = rows[row][2]
+    alias = re.match(r"As (I\d+)", text)
+    return rows[alias.group(1)][2] + text[alias.end() :] if alias else text
+
+
+def from_cell(row: str, rows: dict[str, list[str]]) -> str:
+    """The column From of a row, with "As I<k>" replaced by the column From of that row."""
+    text = rows[row][1]
+    alias = re.match(r"As (I\d+)", text)
+    return rows[alias.group(1)][1] + text[alias.end() :] if alias else text
+
+
+# The selectors of a row, as `state_table.rs` writes the clauses of `Select`: `<selector>`,
+# `not:<selector>`, `when:<condition>`, `unless:<condition>`, `not_row:<row>`, and
+# `<input>/<clause>` for a clause of one input. Each phrase of the columns From, Input and Guard
+# with the clauses it names, in the order the reader tries them in each column.
+FROM_SELECTORS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (r"no pull request recorded", ("not:pull_request_recorded",)),
+    (r"pull request recorded|with a pull request", ("pull_request_recorded",)),
+    (r"\b(?:no|without|with no) dispatch", ("not:dispatch_is_open",)),
+    (r"dispatch open|with a dispatch", ("dispatch_is_open",)),
+    (r"held with `pull_request_closed`", ("held_pull_request_closed",)),
+    (r"^`N`, held$", ("held",)),
+    (r"kind `question`", ("question_gate",)),
+)
+INPUT_SELECTORS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (r"^Any observation whose `external_id` is recorded$", ("external_id_recorded",)),
+    (
+        r"^Any observation of the issue not consistent with it\b",
+        ("inconsistent_with_terminal_state",),
+    ),
+    (r"`approval` rejecting the merge gate", ("approval/not:decision_approve",)),
+    (
+        r"`pull_request_review_submitted` with the state `changes_requested` at the recorded head",
+        (
+            "pull_request_review_submitted/changes_requested",
+            "pull_request_review_submitted/observed_at_recorded_head",
+        ),
+    ),
+    (r"\bat (?:the head )?`verified_head`", ("observed_head_is_verified",)),
+    (r"at a head other than `verified_head`", ("not:observed_head_is_verified",)),
+    (r"at a head `h` for which `stale_head` holds", ("when:stale_head",)),
+    (r"at a head of the pull request not in `heads`", ("head_not_in_heads",)),
+    (r"at the recorded head", ("observed_at_recorded_head",)),
+    (r"not marked as caused by the closing pull request", ("not:closed_by_pull_request",)),
+    (r"marked as caused by the closing pull request", ("closed_by_pull_request",)),
+    (r"of the number of `closed_pull_request`", ("reopens_closed_pull_request",)),
+    (r"without a hand-over", ("not:handover_carried",)),
+    (r"with a hand-over", ("handover_carried",)),
+    (r"with decision `approve`", ("decision_approve",)),
+    (r"with decision `reject`", ("not:decision_approve",)),
+    (r"failing G2 to G4", ("guards_fail",)),
+    (r"every check passed", ("verification_passed",)),
+    (r"a check failed or an item that `verify` confirms failed", ("not:verification_passed",)),
+    (r"the last lens", ("last_lens",)),
+    (r"that refutes at least one item", ("refutes_item",)),
+    (
+        r"whose status changes hold a person transition that R79 does not allow, or whose paths"
+        r" overlap another active lane",
+        ("status_or_lane_conflict",),
+    ),
+    (r"other than the cases of (?P<a>I\d+) and (?P<b>I\d+)", ("not_row:{a}", "not_row:{b}")),
+    (
+        r"whose gate class is not in the effective set of person gates, outside the floor",
+        ("gate_class_waived",),
+    ),
+)
+GUARD_SELECTORS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (r"\bnot (?P<r>[IGS]\d+)\b", ("not_row:{r}",)),
+    (
+        r"an executor step, turns at least the limit, not a dispatch of `review` covered by the"
+        r" reserve",
+        ("turn_limit_reached",),
+    ),
+    (r"limits of R27 not reached", ("not:attempt_limits_reached",)),
+    (r"limits of R27 reached", ("attempt_limits_reached",)),
+    (
+        r"a lens of R49 has not voted yet, or the tally of R9 gives `covered` for every unit",
+        ("lens_pending_or_all_covered",),
+    ),
+    (r"the tally gives a unit `uncovered`", ("tally_uncovered",)),
+    (
+        r"the tally gives no unit `uncovered` and a unit `needs_validation`",
+        ("tally_needs_validation",),
+    ),
+    (
+        r"neither `required_checks_green` nor `required_check_failed` holds.*?or"
+        r" `verified_head_unpublished` holds",
+        ("checks_undecided_or_unpublished",),
+    ),
+    (
+        r"not at `merge`, or at `merge` while `required_check_failed` does not hold",
+        ("no_failure_at_merge",),
+    ),
+    (
+        r"at `pull_request`, `verified_head_unpublished` does not hold",
+        ("unless:verified_head_unpublished",),
+    ),
+    (r"under `moved_after_verify` I39 applies instead", ()),
+    (r"under `verified_head_unpublished` I51", ()),
+    (r"`required_checks_green`", ("when:required_checks_green",)),
+    (r"`required_check_failed`", ("when:required_check_failed",)),
+    (r"`at_verified_head`", ("when:at_verified_head",)),
+    (r"the merge gate class of the issue is a person gate", ("merge_gate_kept",)),
+    (r"the merge gate class of the issue is waived", ("not:merge_gate_kept",)),
+    (
+        r"every item of the checklist other than the `command` items of the phase `review` is"
+        r" confirmed or dropped|the items as I16",
+        ("items_confirmed_or_dropped",),
+    ),
+    (
+        r"an item of the checklist other than the `command` items of the phase `review` is"
+        r" neither confirmed nor dropped",
+        ("not:items_confirmed_or_dropped",),
+    ),
+    (r"merge gate `approved` or waived", ("merge_gate_approved_or_waived",)),
+    (r"the `head_sha` of the merge equals the recorded head", ("merged_at_recorded_head",)),
+    (r"retries below `limits.executor_retries`", ("not:retries_exhausted",)),
+    (r"retries at least `limits.executor_retries`", ("retries_exhausted",)),
+    (r"at `review`, the head equals `verified_head`", ("review_at_verified_head",)),
+    (r"the task has no coverage unit", ("no_coverage_unit",)),
+    (r"the tier computed with these paths is `small`", ("tier_small",)),
+    (r"the result refutes an item", ("refutes_item",)),
+    (r"R79 or R85 holds", ("status_or_lane_conflict",)),
+    (r"the input carries no hand-over", ("not:handover_carried",)),
+    (r"the input carries a hand-over", ("handover_carried",)),
+    (r"the subject guards of the kind hold", ("subject_guards_hold",)),
+    (r"a `counter_review_recorded` of its subject", ("counter_review_recorded",)),
+    (r"The tier, for `merge`, computed by the engine at the recorded head", ("merge_waivable",)),
+)
+
+# The selectors of a check run at the pull request (`check_run_at_the_pull_request` in the core):
+# a pull request recorded, no dispatch, and a check run at the recorded head (I16, I17, I20, I51,
+# I54), read as one clause.
+CHECK_RUN_AT_THE_PULL_REQUEST = frozenset(
+    {"pull_request_recorded", "not:dispatch_is_open", "observed_at_recorded_head"}
+)
+
+# The rows whose selectors the specification writes only in prose that the phrases above cannot
+# read reliably: each with the clauses that prose states, transcribed, and the reason.
+SELECTOR_EXCEPTIONS: dict[str, tuple[str, ...]] = {
+    # The column Input binds each clause to one input of four, and `verified_head_unpublished`
+    # only in brackets: `pull_request_opened` or `pull_request_synchronized` "at a head other
+    # than `verified_head`"; "at `pull_request` with a pull request recorded and no dispatch,
+    # `pull_request_checks_completed` at the recorded head while `moved_after_verify` and
+    # `required_checks_green` hold (under `verified_head_unpublished`, I51 instead)"; "at once
+    # ... under `moved_after_verify`".
+    "I39": (
+        "chained/when:moved_after_verify",
+        "pull_request_checks_completed/at_pull_request",
+        "pull_request_checks_completed/check_run_at_the_pull_request",
+        "pull_request_checks_completed/unless:verified_head_unpublished",
+        "pull_request_checks_completed/when:moved_after_verify",
+        "pull_request_checks_completed/when:required_checks_green",
+        "pull_request_opened/not:observed_head_is_verified",
+        "pull_request_synchronized/not:observed_head_is_verified",
+    ),
+    # G1 is selected when G7 is not: written "otherwise G1" in the column Guard of G7.
+    "G1": ("not_row:G7",),
+}
+
+
+def selectors(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> list[str]:
+    """The selectors of a row, sorted: the phrases of its columns From, Input and Guard, or the
+    clauses of `SELECTOR_EXCEPTIONS`."""
+    if row in SELECTOR_EXCEPTIONS:
+        return sorted(SELECTOR_EXCEPTIONS[row])
+    found = [
+        *consume(unbracketed(from_cell(row, rows)), FROM_SELECTORS)[0],
+        *consume(unbracketed(input_cell(row, rows)), INPUT_SELECTORS)[0],
+        *consume(unbracketed(rows[row][3]), GUARD_SELECTORS)[0],
+    ]
+    clauses = set(found)
+    if (
+        "pull_request_checks_completed" in inputs_of_row
+        and clauses >= CHECK_RUN_AT_THE_PULL_REQUEST
+    ):
+        clauses = (clauses - CHECK_RUN_AT_THE_PULL_REQUEST) | {"check_run_at_the_pull_request"}
+    return sorted(clauses)
+
+
 def row_number(row: str) -> tuple[str, int]:
     """The order of a row identifier: its table, then its number."""
     return row[0], int(row[1:])
 
 
-def transition_lines() -> list[str]:
-    """The lines of the rows of the tables Issue, Session and Gate transitions, and the line of
-    the identifiers of the table Project transitions."""
+def transition_lines(text: str = SPEC) -> list[str]:
+    """The lines of the rows of the tables Issue, Session and Gate transitions of `text`, and the
+    line of the identifiers of the table Project transitions."""
     kinds = catalogue()
-    rows = {cells[0]: cells for cells in tables(SPEC, "| # | From |")}
+    rows = {cells[0]: cells for cells in tables(text, "| # | From |")}
     assert rows, "no transition table"
     lines: list[str] = []
     projects = []
@@ -534,6 +896,8 @@ def transition_lines() -> list[str]:
                     "holds " + (" ".join(sorted(set(holds(cells[5])))) or "-"),
                     "attempt " + ("yes" if "attempt plus one" in cells[5] else "no"),
                     "records " + (" ".join(recorded(cells[6], kinds)) or "-"),
+                    "effects " + (" ".join(effects(row, rows, inputs(cells[2], rows))) or "-"),
+                    "selectors " + (" ".join(selectors(row, rows, inputs(cells[2], rows))) or "-"),
                 ]
             )
         )
@@ -684,16 +1048,36 @@ def key(line: str) -> str:
     return " ".join(line.split(" | ")[0].split()[:2])
 
 
-def test_the_copy_holds_the_tables_of_the_specification() -> None:
-    expected = {key(line): line for line in specification_lines()}
-    found = {key(line): line for line in copy_lines()}
-    assert len(expected) == len(specification_lines()), "two lines of one key"
-    differences = [
+def differences(spec: list[str], copy: list[str]) -> list[str]:
+    """The lines that differ between the specification and the copy, each named by its key."""
+    expected = {key(line): line for line in spec}
+    found = {key(line): line for line in copy}
+    assert len(expected) == len(spec), "two lines of one key"
+    return [
         f"{name}:\n  spec: {expected.get(name)}\n  copy: {found.get(name)}"
         for name in sorted(expected.keys() | found.keys())
         if expected.get(name) != found.get(name)
     ]
-    assert not differences, "\n".join(differences)
+
+
+def test_the_copy_holds_the_tables_of_the_specification() -> None:
+    found = differences(specification_lines(), copy_lines())
+    assert not found, "\n".join(found)
+
+
+def test_a_change_of_a_selector_only_fails_with_the_identifier_of_its_row() -> None:
+    # I0 takes only an observation whose `external_id` is recorded (R33): written as any
+    # observation, the row differs from the copy in its selectors alone, named by I0.
+    cell = "| Any observation whose `external_id` is recorded |"
+    assert SPEC.count(cell) == 1
+    changed = transition_lines(SPEC.replace(cell, "| Any observation |"))
+    found = differences(changed, transition_lines())
+    assert len(found) == 1, found
+    assert found[0].startswith("row I0:"), found
+    spec_line, copy_line = (line.split(": ", 1)[1] for line in found[0].splitlines()[1:])
+    assert spec_line.split(" | ")[:-1] == copy_line.split(" | ")[:-1]
+    assert spec_line.endswith("selectors -")
+    assert copy_line.endswith("selectors external_id_recorded")
 
 
 def test_the_module_of_the_state_machine_denies_wildcard_matches() -> None:
@@ -727,3 +1111,63 @@ def test_a_state_that_n_excludes_is_not_a_source() -> None:
 def test_a_state_named_as_a_condition_is_not_a_target() -> None:
     cell = "`pull_request` when the issue is at `pull_request` or `merge` at that moment"
     assert targets("I", cell) == ["pull_request"]
+
+
+def test_a_part_of_the_column_to_that_names_an_unknown_effect_fails_the_reader() -> None:
+    rows = {
+        "I99": [
+            "I99",
+            "`N`",
+            "`issue_closed`",
+            "None",
+            "Engine",
+            "Same state, budget reset",
+            "Nothing",
+        ]
+    }
+    with pytest.raises(AssertionError, match="I99: a part of the column To"):
+        effects("I99", rows, ["issue_closed"])
+
+
+def test_a_dispatch_closed_by_another_input_is_cancelled() -> None:
+    cells = [
+        "I99",
+        "`N`",
+        "`step_result`",
+        "None",
+        "Engine",
+        "Same state, dispatch closed",
+        "Nothing",
+    ]
+    assert effects("I99", {"I99": cells}, ["step_result"]) == ["dispatch_closed"]
+    cells[2] = "`issue_closed`"
+    assert effects("I99", {"I99": cells}, ["issue_closed"]) == ["dispatch_cancelled"]
+
+
+def test_a_phrase_read_once_is_not_read_again_by_a_shorter_phrase() -> None:
+    found, rest = consume("dispatch closed and kept in `cancelled_dispatches`", EFFECT_PHRASES)
+    assert found == ["dispatch_cancelled"]
+    assert not rest.strip()
+
+
+def test_every_exception_names_a_row_of_the_tables() -> None:
+    rows = {cells[0] for cells in tables(SPEC, "| # | From |")}
+    assert set(EFFECT_EXCEPTIONS) <= rows
+    assert set(SELECTOR_EXCEPTIONS) <= rows
+    for changes in EFFECT_EXCEPTIONS.values():
+        assert all(change[0] in "+-" for change in changes), changes
+
+
+def test_the_clauses_of_a_check_run_at_the_pull_request_are_read_as_one() -> None:
+    cells = [
+        "I99",
+        "`pull_request`, pull request recorded, no dispatch",
+        "`pull_request_checks_completed` at the recorded head",
+        "None",
+        "Engine",
+        "Unchanged",
+        "Nothing",
+    ]
+    assert selectors("I99", {"I99": cells}, ["pull_request_checks_completed"]) == [
+        "check_run_at_the_pull_request"
+    ]

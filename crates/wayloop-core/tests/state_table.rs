@@ -6,7 +6,8 @@
 //! `tests/process/test_state_table.py` keeps equal to `spec.md`. This test renders the table of
 //! the core in the same form and compares it with the copy, line by line, each line named by
 //! the identifier of its row: a row added, removed or changed on one side fails with that
-//! identifier (AC54). It also checks the map of guards and codes both ways (AC55), the named
+//! identifier (AC54); each line holds the effects and the selectors of the row, so that a row
+//! losing an effect or a selector fails too. It also checks the map of guards and codes both ways (AC55), the named
 //! conditions and the places that cite them, the retired row I40 and the project rows outside
 //! the slice, and the data of the profiles and of the checklists.
 
@@ -21,11 +22,21 @@ use wayloop_core::state::guards::{GuardId, HOLDS_TABLE, READY, RuleId, subject_g
 use wayloop_core::state::profiles::{Decision, FLOOR, GateClass, NOT_HELD, PROFILES, decision};
 use wayloop_core::state::selectors::{Select, SelectorId};
 use wayloop_core::state::transitions::{
-    Before, Effect, Guard, InputKind, LAST_PROJECT_ROW, RETIRED, Record, ResultOutcome, Source,
-    TRANSITIONS, Target, Transition, TransitionId, pending, row,
+    Before, Effect, Guard, InputKind, LAST_PROJECT_ROW, Prefix, RETIRED, Record, ResultOutcome,
+    Source, TRANSITIONS, Target, Transition, TransitionId, pending, row,
 };
 use wayloop_schemas::contract::EVENTS;
-use wayloop_schemas::state::{AutonomyProfile, CyclePhase, EvidenceKind, GateKind, IssueState};
+use wayloop_schemas::event::kinds::{
+    CheckoutAcquired, CheckoutReleased, LeaseRenewed, PullRequestClosed, PullRequestMerged,
+    PullRequestOpened, PullRequestSynchronized,
+};
+use wayloop_schemas::event::machine::{
+    AttemptFailed, IssueBlocked, IssueUnblocked, StepRetried, StepStarted,
+};
+use wayloop_schemas::event::{EventKind, Payload};
+use wayloop_schemas::state::{
+    AutonomyProfile, CyclePhase, EvidenceKind, GateKind, HoldReason, IssueState,
+};
 use wayloop_schemas::{IssueStep, RESULT_HEAD_MISMATCH};
 
 /// The copy of the tables of the specification.
@@ -147,6 +158,67 @@ fn precedence(before: Before) -> String {
     }
 }
 
+/// The name of an effect in the copy. The match names every effect, so a new effect fails to
+/// compile until the copy can name it.
+fn effect(effect: Effect) -> String {
+    let name = match effect {
+        Effect::CheckedOut => "checked_out",
+        Effect::Released => "released",
+        Effect::DispatchOpened => "dispatch_opened",
+        Effect::DispatchClosed => "dispatch_closed",
+        Effect::DispatchCancelled => "dispatch_cancelled",
+        Effect::Hold(reason) => return format!("hold:{}", reason.id()),
+        Effect::HoldRemoved(reason) => return format!("hold_removed:{}", reason.id()),
+        Effect::NamedHoldRemoved => "named_hold_removed",
+        Effect::HoldsCleared => "holds_cleared",
+        Effect::AttemptPlusOne => "attempt_plus_one",
+        Effect::RetriesPlusOne => "retries_plus_one",
+        Effect::AgentQuestionsPlusOne => "agent_questions_plus_one",
+        Effect::ItemsDueSet => "items_due_set",
+        Effect::FailuresReset => "failures_reset",
+        Effect::HeadRecorded => "head_recorded",
+        Effect::HeadPending => "head_pending",
+        Effect::HeadPendingCleared => "head_pending_cleared",
+        Effect::ChecksUpdated => "checks_updated",
+        Effect::PendingChecksKept => "pending_checks_kept",
+        Effect::SeenChecksKept => "seen_checks_kept",
+        Effect::VerifiedHeadSet => "verified_head_set",
+        Effect::VerifiedHeadCleared => "verified_head_cleared",
+        Effect::PullRequestRecorded => "pull_request_recorded",
+        Effect::PullRequestClosedKept => "pull_request_closed_kept",
+        Effect::ClosedPullRequestRestored => "closed_pull_request_restored",
+        Effect::ClosedPullRequestDropped => "closed_pull_request_dropped",
+        Effect::PullRequestStepCompleted => "pull_request_step_completed",
+        Effect::PullRequestPassCompleted => "pull_request_pass_completed",
+        Effect::PullRequestPassCleared => "pull_request_pass_cleared",
+        Effect::ChangedPathsRecorded => "changed_paths_recorded",
+        Effect::ItemsReopened => "items_reopened",
+        Effect::ReviewAbandoned => "review_abandoned",
+        Effect::BaseResumed => "base_resumed",
+        Effect::UnlinkedHold => "unlinked_hold",
+        Effect::LeaseExtended => "lease_extended",
+    };
+    name.to_owned()
+}
+
+/// The names of a clause of the selection in the copy: `<selector>`, `not:<selector>`,
+/// `when:<condition>`, `unless:<condition>`, `not_row:<row>`, and `<input>/<clause>` for each
+/// clause of one input.
+fn selector(select: Select) -> Vec<String> {
+    match select {
+        Select::Is(s) => vec![s.id().to_owned()],
+        Select::Not(s) => vec![format!("not:{}", s.id())],
+        Select::When(c) => vec![format!("when:{}", c.id())],
+        Select::Unless(c) => vec![format!("unless:{}", c.id())],
+        Select::NotRow(row) => vec![format!("not_row:{}", row.id())],
+        Select::ForInput(input, inner) => inner
+            .iter()
+            .flat_map(|clause| selector(*clause))
+            .map(|clause| format!("{}/{clause}", input.id()))
+            .collect(),
+    }
+}
+
 /// The line of a row of the table, in the form of the copy.
 fn render(id: TransitionId) -> String {
     let row = row(id).unwrap();
@@ -168,6 +240,11 @@ fn render(id: TransitionId) -> String {
         format!("holds {}", set(holds)),
         format!("attempt {}", if attempt { "yes" } else { "no" }),
         format!("records {}", list(row.records.iter().map(record), " ")),
+        format!("effects {}", set(row.effects.iter().map(|e| effect(*e)))),
+        format!(
+            "selectors {}",
+            set(row.selectors.iter().flat_map(|s| selector(*s)))
+        ),
     ]
     .join(" | ")
 }
@@ -175,7 +252,9 @@ fn render(id: TransitionId) -> String {
 #[test]
 fn every_row_equals_its_row_in_the_specification() {
     // AC54: the same identifier, source states, inputs, targets and recorded events in the same
-    // order, and the holds and the attempt of the column To.
+    // order, the holds and the attempt of the column To, the effects of the row (the column To
+    // and the effects that its other columns write) and the clauses of its selection (the
+    // conditions of the columns From and Input and the selectors of the column Guard).
     let expected = copy_of("row");
     let found: BTreeMap<String, String> = TransitionId::ALL
         .iter()
@@ -192,6 +271,111 @@ fn every_row_equals_its_row_in_the_specification() {
         }
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// The kind of the event of the payload `P`.
+fn kind<P: Payload>() -> EventKind {
+    P::KIND
+}
+
+#[test]
+fn the_events_a_row_records_imply_the_effects_that_they_report() {
+    // A second guard of the effects, independent of the copy: an event reports a change of the
+    // state, so the row that records it has the effect of that change, and an effect that only a
+    // result or a failure causes comes with its event.
+    let mut wrong = Vec::new();
+    for row in TRANSITIONS {
+        let records = |kind: EventKind| row.records.contains(&Record::Event(kind));
+        let has = |effect: Effect| row.effects.contains(&effect);
+        let holds = row
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Hold(_) | Effect::UnlinkedHold));
+        let removes = row
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::HoldRemoved(_) | Effect::NamedHoldRemoved));
+        let result_row = row.prefix != Prefix::None;
+        let rules: [(&str, bool, bool); 14] = [
+            (
+                "checkout_acquired: checked out",
+                records(kind::<CheckoutAcquired>()),
+                has(Effect::CheckedOut),
+            ),
+            (
+                "checkout_released: released",
+                records(kind::<CheckoutReleased>()),
+                has(Effect::Released),
+            ),
+            (
+                "step_started: dispatch opened",
+                records(kind::<StepStarted>()),
+                has(Effect::DispatchOpened),
+            ),
+            (
+                "issue_blocked: a hold set",
+                records(kind::<IssueBlocked>()),
+                holds,
+            ),
+            (
+                "issue_unblocked: a hold removed",
+                records(kind::<IssueUnblocked>()),
+                removes,
+            ),
+            (
+                "attempt_failed: attempt plus one",
+                records(kind::<AttemptFailed>()),
+                has(Effect::AttemptPlusOne),
+            ),
+            (
+                "attempt plus one: attempt_failed",
+                has(Effect::AttemptPlusOne),
+                records(kind::<AttemptFailed>()),
+            ),
+            (
+                "step_retried: retries plus one",
+                records(kind::<StepRetried>()),
+                has(Effect::RetriesPlusOne),
+            ),
+            (
+                "lease_renewed: lease extended",
+                records(kind::<LeaseRenewed>()),
+                has(Effect::LeaseExtended),
+            ),
+            (
+                "pull_request_opened: pull request recorded",
+                records(kind::<PullRequestOpened>()),
+                has(Effect::PullRequestRecorded),
+            ),
+            (
+                "pull_request_synchronized: head recorded",
+                records(kind::<PullRequestSynchronized>()),
+                has(Effect::HeadRecorded),
+            ),
+            (
+                "pull_request_closed: pull request kept and held",
+                records(kind::<PullRequestClosed>()),
+                has(Effect::PullRequestClosedKept)
+                    && has(Effect::Hold(HoldReason::PullRequestClosed)),
+            ),
+            (
+                "pull_request_merged: holds cleared and closed pull request dropped",
+                records(kind::<PullRequestMerged>()),
+                has(Effect::HoldsCleared) && has(Effect::ClosedPullRequestDropped),
+            ),
+            (
+                "a result row closes its own dispatch, any other row cancels it",
+                has(Effect::DispatchClosed) || result_row,
+                result_row && has(Effect::DispatchClosed) && !has(Effect::DispatchCancelled),
+            ),
+        ];
+        for (rule, when, then) in rules {
+            if when && !then {
+                wrong.push(format!("{}: {rule}", row.id));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
