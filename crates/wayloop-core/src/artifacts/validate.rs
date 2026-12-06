@@ -140,7 +140,7 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         validation
             .defaults_applied
             .append(&mut normalisation.defaults_applied);
-        let ((summary, read), by_schema) = check_document(
+        let ((summary, read), schema_refused) = check_document(
             entry,
             kinds,
             &mut validation,
@@ -149,8 +149,8 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
             &watched,
         );
         let found = validation.errors.get_mut(first..).unwrap_or_default();
-        let id_refused = naming::refused(&id, found, &by_schema);
-        let title_refused = naming::refused(pointers.title(), found, &by_schema);
+        let id_refused = naming::refused(&id, found, &schema_refused);
+        let title_refused = naming::refused(pointers.title(), found, &schema_refused);
         // One rule for the links (decided by the maintainer on 2026-11-25): a document with an
         // error of its own, of the schema or of the normalisation of its Markdown, is not
         // checked for links, and stays a target.
@@ -158,13 +158,7 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         for error in found {
             *error = error.clone().with_document(document);
         }
-        let defaults = validation.defaults_applied.split_off(first_default);
-        let mut defaults: Vec<DefaultApplied> = defaults
-            .into_iter()
-            .map(|d| d.with_document(document))
-            .collect();
-        defaults.sort_by(|a, b| a.pointer().cmp(b.pointer()));
-        validation.defaults_applied.extend(defaults);
+        locate_defaults(&mut validation.defaults_applied, first_default, document);
         if let (Some(kind), Some(carried), false) = (summary.kind, &summary.id, id_refused) {
             index.push(Indexed {
                 document,
@@ -181,7 +175,12 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         }
         let own = validation.errors.get(first..).unwrap_or_default();
         named.extend(naming::named(
-            document, entry, &summary, own, &by_schema, &pointers,
+            document,
+            entry,
+            &summary,
+            own,
+            &schema_refused,
+            &pointers,
         ));
         validation.documents.push(summary);
     }
@@ -231,14 +230,25 @@ fn check_document<'w>(
     validation
         .errors
         .extend(schema_errors(checked, entry, normalisation));
-    let refused = watched_refused.map_or_else(Vec::new, |watched_refused| {
+    let schema_refused = watched_refused.map_or_else(Vec::new, |watched_refused| {
         watched
             .iter()
             .zip(watched_refused)
             .filter_map(|(pointer, refused)| refused.then_some(pointer))
             .collect()
     });
-    (summarised, refused)
+    (summarised, schema_refused)
+}
+
+/// Marks the defaults applied from `first` with their `document`, sorted by pointer.
+fn locate_defaults(defaults: &mut Vec<DefaultApplied>, first: usize, document: u64) {
+    let mut own: Vec<DefaultApplied> = defaults
+        .split_off(first)
+        .into_iter()
+        .map(|d| d.with_document(document))
+        .collect();
+    own.sort_by(|a, b| a.pointer().cmp(b.pointer()));
+    defaults.extend(own);
 }
 
 /// The errors of the schema `checked` of `entry`, normalised as `normalisation` says: an error of

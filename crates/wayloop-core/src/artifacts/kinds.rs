@@ -262,6 +262,10 @@ impl Loaded {
     /// error of the schema, kept or counted (#423): the check sets [`Scope::last`] itself, in
     /// place of that of `scope`.
     pub(crate) fn check(&self, document: &Map<String, Value>, scope: &Scope<'_>) -> Checked {
+        debug_assert!(
+            scope.last.is_none(),
+            "Loaded::check sets the last rule itself"
+        );
         let rule = &identifier_format();
         let scope = &Scope {
             last: Some(rule),
@@ -336,8 +340,8 @@ fn identifier_format() -> (Pointer, Reason) {
     (identifiers::id_pointer(), Reason::Syntax)
 }
 
-/// The refusal of a document by the one `error` of a check that the schema pass did not reach,
-/// within `scope`: no other error, and no watched pointer refused.
+/// The refusal of a document by one `error` found before the schema pass, within `scope`: no
+/// other error, and no watched pointer refused.
 fn single(error: Error, scope: &Scope<'_>) -> Checked {
     Checked::Refused {
         errors: vec![error],

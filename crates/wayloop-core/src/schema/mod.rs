@@ -120,8 +120,8 @@
 //! their pointer; the others are counted (#423). The pointer of an error is a copy of the path
 //! walked to the value, so a key above many wrong values is copied at most that many times. A
 //! caller that decides from the errors gives a [`Scope`]: pointers whose errors are left out,
-//! the pointer whose format errors come last, and pointers whose refusal it reads; the scope
-//! applies to every error, kept or counted, so that the cap changes no decision.
+//! the pointer and the reason whose errors come last, and pointers whose refusal it reads; the
+//! scope applies to every error, kept or counted, so that the cap changes no decision.
 
 use core::fmt;
 use std::collections::BTreeSet;
