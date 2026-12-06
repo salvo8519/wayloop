@@ -70,28 +70,26 @@ impl Allocator {
     /// `None` for a hand-over record, which has no allocator: its identifier
     /// `HANDOVER-<issue>-<k>` is numbered within its issue (SPEC-0001, Identifiers).
     pub fn allocate(&mut self, kind: ArtifactKind) -> Option<String> {
+        let format = artifact_id_format(kind);
         let number = match self.highest.get(&kind) {
             Some(highest) => format::incremented(highest),
-            None if kind == ArtifactKind::Milestone => "0".to_owned(),
-            None => "1".to_owned(),
+            None => format::first_number(format)?.to_owned(),
         };
-        let id = format::numbered(artifact_id_format(kind), &number)?;
+        let id = format::numbered(format, &number)?;
         self.highest.insert(kind, number);
         Some(id)
     }
 
     /// Counts `number`, digits without a leading zero or `0`, as a number of `kind`.
     fn count(&mut self, kind: ArtifactKind, number: &str) {
-        match self.highest.get_mut(&kind) {
-            Some(highest) => {
+        self.highest
+            .entry(kind)
+            .and_modify(|highest| {
                 if format::by_value(number, highest) == Ordering::Greater {
                     number.clone_into(highest);
                 }
-            }
-            None => {
-                self.highest.insert(kind, number.to_owned());
-            }
-        }
+            })
+            .or_insert_with(|| number.to_owned());
     }
 }
 

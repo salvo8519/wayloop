@@ -154,14 +154,35 @@ const fn sequence_prefix(format: Format) -> Option<&'static str> {
 /// is not in its form.
 pub(crate) fn identifier_number(format: Format, text: &str) -> Option<&str> {
     let digits = match shape(format) {
-        Shape::Sequence([prefix]) => text.strip_prefix(prefix)?.strip_prefix('-')?,
-        Shape::Milestone => text.strip_prefix(MILESTONE_PREFIX)?,
+        Shape::Sequence([prefix]) => sequence_digits(prefix, text)?,
+        Shape::Milestone => milestone_digits(text)?,
         _ => return None,
     };
-    if !accepts(format, text) {
-        return None;
-    }
     number(digits)
+}
+
+/// The first number of `format`, given to the first identifier of a kind that has none yet:
+/// `0` of a milestone (`M0`), `1` of a sequence (`TASK-0001`) (SPEC-0001, Identifiers). `None`
+/// when `format` does not number its identifiers as [`identifier_number`] reads them.
+pub(crate) const fn first_number(format: Format) -> Option<&'static str> {
+    match shape(format) {
+        Shape::Milestone => Some("0"),
+        Shape::Sequence(_) => Some("1"),
+        _ => None,
+    }
+}
+
+/// The sequence of `text` when it is `<prefix>-<seq>` in its one form.
+fn sequence_digits<'t>(prefix: &str, text: &'t str) -> Option<&'t str> {
+    text.strip_prefix(prefix)?
+        .strip_prefix('-')
+        .filter(|digits| is_sequence(digits))
+}
+
+/// The number of `text` when it is the milestone identifier `M<n>` in its one form.
+fn milestone_digits(text: &str) -> Option<&str> {
+    text.strip_prefix(MILESTONE_PREFIX)
+        .filter(|digits| *digits == "0" || is_counter(digits))
 }
 
 /// The identifier of `format` whose number is `digits`, ASCII digits without a leading zero
@@ -249,14 +270,10 @@ impl Shape {
             Shape::PathPrefix => ProjectPath::accepts(text.strip_suffix('/').unwrap_or(text)),
             Shape::HyphenatedWords => is_hyphenated_words(text),
             Shape::PolicyName => is_policy_name(text),
-            Shape::Sequence(prefixes) => prefixes.iter().any(|prefix| {
-                text.strip_prefix(prefix)
-                    .and_then(|rest| rest.strip_prefix('-'))
-                    .is_some_and(is_sequence)
-            }),
-            Shape::Milestone => text
-                .strip_prefix(MILESTONE_PREFIX)
-                .is_some_and(|n| n == "0" || is_counter(n)),
+            Shape::Sequence(prefixes) => prefixes
+                .iter()
+                .any(|prefix| sequence_digits(prefix, text).is_some()),
+            Shape::Milestone => milestone_digits(text).is_some(),
             Shape::Handover => text
                 .strip_prefix(HANDOVER_PREFIX)
                 .and_then(|rest| rest.strip_prefix('-'))
