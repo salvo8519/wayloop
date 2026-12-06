@@ -259,8 +259,8 @@ impl Loaded {
     /// has the code of the type, `artifact_schema` except for the hand-over input. The errors
     /// at the withheld pointers of `scope` are left out, and the refusal of its watched pointers
     /// is given; the format error of `id`, of the identifier stage, comes after every other
-    /// error of the schema, kept or counted (#423): the check sets [`Scope::last`] itself, in
-    /// place of that of `scope`.
+    /// error of the schema, kept or counted (#423): the check sets [`Scope::last`] itself, so
+    /// the `last` of `scope` must be `None`.
     pub(crate) fn check(&self, document: &Map<String, Value>, scope: &Scope<'_>) -> Checked {
         debug_assert!(
             scope.last.is_none(),
