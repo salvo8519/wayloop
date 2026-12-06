@@ -64,14 +64,16 @@ Option 3.
   of the input of `config show` (`project`, `user`, `environment`, `flags`), which the engine
   resolves before it reads the input (SPEC-0004 R36, R40). The context keeps the settings of the
   channel only (output budget, read-only mode, dry run, requested version, person terminal),
-  and for the settings it carries it wins over every layer of the configuration: the order of
-  precedence of a setting is context, flags, environment, user file, project file, default
-  (SPEC-0004 R36). Only the command line and the MCP server read `wayloop.toml`, the user file
+  and for the settings it carries it wins over every layer of the configuration, in the one
+  order of precedence stated in SPEC-0004 R36. Only the command line and the MCP server read `wayloop.toml`, the user file
   and the `WAYLOOP_` variables; an SDK is called by a program that owns its settings and passes
   a context only, with no layer. Parity extends accordingly: the same input, context, loaded
   ledger and layers give the same envelope on every channel, so a command that reads state
   answers the same on every channel for one ledger. The pointers of the errors of a layer are
   those of `config show` and point into the fifth argument, not into the input of the command.
+  The channel reconciler passes the layers of a case as its member `config`; the drivers of the
+  command line and of the MCP server pass it in place of what they would read, and a case with
+  layers goes only to the channels that accept them (SPEC-0004 R37, Q31).
 
 ## Consequences
 
