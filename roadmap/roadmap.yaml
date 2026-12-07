@@ -100,6 +100,7 @@ milestones:
           - { issue: 429, title: "Mutation testing reports a caught mutant as caught, not as a timeout", status: done }
           - { issue: 430, title: "Unit tests of the core run in a few seconds", status: done }
           - { issue: 444, title: "PR hygiene runs on pull_request after GitHub blocked pull_request_target", status: done }
+          - { issue: 450, title: "serde_json is free of the advisories of December 2026", status: done }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
