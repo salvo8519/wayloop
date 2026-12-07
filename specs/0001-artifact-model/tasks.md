@@ -204,7 +204,7 @@ Prerequisites outside this specification:
 
 ## Later tasks (other issues, after their dependencies)
 
-- [ ] **T22 Allocate the next identifier of a kind**
+- [x] **T22 Allocate the next identifier of a kind**
   - Covers: R23; AC32. Issue: #270. Files: `crates/wayloop-core/src/artifacts/allocate.rs`. Verification: TDD. Depends on: T11. Size: S. Maintainer (crates).
 - [ ] **T23 Move an epic with its open stories and tasks**
   - Covers: R24; AC33. Issue: #271. Files: `crates/wayloop-core/src/plan/move_epic.rs`. Verification: TDD. Depends on: T12 and the plan change type of SPEC-0013. Size: S. Maintainer (crates).

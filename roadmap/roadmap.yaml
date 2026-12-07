@@ -128,7 +128,7 @@ milestones:
           - { issue: 267, title: "Validate and produce branch names and commit headers", spec: "0001", status: done }
           - { issue: 268, title: "Run wayloop validate on this repository in CI", spec: "0001", status: done }
           - { issue: 269, title: "Document the artifact model", spec: "0001", status: done }
-          - { issue: 270, title: "Allocate the next identifier of a kind", spec: "0001", status: open }
+          - { issue: 270, title: "Allocate the next identifier of a kind", spec: "0001", status: done }
           - { issue: 276, title: "Plan and tasks of the artifact model with their issues", spec: "0001", status: done }
           - { issue: 291, title: "Contracts are generated from one source and versioned like Fairmark", status: done }
           - { issue: 293, title: "Contract types derive their JSON Schema within the interpreter subset", status: done }

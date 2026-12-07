@@ -4,6 +4,8 @@
 //! Every check works on ASCII and reads the text once; no regular expression is involved. A
 //! fix is offered only when it is a value the format accepts and differs from the text.
 
+use core::cmp::Ordering;
+
 use wayloop_schemas::event::checklist::{ITEM_PREFIX, ItemId};
 use wayloop_schemas::hash::{CommitSha, Sha256, is_lower_hex};
 // The written forms of numbers are shared with the reading of the contract types, so that the
@@ -146,6 +148,103 @@ const fn sequence_prefix(format: Format) -> Option<&'static str> {
     }
 }
 
+/// The number of `text`, an identifier of `format`, without leading zeros (`0` for zeros only):
+/// `7` of `TASK-0007`, `12` of `M12`. `None` when `format` does not number its identifiers with
+/// one number after one prefix, as an artifact of one type and a milestone do, or when `text`
+/// is not in its form.
+pub(crate) fn identifier_number(format: Format, text: &str) -> Option<&str> {
+    let digits = match shape(format) {
+        Shape::Sequence([prefix]) => sequence_digits(prefix, text)?,
+        Shape::Milestone => milestone_digits(text)?,
+        _ => return None,
+    };
+    number(digits)
+}
+
+/// The first number of `format`, given to the first identifier of a kind that has none yet:
+/// `0` of a milestone (`M0`), `1` of a sequence (`TASK-0001`) (SPEC-0001, Identifiers). `None`
+/// when `format` does not number its identifiers as [`identifier_number`] reads them.
+pub(crate) const fn first_number(format: Format) -> Option<&'static str> {
+    match shape(format) {
+        Shape::Milestone => Some("0"),
+        Shape::Sequence(_) => Some("1"),
+        _ => None,
+    }
+}
+
+/// The sequence of `text` when it is `<prefix>-<seq>` in its one form.
+fn sequence_digits<'t>(prefix: &str, text: &'t str) -> Option<&'t str> {
+    text.strip_prefix(prefix)?
+        .strip_prefix('-')
+        .filter(|digits| is_sequence(digits))
+}
+
+/// The number of `text` when it is the milestone identifier `M<n>` in its one form.
+fn milestone_digits(text: &str) -> Option<&str> {
+    text.strip_prefix(MILESTONE_PREFIX)
+        .filter(|digits| *digits == "0" || is_counter(digits))
+}
+
+/// The identifier of `format` whose number is `digits`, ASCII digits without a leading zero
+/// or `0`, in its one form: `TASK-0007` for a task numbered `7`, `M12` for a milestone numbered
+/// `12`. `None` when `format` does not number its identifiers as [`identifier_number`] reads
+/// them.
+pub(crate) fn numbered(format: Format, digits: &str) -> Option<String> {
+    match shape(format) {
+        Shape::Sequence([prefix]) => Some(sequence_id(prefix, digits)),
+        Shape::Milestone => Some(milestone_id(digits)),
+        _ => None,
+    }
+}
+
+/// The identifier `<prefix>-<seq>` whose number is `digits`, without a leading zero or `0`:
+/// the number padded to four digits.
+fn sequence_id(prefix: &str, digits: &str) -> String {
+    format!("{prefix}-{}", padded(digits))
+}
+
+/// The sequence of an identifier whose number is `digits`, without a leading zero or `0`,
+/// padded to four digits (SPEC-0001, Identifiers).
+fn padded(digits: &str) -> String {
+    format!("{digits:0>4}")
+}
+
+/// The milestone identifier `M<n>` whose number is `digits`, without a leading zero or `0`.
+fn milestone_id(digits: &str) -> String {
+    format!("{MILESTONE_PREFIX}{digits}")
+}
+
+/// The prefix of a milestone identifier.
+const MILESTONE_PREFIX: &str = "M";
+
+/// The prefix of the identifier of a hand-over record, `HANDOVER-<issue>-<k>`.
+const HANDOVER_PREFIX: &str = "HANDOVER";
+
+/// The order of two decimal numbers written without a leading zero, or `0`: the longer is the
+/// greater, and two of one length compare as text.
+pub(crate) fn by_value(a: &str, b: &str) -> Ordering {
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+/// The decimal number `digits`, ASCII digits without a leading zero or `0`, plus one.
+pub(crate) fn incremented(digits: &str) -> String {
+    let mut bytes: Vec<u8> = digits.bytes().collect();
+    let mut carry = true;
+    for byte in bytes.iter_mut().rev() {
+        if *byte == b'9' {
+            *byte = b'0';
+        } else {
+            *byte += 1;
+            carry = false;
+            break;
+        }
+    }
+    if carry {
+        bytes.insert(0, b'1');
+    }
+    bytes.into_iter().map(char::from).collect()
+}
+
 /// A corrected value for `text`, when one can be derived and `format` accepts it.
 pub(crate) fn fix(format: Format, text: &str) -> Option<String> {
     // A fix longer than the format allows is not a value that can be written at the pointer.
@@ -171,16 +270,13 @@ impl Shape {
             Shape::PathPrefix => ProjectPath::accepts(text.strip_suffix('/').unwrap_or(text)),
             Shape::HyphenatedWords => is_hyphenated_words(text),
             Shape::PolicyName => is_policy_name(text),
-            Shape::Sequence(prefixes) => prefixes.iter().any(|prefix| {
-                text.strip_prefix(prefix)
-                    .and_then(|rest| rest.strip_prefix('-'))
-                    .is_some_and(is_sequence)
-            }),
-            Shape::Milestone => text
-                .strip_prefix('M')
-                .is_some_and(|n| n == "0" || is_counter(n)),
+            Shape::Sequence(prefixes) => prefixes
+                .iter()
+                .any(|prefix| sequence_digits(prefix, text).is_some()),
+            Shape::Milestone => milestone_digits(text).is_some(),
             Shape::Handover => text
-                .strip_prefix("HANDOVER-")
+                .strip_prefix(HANDOVER_PREFIX)
+                .and_then(|rest| rest.strip_prefix('-'))
                 .and_then(|rest| rest.split_once('-'))
                 .is_some_and(|(issue, k)| is_counter(issue) && is_counter(k)),
             Shape::Part(prefix) => text.strip_prefix(prefix).is_some_and(is_counter),
@@ -225,15 +321,19 @@ impl Shape {
             Shape::PolicyName => Some(text.to_ascii_lowercase()),
             Shape::Sequence(prefixes) => prefixes.iter().find_map(|prefix| {
                 after_prefix(text, &[prefix])
-                    .and_then(sequence_number)
-                    .map(|n| format!("{prefix}-{n}"))
+                    .and_then(number)
+                    .map(|n| sequence_id(prefix, n))
             }),
-            Shape::Milestone => after_prefix(text, &["MILESTONE", "M"])
+            Shape::Milestone => after_prefix(text, &["MILESTONE", MILESTONE_PREFIX])
                 .and_then(number)
-                .map(|n| format!("M{n}")),
-            Shape::Handover => after_prefix(text, &["HANDOVER"]).and_then(|rest| {
+                .map(milestone_id),
+            Shape::Handover => after_prefix(text, &[HANDOVER_PREFIX]).and_then(|rest| {
                 let (issue, k) = rest.split_once('-')?;
-                Some(format!("HANDOVER-{}-{}", number(issue)?, number(k)?))
+                Some(format!(
+                    "{HANDOVER_PREFIX}-{}-{}",
+                    number(issue)?,
+                    number(k)?
+                ))
             }),
             Shape::Part(prefix) => part_fix(prefix, text),
             Shape::Item => part_fix(ITEM_PREFIX, text),
@@ -337,7 +437,7 @@ fn part_fix(prefix: &str, text: &str) -> Option<String> {
 /// The sequence of an identifier of an artifact written in its one form: the number of `text`
 /// padded to four digits.
 fn sequence_number(text: &str) -> Option<String> {
-    number(text).map(|n| format!("{n:0>4}"))
+    number(text).map(padded)
 }
 
 /// What follows the first of `prefixes` that starts `text`, ignoring ASCII case, and one
