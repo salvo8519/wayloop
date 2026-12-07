@@ -226,7 +226,7 @@ milestones:
         labels: ["area:cli"]
         tasks:
           - { issue: 53, title: "Approved specification of the command-line interface and the JSON contracts", spec: "0004", status: done }
-          - { issue: 54, title: "Command schemas snapshotted with an index and a contract check in CI", spec: "0004", status: open }
+          - { issue: 54, title: "Command schemas snapshotted with a manifest per contract and a contract check in CI", spec: "0004", status: open }
           - { issue: 55, title: "JSON envelope, error codes and exit codes", spec: "0004", status: open }
           - { issue: 56, title: "wayloop.toml with schema and precedence", spec: "0004", status: open }
           - { issue: 57, title: "Next, status, history and rulings commands", spec: "0004", status: open }
