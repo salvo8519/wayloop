@@ -221,6 +221,7 @@ milestones:
           - { issue: 355, title: "Contracts of the ledger: value types, event header, found and Source", spec: "0003", status: done }
           - { issue: 356, title: "Contracts of the ledger: payloads of the event kinds of the slice", spec: "0003", status: done }
           - { issue: 383, title: "Learnings field of the hand-over", spec: "0001", status: open }
+          - { issue: 441, title: "Encode, hash, finish and verify ledger lines in the core", spec: "0003", status: done }
       - title: "Command-line interface"
         issue: 23
         labels: ["area:cli"]

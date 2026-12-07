@@ -74,7 +74,7 @@ cites its question.
 - **R5**: THE ENGINE SHALL record every ruling as an event with a decision, a reason and the cost if wrong, and refuse a ruling that lacks any of them. The rulings of the results of the issue cycle and of a hand-over are recorded by SPEC-0002 R80, one event per ruling in the order given; a result that carries a ruling without one of the three is rejected by the schema of its step (`result_schema`) (#376, decided by the maintainer on 2026-11-29).
 - **R6**: THE ENGINE SHALL produce session, issue and milestone summaries as JSON validated by the summary schema, each within the token budget of its level.
 - **R7**: THE ENGINE SHALL write snapshots of the state and, WHEN it loads the ledger, replay from the latest valid snapshot plus the events that follow it.
-- **R8**: WHEN the engine reads an event, a snapshot or a summary of an earlier known schema version, THE ENGINE SHALL verify the hash of the stored bytes first, then migrate the document in memory to the current version, and never rewrite a stored event.
+- **R8**: WHEN the engine reads an event, a snapshot or a summary of an earlier known schema version, THE ENGINE SHALL verify the hash of the stored bytes first, then migrate the document in memory to the current version, and never rewrite a stored event. Until the first migration exists, an earlier `schema_version` is a failure of the engine, the reason `internal` (#441, applying the decision of the maintainer of 2026-12-06, review of #442).
 - **R9**: THE ENGINE SHALL record the pull request observations opened, synchronized (new head), checks completed with the name and conclusion of every check, review submitted, merged, closed without merge and reopened, each with its pull request number, issue, branch or head commit as listed in section Payloads.
 - **R10**: THE ENGINE SHALL record a checkout of an issue with its holder, session, executor, branch and worktree name, and refuse a checkout of the issue by another session while the lease of the holding session holds, with the code `checkout_held`, the reason `conflict`, and the holder and the end of the lease in `found` (counter-review item 65).
 - **R11**: WHEN the lease of a session ends, THE ENGINE SHALL record, through `due_events`, a `checkout_released` event with the reason `lease_expired` for each checkout of that session.
@@ -88,18 +88,18 @@ cites its question.
 - **R19**: WHEN a command that changes state arrives, THE ENGINE SHALL evaluate its expected revision under the lock of the writer, after the retry check of R52, with the rule and the refusal of SPEC-0002 R41, and append nothing when it is stale.
 - **R20**: IF the last line of the last segment has no final line feed, THEN every reader SHALL ignore that line, and the writer, under its lock, SHALL write its bytes to the quarantine file `quarantine/torn-<seq>-<sha256>.bin` and flush it, then truncate the segment to its last line feed and flush it, then record a `torn_tail_discarded` event with their size and hash, and report a warning, in that order, so that a crash at any point leaves either the torn line or its quarantined copy (decided by the maintainer on 2026-11-25, counter-review item 70); `<seq>` is the `seq` the torn line would have had, 12 digits.
 - **R21**: IF the output of an agent or an executor does not validate against the schema of its step, THEN THE ENGINE SHALL record a `result_rejected` event with the step, the errors with the code `result_schema` of SPEC-0002 Errors and their pointers (second counter-review B7), and a reference to the stored output by hash, count it as one retry of the step (SPEC-0002 R23), and leave every other part of the state unchanged except the closed dispatch, the hold `executor_failure` of SPEC-0002 I29 when the retries are at their limit, and the `budget_exhausted` of SPEC-0002 R29 when its executor call reaches a budget (decided by the maintainer on 2026-11-25, counter-review items 58 and 79).
-- **R22**: IF an event has a kind or a schema version the engine does not know, THEN THE ENGINE SHALL stop loading, report the line with the reason `enum`, the known values in `expected` and the minimum engine version recorded by the ledger, which is the `min_engine_version` of the last `min_engine_version_raised` before that line, or of the genesis event when there is none, and refuse every append; every engine, from 0.1.0, registers `min_engine_version_raised`, so that it reads the minimum before it meets a kind it does not know (decided by the maintainer on 2026-11-25, second counter-review B9).
-- **R23**: THE ENGINE SHALL read the format version, the hash algorithm, the canonicalisation and the line limit of a ledger from its genesis event, and refuse a ledger whose values it does not know with the reason `enum`.
+- **R22**: IF an event has a kind or a schema version the engine does not know, THEN THE ENGINE SHALL stop loading, report the line with the reason `enum`, the known values in `expected` and the minimum engine version recorded by the ledger, which is the `min_engine_version` of the last `min_engine_version_raised` before that line, or of the genesis event when there is none, and refuse every append; every engine, from 0.1.0, registers `min_engine_version_raised`, so that it reads the minimum before it meets a kind it does not know (decided by the maintainer on 2026-11-25, second counter-review B9); the minimum engine version is the `found` of the error, `{min_engine_version}`, absent before the genesis event, and for a genesis event the minimum it records itself when it is a Semantic Version, absent otherwise; the ledger is then `unsupported` (section Integrity) (#441, decided by the maintainer on 2026-12-06, review of #442). A kind is known or unknown only when it is a string, and a schema version only when it is an integer from 1: a `kind` or `schema_version` missing or of another type, or a schema version below 1, is refused with `event_schema` and the reason `missing`, `type` or `range`, and breaks the chain; a schema version earlier than the current version of its kind is migrated under R8, never reported as unknown (#441, decided by the maintainer on 2026-12-06, review of #442).
+- **R23**: THE ENGINE SHALL read the format version, the hash algorithm, the canonicalisation and the line limit of a ledger from its genesis event, and refuse a ledger whose values it does not know with the code `ledger_format_unknown` and the reason `enum`; a value is known or unknown only when it is well-formed, a format version an integer from 1 and a hash algorithm or a canonicalisation a string, while a value that is not well-formed breaks the schema of the genesis event and is refused with `event_schema` under R8 (#441, decided by the maintainer on 2026-12-06, review of #442); every line limit of at least 4,096 bytes is known, and a line limit below 4,096 bytes is not well-formed (#441, applying the decision of the maintainer of 2026-12-06, review of #442). The format version is read first: a format version the engine does not know is refused with `ledger_format_unknown`, and no other value of the genesis event is checked; with the current format version, a hash algorithm or a canonicalisation the engine does not know is refused with `ledger_format_unknown` whatever the other values are, and the other values are not checked. A well-formed format value the engine does not know makes the ledger unsupported and is never reported together with an error of another value of the genesis event, so that no ledger is quarantined because an older engine cannot read it (#441, decided by the maintainer on 2026-12-06, on the orchestrator's recommendation under the maintainer's authorization of that day). On the first line, when the parsed event is of the kind `ledger_created`, the format of the genesis event is read right after the line is parsed, before the rule of numbers and the canonical form of step 3 of the verification of a line and before steps 4 to 7 (hash, `seq`, `prev_hash` and time), all of which belong to the format of this engine; a format the engine does not know stops the line with `ledger_format_unknown` alone, without the check of the canonical form, of the chain or of the payload, and the ledger is unsupported (#441, decided by the maintainer on 2026-12-07, review of #442).
 - **R24**: THE ENGINE SHALL keep the ledger and its derived files under `<git common dir>/wayloop/` with the layout of section Storage, so that every worktree of a clone reads and writes the same ledger.
 - **R25**: WHEN events are appended, THE ENGINE SHALL rewrite the projection `state.yaml` under the lock, through a temporary file renamed over it, deterministically from the state, as the object `{revision, seq, state}` with its three members in that order and `state` in canonical order (decided by the maintainer on 2026-11-25, counter-review item 67); IF the stored projection differs from the projection of the state, THEN THE ENGINE SHALL report a warning and rewrite it.
 - **R26**: THE ENGINE SHALL treat the SQLite index as a cache built from the ledger and the summaries, record the `(seq, hash)` it was built at, bring it to the current revision with upserts keyed by `seq` before answering a query, rebuild it when its revision is not in the chain, and never read it to decide a transition.
 - **R27**: THE ENGINE SHALL set `recorded_at` of every event, a `Timestamp` in whole seconds of UTC with the suffix `Z`, from a time given to the writer as an input, use the `recorded_at` of the previous event when the given time is earlier, and IF the given time is earlier by more than `limits.lease_minutes` minutes, or by more than the default of 120 minutes before the first `limits_set`, THEN refuse the append with the code `clock_behind` (decided by the maintainer on 2026-11-25, counter-review items 9 and 81).
 - **R28**: THE ENGINE SHALL take the current time only as the explicit input of `due_events`, append the events it returns under the lock before deciding any input that changes state, command, result or observation, never call it for a command that only reads, and compute every result from recorded events, so that no envelope holds the time of the call (every input: decided by the maintainer on 2026-11-25, counter-review item 9).
-- **R29**: THE ENGINE SHALL read every number of an event by value with the number rules of `wayloop-schemas` (plan of SPEC-0001, Numbers), refuse a number that is not an integer with the reason `type` and an integer beyond `SAFE_INTEGER` in magnitude with the reason `range`, and write every integer in its canonical form, so that a stored line holding a fraction or an exponent is refused under R59.
+- **R29**: THE ENGINE SHALL read every number of an event by value with the number rules of `wayloop-schemas` (plan of SPEC-0001, Numbers), refuse a number that is not an integer with the reason `type` and an integer beyond `SAFE_INTEGER` in magnitude with the reason `range`, and write every integer in its canonical form, so that a stored line holding a fraction or an exponent is refused under R59; on a stored line, every number whose value is not an integer and every integer of 2^53 or more in magnitude is refused at step 3 of the hashing rule with `ledger_line_malformed`, the fractions first, with the reason `type` and `range` respectively, and breaks the chain (#441, decided by the maintainer on 2026-12-06, review of #442).
 - **R30**: WHEN an observation carries an `external_id` already recorded, THE ENGINE SHALL report the duplicate, which SPEC-0002 R33 leaves without effect, as a warning.
 - **R31**: WHEN the engine takes a snapshot, THE ENGINE SHALL write and flush the snapshot file `snapshots/<seq>.json`, named by the `seq` of the last event it includes, then record a `snapshot_taken` event with that sequence number, the SHA-256 and the fold version of the snapshot, start a new segment after it, ignore with a warning a snapshot whose hash differs from its event, and ignore with the warning `snapshot_orphaned` a snapshot file that no `snapshot_taken` event anchors (decided by the maintainer on 2026-11-25, counter-review item 71).
 - **R32**: WHEN the engine loads the ledger, THE ENGINE SHALL verify every event after the latest valid snapshot and its link to that snapshot; WHEN a session starts, and WHEN `wayloop ledger verify --full` runs, THE ENGINE SHALL verify every segment from the genesis event.
-- **R33**: WHILE the chain is broken or the ledger regressed, THE ENGINE SHALL answer commands that read state from the valid prefix, with a warning that names the first broken event or the regressed file.
+- **R33**: WHILE the chain is broken, the ledger regressed or the ledger unsupported, THE ENGINE SHALL answer commands that read state from the valid prefix, with a warning that names the first broken event, the regressed file or the first line it cannot read (the unsupported ledger: #441, decided by the maintainer on 2026-12-06, review of #442).
 - **R34**: WHEN a person runs the recovery of a broken or regressed ledger, THE ENGINE SHALL show the last event it keeps, require its hash as confirmation, move every line from the first broken event onward to the quarantine, and append a `ledger_recovered` event linked to the last kept event; IF the command does not come from a person through a channel of section Person-only commands, or the ledger is neither broken nor regressed, THEN THE ENGINE SHALL refuse it with the reason `state`.
 - **R35**: THE ENGINE SHALL fill a summary with the fill rule of section Roll-up, so that the result is a function of the events alone, fits its budget, and counts every dropped entry in `omitted`.
 - **R36**: THE ENGINE SHALL compute the session summary when a session ends, the issue summary when a session of the issue ends and when the issue merges, its pull request closes or its task is superseded, and the milestone summary when an issue of the milestone merges or its pull request closes, each subject at most once per input, and record each with a `summary_recorded` event that carries the budget used; until #52 builds the summaries, no `summary_recorded` is emitted (decided by the maintainer on 2026-11-25, counter-review item 80).
@@ -125,7 +125,7 @@ cites its question.
 - **R56**: THE ENGINE SHALL refuse in `files_touched` and in every recorded path an absolute path, a `..` segment or a path not in Unicode NFC, and SHALL render published text so that it cannot close its marker or code fence or notify a tracker handle (section Security rules).
 - **R57**: THE ENGINE SHALL start every ledger with one genesis event of kind `ledger_created` at sequence 0, and refuse a ledger whose first event is not a genesis event or that holds a second one.
 - **R58**: THE ENGINE SHALL compute the `hash` of an event as the SHA-256, in lower-case hexadecimal, of the UTF-8 bytes of the event without its `hash` member, serialised as canonical JSON (RFC 8785), and refuse an event whose stored `hash` differs.
-- **R59**: THE ENGINE SHALL write every event as its canonical JSON followed by one line feed, at most `line_limit_bytes` of the genesis event, and refuse on read a line that exceeds the limit, checked before it is parsed, or that is not canonical JSON, with `source` `{ledger, line}`; `decide` SHALL check the size of every event before it hashes it, record a result whose event would exceed the limit as `result_rejected` with the code `event_too_large` and its content in a blob, and refuse a command whose event would exceed it with the same code (decided by the maintainer on 2026-11-25, counter-review item 74); an observation kind whose payload holds a list that grows with the observed change, `plan_observed` and `branch_changes_observed`, is split by its adapter into parts, each one event with `part` and `parts` and its own `external_id`, and applied when its last part arrives; every other observation kind has a payload bounded below the limit (decided by the maintainer on 2026-11-25, Q15).
+- **R59**: THE ENGINE SHALL write every event as its canonical JSON followed by one line feed, at most `line_limit_bytes` of the genesis event, and refuse on read a line that exceeds the limit, checked before it is parsed, or that is not canonical JSON, with `source` `{ledger, line}`; `decide` SHALL check the size of every event before it hashes it, record a result whose event would exceed the limit as `result_rejected` with the code `event_too_large` and its content in a blob, and refuse a command whose event would exceed it with the same code (decided by the maintainer on 2026-11-25, counter-review item 74); an observation kind whose payload holds a list that grows with the observed change, `plan_observed` and `branch_changes_observed`, is split by its adapter into parts, each one event with `part` and `parts` and its own `external_id`, and applied when its last part arrives; every other observation kind has a payload bounded below the limit (decided by the maintainer on 2026-11-25, Q15). The genesis event, whose line is checked before its own `line_limit_bytes` is read, is bounded by the least line limit of any ledger, 4,096 bytes (`LINE_LIMIT_MIN_BYTES`), when it is written and when it is read (#441, decided by the maintainer on 2026-12-06, review of #442).
 - **R60**: THE ENGINE SHALL number events with `seq` from 0, each one more than the previous, and report a missing, repeated or out-of-order number with the reason `range`.
 - **R61**: THE PROJECT SHALL classify every change of a released contract of the areas `events` and `ledger` as a new version, additive changes included (section Contracts of the ledger, Q9).
 - **R62**: THE RUNTIME SHALL perform every operation of the writer on the files of section Storage through one storage interface (open, read, append, flush, truncate, rename, lock), so that tests inject a failure or an interruption at any operation and at any byte of an append (decided by the maintainer on 2026-11-25, counter-review section 3 on AC22 and AC48 and section 4, code pattern 7).
@@ -144,13 +144,13 @@ cites its question.
 - **AC8** (R16): Given a `covered` unit whose verdicts were produced on commit C0 and a merge of another pull request that edits a cited file, when `pull_request_merged` is observed with its `changed_paths` (SPEC-0002 R51), then `coverage_stale` is recorded with the unit, the merge commit as `commit` and the file, the unit is `stale` and appears in the ready work, even when the edited lines are outside the cited range; given a merge that edits no cited file, then the unit stays `covered`; given the merge of the pull request on whose merged head every verdict of the unit was produced, whose changes include the cited file, then the unit stays `covered`; given the merge of a pull request that closes no planned issue, or a `default_branch_pushed` of a commit into the default branch, that edits the cited file, then the unit is `stale` as well and `commit` names the pushed commit. Verification: TDD.
 - **AC9** (R17): Given a verdict carrying a commit other than the head of the branch as last observed, when submitted, then it is refused with the code `verdict_commit_stale` and the reason `stale`. Verification: TDD.
 - **AC10** (R60, R4): Given `examples/ledger.sequence-gap.invalid.jsonl`, when it is loaded, then the first error has the code `ledger_sequence_gap`, the reason `range`, `source` `{ledger, line}` with line 7 and `expected` holding 6. Verification: TDD.
-- **AC11** (R2, R4): Given `examples/ledger.rehashed-line.invalid.jsonl`, when it is loaded, then the error has the code `ledger_chain_broken`, the pointer `/prev_hash` of line 6, and `pointers` naming line 5. Verification: TDD.
-- **AC12** (R57, R23): Given `wayloop init` on a new clone, when the ledger is created, then line 1 is `ledger_created` with `seq` 0, `prev_hash` of 64 zeros, `format_version` 1 and `line_limit_bytes` 65,536; given a ledger whose first event is another kind, or that holds a second genesis event, then it is refused with the code `ledger_genesis`; given a genesis event with `hash_algorithm` `sha512`, then it is refused with the code `ledger_format_unknown` and the reason `enum`. Verification: TDD.
+- **AC11** (R2, R4): Given `examples/ledger.rehashed-line.invalid.jsonl`, when it is loaded, then the error has the code `ledger_chain_broken`, the pointer `/prev_hash` of line 6, and `expected` and `found.revision` holding the hash of line 5, with no pointer to another line (#441, decided by the maintainer on 2026-12-06, review of #442). Verification: TDD.
+- **AC12** (R57, R23): Given `wayloop init` on a new clone, when the ledger is created, then line 1 is `ledger_created` with `seq` 0, `prev_hash` of 64 zeros, `format_version` 1 and `line_limit_bytes` 65,536; given a ledger whose first event is another kind, or that holds a second genesis event, then it is refused with the code `ledger_genesis`; given a genesis event with `hash_algorithm` `sha512`, then it is refused with the code `ledger_format_unknown` and the reason `enum`, and the ledger is `unsupported`; given a genesis event with `format_version` 2 and `line_limit_bytes` 100, or `format_version` 2 and `hash_algorithm` 256, or `hash_algorithm` `sha512` and `line_limit_bytes` 100, then the only error is `ledger_format_unknown` and the ledger is `unsupported` (#441, decided by the maintainer on 2026-12-06, on the orchestrator's recommendation under the maintainer's authorization of that day); given a genesis event of the current format with a value that is not well-formed, such as a line limit below 4,096 bytes, a `format_version` that is a string or 0, or a `hash_algorithm` that is not a string, then it is refused with the code `event_schema` and the chain is broken (#441, review of #442); given a genesis event written in a foreign format, with `hash_algorithm` `sha512` and a `hash` and a `prev_hash` of 128 hexadecimal digits, or with an unknown `canonicalization` and a line that is not RFC 8785, then the only error is `ledger_format_unknown` and the ledger is `unsupported` (#441, decided by the maintainer on 2026-12-07, review of #442). Verification: TDD.
 - **AC13** (R18, R24): Given a ledger of N events in which each of two sessions holds a checkout of its own issue, a test binary of the runtime and two processes of it in two worktrees of one clone, each sending 1,000 `lease_renewal_requested` commands of its own session through the writer, with a clock that never ends a lease, when both finish, then the ledger holds N + 2,000 events in one valid chain, every acknowledged event is present once, and no event was appended by `due_events`; the test runs in CI on Linux, macOS and Windows. Verification: end-to-end (append path named: section 3 of the counter-review).
 - **AC14** (R19, R52): Given an expected revision after which an event named the issue of the command, when a command that changes state runs, then it is refused with `revision_stale` and the reason `stale` (SPEC-0002 Errors) and the ledger is unchanged; given an expected revision after which only events of other issues were recorded, then the command is accepted; given that accepted command, then an event on its issue that makes its expected revision stale, when the command is retried with the same `input_hash` in the same session, then the result of its recorded events is returned, nothing is appended and no `revision_stale` is reported; given two `lease_renewal_requested` of one session with the same `input_hash`, then two `lease_renewed` are recorded (second counter-review B8). Verification: TDD.
-- **AC15** (R20): Given `examples/ledger.torn-tail.invalid.jsonl`, when a reader loads it, then the partial line is ignored and nothing is moved; when the writer next takes the lock, then the partial line is moved to the quarantine, a `torn_tail_discarded` event follows line 31, the chain is valid and a warning `ledger_torn_tail` is reported; given a malformed line that is not the last one, then nothing is moved and the error of R59 is reported. Verification: TDD.
+- **AC15** (R20): Given `examples/ledger.torn-tail.invalid.jsonl`, when a reader loads it, then the partial line is ignored and nothing is moved; when the writer next takes the lock, then the partial line is moved to the quarantine, a `torn_tail_discarded` event follows line 23, the chain is valid and a warning `ledger_torn_tail` is reported; given a malformed line that is not the last one, then nothing is moved and the error of R59 is reported. Verification: TDD.
 - **AC16** (R21): Given an executor result that misses a required field, when it is returned, then a `result_rejected` event is recorded with the error pointer and the hash of the stored output, the retries of the step increase by one, and the state differs from the previous one only in the retries, the closed dispatch and the last event `(seq, hash)`; given the retries at their limit, then the hold `executor_failure` is added too (counter-review item 79). Verification: TDD.
-- **AC17** (R22): Given an event of kind `future_kind` or of `schema_version` 99, when the ledger is loaded, then loading stops with the codes `event_kind_unknown` or `event_version_unknown`, the reason `enum`, the known values in `expected` and the recorded minimum engine version, and an append is refused. Verification: TDD.
+- **AC17** (R22): Given an event of kind `future_kind` or of `schema_version` 99, when the ledger is loaded, then loading stops with the codes `event_kind_unknown` or `event_version_unknown`, the reason `enum`, the known values in `expected` and the recorded minimum engine version, the ledger is `unsupported` and an append is refused; given an event whose `kind` or `schema_version` is missing or of another type, or whose `schema_version` is 0, then it is refused with the code `event_schema` and the chain is broken; given a line that holds both a code of a broken chain, such as a wrong `prev_hash`, and an unknown kind, then the ledger is `broken` (#441, review of #442). Verification: TDD.
 - **AC18** (R8): Given a ledger fixture with events of schema version 1 of a kind whose current version is 2, when it is loaded, then every event is migrated in memory, the hash is checked on the stored bytes, the files are unchanged byte for byte, and the projection equals that of the same ledger written in version 2. Verification: TDD, with one fixture per released version.
 - **AC19** (R8, R39): Given a published issue summary of schema version 1 while the current version is 2, when it is read back, then its hash is checked on the published JSON, it is migrated and validates against version 2. Verification: TDD.
 - **AC20** (R24): Given the main worktree and a second worktree of one clone, when `wayloop status` runs in each, then both report the same `meta.revision`. Verification: end-to-end.
@@ -159,7 +159,7 @@ cites its question.
 - **AC23** (R26): Given a deleted index, when `wayloop history` runs, then the index is rebuilt and the result equals the result before deletion; given an index built at a revision that is not in the chain, then it is rebuilt; given the same events upserted twice, then the index is unchanged; given any content of the index, then the next step is the same. Verification: property test.
 - **AC24** (R27): Given a writer clock that moves 30 minutes backwards between two appends with a lease of 120 minutes, when the second event is recorded, then its `recorded_at` equals that of the first; given a clock 3 hours behind, then the append is refused with `clock_behind`; given any appended event, then `recorded_at` matches `YYYY-MM-DDTHH:MM:SSZ`. Verification: TDD, with a fake clock.
 - **AC25** (R28): Given one ledger, when `wayloop status` and `wayloop history` run at two different clock times with the same input, then the two envelopes are byte-identical and the ledger is unchanged. Verification: contract test.
-- **AC26** (R29): Given a payload holding `1.5` or 2^53, when it is appended, then it is refused with the code `event_schema`, the reason `type` or `range` and the pointer of the number; given a payload holding `1.0` or `1e3`, then the appended line holds `1` or `1000`; given a stored line holding `1.0`, then it is refused with `ledger_line_malformed` and the reason `syntax`. Verification: TDD.
+- **AC26** (R29): Given a payload holding `1.5` or 2^53, when it is appended, then it is refused with the code `event_schema`, the reason `type` or `range` and the pointer of the number; given a payload holding `1.0` or `1e3`, then the appended line holds `1` or `1000`; given a stored line holding `1.0`, then it is refused with `ledger_line_malformed` and the reason `syntax`; given a stored line holding 2^53 or 2^53+1, then it is refused with `ledger_line_malformed` and the reason `range` at the pointer of the number, and the chain is broken (#441, decided by the maintainer on 2026-12-06, review of #442). Verification: TDD.
 - **AC27** (R30): Given the merge of pull request 31 observed twice by the tracker adapter, when both observations are processed, then one `pull_request_merged` event exists and the second gives the warning `event_duplicate`; given two check suites on one head, then both are recorded. Verification: TDD.
 - **AC28** (R7, R31): Given a ledger of random events and a snapshot taken at a random sequence, when the state is loaded from the snapshot plus the tail, then it is byte-identical to the state of a full replay. Verification: property test.
 - **AC29** (R31, R7, R54): Given a snapshot file whose content was changed, or whose fold version differs from that of the engine, when the ledger is loaded, then a warning `snapshot_mismatch` names it and the state is loaded from the previous valid snapshot or from the genesis event. Verification: TDD.
@@ -189,7 +189,7 @@ cites its question.
 - **AC53** (R53): Given a ledger whose minimum engine version is 0.1.0, when an engine of version 0.3.0 first appends a kind introduced in 0.3.0, then `min_engine_version_raised` with 0.3.0 precedes it; when an engine of version 0.2.0 loads that ledger, then it stops with the code `event_kind_unknown` and reports 0.3.0, read from the `min_engine_version_raised` it knows; given an engine of version 0.1.0, then it does the same, since 0.1.0 registers `min_engine_version_raised` (second counter-review B9). Verification: TDD.
 - **AC54** (R55): Given a tracker holding a published hand-over and an issue summary of issue 12, a forged summary from another account and a new clone, when `wayloop init` runs, then two `publication_imported` events are recorded, the forged one is ignored, the next hand-over is `HANDOVER-12-2` and the resume pack of issue 12 holds the imported ones. Verification: TDD.
 - **AC55** (R56): Given a hand-over whose `files_touched` holds `/etc/passwd`, `../x` or a path in NFD, when submitted, then each is refused with its pointer; given a ruling whose text holds a marker of R38, a run of four backticks and a tracker handle, when the summary is rendered, then the marker is escaped, the fence is longer than four backticks and the handle notifies nobody. Verification: TDD.
-- **AC56** (R2, R57, R58, R59, R60): Given `examples/ledger.valid.jsonl`, when it is verified, then it passes, every line is canonical, every `prev_hash` equals the `hash` of the previous line, no lease ends between two events of one session, and the revision is `27765ee853d32a87cf9a58811891449fa18c103f1ea96854c95deb9e059c0c0c`, which task T3 replaces with the revision of the regenerated fixture (section Examples, second counter-review B11). Verification: contract test.
+- **AC56** (R2, R57, R58, R59, R60): Given `examples/ledger.valid.jsonl`, when it is verified, then it passes, every line is canonical, every `prev_hash` equals the `hash` of the previous line, no lease ends between two events of one session, and the revision is `fa0cd1906ed41653cfaa94f53ff3cad4492b7ce6010f3a5b956253436e5c2a02`, the revision of the fixture regenerated by task T3 of `specs/0002-state-machine/tasks.md` (section Examples, second counter-review B11; #441). Verification: contract test.
 - **AC57** (R58): Given any event object and any permutation of the order of its members, when hashed, then the hash is the same and equals the SHA-256 of the canonical bytes without `hash`. Verification: property test.
 - **AC58** (R59): Given `examples/ledger.non-canonical.invalid.jsonl`, when it is loaded, then the error has the code `ledger_line_malformed`, the reason `syntax` and `source` `{ledger, line}` with line 3; given a line one byte above the line limit, then the reason is `length` and the line is not parsed. Verification: TDD.
 - **AC59** (R15): Given a review result whose vote cites `{role: code, file: crates/a.rs, line: 10, end_line: 20}` and `{role: test, file: crates/a.rs, line: 40, end_line: 52}`, produced on the head of the branch with a clean working tree, when it is accepted, then its `coverage_verdict` holds that `commit`, `dirty` `false` and the two citations as given; given a vote without `commit` or without `dirty`, then the result is recorded as `result_rejected` with the reason `missing` at the pointer of the field. Verification: TDD.
@@ -383,7 +383,9 @@ The catalogue holds 68 kinds; `subject_resumed` was added on 2026-11-25 (counter
 checklist kinds on 2026-11-29 (#376, decided by the maintainer on 2026-11-29), and
 `issue_base_moved` and `pull_request_checks_requested` the same day (#376, SPEC-0002 second critic
 pass, A2 and B2 of #370, decided by the maintainer on 2026-11-29). A stopped ledger is not an event: a broken chain cannot be
-appended to, and SPEC-0002 reports it with the stop reason `ledger_broken`.
+appended to, and SPEC-0002 reports it with the stop reason `ledger_broken`; an unsupported
+ledger cannot be appended to either, and SPEC-0002 reports it with the stop reason
+`ledger_unsupported` (#441, decided by the maintainer on 2026-12-06, review of #442).
 
 ### Payloads
 
@@ -590,19 +592,33 @@ UTF-16 code units, with a key outside the Basic Multilingual Plane; escapes of c
 characters; accented letters written as UTF-8; and the refused inputs.
 
 Verification of a line, in this order, stopping at the first line that fails and reporting
-every error of that line:
+every error of that line. On the first line, when the parsed event is of the kind
+`ledger_created`, the format of the genesis event is read right after the line is parsed in
+step 3, before its rule of numbers and its canonical form and before steps 4 to 7: a format the
+engine does not know (R23) stops the line with `ledger_format_unknown` alone, and no other step
+checks it, since the canonical form, the numbers, the hash and the chain of a ledger of another
+format follow that format (#441, decided by the maintainer on 2026-12-07, review of #442).
 
 1. It ends with a line feed; the last line of the last segment without one is a torn tail (R20),
    and any other line without one is `ledger_line_malformed` with the reason `syntax` (decided by
    the maintainer on 2026-11-25, counter-review item 69).
-2. Its size is within the line limit, checked before it is parsed (R59).
-3. It is UTF-8, parses as JSON, holds only numbers whose value is an integer (R29) and equals
-   its canonical form (R59).
+2. Its size is within the line limit, checked before it is parsed (R59); the line feed is searched
+   for within the line limit, and the genesis line within 4,096 bytes (#441, decided by the maintainer on 2026-12-06, review of #442).
+3. It is UTF-8, parses as JSON, holds only numbers whose value is an integer and integers below
+   2^53 in magnitude (R29), reported with `ledger_line_malformed` and the reason `type` for the
+   fractions, then `range` for the integers beyond the safe range (#441, decided by the maintainer on 2026-12-06, review of #442), and equals its
+   canonical form (R59).
 4. Its `hash` is correct (R58).
 5. Its `seq` is one more than the previous (R60); the first is the genesis event (R57).
 6. Its `prev_hash` equals the `hash` of the previous line (R2).
 7. Its `recorded_at` is not earlier than that of the previous line (`ledger_time_order`).
-8. Its kind and version are known (R22), and it validates against their schema (R8).
+8. Its kind is a string and its version an integer from 1, else `event_schema`; both are known
+   (R22); and it validates against their schema and reads into the type of its kind (R8); the
+   core makes this check with the schemas of the kinds loaded once. An error of this step is
+   not reported again when an earlier step of the line reported its condition: a first line
+   without a `kind` is reported only as `ledger_genesis` (#441, decided by the maintainer on
+   2026-12-06, review of #442), and a genesis event whose format is unknown never reaches this
+   step (#441, decided by the maintainer on 2026-12-07, review of #442).
 
 The revision of SPEC-0004 R12 and ADR 0009 C6 is the `hash` of the last event. The SHA-256 of a
 summary, a snapshot or another JSON document is computed on its canonical JSON, without the final
@@ -730,12 +746,16 @@ published summaries cite revisions that the chain does not hold (R49, R50).
 | Line over the limit | `ledger_line_malformed` | `length` | Broken chain |
 | Line not UTF-8, not JSON or not canonical, such as a stored `1.0` or `1e3`, or a line other than the last without a final line feed | `ledger_line_malformed` | `syntax` | Broken chain |
 | Number whose value is not an integer, such as `1.5` | `ledger_line_malformed` | `type` | Broken chain |
+| Integer of 2^53 or more in magnitude (#441, decided by the maintainer on 2026-12-06, review of #442) | `ledger_line_malformed` | `range` | Broken chain |
 | Stored `hash` wrong | `ledger_hash_mismatch` | `conflict` | Broken chain |
 | `seq` not one more than the previous | `ledger_sequence_gap` | `range` | Broken chain |
 | `prev_hash` not the previous `hash` | `ledger_chain_broken` | `conflict` | Broken chain |
 | First event not genesis, or a second genesis | `ledger_genesis` | `missing`, `conflict` | Broken chain |
 | `recorded_at` earlier than the previous | `ledger_time_order` | `range` | Broken chain |
 | Derived file or publication ahead of the chain | `ledger_regressed` | `conflict` | Appends refused (R49) |
+| Kind, a string, or schema version, an integer from 1, the engine does not know | `event_kind_unknown`, `event_version_unknown` | `enum` | Unsupported ledger (R22) |
+| Format version, an integer from 1, or hash algorithm or canonical form, a string, of the genesis event that the engine does not know | `ledger_format_unknown` | `enum` | Unsupported ledger (R23) |
+| Event that does not validate against the schema of its kind or does not read into its type, a `kind` or `schema_version` missing or ill-typed (#441, decided by the maintainer on 2026-12-06, review of #442), or a line limit below 4,096 bytes in a genesis event of a known format (#441, applying the decision of the maintainer of 2026-12-06, review of #442) | `event_schema` | as in section Errors | Broken chain (R8), without a `found` (section Errors) |
 
 On a broken chain or a regressed ledger the engine refuses every append (R4, R49), answers reads
 from the valid prefix with a warning (R33), and the loop stops with the stop reason
@@ -743,6 +763,21 @@ from the valid prefix with a warning (R33), and the loop stops with the stop rea
 (SPEC-0002 R5). The report carries `source` `{ledger, line}` with the segment and the line
 (section Contracts of the ledger), the pointer into the event, the `expected` value, and in
 `found` the value found, `seq` and the revision of the last valid event (R4).
+
+On an unsupported ledger the engine stops loading at the line and refuses every append, as on a
+broken chain, answers reads from the valid prefix with a warning (R33), and the loader passes the
+integrity `unsupported` to `next_steps`, which proposes no action and reports the stop reason
+`ledger_unsupported` of SPEC-0002, saying that the engine must be upgraded: the ledger is not
+damaged, it needs an engine that reads it, so it is never recovered under R34. The values of
+the integrity are `valid`, `broken`, `regressed` and `unsupported`. The integrity is read from
+the codes of the line that stopped loading, from two lists of `wayloop-schemas` built once:
+`broken` for a code of `BROKEN_CHAIN` or `event_schema`, `unsupported` for a code of
+`UNSUPPORTED`, the codes whose effect is "Unsupported ledger" above; a line that
+holds both is broken, since its damage is recovered first. This rule does not apply to a genesis
+event of a format the engine does not know: its line stops with `ledger_format_unknown` alone
+before any check of damage, so it is always unsupported (R23) (#441, decided by the maintainer on 2026-12-07, review of #442). A failure of the engine (the reason
+`internal`) is neither: the loader reports it as an internal error, exit code 5 (ADR 0009 C7),
+and passes no integrity to `next_steps` (#441, decided by the maintainer on 2026-12-06, review of #442).
 
 Recovery (R34). Only a person recovers, through a channel of section Person-only commands:
 
@@ -996,7 +1031,7 @@ not ready (SPEC-0002 R19).
 | R2, R4 | `ledger_chain_broken` | `conflict` | refusal |
 | R57 | `ledger_genesis` | `missing`, `conflict` | refusal |
 | R58 | `ledger_hash_mismatch` | `conflict` | refusal |
-| R59, R29 | `ledger_line_malformed` | `syntax`, `length`, `type` | refusal |
+| R59, R29 | `ledger_line_malformed` | `syntax`, `length`, `type`, `range` (`range`: #441, decided by the maintainer on 2026-12-06, review of #442) | refusal |
 | R59 | `event_too_large` | `length` | refusal for a command; recorded (`result_rejected`) for a result |
 | R60 | `ledger_sequence_gap` | `range` | refusal |
 | R63 | `ledger_missing` | `missing` | refusal, exit code 3 |
@@ -1034,57 +1069,58 @@ other code of this table carries it (second counter-review S5):
 
 | Code | `found` |
 | --- | --- |
-| Every code whose effect is "Broken chain" in section Integrity (R4) | `{value, seq, revision}`: the value found at the pointer, a scalar (a string, a number or a boolean), absent when the line does not parse (the scalar: #355, decided by the maintainer on 2026-11-28); the `seq` of the line as stored, absent when it cannot be read; and the revision of the last valid event, absent when no event before the line is valid |
+| Every code whose effect is "Broken chain" in section Integrity (R4), `event_schema` excepted, which carries no `found` on a stored line as on an append, since a code keeps one shape of `found` (#441, applying the decision of the maintainer of 2026-12-06, review of #442) | `{value, seq, revision}`: the value found at the pointer, a scalar (a string, a number or a boolean), absent when the line does not parse or the value at the pointer is not a scalar (the scalar: #355, decided by the maintainer on 2026-11-28); the `seq` of the line as stored, absent when it cannot be read; and the revision of the last valid event, absent when no event before the line is valid |
 | `checkout_held` (R10) | `{holder, lease_ends_at}`: the holder of the checkout and the end of the lease of its session, a `Timestamp` |
 | `handover_budget` (R12) | The measured size, in size tokens, an integer |
 | `checkout_not_held` (R48) | The holder of the checkout of the issue, or of the session named, a handle; absent when the issue has no checkout |
+| `event_kind_unknown`, `event_version_unknown` (R22) | `{min_engine_version}`: the minimum engine version the ledger records before the line, that of the last `min_engine_version_raised` or of the genesis event, and for a genesis event its own when it is a Semantic Version; absent before the genesis event, or for a genesis event whose own is not a Semantic Version (#441, decided by the maintainer on 2026-12-06, review of #442) |
 
 ## Examples
 
 `examples/` holds fixtures computed with the hashing rule above, and `.gitattributes` keeps
 their bytes as written on every platform. The ledgers form one story: issue 12 worked in two
 sessions by two executors, a ruling, a failed and a passed check run on two heads, the wait at
-`merge`, a review, the merge, the summaries and their publications. They hold the kinds owned by
-this specification plus the `limits_set` and `plan_observed` of SPEC-0002 that the leases, the
-budgets and the milestone membership read; the other kinds of SPEC-0002, such as the steps and
-the gates, change no summary and are left out.
+`merge`, a review and the merge. They hold the kinds owned by this specification plus the
+`limits_set`, `policy_set` and `plan_observed` of SPEC-0002 that `wayloop init`, the leases, the
+budgets and the milestone membership record; the other kinds of SPEC-0002, such as the steps and
+the gates, are left out.
 
-The ledger fixtures were written before the amendments of 2026-11-25 and contradict them
-(second counter-review B11): in `ledger.valid.jsonl`, line 2 carries `budgets.intake`, which is
-removed, and lacks the `policy_set` with `project_name` that `wayloop init` records (SPEC-0002
-`genesis`); line 3 carries the external identifier `plan:<sha>:1` without
-`previous_plan_sha256`, where the form is now `plan:<previous>:<sha>:<part>`, and carries
-`specifications` and `requirements`, now `specification` (#356); lines 6, 9 and 20
-carry `turns`, now `model_turns`; line 23 carries the reason `awaiting_merge`, which is removed,
-and a release caused by `check_suite:5002`, where SPEC-0002 I44 now releases the checkout at the
-result of the `pull_request` step; and the file holds `ruling_recorded`, `summary_recorded` and
-`summary_published`, which 0.1.0 does not register. Every ledger derived from it inherits these
-lines. Until task T3 of `specs/0002-state-machine/tasks.md` regenerates them with the hashing
-rule, to the amended payloads and with the kinds that 0.1.0 registers only, and states the new
-revision in AC56 and the new line numbers in AC2, AC10, AC11, AC15, AC50, AC58 and in the table
-below, the ledger fixtures, their line numbers and the revision of AC56 are not normative
-(decided by the maintainer on 2026-11-25, second counter-review B11). The regenerated ledger keeps
-a line with accented letters stored as UTF-8. The summary fixtures and the lines that cite them
-are rewritten by the task that builds the summaries (#52).
+The ledger fixtures were regenerated by task T3 of `specs/0002-state-machine/tasks.md` (#441) to
+the amendments of 2026-11-25 and 2026-11-29 (second counter-review B11), with
+`scripts/ledger_examples.py`, which hashes them independently of the crates under test: they hold
+only kinds that 0.1.0 registers (R65); `wayloop init` records `ledger_created`, the first
+`limits_set`, without `budgets.intake`, and the first `policy_set`, with `project_name` (SPEC-0002
+`genesis`); the plan observation carries the external identifier `plan:<previous>:<sha>:<part>`
+and `specification`; a new head carries `pull_request:<number>:head:<previous_sha>:<sha>`; the
+executor calls carry `model_turns`; the hand-over of the first session is followed by the
+`ruling_recorded` of its ruling, which 0.1.0 registers (R65), then the release and the session
+end, in the order of SPEC-0002 S2 (R80) (#441, decided by the maintainer on 2026-12-06, review of #442); and the second session releases its checkout with the reason `awaiting_checks` at the
+result of its `pull_request` step, caused by the `dispatch` of that step (SPEC-0002 I44). The
+fixtures, their line numbers and the revision of AC56 are normative. The summary fixtures are
+outside the slice and stay as they were written: no line of the regenerated ledger cites them,
+and the task that builds the summaries (#52) rewrites them with the lines that record and publish
+them.
 
 | File | Expected result |
 | --- | --- |
-| `ledger.valid.jsonl` | Valid; 32 events; revision of AC56; no lease ends between two events of one session (not normative until T3 regenerates it) |
+| `ledger.valid.jsonl` | Valid; 24 events; revision of AC56; no lease ends between two events of one session |
 | `ledger.edited-line.invalid.jsonl` | Line 5 payload changed without a new hash: `ledger_hash_mismatch` at line 5 |
-| `ledger.rehashed-line.invalid.jsonl` | Line 5 changed and hashed again: `ledger_chain_broken` at line 6, `pointers` naming line 5 |
+| `ledger.rehashed-line.invalid.jsonl` | Line 5 changed and hashed again: `ledger_chain_broken` at line 6, `expected` and `found.revision` holding the hash of line 5 |
 | `ledger.sequence-gap.invalid.jsonl` | Line 7 removed: `ledger_sequence_gap` at line 7, expected 6 |
 | `ledger.non-canonical.invalid.jsonl` | Line 3 with white space: `ledger_line_malformed`, `syntax`, line 3 |
 | `ledger.time-order.invalid.jsonl` | Line 9 with a `recorded_at` earlier than line 8, hashed again with the lines after it: `ledger_time_order` at line 9 |
-| `ledger.torn-tail.invalid.jsonl` | Line 32 cut without its line feed: ignored by readers; `ledger_torn_tail` warning and 31 valid events after the repair |
-| `summary.session.handed-over.valid.json` | Session summary with a hand-over; its SHA-256 is in line 15 |
-| `summary.issue.handed-over.valid.json` | Issue summary at the end of that session; line 16 |
-| `summary.session.completed.valid.json` | Session that ended while the issue waited at `merge`, without a hand-over; line 25 |
-| `summary.issue.awaiting-merge.valid.json` | Issue summary at the end of that session; line 26 |
-| `summary.issue.merged.valid.json` | Issue summary after the merge; line 29, published in line 31 |
-| `summary.milestone.valid.json` | Milestone summary of M1; line 30, published in line 32 |
+| `ledger.torn-tail.invalid.jsonl` | Line 24 cut without its line feed: ignored by readers; `ledger_torn_tail` warning and 23 valid events after the repair |
+| `summary.session.handed-over.valid.json` | Session summary with a hand-over |
+| `summary.issue.handed-over.valid.json` | Issue summary at the end of that session |
+| `summary.session.completed.valid.json` | Session that ended while the issue waited at `merge`, without a hand-over |
+| `summary.issue.awaiting-merge.valid.json` | Issue summary at the end of that session |
+| `summary.issue.merged.valid.json` | Issue summary after the merge |
+| `summary.milestone.valid.json` | Milestone summary of M1 |
 | `canonicalization.vectors.json` | Vectors of AC49: inputs, canonical forms and hashes, and refused inputs with their reason |
 
-The hand-over is published in line 17. Line 7 holds accented letters, stored as UTF-8.
+Lines 12 and 13, the hand-over and its ruling, hold accented letters, stored as UTF-8. Line 5,
+`session_started`, is the line that `ledger.edited-line.invalid.jsonl` and
+`ledger.rehashed-line.invalid.jsonl` change.
 
 ## Alignment with SPEC-0002
 
@@ -1099,7 +1135,9 @@ SPEC-0002 and this specification share the catalogue above. In particular:
 - approvals and answers arrive as `approval_recorded` and `question_answered` with a person as
   actor; questions are gates of kind `question`; an approved plan change is a `gate_resolved`;
 - staleness of an expected revision is scoped as in SPEC-0002 section Revisions;
-- a broken or regressed ledger is the stop reason `ledger_broken`;
+- a broken or regressed ledger is the stop reason `ledger_broken`, and an unsupported ledger
+  the stop reason `ledger_unsupported` (#441, decided by the maintainer on 2026-12-06, review
+  of #442);
 - the votes of `review` are recorded as `coverage_verdict` and tallied by SPEC-0002 R9; the stale
   units of R16 are recorded by SPEC-0002 R51 when a merge is observed and listed in the ready
   work by SPEC-0002 R50.

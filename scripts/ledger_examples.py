@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "specs" / "0003-ledger" / "examples"
 VALID = "ledger.valid.jsonl"
 GENESIS_PREV = "0" * 64
+# The largest magnitude of an integer of the contracts, 2^53 - 1 (SPEC-0003 R29).
+SAFE_INTEGER = 2**53 - 1
 
 # The members of a payload that hold the handle of a person, or a list of handles. A deliberate
 # copy of the members typed `TrackerHandle` in the event contracts: the script must not use the
@@ -41,8 +43,10 @@ NON_CANONICAL_LINE = 3
 REMOVED_LINE = 7
 OUT_OF_ORDER_LINE = 9
 OUT_OF_ORDER_TIME = "2027-01-15T11:00:00Z"
-EDITED_WORKTREE = "wayloop-13"
-# The torn tail keeps the last line up to the first digits of its `sha256`, without line feed.
+# The edit of the line `EDITED_LINE`: the member of its payload and the value written there.
+EDITED_MEMBER = ("mode", "unattended")
+# The torn tail keeps the last line up to the first digits of its `hash`, without line feed.
+TORN_MEMBER = '"hash":"'
 TORN_DIGITS = 4
 
 Event = dict[str, Any]
@@ -63,8 +67,10 @@ class OutsideCanonicalDomainError(ValueError):
 
 def check_canonical_domain(value: Any) -> None:
     """Refuse a value outside the domain where `json.dumps` is the canonical form: a number that
-    is not an integer, or a key outside ASCII."""
+    is not an integer, an integer beyond `SAFE_INTEGER` in magnitude, or a key outside ASCII."""
     if isinstance(value, float):
+        raise OutsideCanonicalDomainError(value)
+    if isinstance(value, int) and not isinstance(value, bool) and abs(value) > SAFE_INTEGER:
         raise OutsideCanonicalDomainError(value)
     if isinstance(value, dict):
         for key, member in value.items():
@@ -128,7 +134,8 @@ def fixtures(source: str) -> dict[str, str]:
     out = {VALID: lines(valid)}
 
     edited = copy(valid)
-    edited[EDITED_LINE - 1]["payload"]["worktree"] = EDITED_WORKTREE
+    member, value = EDITED_MEMBER
+    edited[EDITED_LINE - 1]["payload"][member] = value
     out["ledger.edited-line.invalid.jsonl"] = lines(edited)
 
     rehashed = copy(edited)
@@ -149,7 +156,7 @@ def fixtures(source: str) -> dict[str, str]:
     out["ledger.time-order.invalid.jsonl"] = lines(chained(late, OUT_OF_ORDER_LINE - 1))
 
     last = canonical(valid[-1])
-    cut = last.index('"sha256":"') + len('"sha256":"') + TORN_DIGITS
+    cut = last.index(TORN_MEMBER) + len(TORN_MEMBER) + TORN_DIGITS
     out["ledger.torn-tail.invalid.jsonl"] = lines(valid[:-1]) + last[:cut]
     return out
 
@@ -158,15 +165,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="fail when a fixture differs")
     args = parser.parse_args(argv)
-    source = (EXAMPLES / VALID).read_text(encoding="utf-8")
+    source = (EXAMPLES / VALID).read_bytes().decode("utf-8")
     differ = []
     for name, text in fixtures(source).items():
         path = EXAMPLES / name
-        if path.read_text(encoding="utf-8") == text:
+        # Bytes, not text: the fixtures keep their line feeds on every platform.
+        if path.read_bytes() == text.encode("utf-8"):
             continue
         differ.append(name)
         if not args.check:
-            path.write_text(text, encoding="utf-8")
+            path.write_bytes(text.encode("utf-8"))
     if args.check and differ:
         print(f"Ledger fixtures differ from their generation: {', '.join(differ)}.")
         print("Run: uv run python scripts/ledger_examples.py")

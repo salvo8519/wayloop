@@ -50,7 +50,7 @@ def test_a_handle_has_one_spelling_and_normalising_is_idempotent() -> None:
 
 
 def test_a_value_outside_the_canonical_domain_is_refused() -> None:
-    for value in ({"n": 1.5}, {"perch\u00e9": 1}, [{"n": 0.5}]):
+    for value in ({"n": 1.5}, {"perch\u00e9": 1}, [{"n": 0.5}], {"n": 2**53}, [-(2**53)]):
         with pytest.raises(examples.OutsideCanonicalDomainError):
             examples.canonical(value)
 
