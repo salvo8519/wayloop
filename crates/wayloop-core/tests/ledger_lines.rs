@@ -706,6 +706,68 @@ fn ac12_a_ledger_starts_with_one_genesis_event_of_a_known_format() {
     }
 }
 
+/// The line of a genesis event written by an engine of another format: `payload` changed by
+/// `change`, `prev_hash` and `hash` as given and never computed by [`event_hash`], and the text
+/// of its canonical JSON changed by `write`.
+fn foreign_genesis(
+    change: impl FnOnce(&mut Map<String, Value>),
+    hashes: (&str, &str),
+    write: impl FnOnce(String) -> String,
+) -> String {
+    let mut event = genesis_with(change);
+    event.insert("seq".to_owned(), 0.into());
+    event.insert("prev_hash".to_owned(), hashes.0.into());
+    event.insert("hash".to_owned(), hashes.1.into());
+    format!("{}\n", write(canonical_json(&Value::Object(event))))
+}
+
+#[test]
+fn ac12_a_genesis_event_of_a_foreign_format_is_reported_once_and_never_as_damage() {
+    // A genuine foreign genesis: its format is read right after the line is parsed, before the
+    // canonical form, the chain and the schema of its kind, which belong to the format of this
+    // engine (#441, decided by the maintainer on 2026-12-07, review of #442).
+    let sha512 = foreign_genesis(
+        |payload| {
+            payload.insert("hash_algorithm".to_owned(), "sha512".into());
+        },
+        (&"0".repeat(128), &"ab".repeat(64)),
+        |text| text,
+    );
+    // A foreign canonical form, which this engine does not write: a space after every comma.
+    let canonicalization = foreign_genesis(
+        |payload| {
+            payload.insert("canonicalization".to_owned(), "jcs2".into());
+        },
+        (&"0".repeat(64), &"cd".repeat(32)),
+        |text| text.replace(",\"", ", \""),
+    );
+    // A foreign format version whose payload holds an integer beyond the safe range of this
+    // engine, which a newer format may allow.
+    let format_version = foreign_genesis(
+        |payload| {
+            payload.insert("format_version".to_owned(), 2.into());
+            payload.insert("ledger_size".to_owned(), json!(9_007_199_254_740_993_u64));
+        },
+        (&"0".repeat(64), &"ef".repeat(32)),
+        |text| text,
+    );
+    for (member, text) in [
+        ("hash_algorithm", sha512),
+        ("canonicalization", canonicalization),
+        ("format_version", format_version),
+    ] {
+        let verified = verify(&segment(), text.as_bytes());
+        assert_eq!(verified.codes(), [LEDGER_FORMAT_UNKNOWN.id()], "{member}");
+        let error = verified.stopped().unwrap().report().first().clone();
+        assert_eq!(error.reason(), Reason::Enum, "{member}");
+        assert_eq!(error.pointer().as_str(), format!("/payload/{member}"));
+        assert_eq!(error.location(), Some(&at_line(1)), "{member}");
+        assert_eq!(verified.integrity(), Integrity::Unsupported, "{member}");
+        assert!(verified.chain().refuses_appends(), "{member}");
+        assert!(verified.chain().last().is_none(), "{member}");
+    }
+}
+
 #[test]
 fn ac17_a_kind_or_a_version_the_engine_does_not_know_stops_loading() {
     let raised = event(

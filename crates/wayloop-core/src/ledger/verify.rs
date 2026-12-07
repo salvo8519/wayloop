@@ -12,6 +12,10 @@
 //! its kind is a string and its version an integer from 1, both known, and it validates against
 //! the schema of its kind and reads into its type. The genesis event gives the format of the
 //! ledger, which the engine must know (R23), and its line limit, which every later line keeps.
+//! The format of a first line that names the genesis event is read right after it is parsed:
+//! a format the engine does not know stops the line with `ledger_format_unknown` alone, before
+//! the rule of numbers, the canonical form and steps (4) to (8), which belong to the format of
+//! this engine (#441, decided by the maintainer on 2026-12-07, review of #442).
 //!
 //! The integrity of a ledger that stops is read from the codes of the line, from two lists of
 //! `wayloop-schemas`: `broken` for a code of [`BROKEN_CHAIN`] or `event_schema`, a damaged line
@@ -202,9 +206,6 @@ struct Header<'a> {
     /// Whether `ledger_genesis` already reported the `kind` of the line, so that a missing or
     /// ill-typed kind is reported once.
     kind_reported: bool,
-    /// Whether the event is checked against the schema of its kind: not for a genesis event of
-    /// a format the engine does not know.
-    validate: bool,
 }
 
 impl<'s> Chain<'s> {
@@ -377,6 +378,19 @@ impl<'s> Chain<'s> {
                 return Err(self.malformed(place, &message, Reason::Syntax, None));
             }
         };
+        // The format of a genesis event, read right after the line is parsed: a format the
+        // engine does not know stops the line with `ledger_format_unknown` alone, before the
+        // rule of numbers, the canonical form, the chain and the schema of its kind, which all
+        // belong to the format of this engine (#441, decided by the maintainer on 2026-12-07,
+        // review of #442).
+        let format = match event.as_object() {
+            Some(members) if self.last.is_none() && names_genesis(members) => {
+                genesis_format(members).map_err(|error| {
+                    Stopped::new(ErrorReport::single(error.with_location(place.source())))
+                })?
+            }
+            _ => None,
+        };
         // Every number refused by the rule of numbers (R29): the numbers whose value is not an
         // integer, then the integers beyond the safe range, each in a list of its own, so that
         // the integers never hide a fraction (#441, decided by the maintainer on 2026-12-06,
@@ -423,20 +437,13 @@ impl<'s> Chain<'s> {
         };
         let hash = event_hash(members);
         let mut errors = KeptErrors::default();
-        let (format, schema_errors) = {
+        let schema_errors = {
             let mut push = |error: Error| errors.push(error.with_location(place.source()));
             self.check_hash(&mut push, &parsed, &hash);
             self.check_seq(&mut push, &parsed);
             let genesis = self.check_genesis(&mut push, &parsed);
             self.check_prev_hash(&mut push, &parsed);
             self.check_time(&mut push, &parsed);
-            // The format of a genesis event: unknown, or not read when a value is ill-formed,
-            // which the schema of its kind reports.
-            let format = if genesis {
-                genesis_format(members).map_err(|error| push(*error))
-            } else {
-                Ok(None)
-            };
             // The minimum a genesis event records is its own (R22), when it is a version.
             let own = payload_text(members, member::MIN_ENGINE_VERSION)
                 .filter(|text| accepts(Format::SemanticVersion, text))
@@ -450,12 +457,8 @@ impl<'s> Chain<'s> {
                 // The first line names no genesis event: `ledger_genesis` already reported its
                 // `kind`.
                 kind_reported: self.last.is_none() && !genesis,
-                // A ledger of a format the engine does not know is not read against the
-                // schemas of this engine: the format is reported once (review of #442).
-                validate: format.is_ok(),
             };
-            let schema_errors = self.check_kind(&mut push, &parsed, &header);
-            (format.ok().flatten(), schema_errors)
+            self.check_kind(&mut push, &parsed, &header)
         };
         let (kept, counted) = schema_errors.into_parts();
         for error in kept {
@@ -512,7 +515,7 @@ impl<'s> Chain<'s> {
     /// is. Whether the line is the genesis event of the ledger.
     fn check_genesis(&self, push: &mut impl FnMut(Error), parsed: &Parsed<'_>) -> bool {
         let genesis = LedgerCreated::KIND;
-        let is_genesis = text_of(parsed.members, member::KIND) == Some(genesis.id());
+        let is_genesis = names_genesis(parsed.members);
         let kind = Pointer::root().join(member::KIND);
         match (self.last.is_none(), is_genesis) {
             (true, true) => return true,
@@ -652,9 +655,6 @@ impl<'s> Chain<'s> {
             }
             Ordering::Equal => {}
         }
-        if !header.validate {
-            return KeptErrors::default();
-        }
         let errors = schema.validate(parsed.event, EVENT_SCHEMA);
         if !errors.is_empty() {
             return errors;
@@ -736,6 +736,11 @@ fn well_formed_header(
     }
 }
 
+/// Whether the event of `members` is of the kind of the genesis event, `ledger_created`.
+fn names_genesis(members: &Map<String, Value>) -> bool {
+    text_of(members, member::KIND) == Some(LedgerCreated::KIND.id())
+}
+
 /// The text of the member `name` of `members`, when it is a string.
 fn text_of<'a>(members: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     members.get(name).and_then(Value::as_str)
@@ -751,7 +756,8 @@ fn payload_text<'a>(members: &'a Map<String, Value>, name: &str) -> Option<&'a s
 
 /// The format of the ledger whose genesis event has `members` (R23): a format version, a hash
 /// algorithm and a canonical form the engine knows, and its line limit. A well-formed value the
-/// engine does not know is `ledger_format_unknown`, and no other genesis value is then checked:
+/// engine does not know is `ledger_format_unknown`, and nothing else of the line is then checked
+/// (#441, decided by the maintainer on 2026-12-07, review of #442):
 /// the format version is read first, and a format version that is an integer from 1 other than
 /// [`FORMAT_VERSION`] is reported whatever the other values are; with the current format
 /// version, a hash algorithm or a canonical form that is a string the engine does not know is
