@@ -1,11 +1,12 @@
-# Error codes of the ledger events
+# Error codes of the ledger and the state machine
 
 Some codes of the error report of
 [ADR 0009](../project/adr/0009-contract-guidelines.md) (C3) are carried by an event of the
 ledger rather than by the envelope of a command: a result or an observation that the engine does
 not refuse is recorded, with its code, by `result_rejected` or `input_ignored`. The codes below
-are defined with the contracts of the events (`wayloop-schemas`), each with one meaning and, when
-it has one, the one shape of its member `found`. The codes of `wayloop validate` are on its own
+are defined with the contracts of the events (`wayloop-schemas`) or with the guards of the state
+machine (`wayloop-core`, SPEC-0002 section Errors), each with one meaning and, when it has one, the
+one shape of its member `found`. The codes of `wayloop validate` are on its own
 page ([wayloop validate](validate.md#errors)).
 
 | Code | Reason | Recorded by | `expected` | `found` | Meaning |
@@ -19,6 +20,70 @@ page ([wayloop validate](validate.md#errors)).
 | `question_below_threshold` | `range` | `result_rejected` | None | The `redo_turns` the question gives, an integer | A question of the categories `decision` and `methodology_choice` declares fewer `redo_turns` than `limits.question_min_redo_turns` |
 | `question_limit` | `range` | `result_rejected` | None | The count of questions of the categories `decision` and `methodology_choice` recorded for the issue, an integer | A further question of those categories is raised once `limits.questions_per_issue` of them are recorded for the issue |
 | `context_not_fresh` | `conflict` | `result_rejected` | None | None | The context a result names is not the dispatch it answers |
+| `result_kind_mismatch` | `enum` | `result_rejected` | The result kinds and outcomes the step of the dispatch accepts | None | A result of a kind or an outcome that the step of its dispatch does not accept |
+| `result_schema` | The reasons of the schema interpreter: `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `syntax`, `requires` | `result_rejected` | As the schema interpreter gives them | None | A result that does not validate against the schema of its step |
+| `checkout_mismatch` | `conflict` | `result_rejected` | The branch and worktree names of the checkout | None | The result of `claim` names a branch or a worktree other than those the engine derived for the checkout |
+| `checklist_incomplete` | `missing` | `result_rejected` | The requirements the checklist does not name | None | The result of `checklist` does not name every requirement the task cites |
+| `objection_unruled` | `missing` | `result_rejected` | The objections without a ruling | None | The result of `counter_review` leaves an objection without a ruling |
+| `vote_missing` | `missing` | `result_rejected` | The coverage units without a vote | None | The result of a lens of `review` does not give one vote per coverage unit |
+| `question_invalid` | `missing` | `result_rejected` | The missing members of the question | None | A question without its context, its options with their cost or its recommendation |
+| `verdict_commit_stale` | Defined by SPEC-0003 (R17) | `result_rejected` | As SPEC-0003 gives it | None | The evidence of a verdict was produced on a commit other than the head it judges |
+| `verdict_tree_dirty` | Defined by SPEC-0003 (R17) | `result_rejected` | As SPEC-0003 gives it | None | The evidence of a verdict was produced on a working tree with changes that are not committed |
+| `actor_not_authorised` | `requires` | `input_ignored` | None | None | An approval, an answer, a review or a request of a person who is not a recorded approver |
+| `option_unknown` | `enum` | `input_ignored` | `retry`, `stop` for `repeated_failure`; `proceed`, `rebuild` and, while the issue has no pull request, `wait` for `lane_overlap` | None | An answer that is not one of the fixed options of its question |
+| `subject_invalid` | `requires` | `input_ignored` | None | None | The approval of a gate whose subject is not valid; the first error of the subject in `message` |
+| `question_unanswered` | `requires` | `input_ignored` | None | None | The approval of a council report with a question not answered |
+| `checks_not_green` | `requires` | `input_ignored` | None | None | The approval of a merge gate while the required checks are not all `success` at the recorded head |
+| `plan_changed` | `requires` | `input_ignored` | None | None | The approval of a roadmap change that no longer applies to the current plan |
+| `proposal_hash_mismatch` | `conflict` | `input_ignored` | The SHA-256 of the proposal of the gate | None | The content an approval carries does not match the proposal of its gate |
+| `configuration_unchanged` | `requires` | `input_ignored` | None | None | The approval of a configuration gate whose proposal no longer differs from the recorded configuration |
+| `transition_refused` | Defined by SPEC-0001 (R13) | `input_ignored` | As SPEC-0001 gives it | None | A status change that a person asks for and that the artifact type does not allow |
+| `head_stale` | `stale` | `input_ignored` | The recorded head | None | A check run or a review names a head that the pull request had before; the conclusions of a check run are kept at that head |
+| `no_effect` | `state` | `input_ignored` | None | None | An observation that changes nothing |
+
+The state machine (`wayloop-core`, SPEC-0002 section Errors) also defines codes that no event
+carries, for its guards and for the configuration that `wayloop init` and a run give: a refusal
+is the refused outcome of the command it refuses, and nothing is recorded; a readiness code tells
+why an issue is not ready to be claimed. Each keeps one meaning:
+
+| Code | Reason | Severity | `expected` | `found` | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `dispatch_stale` | `stale` | refusal | The open dispatch, when one exists | None | A result names a dispatch that is not the open dispatch of its issue |
+| `step_mismatch` | `state` | refusal | The current state | None | A command for a step other than the current state of the issue |
+| `session_not_open` | `state` | refusal | None | None | A claim in a session that is not open |
+| `transition_not_allowed` | `state` | refusal, readiness | The states from which the transition is allowed | None | An input that no transition of the current state takes, or a claim of an issue that is `done` or `superseded` |
+| `issue_on_hold` | `state` | readiness, refusal | None | None | The issue has a hold: it is not ready, and no new dispatch starts |
+| `checkout_held` | `conflict` (SPEC-0003 R10) | readiness | None | `{holder, lease_ends_at}`: the holder of the checkout, an actor identifier, and the end of the lease of its session, a `Timestamp` | The issue is checked out by a session |
+| `checkout_not_held` | `state` (SPEC-0003 R48) | refusal | None | The holder of the checkout of the issue, or of the session named, an actor identifier; absent when the issue has no checkout | The sender does not hold the checkout or the session it acts on |
+| `lane_busy` | `conflict` | readiness | None | The issue that occupies the lane, an issue number | Another issue occupies the lane of the issue, or the lane the issue waits for |
+| `not_in_lane` | `missing` | readiness | None | None | The issue is in no lane, or its area is not an area of the recorded policy |
+| `awaiting_external` | `state` | readiness | None | None | The issue waits for a person or the tracker, not for an agent |
+| `task_not_approved` | `state` | readiness | The accepted statuses | None | The task is not `approved` or `implementing` |
+| `plan_not_approved` | `state` | readiness | The accepted statuses | None | The epic or the milestone of the task is not `approved` or `implementing` |
+| `specification_not_approved` | `state` | readiness | The accepted statuses | None | A specification the task cites is not `approved`, `implementing` or `done` |
+| `dependency_not_done` | `state` | readiness | `done` | None | A task the issue depends on is not `done` |
+| `dispatch_open` | `state` | refusal | None | The open dispatch, a `DispatchRef` | A dispatch is requested while one is open |
+| `verifier_not_independent` | `conflict` | refusal | None; the step the verifier ran in `pointers` | None | The agent named to check work is an agent that did that work |
+| `lens_not_expected` | `state` | refusal | The lens expected next | None | A dispatch of `review` for a lens other than the one expected next |
+| `head_not_observed` | `state` | refusal | `verified_head`, whose changed paths are not yet recorded | None | A dispatch of `review` before the changed paths at the verified head are recorded |
+| `handover_budget` | `length` (SPEC-0003 R12) | refusal | None; the budget in `message` | The measured size, in size tokens, an integer | A hand-over larger than its budget |
+| `handover_input` | Defined by SPEC-0001 (R22) | refusal | As SPEC-0001 gives it | None | A hand-over that is not valid (S2, S5), or none when the session that ends holds a checkout (S3) |
+| `input_class` | `missing`, `unknown_field` | refusal | The field the class requires (`dispatch` or `external_id`); none for `unknown_field` | None | A result without `dispatch` or an observation without `external_id` (`missing`), or an input with a field its class forbids (`unknown_field`) |
+| `revision_stale` | `stale` | refusal | The current revision | None | A command whose expected revision is stale |
+| `budget_exhausted` | `range` | readiness, refusal | None | None | A budget scope of the issue, or of the brief for a project step, is exhausted |
+| `area_paths_overlap` | `conflict` | refusal | None; the overlapping areas in `pointers` | None | Two areas of a policy have overlapping paths |
+| `project_step_not_applicable` | `state` | refusal | None | None | A project step that does not apply to its subject |
+| `no_active_sprint` | `state` | refusal | None | None | A `reconcile` step of a reconciliation that belongs to no milestone while no sprint is active; nothing is recorded |
+| `approvers_empty` | `missing` | refusal | None | None | A configuration without an approver |
+| `approver_duplicate` | `duplicate` | refusal | None; the repeated handle in `pointers` | None | A list of approvers that holds one handle twice |
+| `budget_missing` | `missing` | refusal | The budget keys not given | None | A configuration without one of its token budgets |
+| `limit_range` | `range` | refusal | None; the minimum in `message` | The value given, an integer | A limit or a budget below its minimum |
+| `project_name_invalid` | `missing`, `syntax` | refusal | None; for `syntax`, the slug that the producer gives for the name in `fix`, left out when it is the fallback `work` | None | The project name is absent, or not a slug of one to five words |
+| `policy_skip_not_allowed` | `enum` | refusal | `counter_review` | None | A policy that skips a step other than `counter_review` |
+| `policy_waiver_not_allowed` | `enum` | refusal | While only the profile `supervised` is enabled (SPEC-0002 R65): `small` for a tier of `merge`, `merge` for another kind; for a profile, the profiles that are enabled | None | A policy that waives a gate class, or names a profile, that the enabled profiles do not allow |
+| `policy_floor_not_waivable` | `enum`, `missing` | refusal | For an entry of `waived_gates` (`enum`): the waivable kinds, or categories of `question`, that are enabled, a list that may be empty; for `security_sensitive_paths` (`missing`): `wayloop.toml` | None | A policy that removes a protection of the floor |
+| `policy_override_conflict` | `conflict` | refusal | None; the two entries in `pointers` | None | A gate class that `waived_gates` waives and `kept_gates` keeps |
+| `policy_merge_gates_unordered` | `conflict` | refusal | None; the entries of `waived_gates` and `kept_gates` that name a tier of `merge`, in `pointers` | None | The merge of a tier is a person gate while the merge of a higher tier is waived |
 
 Two codes of the checklists are defined with these contracts but are not carried by an event:
 `verify_checks_empty` refuses a policy whose `verify_checks` is absent or empty, with the reason

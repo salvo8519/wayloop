@@ -1236,7 +1236,7 @@ fn step_started_rules(schema: &mut Schema) {
 }
 
 crate::contract_enum! {
-    /// How a step ended, `outcome` (SPEC-0002, Inputs, `step_result`). It serialises as its
+    /// How a step ended, `outcome` (SPEC-0002, Payloads, `step_completed`). It serialises as its
     /// identifier.
     pub enum StepOutcome {
         /// The step completed.
