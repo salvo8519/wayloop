@@ -330,6 +330,7 @@ NOT_EVENTS = {
     "command",
     "critical",
     "draft",
+    "executor_failure",
     "failures",
     "head_pending",
     "head_sha",
@@ -368,8 +369,8 @@ RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         (r"when they close it,.*", ("if:pull_request_closes_issue",)),
     ),
     "I28": (
-        (r"`result_rejected`", REFUSED_RESULTS),
-        (r"`step_retried`", ("executor_failure",)),
+        (r"`result_rejected` for a refused result", REFUSED_RESULTS),
+        (r"`step_retried` for an `executor_failure`", ("executor_failure",)),
     ),
     "I29": ((r"`result_rejected` for a refused result", REFUSED_RESULTS),),
 }
@@ -1362,6 +1363,23 @@ def test_a_condition_of_the_column_recorded_that_is_not_written_fails_the_reader
     cell = "`executor_call_recorded` when carried, `step_failed`, `issue_blocked`"
     with pytest.raises(AssertionError, match="I29: the condition of its column Recorded"):
         recorded("I29", cell, catalogue())
+
+
+def test_the_events_of_i28_swapped_between_its_inputs_fail_the_reader() -> None:
+    rows = {cells[0]: cells for cells in tables(SPEC, "| # | From |")}
+    cell = rows["I28"][-1]
+    assert recorded("I28", cell, catalogue()) == [
+        "executor_call_recorded",
+        *(f"{prefix}/result_rejected" for prefix in REFUSED_RESULTS),
+        "executor_failure/step_retried",
+    ]
+    written = "`result_rejected` for a refused result, `step_retried` for an `executor_failure`"
+    assert written in cell
+    swapped = cell.replace(
+        written, "`step_retried` for a refused result, `result_rejected` for an `executor_failure`"
+    )
+    with pytest.raises(AssertionError, match="I28: the condition of its column Recorded"):
+        recorded("I28", swapped, catalogue())
 
 
 def unnamed_rows(text: str = SPEC) -> list[tuple[str, list[str]]]:

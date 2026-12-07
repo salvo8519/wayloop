@@ -220,6 +220,18 @@ fn cases(row: &Transition) -> Vec<Case> {
     clauses.into_iter().map(Some).collect()
 }
 
+/// Where a finding is: the row, the input when one is named, and the clause of the case.
+fn at(row: &Transition, on: Option<InputKind>, case: Case) -> String {
+    let mut at = row.id.to_string();
+    if let Some(on) = on {
+        at = format!("{at} on {}", input(on));
+    }
+    if let Some(clause) = case {
+        at = format!("{at} if {}", selector(clause).join(" "));
+    }
+    at
+}
+
 /// Every row of the table with each of its cases.
 fn every_case() -> impl Iterator<Item = (&'static Transition, Case)> {
     TRANSITIONS
@@ -513,10 +525,7 @@ fn the_events_a_row_records_imply_the_effects_that_they_report() {
     // condition.
     let mut wrong = Vec::new();
     for (row, case) in every_case() {
-        let at = match case {
-            Some(clause) => format!("{} if {}", row.id, selector(clause).join(" ")),
-            None => row.id.to_string(),
-        };
+        let at = at(row, None, case);
         // The effects and the records of the row for any of its inputs, in this case.
         let effects: Vec<Effect> = row
             .input
@@ -616,27 +625,28 @@ const ORDERED_PAIRS: &[(Effect, Effect)] = &[
 fn no_row_repeats_an_effect_or_writes_one_field_twice_out_of_a_stated_order() {
     let mut wrong = Vec::new();
     for row in TRANSITIONS {
-        for (input, case) in row
+        for (on, case) in row
             .input
             .iter()
             .flat_map(|i| cases(row).into_iter().map(move |case| (i, case)))
         {
-            let effects = effects_at(row, *input, case);
+            let at = at(row, Some(*on), case);
+            let effects = effects_at(row, *on, case);
             for (i, a) in effects.iter().enumerate() {
                 if effects.iter().skip(i + 1).any(|b| b == a) {
-                    wrong.push(format!("{} on {}: {a:?} twice", row.id, input.id()));
+                    wrong.push(format!("{at}: {a:?} twice"));
                 }
             }
             for (a, b) in CONFLICTING_PAIRS {
                 if effects.contains(a) && effects.contains(b) && !ORDERED_PAIRS.contains(&(*a, *b))
                 {
-                    wrong.push(format!("{} on {}: {a:?} and {b:?}", row.id, input.id()));
+                    wrong.push(format!("{at}: {a:?} and {b:?}"));
                 }
             }
             for reason in HoldReason::ALL {
                 let pair = (Effect::Hold(reason), Effect::HoldRemoved(reason));
                 if effects.contains(&pair.0) && effects.contains(&pair.1) {
-                    wrong.push(format!("{} on {}: {pair:?}", row.id, input.id()));
+                    wrong.push(format!("{at}: {pair:?}"));
                 }
             }
         }
