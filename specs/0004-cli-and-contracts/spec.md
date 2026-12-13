@@ -5,7 +5,7 @@
 | Status | Approved |
 | Milestone | M1 · Engine core |
 | Owner | @salvo8519 |
-| Related | ADR 0009, ADR 0010, ADR 0024, ADR 0028, ADR 0030; SPEC-0001, SPEC-0002, SPEC-0003, SPEC-0013; #12, #53, #54, #55, #56, #57, #163, #221, #222, #416 |
+| Related | ADR 0009, ADR 0010, ADR 0024, ADR 0028, ADR 0030; SPEC-0001, SPEC-0002, SPEC-0003, SPEC-0013; #5, #12, #53, #54, #55, #56, #57, #76, #163, #221, #222, #416 |
 | Commit scope | cli |
 
 ## Problem
@@ -29,17 +29,21 @@ History: drafted on 2026-11-19; completed on 2026-11-30 against ADR 0009 as amen
 
 Numbers that live in code are named by their constant, never restated: `REPORT_ERRORS_MAX` and `QUOTED_CHARS` (`wayloop_schemas::contract::rules`), `MAX_KEY_CHARS`, the longest key, in characters, that gets a `fix` under the closeness rule (`wayloop_core::schema::closest`), and `MAX_INPUT_BYTES`, `MAX_INPUT_NESTING`, `MAX_FILE_BYTES`, `MAX_DOCUMENT_BYTES`, `MAX_NESTING` and `VALUE_COST_BYTES` (`wayloop_core::artifacts::locations`; Q12), and `DEFAULT_OUTPUT_BUDGET` and `MIN_OUTPUT_BUDGET` (`wayloop-core`), whose values are written once, in R27, as the source of the constants (Q25). Every number of an acceptance criterion that depends on a bound is written from its constant. The reference page of each command states their values for people.
 
-Issues of the epic and what they deliver (counter-review S12; the bodies of the issues are regenerated from this list after approval):
+Issues of the epic, and the issues of other specifications that verify a criterion of this one, with what they deliver (counter-review S12; the bodies of the issues are regenerated from this list after approval):
 
 | Issue | Requirements | Acceptance criteria |
 | --- | --- | --- |
 | #53 | This specification | None |
-| #54 | R4, R9, R19, R38 | AC3, AC16, AC36, AC40 |
-| #55 | R1 to R3, R5, R8, R11, R12, R18, R21 to R26, R39, R40, R41 | AC1, AC2, AC5, AC7, AC15, AC18 to AC24, AC37 to AC39, AC41 to AC45 |
-| #56 | R7, R13, R33 to R36 | AC8, AC9, AC31 to AC34 |
-| #57 | R6, R27 to R31 | AC4, AC25 to AC29 |
-| #163 | R10, R32 | AC6, AC30 |
-| #221 | R14 to R17, R20, R37 | AC10 to AC14, AC17, AC35 |
+| #54 | R4, R9, R19, R38 | AC3, AC16, AC40 |
+| #55 | R1 to R3, R5, R8, R11, R12, R18, R21 to R26, R39, R40, R41 | AC1, AC2, AC7, AC15, AC18 to AC21, AC22 for the property of `stop_reason`, AC37 to AC39, AC42 except the request for a command that changes the ledger, AC43 to AC45 |
+| #56 | R7, R13, R33 to R36 | AC8, AC9, AC31 to AC33 |
+| #57 | R6, R27 to R31 | AC4, AC22 for `next` and `status`, AC23 and AC24 for `status`, AC25 to AC29, AC34 except `init` |
+| #163 | R10, R32 | AC6, AC30, AC41 |
+| #221 | R14 to R17, R20, R37 | AC10 to AC14, AC17, AC35, AC36 |
+| #5 (SPEC-0001) | None of this specification | AC5, AC23, AC24 and AC34 for `init` |
+| #76 (SPEC-0006) | None of this specification | AC22 and AC24 for `run`, AC42 for the request for a command that changes the ledger |
+
+Each acceptance criterion is verified by the issue that delivers the command it uses, so that it can be checked when that issue closes; a criterion that uses commands of several issues is listed with the issue that delivers the last of them, and a clause that uses a command of another specification (`init` of SPEC-0001, `run` of SPEC-0006), when no command of this specification can verify it, is verified by the issue of that specification that delivers the command; no dependency between issues is added for it (#53, decided by the maintainer on 2026-12-07).
 
 ## Requirements (EARS)
 - **R1**: THE ENGINE SHALL return every result in the envelope of ADR 0009 C1, with meta.envelope_version and meta.command_version, and SHALL give the result on every channel only as JSON, never in a human-readable form of its data: the message for a person that the command line writes on standard error (R39) is outside the contract, and a rendering for people, if any, reads the envelope outside the contract, so that the parity of R15 never depends on a text format (#53, decided by the maintainer on 2026-12-06); the limit of four levels of objects of ADR 0009 C4 binds the inputs and the envelope's own members, not a document that the data returns as recorded, such as the events of `history` (R30) and the state of `status` (R29), which are returned in the form of the ledger and its projection (ADR 0009 as amended on 2026-12-06; #53, decided by the maintainer on 2026-12-06).
