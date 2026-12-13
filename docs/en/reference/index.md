@@ -87,7 +87,8 @@ constants `kind` and `schema_version` of its contract. The kinds registered are
 `step_retried`, `step_started` and `torn_tail_discarded`. A kind that is not registered is not
 read. Every change of a released version of an event contract is a new version, additive
 changes included, because an older engine refuses a member it does not know. The error codes
-that the events carry are on [Error codes of the ledger events](errors.md).
+that the events carry, and those of the guards of the state machine, are on
+[Error codes of the ledger and the state machine](errors.md).
 
 The identifier of an item of a checklist is in the named format `item-id`, `C` and a number
 from 1 to 4294967295 without a leading zero, and lists of identifiers are ordered by that
