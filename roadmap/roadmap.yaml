@@ -102,6 +102,7 @@ milestones:
           - { issue: 444, title: "PR hygiene runs on pull_request after GitHub blocked pull_request_target", status: done }
           - { issue: 450, title: "serde_json is free of the advisories of December 2026", status: done }
           - { issue: 456, title: "serde is at a version that is not yanked", status: done }
+          - { issue: 458, title: "Roadmap edit never reverts a title or milestone from a stale checkout", tags: [needs-decision], status: open }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
