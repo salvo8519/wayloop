@@ -124,7 +124,7 @@
       "type": "object"
     },
     "StepOutcome": {
-      "description": "How a step ended, `outcome` (SPEC-0002, Inputs, `step_result`). It serialises as its identifier.\n\n- `completed`: The step completed.\n- `changes_requested`: The step asks for changes.\n- `question_raised`: The step raised a question.",
+      "description": "How a step ended, `outcome` (SPEC-0002, Payloads, `step_completed`). It serialises as its identifier.\n\n- `completed`: The step completed.\n- `changes_requested`: The step asks for changes.\n- `question_raised`: The step raised a question.",
       "enum": [
         "completed",
         "changes_requested",
