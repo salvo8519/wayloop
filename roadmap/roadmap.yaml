@@ -62,6 +62,7 @@ milestones:
           - { issue: 191, title: "Plan the process and system skills, agents and hooks", status: done }
           - { issue: 220, title: "Plan one contract on every channel with translation adapters and a channel reconciler", status: done }
           - { issue: 242, title: "Plan the execution modes, loop continuation, batches and composed agents", status: done }
+          - { issue: 455, title: "The showcase image lives at a fixed, documented path", status: open }
       - title: "Process parity with the project template"
         issue: 136
         labels: ["area:infra"]
@@ -102,7 +103,7 @@ milestones:
           - { issue: 444, title: "PR hygiene runs on pull_request after GitHub blocked pull_request_target", status: done }
           - { issue: 450, title: "serde_json is free of the advisories of December 2026", status: done }
           - { issue: 456, title: "serde is at a version that is not yanked", status: done }
-          - { issue: 458, title: "Roadmap edit never reverts a title or milestone from a stale checkout", tags: [needs-decision], status: open }
+          - { issue: 458, title: "Roadmap edit never reverts a title from a stale checkout", status: done }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]

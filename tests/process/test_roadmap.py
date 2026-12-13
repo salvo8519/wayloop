@@ -597,10 +597,26 @@ def test_edit_of_an_epic_keeps_its_body_without_a_parent_line(
     api = FakeApi({"number": epic, "title": title, "body": "Old."})
     assert roadmap.edit_issue(epic, None, body_file(tmp_path, "New epic body.\n"), api) == 0
     assert api.writes[0][2] == {"body": "New epic body."}
-    # A title changed on GitHub by hand goes back to the one of the plan.
+    # A title different on GitHub goes back to the one of the plan only with `--title`.
     api = FakeApi({"number": epic, "title": "Renamed by hand", "body": "New epic body."})
-    assert roadmap.edit_issue(epic, None, body_file(tmp_path, "New epic body.\n"), api) == 0
+    assert roadmap.edit_issue(epic, title, body_file(tmp_path, "New epic body.\n"), api) == 0
     assert api.writes[0][2] == {"title": title}
+
+
+def test_edit_without_a_title_never_writes_one(
+    planned: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    # #458: run from a checkout behind origin/main, `edit 54` set the old title of the file on
+    # GitHub again. Without `--title` the title is reported, never written.
+    task = planned["task"]
+    body = f"Part of #{planned['epic']}.\n\nSame."
+    api = FakeApi({"number": task["issue"], "title": "A newer title", "body": body})
+    assert roadmap.edit_issue(task["issue"], None, None, api) == 0
+    assert api.writes == []
+    err = capsys.readouterr().err
+    assert "'A newer title'" in err
+    assert f"'{task['title']}'" in err
+    assert f"roadmap.py edit {task['issue']} --title" in err
 
 
 @pytest.mark.parametrize(

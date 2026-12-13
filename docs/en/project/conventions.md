@@ -52,7 +52,10 @@ identifier and issue number. Nothing else cites it, so the two schemes cannot dr
   epic as a sub-issue, checks the title and updates the file in the same run. Without
   `--title` and `--body` it repairs only those links: an issue opened outside `new`, such as a
   failure report of the workflows planned as a task, joins the plan this way, in the same pull
-  request that adds its entry, or the scheduled `links` check fails on `main`. A Claude Code
+  request that adds its entry, or the scheduled `links` check fails on `main`. Only `--title`
+  writes a title: without it, a title that differs from the file is reported and left as it
+  is, because a checkout behind `origin/main` would otherwise set an older title again (#458).
+  A Claude Code
   hook (`.claude/hooks/protect_issues.py`) refuses `gh issue edit` with a title or body and
   `gh api` calls that set the title or body of an issue; comments, labels and closing stay
   allowed.
