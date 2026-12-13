@@ -189,6 +189,9 @@ runs again in the same pull request. Each adds, for its rows, the conformance te
   - Tests first: one test per AC of T6a; the cases of AC1 for the rows I0 to I4 on the state, with the exclusivity of their selectors; the conformance test for the rows I0 to I4 and the genesis.
   - Verification: TDD, property test (conformance to the model).
   - Depends on: T4, T5, T16; #267 (producer of branch names).
+  - Shared with SPEC-0004 T2 (plan of SPEC-0004, D7): the table of the defaults and minimums of
+    the limits and budgets is one table of the core; whichever of this task and SPEC-0004 T2
+    lands first defines it, and the other imports it, never writing its own.
   - Size: M. Maintainer (crates).
 
 - [ ] **T6b Decide the steps, their results and their retries**
@@ -243,7 +246,7 @@ runs again in the same pull request. Each adds, for its rows, the conformance te
 ## Step 7: the writer in the runtime (#50, part 3)
 
 - [ ] **T9 Write the ledger through one locked writer behind a storage interface**
-  - Covers: SPEC-0003 R1, R18 to R20, R24, R27, R28, R52, R62, R63, section One writer and concurrency, section Storage (segments, quarantine of a torn tail, genesis by rename); SPEC-0002 R41 (under the lock), R59; the acceptance criteria of T9 in `plan.md`; the lease part of #162. Issue: closes #50.
+  - Covers: SPEC-0003 R1, R18 to R20, R24, R27, R28, R52, R62, R63, section One writer and concurrency, section Storage (segments, quarantine of a torn tail, genesis by rename); SPEC-0002 R41 (under the lock), R59; the acceptance criteria of T9 in `plan.md`; the lease part of #162.; SPEC-0004 AC39, a stale `expected_revision` refused with `revision_stale` and nothing appended, a missing one refused with `missing`, and the exceptions of SPEC-0002 section Revisions (SPEC-0004 plan, PQ1; #54, decided by the maintainer on 2026-12-13). Issue: closes #50.
   - Files: `crates/wayloop-runtime/src/ledger/{mod,storage,lock,writer,loader}.rs`, `crates/wayloop-runtime/Cargo.toml` (lock crate, if one is needed, under `docs/en/project/dependencies.md`), `crates/wayloop-runtime/tests/`, `.github/workflows/ci.yml` (AC13 on Linux, macOS and Windows), `docs/en/concepts/architecture.md` and its Italian edition, `changes/`.
   - Tests first: one test per AC of T9; the test storage injects a failure at every operation and an interruption at every byte of an append (AC48, AC65); AC13 with the test binary and the append path it names.
   - Verification: TDD, property test, end-to-end (AC13).

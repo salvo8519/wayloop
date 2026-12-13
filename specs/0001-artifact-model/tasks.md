@@ -187,11 +187,16 @@ Prerequisites outside this specification:
   - Size: S. Small tier (CI).
 
 - [ ] **T20 Create the project structure with wayloop init**
-  - Covers: SPEC-0001 Where artifacts live (folders under `plan/`); #5 as scoped by D8. Issue: closes #5.
+  - Covers: SPEC-0001 Where artifacts live (folders under `plan/`); #5 as scoped by D8; the
+    registry entry of `init` (SPEC-0004 R19, section Commands); SPEC-0004 AC5, and AC23, AC24
+    and AC34 for `init`. Issue: closes #5.
   - Files: `crates/wayloop-core/src/init.rs` (plan of files, embedded templates), `crates/wayloop-runtime/src/init.rs` (apply), `crates/wayloop-cli/src/main.rs`, `schemas/commands/init/v1.json`, `schemas/commands/init/v1.output.json`, `tests/contract/init/v1/`, `docs/en/reference/init.md` and its Italian edition, `changes/`.
   - Tests first: on an empty folder, `wayloop init` then `wayloop validate` exits 0; a second run changes nothing; an existing file with other content is kept and reported (Q1); a dry run writes nothing and lists the planned files (SPEC-0004 AC5); no write outside the root or through a symbolic link.
   - Verification: end-to-end, contract test.
-  - Depends on: T6, T14, D8, Q1.
+  - Depends on: T6, T14, D8, Q1; SPEC-0004 T1 to T4 (the registry, the layers of the
+    configuration, read-only mode, `person_only`, the dry run); SPEC-0002 T6a (`genesis`) and
+    #50 (the writer), since `init` records the first `limits_set` and `policy_set` (SPEC-0002
+    R53, AC53; SPEC-0004 plan, PQ8; #54, decided by the maintainer on 2026-12-13).
   - Size: M. Maintainer (crates, contract change).
 
 - [x] **T21 [P] Document the artifact model**
