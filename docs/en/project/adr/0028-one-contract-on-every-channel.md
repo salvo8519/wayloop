@@ -76,6 +76,13 @@ Option 3.
   place of what they would read; never to the built binary or to an SDK. The built binary runs
   only the cases without `config`, with a working directory without `wayloop.toml`, an empty
   home folder and no `WAYLOOP_` variable (SPEC-0004 R37, Q31, Q35).
+- 2026-12-13, decided by the maintainer with #54 (plan of SPEC-0004, PQ7): the input argument
+  of the entry point is the canonical input as a JSON value, its text as received, or the fact
+  that it could not be read with its reason, and the ledger argument is the result of loading
+  the ledger, with its errors. The core then decides the whole order of checks of SPEC-0004 R40:
+  the version, the configuration, `person_only` and read-only mode before the input is read,
+  and the errors of the load at their own class. A channel reads, the core decides; no channel
+  checks a class before calling the entry point.
 
 ## Consequences
 

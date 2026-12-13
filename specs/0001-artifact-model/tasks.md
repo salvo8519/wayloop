@@ -194,10 +194,9 @@ Prerequisites outside this specification:
   - Tests first: on an empty folder, `wayloop init` then `wayloop validate` exits 0; a second run changes nothing; an existing file with other content is kept and reported (Q1); a dry run writes nothing and lists the planned files (SPEC-0004 AC5); no write outside the root or through a symbolic link.
   - Verification: end-to-end, contract test.
   - Depends on: T6, T14, D8, Q1; SPEC-0004 T1 to T4 (the registry, the layers of the
-    configuration, read-only mode, `person_only`, the dry run). Whether it also depends on
-    SPEC-0002 T6a (`genesis`) and #50 (the writer) is SPEC-0004 plan, PQ8: (a) yes, `init`
-    records the first `limits_set` and `policy_set`; (b) no, version 1 of `init` creates files
-    only.
+    configuration, read-only mode, `person_only`, the dry run); SPEC-0002 T6a (`genesis`) and
+    #50 (the writer), since `init` records the first `limits_set` and `policy_set` (SPEC-0002
+    R53, AC53; SPEC-0004 plan, PQ8; #54, decided by the maintainer on 2026-12-13).
   - Size: M. Maintainer (crates, contract change).
 
 - [x] **T21 [P] Document the artifact model**
