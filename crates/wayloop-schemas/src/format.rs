@@ -6,6 +6,7 @@
 //! be written in a schema. The accepted forms are documented with the interpreter
 //! (`wayloop_core::schema`).
 
+use crate::artifact::ArtifactKind;
 use crate::hash::{CommitSha, Sha256};
 
 crate::closed_enum! {
@@ -113,20 +114,40 @@ crate::closed_enum! {
     }
 }
 
+/// The format of the identifier of an artifact of `kind` (SPEC-0001, Identifiers): the one map
+/// from a kind to its identifier, read by [`ARTIFACT_ID_FORMATS`] and by the allocator of the
+/// core.
+#[must_use]
+pub const fn artifact_id_format(kind: ArtifactKind) -> Format {
+    match kind {
+        ArtifactKind::Brief => Format::BriefId,
+        ArtifactKind::CouncilReport => Format::CouncilId,
+        ArtifactKind::Gate => Format::GateId,
+        ArtifactKind::Milestone => Format::MilestoneId,
+        ArtifactKind::Epic => Format::EpicId,
+        ArtifactKind::Story => Format::StoryId,
+        ArtifactKind::Specification => Format::SpecId,
+        ArtifactKind::Change => Format::ChangeId,
+        ArtifactKind::Task => Format::TaskId,
+        ArtifactKind::Handover => Format::HandoverId,
+    }
+}
+
 /// The formats of the identifiers of the kinds of artifact (SPEC-0001, Identifiers), the
-/// alternatives of the format `artifact-id`.
-pub const ARTIFACT_ID_FORMATS: [Format; 10] = [
-    Format::BriefId,
-    Format::CouncilId,
-    Format::GateId,
-    Format::MilestoneId,
-    Format::EpicId,
-    Format::StoryId,
-    Format::SpecId,
-    Format::ChangeId,
-    Format::TaskId,
-    Format::HandoverId,
-];
+/// alternatives of the format `artifact-id`, in the order of [`ArtifactKind::ALL`].
+#[expect(
+    clippy::indexing_slicing,
+    reason = "evaluated when compiled: an index out of bounds does not compile"
+)]
+pub const ARTIFACT_ID_FORMATS: [Format; ArtifactKind::ALL.len()] = {
+    let mut formats = [Format::BriefId; ArtifactKind::ALL.len()];
+    let mut i = 0;
+    while i < formats.len() {
+        formats[i] = artifact_id_format(ArtifactKind::ALL[i]);
+        i += 1;
+    }
+    formats
+};
 
 /// The most characters of a name of the project policy, a value of the format `policy-name`
 /// (#267, decided by the maintainer on 2026-11-25): the schema of the name states it as
@@ -319,6 +340,10 @@ mod tests {
         use crate::artifact::ArtifactKind;
         // One format per kind of artifact, each an identifier format of its own.
         assert_eq!(ARTIFACT_ID_FORMATS.len(), ArtifactKind::ALL.len());
+        let mut distinct = ARTIFACT_ID_FORMATS.to_vec();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), ARTIFACT_ID_FORMATS.len());
         for format in ARTIFACT_ID_FORMATS {
             assert!(format.id().ends_with("-id"), "{format}");
             assert_eq!(format.alternatives(), [], "{format}");
