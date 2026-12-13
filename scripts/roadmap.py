@@ -688,7 +688,16 @@ def edit_issue(
     new = with_parent(old_body if new_text is None else new_text, epic)
     payload: dict[str, Any] = {}
     if item["title"] != current.get("title"):
-        payload["title"] = item["title"]
+        if title is None:
+            # #458: the file may be behind origin/main; only `--title` writes a title.
+            print(
+                f"#{number}: the title on GitHub is '{current.get('title')}', the roadmap file "
+                f"says '{item['title']}'; left as it is. To set one, run "
+                f'`python scripts/roadmap.py edit {number} --title "<title>"`.',
+                file=sys.stderr,
+            )
+        else:
+            payload["title"] = item["title"]
     if new != old_body:
         payload["body"] = new
     if (current.get("milestone") or {}).get("title") != milestone:
