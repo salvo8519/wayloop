@@ -70,8 +70,9 @@ use crate::validate::{
     Status, ValidateData, ValidateInput, Waiver, WaiverSource,
 };
 use crate::{
-    Check, Code, DefaultApplied, DefaultReason, Diagnostics, Envelope, Error, ErrorReport,
-    IssueStep, Meta, NotDone, NotDoneReason, Pointer, Reason, Related, Source,
+    BrokenLine, Check, Code, DefaultApplied, DefaultReason, Diagnostics, Envelope, Error,
+    ErrorReport, IssueStep, Meta, MinimumEngineVersion, NotDone, NotDoneReason, Pointer, Reason,
+    Related, Source,
 };
 
 /// Deepest nesting of objects in a contract, the root object included (ADR 0009 C4).
@@ -319,7 +320,7 @@ pub const TYPES: [Registered; TYPES_BEFORE_EVENTS.len() + EVENT_COUNT + TYPES_AF
     );
 
 /// The types of [`TYPES`] whose names sort before the headers of the events.
-const TYPES_BEFORE_EVENTS: [Registered; 31] = [
+const TYPES_BEFORE_EVENTS: [Registered; 32] = [
     registered!(ActionKind),
     registered!(Actor),
     registered!(ActorKind),
@@ -328,6 +329,7 @@ const TYPES_BEFORE_EVENTS: [Registered; 31] = [
     registered!(Brief),
     registered!(BriefOrigin),
     registered!(BriefStatus),
+    registered!(BrokenLine),
     registered!(Change),
     registered!(ChangeStatus),
     registered!(Check),
@@ -354,7 +356,7 @@ const TYPES_BEFORE_EVENTS: [Registered; 31] = [
 ];
 
 /// The types of [`TYPES`] whose names sort after the headers of the events.
-const TYPES_AFTER_EVENTS: [Registered; 56] = [
+const TYPES_AFTER_EVENTS: [Registered; 57] = [
     registered!(ExtraSection),
     registered!(Gate),
     registered!(GateKind),
@@ -370,6 +372,7 @@ const TYPES_AFTER_EVENTS: [Registered; 56] = [
     registered!(IssueStep),
     registered!(Meta),
     registered!(Milestone),
+    registered!(MinimumEngineVersion),
     registered!(NotDone),
     registered!(NotDoneReason),
     registered!(OpenQuestion),

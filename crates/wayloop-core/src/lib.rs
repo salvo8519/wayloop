@@ -20,9 +20,10 @@
 //! of RFC 8785 ([`canonical`]), a hand-written SHA-256 ([`sha256`]) and the hash of the input
 //! with the meta of a result ([`envelope`]). The envelope types themselves are contract types
 //! of `wayloop-schemas`, re-exported here; [`Envelope`] is generic over the data of a command.
-//! The folds of the ledger that compare an event with the events before it, the checklist of an
-//! issue first, are in [`ledger`]. The state machine of SPEC-0002 is in [`state`], as data: the
-//! transition table of the slice with its guards, selectors and named conditions.
+//! The lines of the ledger, finished with their hash chain and verified, and the folds that
+//! compare an event with the events before it, the checklist of an issue first, are in
+//! [`ledger`]. The state machine of SPEC-0002 is in [`state`], as data: the transition table of
+//! the slice with its guards, selectors and named conditions.
 
 // I/O is refused by the compiler: these lints read the clippy.toml of the workspace, and
 // forbid, unlike deny, cannot be lifted by an inner allow. `scripts/check_core_io.py` keeps
