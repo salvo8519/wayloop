@@ -20,8 +20,10 @@
 //! of RFC 8785 ([`canonical`]), a hand-written SHA-256 ([`sha256`]) and the hash of the input
 //! with the meta of a result ([`envelope`]). The envelope types themselves are contract types
 //! of `wayloop-schemas`, re-exported here; [`Envelope`] is generic over the data of a command.
-//! The folds of the ledger that compare an event with the events before it, the checklist of an
-//! issue first, are in [`ledger`].
+//! The lines of the ledger, finished with their hash chain and verified, and the folds that
+//! compare an event with the events before it, the checklist of an issue first, are in
+//! [`ledger`]. The state machine of SPEC-0002 is in [`state`], as data: the transition table of
+//! the slice with its guards, selectors and named conditions.
 
 // I/O is refused by the compiler: these lints read the clippy.toml of the workspace, and
 // forbid, unlike deny, cannot be lifted by an inner allow. `scripts/check_core_io.py` keeps
@@ -43,6 +45,7 @@ mod naming;
 mod policy;
 pub mod schema;
 pub mod sha256;
+pub mod state;
 #[cfg(test)]
 mod test_support;
 
@@ -273,6 +276,23 @@ mod tests {
         reported,
     };
 
+    /// An input beyond the counted bytes of an input in few bytes of text: more values than the
+    /// bound allows, each counted [`VALUE_COST_BYTES`] for a text of two bytes. Its canonical
+    /// JSON, which the envelope hashes, takes about 1 MiB, where one string beyond the bound
+    /// takes 64 MiB and most of the time of the unit tests in a debug build (#430). The bound of
+    /// one long string is tested where it is counted
+    /// (`command::tests::a_value_is_within_the_bound_of_an_input_by_its_counted_bytes`).
+    ///
+    /// [`VALUE_COST_BYTES`]: crate::artifacts::locations::VALUE_COST_BYTES
+    fn beyond_the_bound() -> serde_json::Value {
+        use crate::artifacts::locations::{MAX_INPUT_BYTES, VALUE_COST_BYTES};
+        let many = MAX_INPUT_BYTES / VALUE_COST_BYTES + 1;
+        let zeros = serde_json::Value::Array(vec![serde_json::Value::from(0); many]);
+        let input = serde_json::json!({"documents": [], "x": zeros});
+        assert!(serde_json::to_vec(&input).unwrap().len() < MAX_INPUT_BYTES / 32);
+        input
+    }
+
     #[test]
     fn a_report_tells_its_outcome_and_a_mixed_one_is_a_failure() {
         let refusal = Error::new(COMMAND_INPUT, "Refused.", Pointer::root(), Reason::Type);
@@ -297,9 +317,8 @@ mod tests {
     fn a_value_beyond_the_bound_of_an_input_is_refused_before_any_check() {
         // #416: the entry point refuses an input value larger than the bound, with `length` at
         // the root, and runs no check.
-        use crate::artifacts::locations::MAX_INPUT_BYTES;
         use serde_json::json;
-        let input = json!({"documents": [], "x": "a".repeat(MAX_INPUT_BYTES)});
+        let input = beyond_the_bound();
         let envelope = super::run(super::Command::Validate, &input, &super::Context::default());
         let written = serde_json::to_value(&envelope).unwrap();
         assert_eq!(written["error"]["code"], "command_input");
@@ -330,8 +349,7 @@ mod tests {
     #[test]
     fn a_refused_version_and_a_value_beyond_the_bound_are_reported_together() {
         // #416, audit: `run` reports both errors, the version first, as `run_json` does.
-        use crate::artifacts::locations::MAX_INPUT_BYTES;
-        let input = serde_json::json!({"documents": [], "x": "a".repeat(MAX_INPUT_BYTES)});
+        let input = beyond_the_bound();
         let context =
             super::Context::default().with_command_version(core::num::NonZeroU32::new(9).unwrap());
         let by_value = super::run(super::Command::Validate, &input, &context);

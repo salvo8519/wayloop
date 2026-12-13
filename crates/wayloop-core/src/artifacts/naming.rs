@@ -86,20 +86,21 @@ impl CommitBody<'_> {
 }
 
 /// The pull request or the commit of `entry`, the document `document` summarised by `summary`,
-/// whose own errors are `refused`; `None` for any other document. `pointers` are those of
+/// whose own errors are `refused` and whose watched pointers its schema refused are
+/// `schema_refused`; `None` for any other document. `pointers` are those of
 /// [`Pointers::new`], built once for the set.
 pub(super) fn named<'a>(
     document: u64,
     entry: &'a Entry,
     summary: &DocumentSummary,
     refused: &[Error],
-    counted: &[&Pointer],
+    schema_refused: &[&Pointer],
     pointers: &Pointers,
 ) -> Option<Named<'a>> {
     let Body::Document { document: body, .. } = &entry.body else {
         return None;
     };
-    let read = |pointer: &Pointer, key: &str| clean(body, refused, counted, pointer, key);
+    let read = |pointer: &Pointer, key: &str| clean(body, refused, schema_refused, pointer, key);
     let texts = match summary.input_kind? {
         InputKind::PullRequest => Texts::PullRequest {
             title: read(&pointers.title, TITLE),
@@ -125,22 +126,22 @@ pub(super) fn named<'a>(
 }
 
 /// Whether the member at `pointer` of a document is refused: by one of its errors `found`, or
-/// by an error of its schema only counted beyond the cap of a report, whose pointer is in
-/// `counted` (#423).
-pub(super) fn refused(pointer: &Pointer, found: &[Error], counted: &[&Pointer]) -> bool {
-    counted.contains(&pointer) || found.iter().any(|error| error.pointer() == pointer)
+/// by an error of its schema, listed or only counted beyond the cap of a report, whose pointer
+/// is in `schema_refused`, the watched pointers its schema refused (#423).
+pub(super) fn refused(pointer: &Pointer, found: &[Error], schema_refused: &[&Pointer]) -> bool {
+    schema_refused.contains(&pointer) || found.iter().any(|error| error.pointer() == pointer)
 }
 
 /// The text at `key` of `body`, at `pointer`, when the member is not refused by `found` or
-/// `counted`.
+/// `schema_refused`.
 fn clean<'a>(
     body: &'a Map<String, Value>,
     found: &[Error],
-    counted: &[&Pointer],
+    schema_refused: &[&Pointer],
     pointer: &Pointer,
     key: &str,
 ) -> Option<&'a str> {
-    if refused(pointer, found, counted) {
+    if refused(pointer, found, schema_refused) {
         return None;
     }
     members::text(body, key)

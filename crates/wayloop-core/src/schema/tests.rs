@@ -2378,17 +2378,7 @@ fn a_definition_measured_once_is_bounded_where_it_is_used_again() {
 fn checked_with_work(schema: &Value, document: &Value) -> (KeptErrors, usize) {
     let loaded = Schema::load(schema).unwrap();
     let scope = super::Scope::default();
-    let mut checker = super::check::Checker {
-        schema: &loaded.compiled,
-        code: CODE,
-        errors: KeptErrors::default(),
-        naming: false,
-        scope: &scope,
-        last: Vec::new(),
-        watched_refused: Vec::new(),
-        left_out: false,
-        written: 0,
-    };
+    let mut checker = super::check::Checker::new(&loaded.compiled, CODE, &scope);
     let mut pointer = Pointer::root();
     checker.check(loaded.compiled.root, document, &mut pointer);
     assert_eq!(
@@ -2513,7 +2503,7 @@ fn a_scope_applies_to_every_error_kept_or_counted() {
     });
     let loaded = Schema::load(&schema).unwrap();
     let withheld: BTreeSet<Pointer> = [Pointer::parse("/w").unwrap()].into();
-    let last = [(Pointer::parse("/id").unwrap(), Reason::Syntax)];
+    let last = (Pointer::parse("/id").unwrap(), Reason::Syntax);
     let watched = [
         Pointer::parse("/w").unwrap(),
         Pointer::parse("/z").unwrap(),
@@ -2522,7 +2512,7 @@ fn a_scope_applies_to_every_error_kept_or_counted() {
     ];
     let scope = Scope {
         withheld: &withheld,
-        last: &last,
+        last: Some(&last),
         watched: &watched,
     };
     // Room for every error: the error of `/id` comes after that of `/z`.

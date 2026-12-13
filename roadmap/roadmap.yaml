@@ -98,7 +98,11 @@ milestones:
           - { issue: 421, title: "Mutation testing of a pull request samples a large diff", status: done }
           - { issue: 427, title: "Mutation slices of a pull request fit the job timeout", status: done }
           - { issue: 429, title: "Mutation testing reports a caught mutant as caught, not as a timeout", status: done }
-          - { issue: 430, title: "Unit tests of the core run in a few seconds", status: open }
+          - { issue: 430, title: "Unit tests of the core run in a few seconds", status: done }
+          - { issue: 444, title: "PR hygiene runs on pull_request after GitHub blocked pull_request_target", status: done }
+          - { issue: 450, title: "serde_json is free of the advisories of December 2026", status: done }
+          - { issue: 456, title: "serde is at a version that is not yanked", status: done }
+          - { issue: 458, title: "Roadmap edit never reverts a title or milestone from a stale checkout", tags: [needs-decision], status: open }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
@@ -127,7 +131,7 @@ milestones:
           - { issue: 267, title: "Validate and produce branch names and commit headers", spec: "0001", status: done }
           - { issue: 268, title: "Run wayloop validate on this repository in CI", spec: "0001", status: done }
           - { issue: 269, title: "Document the artifact model", spec: "0001", status: done }
-          - { issue: 270, title: "Allocate the next identifier of a kind", spec: "0001", status: open }
+          - { issue: 270, title: "Allocate the next identifier of a kind", spec: "0001", status: done }
           - { issue: 276, title: "Plan and tasks of the artifact model with their issues", spec: "0001", status: done }
           - { issue: 291, title: "Contracts are generated from one source and versioned like Fairmark", status: done }
           - { issue: 293, title: "Contract types derive their JSON Schema within the interpreter subset", status: done }
@@ -139,6 +143,7 @@ milestones:
           - { issue: 364, title: "One error per value when a string fails its length and its format", spec: "0001", status: done }
           - { issue: 416, title: "Validate stays bounded on oversized and adversarial input", spec: "0001", status: done }
           - { issue: 423, title: "The schema checker collects errors within the report cap", spec: "0001", status: done }
+          - { issue: 438, title: "The capped schema check keeps one definition of its scope", spec: "0001", status: done }
       - title: "Agent process"
         issue: 19
         labels: ["area:agents"]
@@ -190,7 +195,7 @@ milestones:
           - { issue: 58, title: "Dry run of the issue cycle on local fixtures", spec: "0002", status: open }
           - { issue: 347, title: "Allowed status transitions of artifacts as data in the core", spec: "0001", status: done }
           - { issue: 354, title: "Align the IssueStep descriptions with the issue states", spec: "0002", status: done }
-          - { issue: 357, title: "Transition table of the slice as data", spec: "0002", status: open }
+          - { issue: 357, title: "Transition table of the slice as data", spec: "0002", status: done }
           - { issue: 358, title: "Guard predicates, selectors and the model of the state machine", spec: "0002", status: open }
           - { issue: 359, title: "Explorer of event sequences of the state machine", spec: "0002", status: open }
           - { issue: 376, title: "Verifiable checklists of the issue cycle", spec: "0002", status: done }
@@ -218,12 +223,13 @@ milestones:
           - { issue: 355, title: "Contracts of the ledger: value types, event header, found and Source", spec: "0003", status: done }
           - { issue: 356, title: "Contracts of the ledger: payloads of the event kinds of the slice", spec: "0003", status: done }
           - { issue: 383, title: "Learnings field of the hand-over", spec: "0001", status: open }
+          - { issue: 441, title: "Encode, hash, finish and verify ledger lines in the core", spec: "0003", status: done }
       - title: "Command-line interface"
         issue: 23
         labels: ["area:cli"]
         tasks:
-          - { issue: 53, title: "Approved specification of the command-line interface and the JSON contracts", spec: "0004", status: open }
-          - { issue: 54, title: "Command schemas snapshotted with an index and a contract check in CI", spec: "0004", status: open }
+          - { issue: 53, title: "Approved specification of the command-line interface and the JSON contracts", spec: "0004", status: done }
+          - { issue: 54, title: "Command schemas snapshotted with a manifest per contract and a contract check in CI", spec: "0004", status: open }
           - { issue: 55, title: "JSON envelope, error codes and exit codes", spec: "0004", status: open }
           - { issue: 56, title: "wayloop.toml with schema and precedence", spec: "0004", status: open }
           - { issue: 57, title: "Next, status, history and rulings commands", spec: "0004", status: open }

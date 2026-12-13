@@ -55,6 +55,27 @@ Option 3.
   `meta.defaults_applied`; a version the engine does not run is refused with the code
   `command_input`, reason `enum`, and the known versions in `expected` (SPEC-0004, Errors).
   The command line passes it with `--command-version <n>`.
+- 2026-12-06, decided by the maintainer with #53 (SPEC-0004 Q3, Q15, Q19 and Q20; Q19 and Q20
+  on the orchestrator's recommendation under the maintainer's authorization of that day): the
+  entry point takes five arguments. After the command, the canonical input and the context, the
+  fourth is the ledger as the runtime loaded it, for a command that reads state (SPEC-0004 R20);
+  the core reads no file to obtain it. Placing the state inside the context would give the
+  context two meanings. The fifth is the layers of the configuration, in the members and forms
+  of the input of `config show` (`project`, `user`, `environment`, `flags`), which the engine
+  resolves before it reads the input (SPEC-0004 R36, R40). The context keeps the settings of the
+  channel only (output budget, read-only mode, dry run, requested version, person terminal),
+  and for the settings it carries it wins over every layer of the configuration, in the one
+  order of precedence stated in SPEC-0004 R36. Only the command line and the MCP server read `wayloop.toml`, the user file
+  and the `WAYLOOP_` variables; an SDK is called by a program that owns its settings and passes
+  a context only, with no layer. Parity extends accordingly: the same input, context, loaded
+  ledger and layers give the same envelope on every channel, so a command that reads state
+  answers the same on every channel for one ledger. The pointers of the errors of a layer are
+  those of `config show` and point into the fifth argument, not into the input of the command.
+  The channel reconciler passes the layers of a case as its member `config`, only to the entry
+  point, to the command line in-process and to the driver of the MCP server, which pass it in
+  place of what they would read; never to the built binary or to an SDK. The built binary runs
+  only the cases without `config`, with a working directory without `wayloop.toml`, an empty
+  home folder and no `WAYLOOP_` variable (SPEC-0004 R37, Q31, Q35).
 
 ## Consequences
 
@@ -66,3 +87,9 @@ Option 3.
 - Events and results must carry clock times and paths outside the envelope, or as values the
   input supplies.
 - ADR 0018 becomes the binding-specific case of this decision.
+- Commands that read state fall under parity: one loaded ledger gives one envelope on every
+  channel, so the reconciler checks them with a fixture ledger like any other case (amendment
+  of 2026-12-06).
+- An error of the configuration points into the fifth argument of the entry point, with the
+  same pointer as in `config show`, not into the input of the command (amendment of
+  2026-12-06).
