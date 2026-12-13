@@ -1,44 +1,47 @@
 # SPEC-0004: Tasks
 
-Rules: one task per pull request, closing one issue; `[P]` tasks touch disjoint files and can
-run in parallel; every task names its verification technique; tick a task only when
-`uv run just check` passes. Tests are written and committed first, and fail for the expected
-reason before the code exists.
+Rules: one task per pull request; it links its issue with `Refs`, and the last task of the issue
+uses `Closes`; `[P]` tasks touch disjoint files and can run in parallel; every task names its
+verification technique; tick a task only when the targeted checks of what it touches pass
+(AGENTS.md, How work is done here, item 5; ADR 0033 C5). Tests are written and committed first,
+and fail for the expected reason before the code exists.
 
 Size: S up to about 300 changed lines with tests, M up to about 800. No task is larger.
 
 Merge: a task marked **Maintainer** changes `crates/` or `schemas/` and waits for the
 maintainer's confirmation (AGENTS.md, Merging); one with new snapshots under `schemas/` is a
 contract change and needs the maintainer's approval. The decisions D1 to D10 and the open
-questions PQ1 to PQ4 are in `plan.md`.
+questions PQ1 to PQ9 are in `plan.md`.
 
-Order (plan, D1): T1, T2, T3, T4, then #5 (SPEC-0001 T20), then T5 and T6 in parallel; T7 to T10
-when their prerequisites are on `main`, T9 and T10 in parallel. Task numbers follow that order.
+Order (plan, D1): T1, T2, then T3 and T4 in either order, then #5 (SPEC-0001 T20), then T5 and
+T6; T7 to T10 when their prerequisites are on `main`, T9 and T10 in parallel. Task numbers follow
+that order.
 
-Issues: a task marked "new issue" gets one with `scripts/roadmap.py new` before it starts, after
-the maintainer confirms the roadmap change (plan, Sizes and new issues); "part of" names the
-issue that the last task of its group closes.
+Issues and lanes (plan, Issues and lanes): no new issue. `scripts/sprint.py` places an issue in
+one lane only, so the tasks of one issue run one after the other in one lane: T2 then T3 (#56),
+T4, T5 then T6 (#55), T7 then T8 (#57).
 
 Prerequisites outside this specification:
-- The maintainer approves this plan, with D1 to D10, before T1.
+- The maintainer approves this plan, with D1 to D10, and the answers to the open questions are
+  written into `spec.md` in the same pull request.
+- PQ7 answered before T2, T4 and T7; PQ8 before #5.
 - SPEC-0002 T9 (#50, the ledger loader) before T7.
 - SPEC-0002 T8 (#49, `next_steps`), SPEC-0002 T10 (part of #51, replay and the state) and #52
   (the active rulings, `ruling_revoked`) before T8.
-- The answers to PQ1 (T4, and the closing of #55 by T6), PQ2 and PQ3 (T10), and PQ4 (the
-  closing of #55 by T6).
 
 ## Tests (written first where they pay)
 
 No task of this specification holds tests alone: each task below lists its tests under "Tests
 first", committed first on its branch. Contract cases go to `tests/contract/<command>/v1/`
 with input hashes computed apart (`tests/contract/README.md`); until T10, they run through the
-existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
+existing runner `crates/wayloop-cli/tests/contract.rs`, which each task extends as plan D9
+states.
 
 ## Implementation
 
 - [ ] **T1 Define every command once in the registry, with `version` and `steps` in the envelope**
-  - Covers: R4, R9, R19, R38 (the cases and the examples of the tool definitions); Q2, Q12;
-    AC3, AC16, AC40; plan D2, D3, D5. Issue: closes #54.
+  - Covers: R4, R9, R19, R38 (the cases and the examples); Q2, Q12; AC3, AC16, AC40, and the
+    examples clause of AC36; plan D2, D3, D5. Issue: `Closes #54`.
   - Files: `crates/wayloop-schemas/src/contract/{registry,mod,embedded}.rs` (`CommandEntry` and
     the macro of the list), `crates/wayloop-schemas/src/commands/{mod,version,steps}.rs`,
     `crates/wayloop-schemas/src/lib.rs`, `crates/wayloop-schemas/snapshots/commands/`,
@@ -46,23 +49,28 @@ existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
     `crates/wayloop-core/src/command/{mod,bounds,version,steps}.rs` (from `command.rs`),
     `crates/wayloop-core/src/artifacts/locations.rs` (the bounds moved out, Q12),
     `crates/wayloop-core/src/lib.rs`, `crates/wayloop-cli/src/main.rs`,
-    `crates/wayloop-cli/tests/contract.rs`, `crates/wayloop-schemagen/src/{lib,tools}.rs`,
-    `tests/process/test_schema_snapshots.py`, `tests/contract/{validate,version,steps}/v1/`
-    (`minimal.json`, `maximal.json`), `docs/en/reference/version.md`, `zensical.toml` and the
-    Italian editions, `changes/`.
+    `crates/wayloop-cli/tests/contract.rs` (a loop over every command version of the registry),
+    `crates/wayloop-schemagen/src/{lib,tools}.rs`, `tests/process/test_schema_snapshots.py`,
+    `tests/contract/{validate,version,steps}/v1/` (`minimal.json`, `maximal.json`),
+    `tests/contract/README.md`, `specs/0004-cli-and-contracts/spec.md` (the paragraph that names
+    the module of `MAX_INPUT_BYTES`, `MAX_INPUT_NESTING` and `counted_bytes`, now
+    `wayloop_core::command`), `docs/en/reference/version.md`, `zensical.toml` and the Italian
+    editions, `changes/`.
   - Tests first: the registry lists `validate`, `version` and `steps` once each, with the
-    attributes of their rows of section Commands; the core enum `Command` has exactly the
-    entries of the registry; the tool definition of each version has `readOnlyHint` true exactly
-    for a command that changes nothing, `destructiveHint` equal to `destructive`,
-    `idempotentHint` equal to `idempotent`, `_meta` with the version and `status` `preview`, and
-    examples equal to the inputs of `minimal.json` and `maximal.json`; `wayloop nope` prints an
-    envelope with `command` `nope`, the code `usage` and exit code 2; `wayloop version` and
+    attributes of their rows of section Commands, `changes` empty for each; the core enum
+    `Command` has exactly the entries of the registry; the runner reads the cases of every
+    command version of the registry and fails on a folder of `tests/contract/` that names no
+    entry; for each version, `readOnlyHint` is true exactly when `changes` is empty,
+    `destructiveHint` equals `destructive`, `idempotentHint` equals `idempotent`, `_meta` holds
+    the version and the status `preview`, and the examples equal the inputs of `minimal.json`
+    and `maximal.json`; `wayloop nope` prints an envelope with `command` `nope`, the code `usage`
+    and exit code 2, and `wayloop config nope` one with `command` `config`; `wayloop version` and
     `wayloop steps` print an envelope with `data` and exit code 0, and `wayloop --version`
     prints the envelope of `wayloop version` byte for byte; `just generate` writes the snapshots
-    and manifests of the two new commands and a second run changes no byte; renaming an output
-    member of `commands/version` without a new version fails `schema_snapshots.py
-    --diff-against`; `MAX_INPUT_BYTES`, `MAX_INPUT_NESTING` and `counted_bytes` have one
-    definition, in `command::bounds`.
+    and manifests of the two new commands and a second run changes no byte; on a base fixture
+    where `commands/version` v1 is released (`introduced_in` set, or a tag), renaming an output
+    member without a new version fails `schema_snapshots.py --diff-against`; `MAX_INPUT_BYTES`,
+    `MAX_INPUT_NESTING` and `counted_bytes` have one definition, in `command::bounds`.
   - Verification: TDD, contract test.
   - Depends on: the approval of this plan.
   - Size: M. Maintainer (crates, contract change).
@@ -71,23 +79,27 @@ existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
   - Covers: R7 (the user file accepts personal keys only), R13, R33, R34 (the checks of the
     core: contracts, `foreign_values`, `<name>_env`, the bounds of the environment and flag
     layers), R35 (the map of variables and the checks of the generator), R36 (resolution,
-    precedence, the fifth argument, the warnings), R40 class 2, R41; section Configuration;
+    precedence, the layers argument, the warnings), R40 class 2, R41; section Configuration;
     AC8, AC31, AC33; AC9 through the entry point; AC32 for the clauses on the document; AC43
-    and the first clause of AC45, built here with the command they concern and ticked by #55;
-    plan D6, D7. Issue: new issue, part of #56.
-  - Files: `crates/wayloop-schemas/src/config.rs` (`Configuration`, the entry of a configuration
-    file, the layers), `crates/wayloop-schemas/src/commands/config_show.rs`,
+    and the first clause of AC45, ticked as PQ5 decides; plan D6, D7. Issue: `Refs #56`.
+  - Interim behaviour: until T3, the command line passes empty layers, so every command runs on
+    the defaults only and `wayloop config show` lists every key with the source `default`; the
+    reference pages and the release fragment of the configuration come with T3.
+  - Files: `crates/wayloop-schemas/src/config.rs` (`Configuration`, reusing `LimitsChange`,
+    `BudgetsChange` and `LedgerBudgetsChange` of `event/machine.rs`; the entry of a
+    configuration file; the layers), `crates/wayloop-schemas/src/commands/config_show.rs`,
     `crates/wayloop-schemas/src/contract/{registry,mod}.rs` (area `config`, the entry
     `config_show`), `crates/wayloop-schemas/src/lib.rs`,
     `crates/wayloop-schemas/snapshots/{config,commands/config_show}/`, `schemas/config/project/`,
     `schemas/config/user/`, `schemas/commands/config_show/`,
-    `crates/wayloop-core/src/config/{mod,layers,environment,resolve,limits}.rs`,
+    `crates/wayloop-core/src/config/{mod,layers,environment,resolve,limits}.rs` (`limits.rs`
+    defines the defaults and minimums, or imports them if SPEC-0002 T6a defined them first),
     `crates/wayloop-core/src/command/{mod,config_show}.rs`, `crates/wayloop-core/src/lib.rs` (the
-    fifth argument, class 2), `crates/wayloop-cli/src/main.rs` (empty layers until T3),
-    `crates/wayloop-schemagen/src/lib.rs` (the check of R35),
-    `crates/wayloop-cli/tests/contract.rs` and `tests/contract/README.md` (the case member
-    `config`), `tests/contract/config_show/v1/`, `docs/en/reference/{config-show,configuration,errors}.md`,
-    `docs/en/concepts/architecture.md`, `zensical.toml` and the Italian editions, `changes/`.
+    layers argument and class 2, in the form PQ7 decides), `crates/wayloop-cli/src/main.rs`
+    (empty layers), `crates/wayloop-schemagen/src/lib.rs` (the check of R35),
+    `crates/wayloop-cli/tests/contract.rs` and `tests/contract/README.md` (the member `config`;
+    such cases go to the entry point only), `tests/contract/config_show/v1/`,
+    `docs/en/reference/errors.md`, `docs/en/concepts/architecture.md` and their Italian editions.
   - Tests first: a project key in the user layer, `approvers` and the section `project`
     included, is refused with `config_not_personal`, the reason `conflict`, its pointer and no
     `fix` (AC8); `WAYLOOP_LIMITS_ATTEMPTS` in the environment layer gives the value with the
@@ -100,15 +112,17 @@ existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
     the root key `limits_extra`; a list key replaced whole by a higher layer, and each layer
     winning in turn as the higher ones are removed (AC34, first two clauses, as unit tests);
     a value of `limits` below its minimum refused with `limit_range` at its pointer; `--set`
-    given twice for one key refused with `duplicate` at `/flags/1/key`; a refused user layer
-    gives `version`, `steps` and `validate` one warning `user_config_ignored` with `found` and
-    the reason of the first error, while `config show` returns the errors; a user layer absent
-    with `no_home` gives `user_config_absent`; two inputs that differ only in an environment
-    value have the same `meta.input_hash` (AC43); a `token_env` set to `WAYLOOP_TOKEN` in a test
-    section gives `config_schema` with `syntax`, and `MY_TOKEN` is accepted (AC45, first clause).
+    given twice for one key, as a flags layer, refused with `duplicate` at `/flags/1/key`; a
+    refused user layer gives `version`, `steps` and `validate` one warning `user_config_ignored`
+    with `found` and the reason of the first error, while `config show` returns the errors; a
+    user layer absent with `no_home` gives `user_config_absent`; two inputs that differ only in
+    an environment value have the same `meta.input_hash` (AC43); a `token_env` set to
+    `WAYLOOP_TOKEN` in a test section gives `config_schema` with `syntax`, and `MY_TOKEN` is
+    accepted (AC45, first clause); a case with `config` is sent to the entry point and not to
+    the binary.
   - Verification: TDD, contract test.
-  - Depends on: T1; D6, D7.
-  - Size: M; if it is larger, the fifth argument and class 2 move into T3 (plan, Risks).
+  - Depends on: T1; PQ7; D6, D7.
+  - Size: M; if it is larger, the layers argument and class 2 move into T3 (plan, Risks).
     Maintainer (crates, contract change).
 
 - [ ] **T3 Read the configuration files and the environment on the command line**
@@ -118,26 +132,32 @@ existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
     every `WAYLOOP_` variable and no other), R36 (the layers reach every command; `no_home`),
     R39 (`--set` and its usage error without `=`); section Configuration (`$XDG_CONFIG_HOME`,
     `~/.config`, `%APPDATA%`); AC32 for the clauses on the file; AC9 end to end; plan D8.
-    Issue: closes #56 (AC8, AC9, AC31, AC32, AC33).
+    Issue: `Closes #56` (AC8, AC9, AC31, AC32, AC33).
   - Files: `crates/wayloop-runtime/src/{config,toml}.rs`, `crates/wayloop-runtime/src/lib.rs`,
     `crates/wayloop-runtime/Cargo.toml`, `Cargo.lock`, `deny.toml` if the licence list needs it,
     `crates/wayloop-runtime/tests/config.rs`, `crates/wayloop-cli/src/main.rs`,
-    `crates/wayloop-cli/tests/config.rs`, `docs/en/reference/{configuration,command-line}.md`,
+    `crates/wayloop-cli/tests/config.rs`, `crates/wayloop-cli/tests/contract.rs` (the binary runs
+    in a temporary working directory, with an empty home folder and no `WAYLOOP_` variable),
+    `docs/en/reference/{configuration,config-show,command-line}.md`,
     `docs/en/project/dependencies.md` if the dependency needs a note, `zensical.toml` and the
     Italian editions, `changes/`.
   - Tests first: a `wayloop.toml` larger than `MAX_FILE_BYTES` gives `length` with `source`
     `{file: "wayloop.toml"}` and no line; a `wayloop.toml` that is a symbolic link gives
     `input_unreadable`, `state` and exit code 3; a file nested deeper than `MAX_NESTING` gives
-    `syntax` without building the deeper value, under a small stack; a TOML date and `nan` reach
-    the core as `foreign_values`; the lines of the project file are those of its keys; a user
-    file under `$XDG_CONFIG_HOME` when it is absolute, else `~/.config`, else `%APPDATA%` on
-    Windows; neither variable nor home folder gives the user layer `absent` with `no_home`;
-    `wayloop config show` with `WAYLOOP_LIMITS_ATTEMPTS=4` reports the value with the source
-    `environment`; only `WAYLOOP_` variables reach the engine; `--set limits.attempts` without
-    `=` prints a usage envelope and exits with 2; a refused `wayloop.toml` refuses `version`
-    nowhere and refuses `config show` with its errors.
+    `syntax`, the receiver stopping the parser at the bound, under a small stack; a TOML date and
+    `nan` reach the core as `foreign_values`; the lines of the project file are those of its
+    keys; a user file under `$XDG_CONFIG_HOME` when it is absolute, else `~/.config`, else
+    `%APPDATA%` on Windows; neither variable nor home folder gives the user layer `absent` with
+    `no_home`; `wayloop config show` with `WAYLOOP_LIMITS_ATTEMPTS=4` reports the value with the
+    source `environment`; only `WAYLOOP_` variables reach the engine; `--set limits.attempts`
+    without `=` prints a usage envelope and exits with 2; a refused `wayloop.toml` refuses
+    `version` with `config_schema` and exit code 1, since only a refused user file is ignored
+    by `version`, `steps` and `validate` (R36, Q15 (4)), and `config show` returns its errors;
+    the contract cases pass with the binary run in a working directory without `wayloop.toml`,
+    an empty home folder and no `WAYLOOP_` variable.
   - Verification: contract test, end-to-end.
-  - Depends on: T2; D8; the security-reviewer role on the new dependency.
+  - Depends on: T2; D8; the security-reviewer role on `toml_parser`. Not parallel with T4 (both
+    change `crates/wayloop-cli/src/main.rs`); either may go first.
   - Size: M. Maintainer (crates); security review (dependency).
 
 - [ ] **T4 Pass the settings of the channel in the context and check every command in the order of R40**
@@ -148,14 +168,16 @@ existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
     `person_terminal`); `--dry-run` and `person_terminal` on the command line (standard input is
     a terminal); AC15, AC38, AC42 (the order of the classes; an unknown version and text that is
     not JSON give `enum` then `syntax`); AC39 and the `ledger_recover` clauses of AC45, waiting
-    for PQ1. Issue: new issue, part of #55.
+    for PQ1. Issue: `Refs #55`.
   - Files: `crates/wayloop-schemas/src/envelope.rs` (`meta.revision`),
     `crates/wayloop-schemas/src/planned.rs`, `crates/wayloop-schemas/src/lib.rs`,
     `crates/wayloop-schemas/snapshots/envelope/result/`, `schemas/envelope/result/`, the output
-    snapshots of every command (the envelope they embed), `crates/wayloop-core/src/command/{mod,checks}.rs`,
-    `crates/wayloop-core/src/lib.rs`, `crates/wayloop-cli/src/main.rs`,
-    `crates/wayloop-cli/tests/contract.rs` and `tests/contract/README.md` (the case members
-    `context.read_only` and `context.person_terminal`), `tests/contract/{validate,version,steps,config_show}/v1/`,
+    snapshots of every command (the envelope they embed),
+    `crates/wayloop-core/src/command/{mod,checks}.rs`, `crates/wayloop-core/src/lib.rs` (in the
+    form PQ7 decides), `crates/wayloop-cli/src/main.rs`, `crates/wayloop-cli/tests/contract.rs`
+    and `tests/contract/README.md` (the members `context.read_only` and
+    `context.person_terminal`; a `person_only` case goes through the entry point only until T10),
+    `tests/contract/{validate,version,steps,config_show}/v1/`,
     `docs/en/reference/{errors,command-line}.md`, `docs/en/concepts/architecture.md` and the
     Italian editions, `changes/`.
   - Tests first: one unknown and one missing member give `error` with both errors, no `data`
@@ -171,49 +193,48 @@ existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
     data with `meta.dry_run` true; `PlannedChange` serialises in its three forms and refuses
     any other; `meta.revision` is absent for `validate`, `config show`, `version` and `steps`.
   - Verification: contract test, TDD.
-  - Depends on: T3. The parts of R5, AC39 and AC45 wait for PQ1.
+  - Depends on: T2; PQ7. The parts of R5, AC39 and AC45 wait for PQ1. Not parallel with T3.
   - Size: M. Maintainer (crates, contract change).
 
-- [ ] **T5 [P] Bound and report errors under one set of rules, with exit codes from one table**
-  - Covers: R2, R11, R21, R22 for every command; R23 (the table of every code of SPEC-0001 to
-    SPEC-0004 and the function of the exit code), R24 (the property of `stop_reason` and
-    `hold_reason`); sections Errors and Exit codes; AC1, AC2, AC7, AC18, AC19, AC20, AC21,
-    AC22 (the property of `stop_reason`), AC42 (the exit code clauses); plan D4. Issue: new
-    issue, part of #55.
-  - Files: `crates/wayloop-schemas/src/codes.rs` (the macro, every code and the table),
-    `crates/wayloop-schemas/src/{error,envelope,state,lib}.rs`,
-    `crates/wayloop-core/src/artifacts/codes.rs` and `crates/wayloop-core/src/state/codes.rs`
-    (re-exports), `crates/wayloop-core/src/command/bounds.rs`,
+- [ ] **T5 Bound and report errors under one set of rules, with exit codes from one table**
+  - Covers: R2, R11, R21, R22 for every command; R23 (the table of `wayloop-schemas` and the
+    function of the exit code), R24 (the property of `stop_reason` and `hold_reason`); sections
+    Errors and Exit codes; AC1, AC2, AC7, AC18, AC19, AC20, AC21 (its scope as PQ6 decides),
+    AC22 (the property of `stop_reason`), AC42 (the exit code clauses); plan D4. Issue:
+    `Refs #55`.
+  - Files: `crates/wayloop-schemas/src/codes.rs` (the macro for `Code` and `FoundCode<T>`, every
+    code and the table), `crates/wayloop-schemas/src/{error,envelope,state,lib}.rs`,
+    `crates/wayloop-core/src/artifacts/codes.rs`, `crates/wayloop-core/src/state/codes.rs` and
+    `crates/wayloop-core/src/command/mod.rs` (re-exports), `crates/wayloop-core/src/command/bounds.rs`,
     `crates/wayloop-core/tests/exit_codes.rs`, `crates/wayloop-core/tests/input_hash.rs`,
     `tests/contract/{validate,version,steps,config_show}/v1/` (new cases only),
     `.github/workflows/ci.yml` (the property test of AC7 on `windows-latest`),
     `docs/en/reference/errors.md` and its Italian edition, `changes/`.
-  - Tests first: every code of the sections Errors of SPEC-0001, SPEC-0002, SPEC-0003 and
-    SPEC-0004, read from the specifications, gives the exit code of its row (AC21); a report
+  - Tests first: every code in the scope of PQ6 gives the exit code of its row (AC21); a report
     with `command_input` and `input_unreadable`, or with a code missing from the table, becomes
     `internal_error` with exit code 5; the stop property of every `stop_reason` value equals the
     list of R24, and a `hold_reason` value has it exactly when the table Holds of SPEC-0002 needs
     an act of a person (AC22); a fixture envelope of a command that runs the loop with
-    `approval_required` gives 4, with `awaiting_checks` only 0; for each command, three
-    independent errors (AC1), `REPORT_ERRORS_MAX` plus 50 unknown members with
-    `errors_omitted` 50 and three with 0 (AC18), the `fix` and quoting clauses of AC19, the bounds
-    of AC20 with exactly 4,095 bytes left unread; every field of a golden input changed or left
-    out in turn gives a pointer the client can act on (AC2); the same input with keys in other
-    orders gives one `input_hash` (AC7).
+    `approval_required` gives 4, with `awaiting_checks` only 0; each typed code keeps the shape of
+    its `found`; for each command, three independent errors (AC1), `REPORT_ERRORS_MAX` plus 50
+    unknown members with `errors_omitted` 50 and three with 0 (AC18), the `fix` and quoting
+    clauses of AC19, the bounds of AC20 with exactly 4,095 bytes left unread; every field of a
+    golden input changed or left out in turn gives a pointer the client can act on (AC2); the
+    same input with keys in other orders gives one `input_hash` (AC7).
   - Verification: TDD, property test, contract test.
-  - Depends on: T4; runs after #5, which adds codes to the files it moves. Parallel with T6
-    (disjoint files).
+  - Depends on: T4; runs after #5, which adds codes to the files it moves; PQ6 for the scope of
+    AC21. Same lane as T6 (#55), before it.
   - Size: M; if it is larger, the move of the codes into the table lands first, with no change
-    of behaviour. Maintainer (crates).
+    of behaviour, as a pull request with `Refs #55`. Maintainer (crates).
 
-- [ ] **T6 [P] Take the input of a command from flags generated from its input schema**
+- [ ] **T6 Take the input of a command from flags generated from its input schema**
   - Covers: R16 (the command line), R39 (the three forms, flags generated one to one from the
     input schema of the requested version, the type rule of R35, no flag for a member of
     objects, the generic flags, usage errors, one envelope on standard output, the message on
     standard error with control and ignorable characters escaped and nothing there for exit
     codes 0 and 4, the generator refusing a colliding member); the rules of AC37 and AC44 on the
     commands that exist, their literal clauses on `history` and `next` as PQ4 decides. Issue:
-    closes #55, merged after T5; AC39 and AC45 as PQ1 decides, AC37 and AC44 as PQ4 decides.
+    `Closes #55`; AC39 and AC45 as PQ1 decides, AC37 and AC44 as PQ4 decides, AC43 as PQ5 decides.
   - Files: `crates/wayloop-cli/src/{main,flags}.rs`, `crates/wayloop-cli/tests/flags.rs`,
     `docs/en/reference/command-line.md` and its Italian edition, `changes/`.
   - Tests first, on `validate` (`language`, a string; `adrs`, a list of integers; `documents`, a
@@ -226,17 +247,17 @@ existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
     `validate` (paths, `--base`) keeps working, and a path given with a flag of its input
     members is a usage error.
   - Verification: end-to-end, TDD.
-  - Depends on: T4 and #5 (both change `crates/wayloop-cli/src/main.rs`). Parallel with T5.
+  - Depends on: T5 (same lane, #55) and #5 (both change `crates/wayloop-cli/src/main.rs`).
   - Size: M. Maintainer (crates, adapter).
 
 - [ ] **T7 Page a list within the output budget, with `history`**
-  - Covers: R6, R12 (set by the commands that read state), R20 (the loaded ledger as the fourth
-    argument; the command line loads it when the entry reads the ledger), R27 (`Page`,
+  - Covers: R6, R12 (set by the commands that read state), R20 (the ledger argument in the form
+    PQ7 decides; the command line loads the ledger when the entry reads it), R27 (`Page`,
     `BYTES_PER_SIZE_TOKEN`, `DEFAULT_OUTPUT_BUDGET`, `MIN_OUTPUT_BUDGET`, the context member
     `output_budget`, the minimum from the context and from a layer at class 2,
     `output_truncated`, `default_output_budget`), R30; the measure of the empty page (plan,
     Measure of the empty page); AC4, AC28; AC25 except its `status` clause; AC37 for `history`,
-    as PQ4 decides; plan D6. Issue: new issue, part of #57.
+    as PQ4 decides; plan D6. Issue: `Refs #57`.
   - Files: `crates/wayloop-schemas/src/{page,tokens,lib}.rs`,
     `crates/wayloop-schemas/src/commands/history.rs`, `crates/wayloop-schemas/src/contract/registry.rs`,
     `crates/wayloop-schemas/snapshots/commands/history/`, `schemas/commands/history/`,
@@ -263,13 +284,13 @@ existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
     `--issue 12 --input -`, `--issue 12 --issue 13` and `--issux 12` exit with 2 (AC37, as PQ4
     decides).
   - Verification: TDD, property test, contract test.
-  - Depends on: T4, T3; SPEC-0002 T9 (#50).
+  - Depends on: T4, T3, T6 (the flags of AC37); PQ7; SPEC-0002 T9 (#50).
   - Size: M. Maintainer (crates, contract change).
 
 - [ ] **T8 Report the next steps, the status and the rulings**
   - Covers: R28, R29, R31; AC22 for `next` and `status`, AC23 and AC24 for `status`, AC25 for
     its `status` clause, AC26, AC27, AC29, AC34 except `init`; AC44 for `next`, as PQ4 decides.
-    Issue: closes #57.
+    Issue: `Closes #57`.
   - Files: `crates/wayloop-schemas/src/commands/{next,status,rulings}.rs`,
     `crates/wayloop-schemas/src/contract/registry.rs`,
     `crates/wayloop-schemas/snapshots/commands/{next,status,rulings}/`,
@@ -291,13 +312,13 @@ existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
     `wayloop next --free-workers 2 --input -`, `--free-workers two` and `--verifiers x` exit with
     2 (AC44, as PQ4 decides).
   - Verification: contract test, TDD.
-  - Depends on: T7; SPEC-0002 T8 (#49) and T10 (part of #51); #52.
+  - Depends on: T7, T6; SPEC-0002 T8 (#49) and T10 (part of #51); #52.
   - Size: M; if #52 lags, `rulings` follows `next` and `status` in the same branch, which waits.
     Maintainer (crates, contract change).
 
-- [ ] **T9 [P] Report the cost of executor calls by issue, phase, role and executor**
+- [ ] **T9 Report the cost of executor calls by issue, phase, role and executor**
   - Covers: R10, R32; the cost totals type shared with `ledger/summary` (plan, Contract
-    changes); AC6, AC30, AC41. Issue: closes #163.
+    changes); AC6, AC30, AC41. Issue: `Closes #163`.
   - Files: `crates/wayloop-schemas/src/commands/cost.rs`, the cost totals type in
     `crates/wayloop-schemas/src/` (beside the summaries if #52 placed them),
     `crates/wayloop-schemas/src/contract/registry.rs`, `crates/wayloop-schemas/snapshots/commands/cost/`,
@@ -311,18 +332,22 @@ existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
     gives `conflict` at `/to`; `group_by` [`issue`, `issue`] gives `duplicate` (AC30); amounts of
     two currencies never summed; `meta.revision` of `status`, `history`, `rulings`, `cost` and
     `next` is the hash of the last event, absent for `validate`, `config show`, `version` and
-    `steps`, and the last valid event on a broken ledger (AC41); `cost` with three unknown
-    members (AC1, AC18, AC19).
+    `steps`, and the last valid event on a broken ledger (AC41, its clauses on `next`, `status`
+    and `rulings` once T8 is on `main`, when #163 closes); `cost` with three unknown members
+    (AC1, AC18, AC19).
   - Verification: TDD, contract test.
-  - Depends on: T8 (registry and dispatch). Parallel with T10 (disjoint files).
+  - Depends on: T7 (paging and the ledger argument). Not parallel with T8, since both change
+    `contract/registry.rs` and the dispatch of `lib.rs`: the two run one after the other in
+    either order. Parallel with T10 (disjoint files).
   - Size: M. Maintainer (crates, contract change).
 
 ## Adapters and documentation
 
-- [ ] **T10 [P] Run every contract case through one runner on every channel of its list**
+- [ ] **T10 Run every contract case through one runner on every channel of its list**
   - Covers: R14, R15, R16, R17, R20 (parity for one loaded ledger), R37, R38 (the runner fails
-    on a missing case); section Contract runner; AC10, AC11, AC12, AC13, AC17, AC35, AC36; AC14
-    waiting for PQ2; the `init` clause of AC35 as PQ3 decides; plan D9, D10. Issue: closes #221.
+    on a missing case); section Contract runner; AC10, AC11, AC12, AC13, AC17, AC35, AC36 (the
+    runner clause; the examples clause is T1); AC14 waiting for PQ2; the Windows cases of
+    `person_only` commands as PQ9 decides; plan D9, D10. Issue: `Closes #221`.
   - Files: `crates/wayloop-contract-runner/` (new crate: `Cargo.toml`, `src/{lib,case,channels,checks}.rs`,
     `tests/contract.rs`), `Cargo.toml` (workspace members), `Cargo.lock`,
     `crates/wayloop-cli/tests/contract.rs` (moved), `tests/contract/README.md`,
@@ -336,15 +361,16 @@ existing runner `crates/wayloop-cli/tests/contract.rs` (plan, D9).
     that drops an output member fails naming the channel and the pointer (AC13); one ledger
     loaded from two worktrees gives one `status` envelope (AC17); two working directories and
     two home folders give one envelope; a driver writing its path into a message and a channel
-    reporting exit code 0 for a refused envelope fail naming the channel; a case with `config`
-    reaches only the entry point, the command line in-process and the MCP driver when it exists,
-    and the binary runs the others without `wayloop.toml`, with an empty home folder and no
-    `WAYLOOP_` variable (AC35); a command version without `minimal.json` or `maximal.json` fails
-    naming the command and the case, and the examples of the tool definitions equal those inputs
-    (AC36).
+    reporting exit code 0 for a refused envelope fail naming the channel; a `person_only` entry
+    made in the test is routed to the entry point with `person_terminal` and to the binary under
+    a pseudo-terminal only, and the cases of `init` run with every other case; a case with
+    `config` reaches only the entry point, the command line in-process and the MCP driver when
+    it exists, and the binary runs the others without `wayloop.toml`, with an empty home folder
+    and no `WAYLOOP_` variable (AC35); a command version without `minimal.json` or
+    `maximal.json` fails naming the command and the case (AC36).
   - Verification: contract test.
-  - Depends on: T8 (`status`, for AC17 and AC11); #5 under PQ3 (a); D10; the security-reviewer
-    role if a dev-dependency is added for the pseudo-terminal. Parallel with T9.
+  - Depends on: T8 (`status`, for AC17 and AC11); D10; the security-reviewer role on the
+    dev-dependency for the pseudo-terminal. Parallel with T9 (disjoint files).
   - Size: M. Maintainer (crates).
 
 The reference pages, the Italian editions and the release fragments are part of each task above,
@@ -354,15 +380,13 @@ so that no task leaves documentation behind (AGENTS.md, Documentation stays in s
 
 - [ ] **T11 Review by risk tier and tick every acceptance criterion in its issue**
   - Covers: every requirement and acceptance criterion of SPEC-0004 against the table of plan,
-    Test strategy; the decisions of PQ1 to PQ4 written into the specification at their place,
-    with their date and origin.
+    Test strategy. The answers to the open questions are written into `spec.md` in the pull
+    request that approves this plan, not here.
   - Files: none of the code; the bodies of #54, #55, #56, #57, #163 and #221 through
-    `scripts/roadmap.py edit`, `specs/0004-cli-and-contracts/spec.md` for the decisions of PQ1 to
-    PQ4 only.
+    `scripts/roadmap.py edit`, as the criteria are ticked.
   - Tests first: none.
   - Verification: one `reviewer` pass with the `simplifier` lens on each substantial task, a
-    `contract-auditor` pass on T1, T2, T4, T7, T8 and T9, a separate `simplifier` pass on each
-    task that touches the pure crates; every finding fixed in the same pull request.
+    `contract-auditor` pass on T1, T2, T4, T5, T7, T8 and T9, a separate `simplifier` pass on
+    each task that touches the pure crates; every finding fixed in the same pull request.
   - Depends on: each task, as it lands.
-  - Size: not measured in code. Small tier for the edits of issue bodies; the maintainer
-    approves the decisions of PQ1 to PQ4.
+  - Size: not measured in code. Small tier for the edits of issue bodies.

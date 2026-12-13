@@ -189,6 +189,9 @@ runs again in the same pull request. Each adds, for its rows, the conformance te
   - Tests first: one test per AC of T6a; the cases of AC1 for the rows I0 to I4 on the state, with the exclusivity of their selectors; the conformance test for the rows I0 to I4 and the genesis.
   - Verification: TDD, property test (conformance to the model).
   - Depends on: T4, T5, T16; #267 (producer of branch names).
+  - Shared with SPEC-0004 T2 (plan of SPEC-0004, D7): the table of the defaults and minimums of
+    the limits and budgets is one table of the core; whichever of this task and SPEC-0004 T2
+    lands first defines it, and the other imports it, never writing its own.
   - Size: M. Maintainer (crates).
 
 - [ ] **T6b Decide the steps, their results and their retries**
