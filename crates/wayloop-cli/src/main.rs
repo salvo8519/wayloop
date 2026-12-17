@@ -153,9 +153,12 @@ fn run(args: &[String], stdin: &mut impl Read, out: &mut impl Write) -> Result<R
         Command::from_words(args)
     };
     let Some((command, taken)) = named else {
+        // The usage envelope names the first word given, even an option (plan of SPEC-0004, D2).
         let command = first.unwrap_or_default();
         let detail = if command.is_empty() {
             "No command was given."
+        } else if command.starts_with("--") {
+            "An option was given before a command."
         } else {
             "The command is not known."
         };

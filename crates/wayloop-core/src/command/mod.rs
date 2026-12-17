@@ -71,13 +71,18 @@ impl Command {
     }
 
     /// The command that the first words of a command line name, with the number of words it
-    /// takes: the longest prefix of `words` that, joined by `_`, is the identifier of a command,
+    /// takes: the command whose words (`CommandEntry::words`) are the longest prefix of `words`,
     /// so that `config show` names `config_show` (plan of SPEC-0004, D2); none when no prefix
-    /// names one.
+    /// names one. A command has one spelling on the command line, its words: its identifier
+    /// written as one word, such as `config_show`, names nothing.
     #[must_use]
     pub fn from_words<S: AsRef<str>>(words: &[S]) -> Option<(Self, usize)> {
-        let ids = Self::ALL.map(Self::id);
-        let (index, taken) = longest_prefix(words, &ids)?;
+        let named: Vec<Vec<&str>> = Self::ALL
+            .iter()
+            .map(|c| c.entry().words().collect())
+            .collect();
+        let named: Vec<&[&str]> = named.iter().map(Vec::as_slice).collect();
+        let (index, taken) = longest_prefix(words, &named)?;
         Self::ALL.get(index).map(|command| (*command, taken))
     }
 }
@@ -88,23 +93,20 @@ impl fmt::Display for Command {
     }
 }
 
-/// The index in `ids` of the identifier named by the longest prefix of `words` joined by `_`,
-/// with the number of words of that prefix. No prefix is longer than the identifier with the
-/// most words, so the work is bounded by the registry, whatever the number of words.
-fn longest_prefix<S: AsRef<str>>(words: &[S], ids: &[&str]) -> Option<(usize, usize)> {
-    let most = ids.iter().map(|id| id.split('_').count()).max()?;
-    let words = words.get(..most.min(words.len()))?;
-    (1..=words.len()).rev().find_map(|taken| {
-        let joined = words
-            .get(..taken)?
-            .iter()
-            .map(AsRef::as_ref)
-            .collect::<Vec<&str>>()
-            .join("_");
-        ids.iter()
-            .position(|id| *id == joined)
-            .map(|index| (index, taken))
-    })
+/// The index in `named` of the command whose words are the longest prefix of `words`, word by
+/// word, with the number of those words. Each command is compared once, on at most its own
+/// words, so the work is bounded by the registry, whatever the number of words given.
+fn longest_prefix<S: AsRef<str>>(words: &[S], named: &[&[&str]]) -> Option<(usize, usize)> {
+    named
+        .iter()
+        .enumerate()
+        .filter(|(_, own)| {
+            !own.is_empty()
+                && words.len() >= own.len()
+                && own.iter().zip(words).all(|(w, given)| *w == given.as_ref())
+        })
+        .max_by_key(|(_, own)| own.len())
+        .map(|(index, own)| (index, own.len()))
 }
 
 /// The settings of a channel, passed to the entry point with the command (ADR 0028): the
@@ -149,23 +151,29 @@ impl Context {
 /// defaults it applied to the input.
 pub(crate) type Ran = (Outcome<Value>, Diagnostics, Vec<DefaultApplied>);
 
-/// The outcome of `command` on `input`, an input within the bounds of an input, from the
-/// module of the command.
-pub(crate) fn ran(command: Command, input: &Value) -> Ran {
+/// The outcome of `version` of `command` on `input`, an input within the bounds of an input,
+/// from the module of the command; `version` is the version that runs, which the entry point
+/// resolved from the context.
+pub(crate) fn ran(command: Command, version: NonZeroU32, input: &Value) -> Ran {
     match command {
         Command::Validate => {
-            let (outcome, diagnostics, defaults) = crate::artifacts::run(input);
+            let (outcome, diagnostics, defaults) = crate::artifacts::run(input, version);
             (crate::as_value(outcome), diagnostics, defaults)
         }
-        Command::Version => with_input(command, input, version::data),
-        Command::Steps => with_input(command, input, steps::data),
+        Command::Version => with_input(command, version, input, version::data),
+        Command::Steps => with_input(command, version, input, steps::data),
     }
 }
 
-/// The outcome of a command whose data `data` gives once `input` passed its input schema,
-/// with no diagnostics and no defaults.
-fn with_input<D: Serialize>(command: Command, input: &Value, data: impl FnOnce() -> D) -> Ran {
-    let outcome = match refused_input(command.contract(), input) {
+/// The outcome of a command whose data `data` gives once `input` passed the input schema of
+/// `version`, with no diagnostics and no defaults.
+fn with_input<D: Serialize>(
+    command: Command,
+    version: NonZeroU32,
+    input: &Value,
+    data: impl FnOnce() -> D,
+) -> Ran {
+    let outcome = match refused_input(command.contract(), version, input) {
         Err(failure) => Outcome::failed(ErrorReport::single(*failure)),
         Ok(Some(report)) => Outcome::refused(report),
         Ok(None) => Outcome::success(data()).map(crate::as_value),
@@ -176,15 +184,17 @@ fn with_input<D: Serialize>(command: Command, input: &Value, data: impl FnOnce()
     (outcome, Diagnostics::default(), Vec::new())
 }
 
-/// The errors of `input` against the input schema of the current version of `contract`, each
-/// with the code [`COMMAND_INPUT`], in the order found; none when it passes; the internal error
-/// that says why not when the schema is not embedded or cannot be loaded.
+/// The errors of `input` against the input schema of `version` of `contract`, its frozen
+/// snapshot for an earlier version (ADR 0030 G5), each with the code [`COMMAND_INPUT`], in the
+/// order found; none when it passes; the internal error that says why not when the schema is
+/// not embedded or cannot be loaded.
 pub(crate) fn refused_input(
     contract: &Contract,
+    version: NonZeroU32,
     input: &Value,
 ) -> Result<Option<ErrorReport>, Box<Error>> {
-    let Some(snapshot) = contract.embedded(Part::Schema, contract.version) else {
-        let path = contract.path(Part::Schema, contract.version);
+    let Some(snapshot) = contract.embedded(Part::Schema, version) else {
+        let path = contract.path(Part::Schema, version);
         return Err(Box::new(Error::internal(format!(
             "The schema {path} is not embedded."
         ))));

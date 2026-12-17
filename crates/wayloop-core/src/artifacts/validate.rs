@@ -14,6 +14,7 @@
 //! read into its contract type (ADR 0030 G1); a failure there is a defect of the engine.
 
 use core::cell::OnceCell;
+use core::num::NonZeroU32;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -734,14 +735,15 @@ fn summary(
 /// documents, in the order of the documents, then in the byte order of their pointers.
 pub(crate) type Ran = (Outcome<ValidateData>, Diagnostics, Vec<DefaultApplied>);
 
-/// The outcome of `validate` on the canonical `input`, with its diagnostics and its defaults:
-/// the input is checked against the input schema of the command and its rules, then the set is
+/// The outcome of `version` of `validate` on the canonical `input`, with its diagnostics and its
+/// defaults: the input is checked against the input schema of that version and the rules of the
+/// input, then the set is
 /// validated. The defaults are those of the documents, `kind` and `schema_version` of a living
 /// specification sent as Markdown; none when the input is refused or the engine fails before
 /// the set is validated.
-pub(crate) fn run(input: &Value) -> Ran {
+pub(crate) fn run(input: &Value, version: NonZeroU32) -> Ran {
     match kinds::built() {
-        Ok(kinds) => run_with(input, &kinds),
+        Ok(kinds) => run_with(input, version, &kinds),
         Err(failure) => alone(failed(*failure)),
     }
 }
@@ -768,8 +770,8 @@ fn not_an_outcome() -> Outcome<ValidateData> {
 }
 
 /// [`run`] with the types `kinds`.
-pub(crate) fn run_with(input: &Value, kinds: &[Kind]) -> Ran {
-    match command::refused_input(&VALIDATE, input) {
+pub(crate) fn run_with(input: &Value, version: NonZeroU32, kinds: &[Kind]) -> Ran {
+    match command::refused_input(&VALIDATE, version, input) {
         Err(failure) => return alone(failed(*failure)),
         Ok(Some(report)) => return alone(refused(report)),
         Ok(None) => {}

@@ -875,7 +875,11 @@ fn a_withheld_member_beyond_the_cap_is_neither_listed_nor_counted() {
     let input = json!({"documents": linked(vec![
         json!({"format": "markdown", "text": text, "origin": {"file": FILE}})
     ])});
-    let (outcome, _, _) = crate::artifacts::run_with(&input, &kinds::built().unwrap());
+    let (outcome, _, _) = crate::artifacts::run_with(
+        &input,
+        wayloop_schemas::contract::VALIDATE.version,
+        &kinds::built().unwrap(),
+    );
     let report = outcome.report().unwrap();
     let every: Vec<(crate::Code, String, Reason)> = core::iter::once((
         codes::ARTIFACT_SCHEMA,

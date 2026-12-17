@@ -104,7 +104,7 @@ pub fn run(command: Command, input: &Value, context: &Context) -> Envelope<Value
                 // The defaults of the input itself come first, then those of the command, for
                 // `validate` those of its documents, in the order of the documents, then in the
                 // byte order of their pointers.
-                let (outcome, diagnostics, of_command) = command::ran(command, input);
+                let (outcome, diagnostics, of_command) = command::ran(command, version, input);
                 defaults.extend(of_command);
                 (outcome, diagnostics, version, defaults)
             }
