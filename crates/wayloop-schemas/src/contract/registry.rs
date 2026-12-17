@@ -289,7 +289,8 @@ mod tests {
     use core::num::NonZeroU32;
     use std::collections::BTreeSet;
 
-    use super::{Area, CONTRACTS, Contract, Part};
+    use super::{Area, CONTRACTS, Changed, CommandEntry, CommandStatus, Contract, Part};
+    use crate::contract::COMMANDS;
     use crate::contract::{EMBEDDED, TYPES, snapshot};
 
     fn version(n: u32) -> NonZeroU32 {
@@ -427,6 +428,133 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The attributes of a command of the registry, in the order of the columns of the table
+    /// of section Commands of SPEC-0004: identifier, version, reads the ledger, changes, runs
+    /// the loop, pageable list, owner, person-only, idempotent, destructive, status.
+    type Row = (
+        &'static str,
+        u32,
+        bool,
+        &'static [Changed],
+        bool,
+        Option<&'static str>,
+        &'static str,
+        bool,
+        bool,
+        bool,
+        CommandStatus,
+    );
+
+    fn row(entry: &CommandEntry) -> Row {
+        (
+            entry.id(),
+            entry.version().get(),
+            entry.reads_ledger,
+            entry.changes,
+            entry.runs_loop,
+            entry.pageable,
+            entry.owner,
+            entry.person_only,
+            entry.idempotent,
+            entry.destructive,
+            entry.status,
+        )
+    }
+
+    #[test]
+    fn the_registry_lists_every_command_once_with_the_row_of_its_table() {
+        // SPEC-0004 R19, AC16: the rows of section Commands of the commands implemented, written
+        // here from the table, never from the code; each changes nothing and is `preview`.
+        use CommandStatus::Preview;
+        let rows: Vec<Row> = COMMANDS.iter().map(row).collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "steps",
+                    1,
+                    false,
+                    &[][..],
+                    false,
+                    None,
+                    "SPEC-0004",
+                    false,
+                    true,
+                    false,
+                    Preview
+                ),
+                (
+                    "validate",
+                    1,
+                    false,
+                    &[],
+                    false,
+                    None,
+                    "SPEC-0001",
+                    false,
+                    true,
+                    false,
+                    Preview
+                ),
+                (
+                    "version",
+                    1,
+                    false,
+                    &[],
+                    false,
+                    None,
+                    "SPEC-0004",
+                    false,
+                    true,
+                    false,
+                    Preview
+                ),
+            ]
+        );
+        assert!(COMMANDS.iter().all(CommandEntry::changes_nothing));
+    }
+
+    #[test]
+    fn every_contract_of_a_command_has_one_entry_and_every_entry_its_contract() {
+        // SPEC-0004 R19: the registry of commands and the registry of contracts name the same
+        // commands, each once.
+        let commands: Vec<&str> = CONTRACTS
+            .iter()
+            .filter(|c| c.area == Area::Commands)
+            .map(|c| c.name)
+            .collect();
+        let entries: Vec<&str> = COMMANDS.iter().map(CommandEntry::id).collect();
+        assert_eq!(entries, commands);
+        for entry in COMMANDS {
+            assert_eq!(entry.contract.area, Area::Commands, "{}", entry.id());
+            let parts: Vec<Part> = entry.contract.files.iter().map(|f| f.part).collect();
+            assert_eq!(parts, [Part::Schema, Part::Output], "{}", entry.id());
+            assert!(entry.owner.starts_with("SPEC-"), "{}", entry.id());
+        }
+    }
+
+    #[test]
+    fn the_words_of_a_command_are_its_identifier_split_at_underscores() {
+        let entry = CommandEntry {
+            contract: &Contract {
+                area: Area::Commands,
+                name: "config_show",
+                version: NonZeroU32::MIN,
+                files: &[],
+            },
+            ..super::VERSION_ENTRY
+        };
+        assert_eq!(entry.words().collect::<Vec<_>>(), ["config", "show"]);
+        assert_eq!(
+            Changed::ALL.map(Changed::id),
+            ["files", "tracker", "ledger"]
+        );
+        assert_eq!(
+            CommandStatus::ALL.map(CommandStatus::id),
+            ["preview", "available"]
+        );
     }
 
     #[test]

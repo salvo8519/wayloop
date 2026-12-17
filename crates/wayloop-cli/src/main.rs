@@ -381,22 +381,55 @@ mod tests {
     }
 
     #[test]
-    fn version_and_steps_print_one_json_line() {
+    fn version_and_steps_print_their_envelope_with_data_and_exit_with_0() {
+        // SPEC-0004 R19, AC16, Q2: both are commands of the registry and print the envelope.
+        let (version, code) = envelope(&["version"], b"");
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert_eq!(version["command"], "version");
+        assert_eq!(version["data"]["name"], "wayloop");
+        assert_eq!(version["meta"]["engine_version"], wayloop_core::VERSION);
+        assert!(version.get("error").is_none());
+        let (steps, code) = envelope(&["steps"], b"");
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert_eq!(steps["command"], "steps");
+        assert_eq!(
+            steps["data"]["issue_steps"],
+            serde_json::json!([
+                "claim",
+                "reanalysis",
+                "counter_review",
+                "checklist",
+                "build",
+                "verify",
+                "review",
+                "pull_request",
+                "merge"
+            ])
+        );
+    }
+
+    #[test]
+    fn the_version_flag_prints_the_envelope_of_the_version_command_byte_for_byte() {
+        // SPEC-0004 AC16: `wayloop --version` is an alias of `wayloop version`.
         let version = output(&["version"]);
-        assert_eq!(
-            version,
-            format!(
-                "{{\"name\":\"wayloop\",\"version\":\"{}\"}}\n",
-                wayloop_core::VERSION
-            )
-        );
         assert_eq!(output(&["--version"]), version);
-        assert_eq!(with_stdin(&["steps"], b"").unwrap().1, ExitCode::SUCCESS);
-        assert_eq!(
-            output(&["steps"]),
-            "{\"issue_steps\":[\"claim\",\"reanalysis\",\"counter_review\",\"checklist\",\
-             \"build\",\"verify\",\"review\",\"pull_request\",\"merge\"]}\n"
-        );
+        assert!(version.starts_with("{\"command\":\"version\""), "{version}");
+    }
+
+    #[test]
+    fn version_and_steps_read_their_input_and_version_as_every_command() {
+        for command in ["version", "steps"] {
+            let (by_default, _) = envelope(&[command], b"");
+            let (from_stdin, code) = envelope(&[command, "--input", "-"], b"{}");
+            assert_eq!(code, ExitCode::SUCCESS, "{command}");
+            assert_eq!(from_stdin, by_default, "{command}");
+            let (refused, code) = envelope(&[command, "--input", "-"], br#"{"x": 1}"#);
+            assert_eq!(code, ExitCode::from(1), "{command}");
+            assert_eq!(refused["error"]["reason"], "unknown_field", "{command}");
+            let (unknown, code) = envelope(&[command, "--command-version", "2"], b"");
+            assert_eq!(code, ExitCode::from(1), "{command}");
+            assert_eq!(unknown["error"]["reason"], "enum", "{command}");
+        }
     }
 
     #[test]
@@ -404,6 +437,11 @@ mod tests {
         for (args, command) in [
             (&[][..], ""),
             (&["nope"][..], "nope"),
+            // No prefix of the words names a command: the command named is the first word.
+            (&["config", "nope"][..], "config"),
+            (&["version", "extra"][..], "version"),
+            (&["steps", "--base", "main"][..], "steps"),
+            (&["--version", "--input"][..], "version"),
             (&["validate", "--input"][..], "validate"),
             (&["validate", "--command-version"][..], "validate"),
             (&["validate", "a.yaml", "--input", "-"][..], "validate"),

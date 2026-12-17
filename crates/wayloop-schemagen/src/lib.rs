@@ -24,6 +24,8 @@
 //! versions never change, additively or not (SPEC-0003 R61). The script reads it from here, so
 //! that the list of those areas has one source.
 
+pub mod tools;
+
 use core::fmt;
 use core::num::NonZeroU32;
 
@@ -188,6 +190,44 @@ mod tests {
             ]
         );
         assert_eq!(generate().unwrap(), document, "the same every run");
+    }
+
+    #[test]
+    fn every_command_of_the_registry_has_its_input_and_output_snapshot() {
+        // SPEC-0004 R4, R9, AC40: one contract per command of the registry, with the input
+        // schema and the envelope with its data at its current version.
+        let document = generate().unwrap();
+        for entry in wayloop_schemas::contract::COMMANDS {
+            let folder = format!("commands/{}", entry.id());
+            let contract = document["contracts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| {
+                    format!(
+                        "{}/{}",
+                        c["area"].as_str().unwrap(),
+                        c["name"].as_str().unwrap()
+                    ) == folder
+                })
+                .unwrap_or_else(|| panic!("{folder}: not generated"));
+            let version = entry.version().get();
+            assert_eq!(contract["version"], version, "{folder}");
+            let paths: Vec<&str> = contract["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["path"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                paths,
+                [
+                    format!("{folder}/v{version}.json"),
+                    format!("{folder}/v{version}.output.json")
+                ],
+                "{folder}"
+            );
+        }
     }
 
     #[test]

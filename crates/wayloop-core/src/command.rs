@@ -908,9 +908,53 @@ pub(crate) mod tests {
 
     #[test]
     fn a_command_has_an_identifier_and_a_version() {
-        assert_eq!(Command::ALL.map(Command::id), ["validate"]);
+        assert_eq!(
+            Command::ALL.map(Command::id),
+            ["steps", "validate", "version"]
+        );
         assert_eq!(Command::Validate.to_string(), "validate");
         assert_eq!(Command::Validate.version().get(), 1);
+    }
+
+    #[test]
+    fn the_commands_are_exactly_the_entries_of_the_registry() {
+        // SPEC-0004 R19: the enum is built from the one list of the registry (ADR 0030 G5).
+        use wayloop_schemas::contract::{COMMANDS, CommandEntry};
+        let ids: Vec<&str> = Command::ALL.iter().map(|c| c.id()).collect();
+        let registry: Vec<&str> = COMMANDS.iter().map(CommandEntry::id).collect();
+        assert_eq!(ids, registry);
+        for (command, entry) in Command::ALL.into_iter().zip(COMMANDS) {
+            assert_eq!(command.entry().id(), entry.id());
+            assert!(core::ptr::eq(command.contract(), entry.contract));
+        }
+    }
+
+    #[test]
+    fn a_command_line_names_a_command_by_the_longest_prefix_of_its_words() {
+        // SPEC-0004 plan D2: the words joined by `_` name an identifier of the registry.
+        assert_eq!(
+            Command::from_words(&["version"]),
+            Some((Command::Version, 1))
+        );
+        assert_eq!(
+            Command::from_words(&["steps", "x"]),
+            Some((Command::Steps, 1))
+        );
+        assert_eq!(
+            Command::from_words(&["validate", "--input", "-"]),
+            Some((Command::Validate, 1))
+        );
+        for words in [&["nope"][..], &["config", "nope"], &[], &["Version"]] {
+            assert_eq!(Command::from_words(words), None, "{words:?}");
+        }
+        // The longest prefix wins, and a prefix is never longer than the longest identifier.
+        let ids = ["config", "config_show", "ledger_verify"];
+        let found = |words: &[&str]| super::longest_prefix(words, &ids);
+        assert_eq!(found(&["config", "show", "x"]), Some((1, 2)));
+        assert_eq!(found(&["config", "nope"]), Some((0, 1)));
+        assert_eq!(found(&["ledger", "verify"]), Some((2, 2)));
+        assert_eq!(found(&["ledger"]), None);
+        assert_eq!(found(&["config_show"]), Some((1, 1)));
     }
 
     #[test]
@@ -925,6 +969,43 @@ pub(crate) mod tests {
                 .command_version(),
             Some(two)
         );
+    }
+
+    /// The envelope of `command` run on `input` with the default context, as written.
+    fn written(command: Command, input: &serde_json::Value) -> (serde_json::Value, u8) {
+        let envelope = crate::run(command, input, &Context::default());
+        let code = envelope.exit_code().code();
+        (serde_json::to_value(&envelope).unwrap(), code)
+    }
+
+    #[test]
+    fn version_gives_the_name_of_the_engine_and_steps_the_steps_in_order() {
+        // SPEC-0004, section version and steps; Q2.
+        let (version, code) = written(Command::Version, &json!({}));
+        assert_eq!(code, 0);
+        assert_eq!(version["command"], "version");
+        assert_eq!(version["data"], json!({"name": "wayloop"}));
+        assert_eq!(version["meta"]["engine_version"], crate::VERSION);
+        assert_eq!(version["meta"]["command_version"], 1);
+        let (steps, code) = written(Command::Steps, &json!({}));
+        assert_eq!(code, 0);
+        let expected: Vec<&str> = crate::IssueStep::ALL.map(crate::IssueStep::id).to_vec();
+        assert_eq!(steps["data"], json!({"issue_steps": expected}));
+        assert_eq!(expected.first(), Some(&"claim"));
+        assert_eq!(expected.last(), Some(&"merge"));
+    }
+
+    #[test]
+    fn version_and_steps_refuse_a_member_their_input_does_not_have() {
+        // Their input is the empty object, closed like every input (ADR 0009 C5).
+        for command in [Command::Version, Command::Steps] {
+            let (written, code) = written(command, &json!({"verbose": true}));
+            assert_eq!(code, 1, "{command}");
+            assert_eq!(written["error"]["code"], "command_input", "{command}");
+            assert_eq!(written["error"]["reason"], "unknown_field", "{command}");
+            assert_eq!(written["error"]["pointer"], "/verbose", "{command}");
+            assert!(written.get("data").is_none(), "{command}");
+        }
     }
 
     #[test]
