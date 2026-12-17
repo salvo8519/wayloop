@@ -46,6 +46,9 @@ structural.
    `(#<issue>, decided by the maintainer on <date>)`.
 3. Work in one git worktree per session when other sessions are active:
    `git worktree add ../wayloop-<issue> -b <type>/<issue>-<slug> origin/main`.
+   Push the branch after every commit (`git push -u origin <branch>`): a working environment can
+   be replaced at any time, and work that exists only on its disk is lost. Pushing a branch
+   opens no pull request; whoever orchestrates the work still opens it.
 4. Test first where it pays: acceptance criteria and bug fixes.
 5. Before a pull request, run the checks of what the change touches (ADR 0033, C5):
    `uv run just python` for Python, `cargo fmt --all --check`,
