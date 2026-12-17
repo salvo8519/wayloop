@@ -162,3 +162,38 @@ evidence command | outside engine I10 | review engine I16 I17
 evidence file | outside engine I10 | review -
 evidence test | outside engine I10 | review -
 evidence requirement | outside agent I13 I14 I27 I38 I52 | review engine I13
+input run_start_requested | class command
+input session_start_requested | class command
+input claim_requested | class command
+input step_requested | class command
+input project_step_requested | class command
+input lease_renewal_requested | class command
+input session_end_requested | class command
+input handover_submitted | class command
+input specification_submitted | class command
+input step_result | class result
+input verification_result | class result
+input executor_failure | class result
+input council_report | class result
+input plan_proposal | class result
+input roadmap_change_proposal | class result
+input counter_review_report | class result
+input plan_observed | class observation
+input branch_changes_observed | class observation
+input brief_submitted | class observation
+input approval | class observation
+input answer | class observation
+input unblock_requested | class observation
+input stop_requested | class observation
+input status_change_requested | class observation
+input pull_request_opened | class observation
+input pull_request_synchronized | class observation
+input pull_request_checks_completed | class observation
+input pull_request_review_submitted | class observation
+input pull_request_merged | class observation
+input pull_request_closed | class observation
+input pull_request_reopened | class observation
+input issue_closed | class observation
+input issue_reopened | class observation
+input default_branch_pushed | class observation
+input tracker_block_invalid | class observation

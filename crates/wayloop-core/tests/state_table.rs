@@ -22,8 +22,9 @@ use wayloop_core::state::guards::{GuardId, HOLDS_TABLE, READY, RuleId, subject_g
 use wayloop_core::state::profiles::{Decision, FLOOR, GateClass, NOT_HELD, PROFILES, decision};
 use wayloop_core::state::selectors::{Select, SelectorId};
 use wayloop_core::state::transitions::{
-    Before, Effect, Guard, InputKind, LAST_PROJECT_ROW, Prefix, RETIRED, Record, ResultInput,
-    ResultOutcome, Source, TRANSITIONS, Target, Transition, TransitionId, pending, row,
+    Before, Effect, Guard, InputClass, InputKind, LAST_PROJECT_ROW, Prefix, RETIRED, Record,
+    ResultInput, ResultOutcome, Source, TRANSITIONS, Target, Transition, TransitionId,
+    class as input_class, pending, row,
 };
 use wayloop_schemas::contract::EVENTS;
 use wayloop_schemas::event::kinds::{
@@ -31,7 +32,7 @@ use wayloop_schemas::event::kinds::{
     PullRequestMerged, PullRequestOpened, PullRequestSynchronized, ResultRejected,
 };
 use wayloop_schemas::event::machine::{
-    AttemptFailed, IssueBlocked, IssueUnblocked, StepRetried, StepStarted,
+    AttemptFailed, InputName, IssueBlocked, IssueUnblocked, StepRetried, StepStarted,
 };
 use wayloop_schemas::event::{EventKind, Payload};
 use wayloop_schemas::state::{
@@ -1546,4 +1547,25 @@ fn an_unlinked_pull_request_records_its_hold_once_and_chains_no_row_of_the_check
             "I15 chains a row outside its conditions: {r:?}"
         );
     }
+}
+
+#[test]
+fn the_class_of_every_input_equals_the_table_inputs() {
+    // R4, section Input classes: the column Class of the table Inputs, from the copy.
+    let expected: BTreeSet<String> = copy()
+        .into_values()
+        .filter(|line| line.starts_with("input "))
+        .collect();
+    let found: BTreeSet<String> = InputName::ALL
+        .iter()
+        .map(|input| {
+            let name = match input_class(*input) {
+                InputClass::Command => "command",
+                InputClass::Result => "result",
+                InputClass::Observation => "observation",
+            };
+            format!("input {} | class {name}", input.id())
+        })
+        .collect();
+    assert_eq!(found, expected);
 }
