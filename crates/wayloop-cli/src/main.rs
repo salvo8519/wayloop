@@ -536,6 +536,23 @@ mod tests {
     }
 
     #[test]
+    fn an_option_before_a_command_is_a_usage_error_that_says_so() {
+        // Review of #54, finding 7: the command named is still the first word (plan D2), and
+        // the message says what was not understood.
+        let (value, code) = envelope(&["--input", "x"], b"");
+        assert_eq!(code, ExitCode::from(2));
+        assert_eq!(value["command"], "--input");
+        assert_eq!(
+            value["error"]["message"],
+            "An option was given before a command."
+        );
+        let (value, _) = envelope(&["nope"], b"");
+        assert_eq!(value["error"]["message"], "The command is not known.");
+        let (value, _) = envelope(&[], b"");
+        assert_eq!(value["error"]["message"], "No command was given.");
+    }
+
+    #[test]
     fn a_closed_output_is_an_environment_error_not_a_panic() {
         for args in [
             &["version"][..],

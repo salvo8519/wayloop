@@ -449,7 +449,7 @@ fn the_binary_prints_the_envelope_of_the_entry_point_byte_for_byte() {
         std::fs::write(&file, bytes(&case.document)).unwrap();
         let extra = context_args(&case.document);
         // The words of the command: its identifier split at underscores (SPEC-0004 plan D2).
-        let words: Vec<&str> = case.command.id().split('_').collect();
+        let words: Vec<&str> = case.command.entry().words().collect();
         let mut args = words.clone();
         args.extend(["--input", file.to_str().unwrap()]);
         args.extend(extra.iter().map(String::as_str));

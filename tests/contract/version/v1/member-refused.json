@@ -1,0 +1,31 @@
+{
+  "description": "An input of version with a member is refused, since its input is the empty object and every input is closed: the binary prints the envelope of the entry point and exits with 1.",
+  "covers": [
+    "SPEC-0004 R2",
+    "SPEC-0004 R18",
+    "SPEC-0004 AC16"
+  ],
+  "input": {
+    "x": 1
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "version",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "command_input",
+      "/error/reason": "unknown_field",
+      "/error/pointer": "/x",
+      "/error/errors_omitted": 0,
+      "/meta/input_hash": "5041bf1f713df204784353e82f6a4a535931cb64f1f4b4a5aeaffcb720918b22"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

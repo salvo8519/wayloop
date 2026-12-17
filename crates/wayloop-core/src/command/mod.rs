@@ -240,13 +240,16 @@ mod tests {
             assert_eq!(Command::from_words(words), None, "{words:?}");
         }
         // The longest prefix wins, and a prefix is never longer than the longest identifier.
-        let ids = ["config", "config_show", "ledger_verify"];
-        let found = |words: &[&str]| super::longest_prefix(words, &ids);
+        let named: [&[&str]; 3] = [&["config"], &["config", "show"], &["ledger", "verify"]];
+        let found = |words: &[&str]| super::longest_prefix(words, &named);
         assert_eq!(found(&["config", "show", "x"]), Some((1, 2)));
         assert_eq!(found(&["config", "nope"]), Some((0, 1)));
         assert_eq!(found(&["ledger", "verify"]), Some((2, 2)));
         assert_eq!(found(&["ledger"]), None);
-        assert_eq!(found(&["config_show"]), Some((1, 1)));
+        // Review of #54, finding 3: a command has one spelling on the command line, its words;
+        // its identifier written as one word names nothing.
+        assert_eq!(found(&["config_show"]), None);
+        assert_eq!(found(&["ledger_verify", "x"]), None);
     }
 
     #[test]
@@ -298,6 +301,33 @@ mod tests {
             assert_eq!(written["error"]["pointer"], "/verbose", "{command}");
             assert!(written.get("data").is_none(), "{command}");
         }
+    }
+
+    #[test]
+    fn the_input_is_checked_against_the_schema_of_the_version_that_runs() {
+        // Review of #54, finding 4: an earlier version is checked against its own frozen
+        // snapshot (ADR 0030 G5), not against the current one. The fixture is `version` at a
+        // version 2, whose snapshot does not exist; its version 1 is embedded.
+        use crate::Reason;
+        use core::num::NonZeroU32;
+        use wayloop_schemas::contract::{Contract, VERSION};
+        let two = NonZeroU32::new(2).unwrap();
+        let fixture = Contract {
+            version: two,
+            ..VERSION
+        };
+        let refused = super::refused_input(&fixture, NonZeroU32::MIN, &json!({"x": 1}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(refused.first().reason(), Reason::UnknownField);
+        assert_eq!(refused.first().pointer().as_str(), "/x");
+        let accepted = super::refused_input(&fixture, NonZeroU32::MIN, &json!({})).unwrap();
+        assert!(accepted.is_none());
+        let missing = super::refused_input(&fixture, two, &json!({})).unwrap_err();
+        assert!(
+            missing.message().contains("commands/version/v2.json"),
+            "{missing:?}"
+        );
     }
 
     #[test]
