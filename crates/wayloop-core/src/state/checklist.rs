@@ -169,8 +169,8 @@ const fn checked_when_declared(phase: CyclePhase) -> bool {
 
 /// R68, R69, R70: every item the result declares, checks or confirms is one that section
 /// Checklists admits. A declared item is of a phase its step declares, with a target the task or
-/// the policy admits, and checked at once when it is of `exploration` or
-/// `analysis_and_planning`; a checked item is open and of a phase whose items the step checks;
+/// the policy admits; it is checked in the same result only by a step that checks its phase, and
+/// is checked at once when it is of `exploration` or `analysis_and_planning`; a checked item is open and of a phase whose items the step checks;
 /// a confirmed item is due at the dispatch of `review` (`items_due`). The refutations are
 /// admitted by [`refutations_admitted`] (R71), the guard of I52, the one row that takes a
 /// result that refutes.
@@ -182,7 +182,11 @@ pub fn items_admitted(issue: &IssueView, input: &InputView) -> bool {
     let declared = input.checklist.declared.iter().all(|item| {
         declares(step, item.phase)
             && item.target_admitted
-            && (item.checked || !checked_when_declared(item.phase))
+            && if item.checked {
+                checks_phase(step, item.phase)
+            } else {
+                !checked_when_declared(item.phase)
+            }
     });
     let answered = input.checklist.answers.iter().all(|(at, answer)| {
         let Some(item) = issue.items.get(*at) else {
@@ -344,6 +348,11 @@ mod tests {
             declared(CyclePhase::Development, false),
         ];
         assert!(items_admitted(&issue, &input));
+        input.checklist.declared = vec![declared(CyclePhase::Development, true)];
+        assert!(
+            !items_admitted(&issue, &input),
+            "an item of development checked by the step that only declares it"
+        );
         input.checklist.declared = vec![declared(CyclePhase::Review, false)];
         assert!(
             !items_admitted(&issue, &input),
