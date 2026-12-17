@@ -121,6 +121,9 @@ states.
     `WAYLOOP_TOKEN` in a test section gives `config_schema` with `syntax`, and `MY_TOKEN` is
     accepted (AC45, first clause); a case with `config` is sent to the entry point and not to
     the binary.
+  - Examples: replaces the hand-written minimal and maximal inputs of section config show of
+    `spec.md` with links to `tests/contract/config_show/v1/minimal.json` and `maximal.json`
+    (R38; #54, decided by the maintainer on 2026-12-17).
   - Verification: TDD, contract test.
   - Depends on: T1; D6, D7.
   - Size: M; if it is larger, the layers argument and class 2 move into T3 (plan, Risks).
@@ -156,6 +159,10 @@ states.
     by `version`, `steps` and `validate` (R36, Q15 (4)), and `config show` returns its errors;
     the contract cases pass with the binary run in a working directory without `wayloop.toml`,
     an empty home folder and no `WAYLOOP_` variable.
+  - Examples: `docs/en/reference/config-show.md` takes its minimal and maximal inputs from the
+    cases `tests/contract/config_show/v1/minimal.json` and `maximal.json` of T2, and section
+    config show of `spec.md` keeps the links T2 wrote, with no hand-written input
+    (R38; #54, decided by the maintainer on 2026-12-17).
   - Verification: contract test, end-to-end.
   - Depends on: T2; D8; the security-reviewer role on `toml_parser`. Not parallel with T4 (both
     change `crates/wayloop-cli/src/main.rs`); either may go first.
@@ -290,6 +297,9 @@ states.
     the last valid event; `history` with three unknown members lists them (AC1, AC18, AC19);
     `wayloop history --issue 12` and `--input -` with `{"issue": 12}` give one envelope, and
     `--issue 12 --input -`, `--issue 12 --issue 13` and `--issux 12` exit with 2 (AC37, PQ4).
+  - Examples: replaces the hand-written minimal and maximal inputs of section history of
+    `spec.md` with links to `tests/contract/history/v1/minimal.json` and `maximal.json`
+    (R38; #54, decided by the maintainer on 2026-12-17).
   - Verification: TDD, property test, contract test.
   - Depends on: T4, T3, T6 (the flags of AC37); SPEC-0002 T9 (#50).
   - Size: M. Maintainer (crates, contract change).
@@ -318,6 +328,9 @@ states.
     except `init`; each command with three unknown members (AC1, AC18, AC19);
     `wayloop next --free-workers 2 --input -`, `--free-workers two` and `--verifiers x` exit with
     2 (AC44, PQ4).
+  - Examples: replaces the hand-written minimal and maximal inputs of sections next, status
+    and rulings of `spec.md` with links to the cases `minimal.json` and `maximal.json` of
+    `tests/contract/{next,status,rulings}/v1/` (R38; #54, decided by the maintainer on 2026-12-17).
   - Verification: contract test, TDD.
   - Depends on: T7, T6; SPEC-0002 T8 (#49) and T10 (part of #51); #52.
   - Size: M; if #52 lags, `rulings` follows `next` and `status` in the same branch, which waits.
@@ -342,6 +355,9 @@ states.
     `steps`, and the last valid event on a broken ledger (AC41, its clauses on `next`, `status`
     and `rulings` once T8 is on `main`, when #163 closes); `cost` with three unknown members
     (AC1, AC18, AC19).
+  - Examples: replaces the hand-written minimal and maximal inputs of section cost of
+    `spec.md` with links to `tests/contract/cost/v1/minimal.json` and `maximal.json`
+    (R38; #54, decided by the maintainer on 2026-12-17).
   - Verification: TDD, contract test.
   - Depends on: T7 (paging and the ledger argument). Not parallel with T8, since both change
     `contract/registry.rs` and the dispatch of `lib.rs`: the two run one after the other in
