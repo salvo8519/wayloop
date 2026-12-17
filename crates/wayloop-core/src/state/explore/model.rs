@@ -3,12 +3,12 @@
 //! model state of a pair of source state and input kind.
 //!
 //! A fact is a [`Dim`], with a small domain. Heads are abstract (`H1` to `H3`, the recorded head
-//! always `H1`, which loses nothing since the conditions only compare heads); each required
-//! check is `absent`, `success`, `failure`, `timed_out` or `cancelled`, and the policy lists two
+//! always `H1`, which loses nothing since the conditions only compare heads); the policy lists two
 //! required checks or none; each counter is below its limit or at it. The enumeration of a pair
 //! varies only the facts that the clauses of its rows read ([`selector_reads`],
 //! [`condition_reads`]), every other fact kept at a value under which every guard holds; a test
-//! of the model keeps these declarations true by changing every other fact at random.
+//! of the model keeps these declarations true by changing every other fact, and every field of
+//! the views that no fact owns, at random.
 
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -26,11 +26,12 @@ use super::super::conditions::ConditionId;
 use super::super::guards::GuardId;
 use super::super::profiles::{GateClass, effective_set};
 use super::super::selectors::{Select, SelectorId};
-use super::super::transitions::{GatePhase, SessionPhase, Source, Transition};
+use super::super::transitions::{Source, Transition};
 use super::super::view::{
-    Agent, Answer, GateView, Head, InputView, IssueView, ItemState, ItemView, PullRequestView,
-    QuestionView, Tally,
+    Agent, Answer, Head, InputView, IssueView, ItemState, ItemView, PullRequestView, QuestionView,
+    Readiness, Tally,
 };
+use crate::test_support::SplitMix64;
 
 /// The recorded head of every model state with a pull request.
 pub(crate) const H1: Head = Head(1);
@@ -39,7 +40,7 @@ pub(crate) const H2: Head = Head(2);
 /// A third head.
 pub(crate) const H3: Head = Head(3);
 
-/// The conclusions a required check may hold, absent first.
+/// The conclusions a check of a run may report, absent first.
 pub(crate) const CONCLUSIONS: [Option<CheckConclusion>; 5] = [
     None,
     Some(CheckConclusion::Success),
@@ -48,130 +49,159 @@ pub(crate) const CONCLUSIONS: [Option<CheckConclusion>; 5] = [
     Some(CheckConclusion::Cancelled),
 ];
 
-/// The agent of every result of the model, and the other agent that checked an item.
-pub(crate) const AGENT: Agent = Agent(1);
-/// An agent other than [`AGENT`].
-pub(crate) const OTHER_AGENT: Agent = Agent(2);
-
-/// A fact of the model, with its domain.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Dim {
-    /// A dispatch open, and a result citing it.
-    Dispatch,
-    /// The holds: none, `question`, `pull_request_closed`.
-    Holds,
-    /// The pull request, its heads, `verified_head` and the head of the input.
-    Heads,
-    /// `head_pending` of the pull request.
-    HeadPending,
-    /// The required checks and their conclusions at the recorded head.
-    Checks,
-    /// A check run over the checks, for each required check a conclusion or none. No selector
-    /// reads it apart from `checks`: the conditions read `checks` after the run, and
-    /// [`Dim::Checks`] already takes every value that `checks` can hold after one; the test of
-    /// the named conditions varies it.
-    Run,
-    /// Turns at their limit.
-    Turns,
-    /// A failure reaches the limits of R27.
-    Attempts,
-    /// Retries at their limit.
-    Retries,
-    /// Agent questions at their limit.
-    AgentQuestions,
-    /// No coverage unit.
-    Coverage,
-    /// The effective set of person gates and the tier at the recorded head.
-    MergeClass,
-    /// The facts of R66 and R25 on the merge: a security-sensitive path, a rule waiver, and the
-    /// head of the changed paths.
-    MergeFacts,
-    /// The checklist: every item confirmed, or one checked and not confirmed.
-    Items,
-    /// The merge gate approved or waived.
-    MergeGate,
-    /// The step a command requests: the current one or another.
-    Step,
-    /// The `external_id` already recorded.
-    ExternalId,
-    /// The observation inconsistent with a terminal state.
-    Inconsistent,
-    /// The end of the lease reached.
-    LeaseEnd,
-    /// The pull request closes the issue.
-    ClosesIssue,
-    /// The reopened pull request is the one kept.
-    Reopens,
-    /// The verification passed.
-    VerificationPassed,
-    /// A dispatch of `review` covered by the reserve.
-    Reserve,
-    /// The last lens and the tally.
-    Lens,
-    /// An `issue_closed` caused by the closing pull request.
-    ByPullRequest,
-    /// The tier with the observed paths is `small`.
-    TierSmall,
-    /// The result refutes an item.
-    Refutes,
-    /// A status change or a lane overlap (R79, R85).
-    Conflict,
-    /// The input carries a hand-over.
-    Handover,
-    /// The decision `approve`.
-    Decision,
-    /// The state `changes_requested`.
-    ChangesRequested,
-    /// The gate the input concerns.
-    Gate,
-    /// The actor is a recorded approver.
-    Approver,
-    /// The answer is an option.
-    OptionKnown,
-    /// The subject guards and the conditions of G7 hold.
-    Subject,
-    /// The session the input concerns holds a checkout.
-    SessionCheckout,
-}
-
-/// The gates the model knows: a class and its kind each.
-const GATES: [(GateKind, GateClass); 6] = [
-    (GateKind::Merge, GateClass::Merge(RiskTier::Small)),
-    (GateKind::Merge, GateClass::Merge(RiskTier::Substantial)),
-    (
-        GateKind::Question,
-        GateClass::Question(QuestionCategory::RepeatedFailure),
-    ),
-    (
-        GateKind::Question,
-        GateClass::Question(QuestionCategory::SecuritySensitiveAction),
-    ),
-    (
-        GateKind::Configuration,
-        GateClass::Kind(GateKind::Configuration),
-    ),
-    (
-        GateKind::Specification,
-        GateClass::Kind(GateKind::Specification),
-    ),
+/// The conclusions `checks` may hold for a required check: a `cancelled` run leaves the entry
+/// of its check unchanged (R38), so `checks` never holds `cancelled`.
+const HELD: [Option<CheckConclusion>; 4] = [
+    None,
+    Some(CheckConclusion::Success),
+    Some(CheckConclusion::Failure),
+    Some(CheckConclusion::TimedOut),
 ];
 
-/// The effective sets of person gates of the model: `supervised`, and `supervised` waiving the
-/// merge of the tier `small` (ADR 0029), computed once by the function of R60.
-static PERSON_GATES: LazyLock<[BTreeSet<GateClass>; 2]> = LazyLock::new(|| {
-    let small = GateOverride {
-        kind: GateKind::Merge,
-        tiers: SortedSet::new(vec![RiskTier::Small]).ok(),
-        categories: None,
-    };
-    [
-        effective_set(AutonomyProfile::Supervised, &[], &[]),
-        effective_set(AutonomyProfile::Supervised, &[small], &[]),
-    ]
-});
+/// The pairs of [`HELD`] for the two required checks, each unordered pair once: the named
+/// conditions read every required check alike (every one `success`, any one `failure` or
+/// `timed_out`), so the order of the two checks changes no condition.
+const PAIRS: [(usize, usize); 10] = [
+    (0, 0),
+    (0, 1),
+    (0, 2),
+    (0, 3),
+    (1, 1),
+    (1, 2),
+    (1, 3),
+    (2, 2),
+    (2, 3),
+    (3, 3),
+];
+
+/// The agent of every result of the model.
+pub(crate) const AGENT: Agent = Agent(1);
+/// An agent other than [`AGENT`], which checked the items of the model.
+pub(crate) const OTHER_AGENT: Agent = Agent(2);
+
+wayloop_schemas::closed_enum! {
+    /// A fact of the model, with its domain ([`Dim::size`]).
+    pub(crate) enum Dim {
+        /// A dispatch open, and a result citing it.
+        Dispatch = "dispatch",
+        /// The holds: none, `question`, `pull_request_closed`.
+        Holds = "holds",
+        /// The pull request, its heads, `verified_head` and the head of the input.
+        Heads = "heads",
+        /// `head_pending` of the pull request.
+        HeadPending = "head_pending",
+        /// `pull_request_pass_completed`.
+        PassCompleted = "pass_completed",
+        /// The required checks and their conclusions at the recorded head.
+        Checks = "checks",
+        /// A check run over the checks, for each required check a conclusion or none. No
+        /// selector reads it apart from `checks`: the conditions read `checks` after the run, and
+        /// [`Dim::Checks`] already takes every value that `checks` can hold after one; the test
+        /// of the named conditions varies it.
+        Run = "run",
+        /// Turns at their limit.
+        Turns = "turns",
+        /// A failure reaches the limits of R27.
+        Attempts = "attempts",
+        /// Retries at their limit.
+        Retries = "retries",
+        /// Agent questions at their limit.
+        AgentQuestions = "agent_questions",
+        /// No coverage unit.
+        Coverage = "coverage",
+        /// The effective set of person gates and the tier at the recorded head.
+        MergeClass = "merge_class",
+        /// The facts of R66 and R25 on the merge: a security-sensitive path, a rule waiver, and
+        /// the head of the changed paths.
+        MergeFacts = "merge_facts",
+        /// The checklist: every item confirmed, or one checked and not confirmed.
+        Items = "items",
+        /// The merge gate approved or waived.
+        MergeGate = "merge_gate",
+        /// The step a command requests: the current one or another.
+        Step = "step",
+        /// The `external_id` already recorded.
+        ExternalId = "external_id",
+        /// The observation inconsistent with a terminal state.
+        Inconsistent = "inconsistent",
+        /// The end of the lease reached.
+        LeaseEnd = "lease_end",
+        /// The pull request closes the issue.
+        ClosesIssue = "closes_issue",
+        /// The reopened pull request is the one kept.
+        Reopens = "reopens",
+        /// The verification passed.
+        VerificationPassed = "verification_passed",
+        /// A dispatch of `review` covered by the reserve.
+        Reserve = "reserve",
+        /// The last lens and the tally.
+        Lens = "lens",
+        /// An `issue_closed` caused by the closing pull request.
+        ByPullRequest = "by_pull_request",
+        /// The tier with the observed paths is `small`.
+        TierSmall = "tier_small",
+        /// The result refutes an item.
+        Refutes = "refutes",
+        /// A status change or a lane overlap (R79, R85).
+        Conflict = "conflict",
+        /// The input carries a hand-over.
+        Handover = "handover",
+        /// The decision `approve`.
+        Decision = "decision",
+        /// The state `changes_requested`.
+        ChangesRequested = "changes_requested",
+        /// The class of the gate the input concerns, and for a question its category.
+        Gate = "gate",
+        /// The actor is a recorded approver.
+        Approver = "approver",
+        /// The answer is an option.
+        OptionKnown = "option_known",
+        /// The subject guards and the conditions of G7 hold.
+        Subject = "subject",
+        /// The session the input concerns holds a checkout.
+        SessionCheckout = "session_checkout",
+    }
+}
+
+/// The gate classes the model knows, a merge of each tier the model reaches and a class of each
+/// kind of question, of the floor and of an artifact.
+pub(crate) const GATES: [GateClass; 7] = [
+    GateClass::Merge(RiskTier::Small),
+    GateClass::Merge(RiskTier::Substantial),
+    GateClass::Question(QuestionCategory::RepeatedFailure),
+    GateClass::Question(QuestionCategory::LaneOverlap),
+    GateClass::Question(QuestionCategory::SecuritySensitiveAction),
+    GateClass::Kind(GateKind::Configuration),
+    GateClass::Kind(GateKind::Specification),
+];
 
 /// The tallies of a lens.
 const TALLIES: [Tally; 3] = [Tally::Covered, Tally::NeedsValidation, Tally::Uncovered];
+
+/// The effective sets of person gates of the model, computed once by the function of R60: those
+/// of every policy that R52 accepts while the constant of R65 enables only `supervised`, which
+/// waives at most the merge of the tier `small` (ADR 0029). A test keeps them equal to the
+/// function over those overrides.
+pub(crate) static PERSON_GATES: LazyLock<[BTreeSet<GateClass>; 2]> = LazyLock::new(|| {
+    let [none, small] = accepted_overrides();
+    [
+        effective_set(AutonomyProfile::Supervised, &none, &[]),
+        effective_set(AutonomyProfile::Supervised, &small, &[]),
+    ]
+});
+
+/// The lists of `waived_gates` that the profile `supervised` accepts while R65 enables only it:
+/// none, and the merge of the tier `small`.
+pub(crate) fn accepted_overrides() -> [Vec<GateOverride>; 2] {
+    [
+        Vec::new(),
+        vec![GateOverride {
+            kind: GateKind::Merge,
+            tiers: SortedSet::new(vec![RiskTier::Small]).ok(),
+            categories: None,
+        }],
+    ]
+}
 
 impl Dim {
     /// The number of values of the fact.
@@ -181,15 +211,16 @@ impl Dim {
             // No pull request: `verified_head` absent or H1, the input at no head, H1 or H2;
             // a pull request at H1: four sets of heads, four verified heads, four input heads.
             Self::Heads => 2 * 3 + 4 * 4 * 4,
-            // No required check, or two with five conclusions each.
-            Self::Checks => 1 + 5 * 5,
-            Self::Run => 5 * 5,
+            // No required check, or two with an unordered pair of conclusions.
+            Self::Checks => 1 + PAIRS.len(),
+            Self::Run => CONCLUSIONS.len() * CONCLUSIONS.len(),
             Self::MergeClass => 4,
             Self::MergeFacts => 2 * 2 * 3,
-            Self::Lens => 2 * 3,
+            Self::Lens => 2 * TALLIES.len(),
             Self::Gate => GATES.len(),
             Self::Dispatch
             | Self::HeadPending
+            | Self::PassCompleted
             | Self::Turns
             | Self::Attempts
             | Self::Retries
@@ -244,15 +275,19 @@ impl Dim {
                     pr.head_pending = on;
                 }
             }
+            Self::PassCompleted => issue.pull_request_pass_completed = on,
             Self::Checks => {
-                issue.checks = if v == 0 {
-                    Vec::new()
-                } else {
-                    let v = v - 1;
-                    vec![CONCLUSIONS[v / 5], CONCLUSIONS[v % 5]]
+                issue.checks = match v.checked_sub(1).and_then(|p| PAIRS.get(p)) {
+                    Some((a, b)) => vec![HELD[*a], HELD[*b]],
+                    None => Vec::new(),
                 };
             }
-            Self::Run => input.run = vec![CONCLUSIONS[v / 5], CONCLUSIONS[v % 5]],
+            Self::Run => {
+                input.run = vec![
+                    CONCLUSIONS[v / CONCLUSIONS.len()],
+                    CONCLUSIONS[v % CONCLUSIONS.len()],
+                ];
+            }
             Self::Turns => issue.counters.turns_at_limit = on,
             Self::Attempts => issue.counters.attempts_at_limit = on,
             Self::Retries => issue.counters.retries_at_limit = on,
@@ -292,8 +327,8 @@ impl Dim {
             Self::VerificationPassed => input.verification_passed = on,
             Self::Reserve => input.covered_by_reserve = on,
             Self::Lens => {
-                input.last_lens = v / 3 == 1;
-                input.tally = Some(TALLIES[v % 3]);
+                input.last_lens = v / TALLIES.len() == 1;
+                input.tally = Some(TALLIES[v % TALLIES.len()]);
             }
             Self::ByPullRequest => input.by_pull_request = on,
             Self::TierSmall => input.tier_small = on,
@@ -309,9 +344,13 @@ impl Dim {
             Self::Decision => input.decision_approve = on,
             Self::ChangesRequested => input.changes_requested = on,
             Self::Gate => {
-                let (kind, class) = GATES[v];
-                let phase = input.gate.map_or(GatePhase::None, |g| g.phase);
-                input.gate = Some(GateView { phase, kind, class });
+                let class = GATES[v];
+                input.gate = Some(class);
+                if let (GateClass::Question(category), Some(question)) =
+                    (class, input.question.as_mut())
+                {
+                    question.category = category;
+                }
             }
             Self::Approver => input.actor_is_approver = !on,
             Self::OptionKnown => input.option_known = !on,
@@ -330,9 +369,14 @@ impl Dim {
     }
 }
 
-/// The heads of the value `v` of [`Dim::Heads`].
+/// The heads of the value `v` of [`Dim::Heads`]; `head_pending` is kept, since
+/// [`Dim::HeadPending`] owns it.
 fn set_heads(v: usize, issue: &mut IssueView, input: &mut InputView) {
     const HEADS: [Option<Head>; 4] = [None, Some(H1), Some(H2), Some(H3)];
+    let pending = issue
+        .pull_request
+        .as_ref()
+        .is_some_and(|pr| pr.head_pending);
     if v < 6 {
         issue.pull_request = None;
         issue.verified_head = HEADS[v / 3];
@@ -351,7 +395,7 @@ fn set_heads(v: usize, issue: &mut IssueView, input: &mut InputView) {
     issue.pull_request = Some(PullRequestView {
         head: H1,
         heads,
-        head_pending: false,
+        head_pending: pending,
     });
     issue.verified_head = HEADS[(v / 4) % 4];
     input.head = HEADS[v % 4];
@@ -361,29 +405,16 @@ fn set_heads(v: usize, issue: &mut IssueView, input: &mut InputView) {
 /// `analysis_and_planning`, a `test` item of `development` and a derived `requirement` item of
 /// `review`, each checked by the other agent; all confirmed, or the first checked only.
 fn items(one_unconfirmed: bool) -> Vec<ItemView> {
-    let item = |phase, kind, step| ItemView {
+    let item = |phase, kind| ItemView {
         phase,
         kind,
         state: ItemState::Confirmed,
-        checked_at: Some(step),
         checked_by: Some(OTHER_AGENT),
     };
     let mut items = vec![
-        item(
-            CyclePhase::AnalysisAndPlanning,
-            EvidenceKind::Requirement,
-            IssueStep::Checklist,
-        ),
-        item(
-            CyclePhase::Development,
-            EvidenceKind::Test,
-            IssueStep::Build,
-        ),
-        item(
-            CyclePhase::Review,
-            EvidenceKind::Requirement,
-            IssueStep::Build,
-        ),
+        item(CyclePhase::AnalysisAndPlanning, EvidenceKind::Requirement),
+        item(CyclePhase::Development, EvidenceKind::Test),
+        item(CyclePhase::Review, EvidenceKind::Requirement),
     ];
     if one_unconfirmed {
         if let Some(first) = items.first_mut() {
@@ -467,15 +498,19 @@ pub(crate) const fn condition_reads(condition: ConditionId) -> &'static [Dim] {
         ConditionId::RequiredChecksGreen | ConditionId::RequiredCheckFailed => {
             &[Dim::Heads, Dim::Checks]
         }
-        ConditionId::AwaitingRequiredChecks => {
-            &[Dim::Heads, Dim::HeadPending, Dim::Checks, Dim::Dispatch]
-        }
+        ConditionId::AwaitingRequiredChecks => &[
+            Dim::Heads,
+            Dim::HeadPending,
+            Dim::PassCompleted,
+            Dim::Checks,
+            Dim::Dispatch,
+        ],
     }
 }
 
 /// The facts a clause of a selection reads; a clause that names a row reads what that row's
 /// clauses read.
-pub(crate) fn clause_reads(clause: Select, out: &mut BTreeSet<Dim>) {
+fn clause_reads(clause: Select, out: &mut BTreeSet<Dim>) {
     match clause {
         Select::Is(s) | Select::Not(s) => out.extend(selector_reads(s)),
         Select::When(c) | Select::Unless(c) => out.extend(condition_reads(c)),
@@ -494,18 +529,12 @@ pub(crate) fn clause_reads(clause: Select, out: &mut BTreeSet<Dim>) {
     }
 }
 
-/// The facts the selection of `rows` reads: the clauses of each row, and the guards of G2 to G4
-/// that G6 evaluates.
+/// The facts the clauses of `rows` read.
 pub(crate) fn rows_read<'a>(rows: impl IntoIterator<Item = &'a Transition>) -> BTreeSet<Dim> {
     let mut out = BTreeSet::new();
     for r in rows {
         for clause in r.selectors {
             clause_reads(*clause, &mut out);
-        }
-        if r.selectors
-            .contains(&Select::Not(SelectorId::AttemptLimitsReached))
-        {
-            out.insert(Dim::Attempts);
         }
     }
     out
@@ -533,7 +562,12 @@ pub(crate) const fn guard_reads(guard: GuardId) -> &'static [Dim] {
         | GuardId::ConfigurationChanged => &[Dim::Subject, Dim::Gate],
         GuardId::QuestionWithinLimit => &[Dim::AgentQuestions],
         GuardId::SessionHoldsCheckout | GuardId::SessionHoldsNoCheckout => &[Dim::SessionCheckout],
-        GuardId::NotAwaitingExternal => &[Dim::Heads, Dim::HeadPending, Dim::MergeFacts],
+        GuardId::NotAwaitingExternal => &[
+            Dim::Heads,
+            Dim::HeadPending,
+            Dim::PassCompleted,
+            Dim::MergeFacts,
+        ],
         GuardId::StepBudgetAvailable => &[Dim::Step, Dim::Reserve],
         GuardId::DispatchCurrent
         | GuardId::ContextFresh
@@ -574,22 +608,84 @@ pub(crate) const fn guard_reads(guard: GuardId) -> &'static [Dim] {
     }
 }
 
-/// The base issue of the source `source`: in that state, checked out, every guard of the issue
-/// holding; for a session or a gate, an issue at `build`.
+/// Whether a model state is one that the actors, the invariants and the rows that enter a state
+/// allow (plan rule 10, Environment; section Invariants): every observation of a pull request or
+/// of a branch, and every `verification_result`, names a head; a dispatch is open only in a
+/// state from `claim` to `pull_request` (invariant 2); an issue at `done` or `superseded` has no
+/// hold (invariant 4); an issue at `pull_request` or `merge` has `verified_head`, since every row
+/// that enters them comes from `verify` (I10, which sets it), `review` (I13, I48) or `merge`
+/// (I22), and only the rows that leave them for `verify` or an earlier step clear it (I39, I43,
+/// I52); at `merge` a recorded pull request is at `verified_head`, since I16 and I17 enter
+/// `merge` only under `at_verified_head` and every new head leaves it (I22, I39); and an `answer`
+/// concerns a question gate (table Inputs: "person, question gate, text").
+pub(crate) fn possible(issue: &IssueView, input: &InputView) -> bool {
+    let names_a_head = names_a_head(input.input);
+    let dispatch_allowed =
+        matches!(issue.state, IssueState::Step(step) if step != IssueStep::Merge);
+    let at = |step| issue.state == IssueState::Step(step);
+    let verified_kept =
+        !(at(IssueStep::PullRequest) || at(IssueStep::Merge)) || issue.verified_head.is_some();
+    let merge_at_verified = !at(IssueStep::Merge)
+        || issue.pull_request.is_none()
+        || issue.recorded_head() == issue.verified_head;
+    (!names_a_head || input.head.is_some())
+        && (!issue.dispatch_open || dispatch_allowed)
+        && (!issue.state.is_terminal() || issue.holds.is_empty())
+        && verified_kept
+        && merge_at_verified
+        && (input.input != InputName::Answer
+            || input.gate.is_none_or(|g| g.kind() == GateKind::Question))
+}
+
+/// Whether every `input` names a head: every observation of a pull request or of a branch, and
+/// every `verification_result`.
+pub(crate) const fn names_a_head(input: InputName) -> bool {
+    matches!(
+        input,
+        InputName::PullRequestOpened
+            | InputName::PullRequestSynchronized
+            | InputName::PullRequestChecksCompleted
+            | InputName::PullRequestReviewSubmitted
+            | InputName::PullRequestMerged
+            | InputName::PullRequestReopened
+            | InputName::BranchChangesObserved
+            | InputName::VerificationResult
+    )
+}
+
+/// The facts that [`possible`] reads for an input of `name` in `source`, which the enumeration
+/// of a pair varies with those of its selection: the heads, for an input that names one and at
+/// `pull_request` and `merge`; the gate, for an `answer`.
+pub(crate) fn possible_reads(source: Source, name: InputName) -> Vec<Dim> {
+    let mut dims = Vec::new();
+    let at_the_pull_request = matches!(
+        source,
+        Source::Issue(IssueState::Step(IssueStep::PullRequest | IssueStep::Merge))
+    );
+    if names_a_head(name) || at_the_pull_request {
+        dims.push(Dim::Heads);
+    }
+    if name == InputName::Answer {
+        dims.push(Dim::Gate);
+    }
+    dims
+}
+
+/// The base issue of `source`: in that state, every guard of the issue holding; an issue at
+/// `build` for the source of a session or of a gate, whose rows read no state of the issue.
 pub(crate) fn base_issue(source: Source) -> IssueView {
-    let state = match source {
-        Source::Issue(state) => state,
-        Source::Session(_) | Source::Gate(_) => IssueState::Step(IssueStep::Build),
-    };
     IssueView {
-        state,
-        checked_out: false,
+        state: match source {
+            Source::Issue(state) => state,
+            Source::Session(_) | Source::Gate(_) => IssueState::Step(IssueStep::Build),
+        },
         ..IssueView::default()
     }
 }
 
-/// The base input of `name` for the source `source`: every fact that a guard reads holding,
-/// the step of a command or a result the current step, the gate or the session in its phase.
+/// The base input of `name` on `issue`: every fact that a guard reads holding, the step of a
+/// command or of a result the current step, a valid question of the category `decision`, and
+/// for a gate a merge gate of the tier `small`.
 pub(crate) fn base_input(name: InputName, source: Source, issue: &IssueView) -> InputView {
     let mut input = InputView::new(name);
     input.step = issue.step();
@@ -599,16 +695,8 @@ pub(crate) fn base_input(name: InputName, source: Source, issue: &IssueView) -> 
         valid: true,
         redo_turns_at_threshold: true,
     });
-    input.session = match source {
-        Source::Session(phase) => phase,
-        Source::Issue(_) | Source::Gate(_) => SessionPhase::Open,
-    };
-    if let Source::Gate(phase) = source {
-        input.gate = Some(GateView {
-            phase,
-            kind: GateKind::Merge,
-            class: GateClass::Merge(RiskTier::Small),
-        });
+    if matches!(source, Source::Gate(_)) {
+        input.gate = Some(GateClass::Merge(RiskTier::Small));
     }
     input.context_fresh = true;
     input.schema_valid = true;
@@ -626,7 +714,7 @@ pub(crate) fn base_input(name: InputName, source: Source, issue: &IssueView) -> 
     input.actor_is_approver = true;
     input.transition_allowed = true;
     input.sender_holds_session = true;
-    input.session_holds_checkout = !matches!(name, InputName::SessionEndRequested);
+    input.session_holds_checkout = name != InputName::SessionEndRequested;
     input.handover_valid = true;
     input.handover_within_budget = true;
     input.late_handover_allowed = true;
@@ -655,6 +743,7 @@ pub(crate) fn visit(
     for dim in dims {
         dim.set(0, &mut issue, &mut input);
     }
+    let pending = dims.iter().position(|d| *d == Dim::HeadPending);
     loop {
         if visit(&issue, &input) {
             return true;
@@ -674,74 +763,49 @@ pub(crate) fn visit(
             i += 1;
         }
         // `head_pending` hangs on the pull request that the heads set: set it again.
-        if let Some(at) = dims.iter().position(|d| *d == Dim::HeadPending) {
+        if let Some(at) = pending {
             Dim::HeadPending.set(digits[at], &mut issue, &mut input);
         }
     }
 }
 
-/// Every model state of `dims`, cloned: for the tests that keep a state.
-pub(crate) fn states(
-    dims: &[Dim],
-    issue: &IssueView,
-    input: &InputView,
-) -> Vec<(IssueView, InputView)> {
-    let mut all = Vec::new();
-    visit(dims, issue.clone(), input.clone(), |i, n| {
-        all.push((i.clone(), n.clone()));
-        false
-    });
-    all
-}
-
-/// The values of every fact of the model, from a seeded walk: a random model state.
-pub(crate) fn random_state(
-    random: &mut crate::test_support::SplitMix64,
+/// Sets every field of the views that no fact of the model owns to a value drawn from
+/// `random`: those that the base views fix (the category of a question, `items_due`, the
+/// readiness, the budget, the facts of the guards), so that a test of what a predicate reads
+/// changes them too. The facts are set after it, since [`Dim::Gate`] sets the category of the
+/// question of a gate.
+pub(crate) fn randomise_unowned(
+    random: &mut SplitMix64,
     issue: &mut IssueView,
     input: &mut InputView,
 ) {
-    for dim in ALL_DIMS {
-        let size = u64::try_from(dim.size()).unwrap_or(1);
-        dim.set(random.below(size), issue, input);
+    let categories = QuestionCategory::ALL;
+    let category = categories[random.below(categories.len() as u64)];
+    let mut flip = || random.below(2) == 1;
+    input.question = Some(QuestionView {
+        category,
+        valid: flip(),
+        redo_turns_at_threshold: flip(),
+    });
+    issue.checked_out = flip();
+    issue.budget_available = flip();
+    issue.readiness = Readiness {
+        task_approved: flip(),
+        plan_approved: flip(),
+        specifications_approved: flip(),
+        dependencies_done: flip(),
+        lane_free: flip(),
+        in_one_lane: flip(),
+        entry_checklist_complete: flip(),
+    };
+    if flip() {
+        issue.items_due.insert(0);
+    } else {
+        issue.items_due.clear();
     }
+    input.schema_valid = flip();
+    input.context_fresh = flip();
+    input.verifier_independent = flip();
+    input.lens_expected = flip();
+    input.session_open = flip();
 }
-
-/// Every fact of the model.
-pub(crate) const ALL_DIMS: &[Dim] = &[
-    Dim::Dispatch,
-    Dim::Holds,
-    Dim::Heads,
-    Dim::HeadPending,
-    Dim::Checks,
-    Dim::Run,
-    Dim::Turns,
-    Dim::Attempts,
-    Dim::Retries,
-    Dim::AgentQuestions,
-    Dim::Coverage,
-    Dim::MergeClass,
-    Dim::MergeFacts,
-    Dim::Items,
-    Dim::MergeGate,
-    Dim::Step,
-    Dim::ExternalId,
-    Dim::Inconsistent,
-    Dim::LeaseEnd,
-    Dim::ClosesIssue,
-    Dim::Reopens,
-    Dim::VerificationPassed,
-    Dim::Reserve,
-    Dim::Lens,
-    Dim::ByPullRequest,
-    Dim::TierSmall,
-    Dim::Refutes,
-    Dim::Conflict,
-    Dim::Handover,
-    Dim::Decision,
-    Dim::ChangesRequested,
-    Dim::Gate,
-    Dim::Approver,
-    Dim::OptionKnown,
-    Dim::Subject,
-    Dim::SessionCheckout,
-];

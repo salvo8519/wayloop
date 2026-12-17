@@ -8,24 +8,27 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::machine::InputName;
-use wayloop_schemas::state::{CyclePhase, EvidenceKind, IssueState, QuestionCategory};
+use wayloop_schemas::state::{
+    AutonomyProfile, CyclePhase, EvidenceKind, GateKind, IssueState, QuestionCategory,
+};
 
 use super::model::{
-    AGENT, ALL_DIMS, Dim, base_input, base_issue, condition_reads, guard_reads, random_state,
-    rows_read, selector_reads, states, visit,
+    AGENT, Dim, GATES, PERSON_GATES, accepted_overrides, base_input, base_issue, condition_reads,
+    guard_reads, possible, possible_reads, randomise_unowned, rows_read, selector_reads, visit,
 };
-use super::step::{Outcome, candidates, class_of, decide, failing_guards, outcome, select};
 use crate::Code;
 use crate::state::checklist::phase_of;
 use crate::state::conditions::ConditionId;
 use crate::state::guards::GuardId;
+use crate::state::profiles::effective_set;
+use crate::state::selection::{Outcome, candidates, evaluate, failing_guards, outcome, select};
 use crate::state::selectors::SelectorId;
 use crate::state::transitions::{
-    GatePhase, InputClass, InputKind, ResultInput, SessionPhase, Source, TRANSITIONS, Transition,
-    TransitionId,
+    EVALUATED_BY_G6, GatePhase, GuardContext, InputClass, InputKind, ResultInput, SessionPhase,
+    Source, TRANSITIONS, Transition, TransitionId,
 };
 use crate::state::view::{
-    Answer, Declared, InputView, IssueView, ItemState, ItemView, QuestionView,
+    Answer, Declared, InputView, IssueView, ItemState, ItemView, QuestionView, Tally,
 };
 use crate::test_support::SplitMix64;
 
@@ -55,7 +58,7 @@ fn sources() -> Vec<Source> {
     all
 }
 
-/// Whether `source` is a state of the machine of `row`.
+/// Whether two sources are states of one machine.
 const fn same_machine(source: Source, other: Source) -> bool {
     matches!(
         (source, other),
@@ -67,7 +70,7 @@ const fn same_machine(source: Source, other: Source) -> bool {
 
 /// The input kinds of the alphabet of the machine of `source`: every kind that a row of the
 /// machine takes, every observation for an issue (R32), without the kinds that rows produce
-/// themselves (a refused result, a chained row, the end of an attempt), which the model step
+/// themselves (a refused result, a chained row, the end of an attempt), which the selection
 /// derives.
 fn alphabet(source: Source) -> Vec<InputKind> {
     let mut kinds: Vec<InputKind> = Vec::new();
@@ -97,7 +100,7 @@ fn alphabet(source: Source) -> Vec<InputKind> {
     }
     if matches!(source, Source::Issue(_)) {
         for name in InputName::ALL {
-            if class_of(InputKind::Input(name)) == Some(InputClass::Observation) {
+            if InputKind::Input(name).class() == Some(InputClass::Observation) {
                 push(InputKind::Input(name));
             }
         }
@@ -105,11 +108,13 @@ fn alphabet(source: Source) -> Vec<InputKind> {
     kinds
 }
 
-/// The facts that the selection of the pair `(source, on)` reads: the clauses of its rows, of
-/// the rows that take its refused results (I28, I29), and of I0 for an observation.
-fn pair_dims(source: Source, on: InputKind) -> Vec<Dim> {
+/// The facts that the selection of the pair `(source, on)` reads, with those that `extra`
+/// adds: the clauses of its rows and of the rows that take its refused results (I28, I29),
+/// whose dispatch a result cites, and those that [`possible`] reads.
+fn pair_dims(source: Source, on: InputKind, extra: &[Dim]) -> Vec<Dim> {
     let mut rows: Vec<&Transition> = candidates(source, on).collect();
-    if class_of(on) == Some(InputClass::Result) {
+    let result = on.class() == Some(InputClass::Result);
+    if result {
         for refused in [
             InputKind::Refused(ResultInput::StepResult),
             InputKind::Refused(ResultInput::VerificationResult),
@@ -118,9 +123,11 @@ fn pair_dims(source: Source, on: InputKind) -> Vec<Dim> {
         }
     }
     let mut dims = rows_read(rows);
-    if class_of(on) == Some(InputClass::Result) {
+    if result {
         dims.insert(Dim::Dispatch);
     }
+    dims.extend(possible_reads(source, name_of(on)));
+    dims.extend(extra);
     dims.into_iter().collect()
 }
 
@@ -129,6 +136,40 @@ fn base(source: Source, on: InputKind) -> (IssueView, InputView) {
     let issue = base_issue(source);
     let input = base_input(name_of(on), source, &issue);
     (issue, input)
+}
+
+/// The facts that only the merge gate reads among those of a gate row: the subject guard of
+/// `merge` reads the checks at the recorded head (`checks_green`), and G7 its changed paths
+/// (`merge_waivable`); no other kind reads them (`subject_guards`, R15).
+const MERGE_ONLY: &[Dim] = &[Dim::Heads, Dim::HeadPending, Dim::Checks, Dim::MergeFacts];
+
+/// Visits every model state of the pair `(source, on)` over `dims`, one gate class at a time
+/// for a pair whose rows read the gate, without the facts that only the merge gate reads when
+/// the class is not a merge; a state that is not [`possible`] is skipped.
+fn visit_pair(
+    source: Source,
+    on: InputKind,
+    dims: &[Dim],
+    mut each: impl FnMut(&IssueView, &InputView) -> bool,
+) -> bool {
+    let (issue, input) = base(source, on);
+    if !dims.contains(&Dim::Gate) {
+        return visit(dims, issue, input, |i, n| possible(i, n) && each(i, n));
+    }
+    for (at, class) in GATES.iter().enumerate() {
+        let (mut issue, mut input) = (issue.clone(), input.clone());
+        Dim::Gate.set(at, &mut issue, &mut input);
+        let dims: Vec<Dim> = dims
+            .iter()
+            .copied()
+            .filter(|d| *d != Dim::Gate)
+            .filter(|d| class.kind() == GateKind::Merge || !MERGE_ONLY.contains(d))
+            .collect();
+        if visit(&dims, issue, input, |i, n| possible(i, n) && each(i, n)) {
+            return true;
+        }
+    }
+    false
 }
 
 #[test]
@@ -145,29 +186,34 @@ fn the_head_conditions_are_exclusive_and_the_check_conditions_never_hold_togethe
         InputName::PullRequestChecksCompleted,
         InputName::PullRequestSynchronized,
     ] {
-        let input = InputView::new(name);
-        for (issue, input) in states(&dims, &issue, &input) {
-            count += 1;
-            let holds = |c: ConditionId| c.holds(&issue, &input);
-            if issue.verified_head.is_some() && issue.pull_request.is_some() {
-                let one = [
-                    ConditionId::AtVerifiedHead,
-                    ConditionId::MovedAfterVerify,
-                    ConditionId::VerifiedHeadUnpublished,
-                ]
-                .into_iter()
-                .filter(|c| holds(*c))
-                .count();
-                assert_eq!(one, 1, "{issue:?} {input:?}");
-            }
-            if !issue.checks.is_empty() {
-                assert!(
-                    !(holds(ConditionId::RequiredChecksGreen)
-                        && holds(ConditionId::RequiredCheckFailed)),
-                    "{issue:?} {input:?}"
-                );
-            }
-        }
+        visit(
+            &dims,
+            issue.clone(),
+            InputView::new(name),
+            |issue, input| {
+                count += 1;
+                let holds = |c: ConditionId| c.holds(issue, input);
+                if issue.verified_head.is_some() && issue.pull_request.is_some() {
+                    let one = [
+                        ConditionId::AtVerifiedHead,
+                        ConditionId::MovedAfterVerify,
+                        ConditionId::VerifiedHeadUnpublished,
+                    ]
+                    .into_iter()
+                    .filter(|c| holds(*c))
+                    .count();
+                    assert_eq!(one, 1, "{issue:?} {input:?}");
+                }
+                if !issue.checks.is_empty() {
+                    assert!(
+                        !(holds(ConditionId::RequiredChecksGreen)
+                            && holds(ConditionId::RequiredCheckFailed)),
+                        "{issue:?} {input:?}"
+                    );
+                }
+                false
+            },
+        );
     }
     assert!(count > 10_000, "{count}");
 }
@@ -196,9 +242,10 @@ fn a_check_run_at_the_recorded_head_is_applied_before_the_check_conditions() {
 
 #[test]
 fn every_selector_and_condition_reads_only_the_facts_it_declares() {
-    // The enumeration of a pair varies only the facts its clauses read: every other fact,
-    // changed at random, leaves each selector and condition unchanged. The run of a check
-    // stays empty, since the enumeration varies `checks` after it (Dim::Run).
+    // The enumeration of a pair varies only the facts its clauses read: every other fact, and
+    // every field of the views that no fact owns, changed at random, leaves each selector and
+    // condition unchanged. The run of a check stays empty, since the enumeration varies
+    // `checks` after it (Dim::Run).
     let mut random = SplitMix64(358);
     let names = [
         InputName::PullRequestChecksCompleted,
@@ -208,56 +255,69 @@ fn every_selector_and_condition_reads_only_the_facts_it_declares() {
         InputName::Approval,
         InputName::Answer,
     ];
-    for _ in 0..3_000 {
-        let state = IssueState::ALL[random.below(IssueState::ALL.len() as u64)];
-        let name = names[random.below(names.len() as u64)];
-        let source = Source::Issue(state);
+    let draw = |random: &mut SplitMix64| -> Vec<usize> {
+        Dim::ALL
+            .iter()
+            .map(|d| random.below(d.size() as u64))
+            .collect()
+    };
+    let build = |random: &mut SplitMix64, source: Source, name: InputName, digits: &[usize]| {
         let mut issue = base_issue(source);
         let mut input = base_input(name, source, &issue);
-        random_state(&mut random, &mut issue, &mut input);
+        randomise_unowned(random, &mut issue, &mut input);
+        for (dim, digit) in Dim::ALL.iter().zip(digits) {
+            dim.set(*digit, &mut issue, &mut input);
+        }
         input.run.clear();
-        let check = |reads: &[Dim],
-                     holds: &dyn Fn(&IssueView, &InputView) -> bool,
-                     what: &str,
-                     random: &mut SplitMix64| {
-            let (mut other_issue, mut other_input) = (issue.clone(), input.clone());
-            for dim in ALL_DIMS {
-                if !reads.contains(dim) && *dim != Dim::Run {
-                    dim.set(
-                        random.below(dim.size() as u64),
-                        &mut other_issue,
-                        &mut other_input,
-                    );
-                }
-            }
-            assert_eq!(
-                holds(&issue, &input),
-                holds(&other_issue, &other_input),
-                "{what} reads a fact it does not declare: {issue:?} {input:?} / \
-                 {other_issue:?} {other_input:?}"
-            );
-        };
+        (issue, input)
+    };
+    for _ in 0..3_000 {
+        let source = Source::Issue(IssueState::ALL[random.below(IssueState::ALL.len() as u64)]);
+        let name = names[random.below(names.len() as u64)];
+        let digits = draw(&mut random);
+        let (issue, input) = build(&mut random, source, name, &digits);
+        let mut check =
+            |reads: &[Dim], holds: &dyn Fn(&IssueView, &InputView) -> bool, what: &str| {
+                let fresh = draw(&mut random);
+                let kept: Vec<usize> = Dim::ALL
+                    .iter()
+                    .zip(digits.iter().zip(&fresh))
+                    .map(|(d, (old, new))| if reads.contains(d) { *old } else { *new })
+                    .collect();
+                let (other_issue, other_input) = build(&mut random, source, name, &kept);
+                assert_eq!(
+                    holds(&issue, &input),
+                    holds(&other_issue, &other_input),
+                    "{what} reads a fact it does not declare: {issue:?} {input:?} / \
+                     {other_issue:?} {other_input:?}"
+                );
+            };
         for selector in SelectorId::ALL {
             let mut reads: Vec<Dim> = selector_reads(selector).to_vec();
             for c in selector.conditions() {
                 reads.extend(condition_reads(*c));
             }
-            check(
-                &reads,
-                &|i, n| selector.holds(i, n),
-                selector.id(),
-                &mut random,
-            );
+            check(&reads, &|i, n| selector.holds(i, n), selector.id());
         }
         for condition in ConditionId::ALL {
             check(
                 condition_reads(condition),
                 &|i, n| condition.holds(i, n),
                 condition.id(),
-                &mut random,
             );
         }
     }
+}
+
+#[test]
+fn the_person_gates_of_the_model_are_those_of_every_override_that_r65_accepts() {
+    // R60, R65: while only `supervised` is enabled, its accepted overrides waive at most the
+    // merge of the tier `small`; the model holds the effective set of each.
+    let sets: Vec<_> = accepted_overrides()
+        .iter()
+        .map(|waived| effective_set(AutonomyProfile::Supervised, waived, &[]))
+        .collect();
+    assert_eq!(sets.as_slice(), PERSON_GATES.as_slice());
 }
 
 /// What a case of a pair became, for the summary of the enumeration.
@@ -268,6 +328,7 @@ fn label(outcome: &Outcome) -> String {
         Outcome::Rejected { row, codes } => format!("{row}:{}", ids(codes)),
         Outcome::Ignored(code) => format!("ignored:{}", code.id()),
         Outcome::Reconciliation => "reconciliation".to_owned(),
+        Outcome::Unselected => "unselected".to_owned(),
         Outcome::NotApplicable => "not_applicable".to_owned(),
         Outcome::Ambiguous(rows) => format!(
             "ambiguous:{}",
@@ -280,31 +341,132 @@ fn ids(codes: &[Code]) -> String {
     codes.iter().map(Code::id).collect::<Vec<_>>().join("+")
 }
 
+/// Why a case whose rows select none is not a defect of the selectors, or the question it
+/// leaves to the maintainer (#358).
+fn unselected_reason(
+    source: Source,
+    on: InputKind,
+    issue: &IssueView,
+    input: &InputView,
+) -> &'static str {
+    let about_a_pull_request = matches!(
+        input.input,
+        InputName::PullRequestOpened
+            | InputName::PullRequestSynchronized
+            | InputName::PullRequestChecksCompleted
+            | InputName::PullRequestReviewSubmitted
+            | InputName::PullRequestClosed
+    );
+    let at_pull_request = source == Source::Issue(IssueState::Step(IssueStep::PullRequest));
+    match on {
+        InputKind::Input(InputName::SessionEndRequested) => "S3: the session without a checkout",
+        InputKind::Input(InputName::Approval) if input.decision_approve => {
+            "G2: an approval resolves its gate"
+        }
+        InputKind::Input(InputName::PullRequestSynchronized)
+            if at_pull_request && issue.pull_request.is_none() =>
+        {
+            "question 3: a push at pull_request before the pull request is observed"
+        }
+        InputKind::Input(_) if about_a_pull_request && issue.pull_request.is_none() => {
+            "R32: an observation of a pull request that is not recorded"
+        }
+        InputKind::Input(InputName::PullRequestReopened) => {
+            "R32: a reopen that I26 does not take (field closed_pull_request)"
+        }
+        InputKind::Input(InputName::PullRequestReviewSubmitted) => {
+            "question 1: a review that no row takes"
+        }
+        InputKind::Input(InputName::PullRequestOpened) => {
+            "question 2: a pull request opened while one is recorded"
+        }
+        InputKind::Input(_)
+        | InputKind::StepResult(_)
+        | InputKind::Refused(_)
+        | InputKind::AnyObservation
+        | InputKind::LeaseEnded
+        | InputKind::ApprovalState
+        | InputKind::WithdrawalTrigger
+        | InputKind::AttemptEnded
+        | InputKind::HoldsInput
+        | InputKind::Chained => "unexplained",
+    }
+}
+
+/// The reasons that the cases whose rows select none have, by input: each the decision of the
+/// specification that takes the case, or a question to the maintainer (#358).
+const UNSELECTED: &[(&str, &str)] = &[
+    ("approval", "G2: an approval resolves its gate"),
+    (
+        "pull_request_checks_completed",
+        "R32: an observation of a pull request that is not recorded",
+    ),
+    (
+        "pull_request_closed",
+        "R32: an observation of a pull request that is not recorded",
+    ),
+    (
+        "pull_request_opened",
+        "question 2: a pull request opened while one is recorded",
+    ),
+    (
+        "pull_request_reopened",
+        "R32: a reopen that I26 does not take (field closed_pull_request)",
+    ),
+    (
+        "pull_request_review_submitted",
+        "R32: an observation of a pull request that is not recorded",
+    ),
+    (
+        "pull_request_review_submitted",
+        "question 1: a review that no row takes",
+    ),
+    (
+        "pull_request_synchronized",
+        "R32: an observation of a pull request that is not recorded",
+    ),
+    (
+        "pull_request_synchronized",
+        "question 3: a push at pull_request before the pull request is observed",
+    ),
+    (
+        "session_end_requested",
+        "S3: the session without a checkout",
+    ),
+];
+
 #[test]
+#[cfg_attr(debug_assertions, ignore = "full enumeration: uv run just explore")]
 fn every_pair_selects_exactly_one_row_one_refusal_or_one_recorded_rejection() {
     // AC1, its selector clause, on the model (E1 of plan rule 10; R6, R18, R32, R55): every
     // model state and input of every pair of source state and input kind gives exactly one
-    // outcome; two rows selected is a defect of the table.
+    // outcome; two rows selected is a defect of the table, and every case whose rows select
+    // none has a reason of UNSELECTED: a decision of the specification or an open question.
     let mut ambiguous: BTreeMap<String, usize> = BTreeMap::new();
+    let mut unselected: BTreeMap<(&str, &str), (usize, String)> = BTreeMap::new();
     let mut seen: BTreeSet<TransitionId> = BTreeSet::new();
-    let mut cases = 0_u64;
     for source in sources() {
         for on in alphabet(source) {
-            let dims = pair_dims(source, on);
-            let (issue, input) = base(source, on);
-            visit(&dims, issue, input, |issue, input| {
-                cases += 1;
+            let pair = format!("{source:?} {}", on.id());
+            visit_pair(source, on, &pair_dims(source, on, &[]), |issue, input| {
                 let chosen = select(source, on, issue, input);
                 seen.extend(chosen.iter().map(|s| s.row.id));
-                let outcome = outcome(&chosen, source, on, issue, input);
-                match &outcome {
+                let found = outcome(&chosen, source, on, issue, input);
+                match &found {
                     Outcome::Rejected { row, .. } => {
                         seen.insert(*row);
                     }
                     Outcome::Ambiguous(_) => {
                         *ambiguous
-                            .entry(format!("{source:?} {} {}", on.id(), label(&outcome)))
+                            .entry(format!("{pair} {}", label(&found)))
                             .or_default() += 1;
+                    }
+                    Outcome::Unselected => {
+                        let reason = unselected_reason(source, on, issue, input);
+                        let entry = unselected
+                            .entry((on.id(), reason))
+                            .or_insert_with(|| (0, format!("{pair}: {issue:?} {input:?}")));
+                        entry.0 += 1;
                     }
                     Outcome::Row(_)
                     | Outcome::Refused(_)
@@ -317,20 +479,24 @@ fn every_pair_selects_exactly_one_row_one_refusal_or_one_recorded_rejection() {
         }
     }
     assert!(ambiguous.is_empty(), "{ambiguous:#?}");
+    let found: BTreeSet<(&str, &str)> = unselected.keys().copied().collect();
+    let expected: BTreeSet<(&str, &str)> = UNSELECTED.iter().copied().collect();
+    let summary: Vec<String> = unselected
+        .iter()
+        .map(|((input, reason), (count, case))| format!("{input}, {reason} ({count}): {case}"))
+        .collect();
+    assert_eq!(found, expected, "{}", summary.join("\n"));
     let never: Vec<&str> = TRANSITIONS
         .iter()
         .filter(|r| !seen.contains(&r.id))
         .filter(|r| {
             !r.input
                 .iter()
-                .all(|k| *k == InputKind::Chained || *k == InputKind::AttemptEnded)
+                .all(|k| matches!(k, InputKind::Chained | InputKind::AttemptEnded))
         })
         .map(|r| r.id.id())
         .collect();
-    assert!(
-        never.is_empty(),
-        "rows no case selects: {never:?} ({cases} cases)"
-    );
+    assert!(never.is_empty(), "rows no case selects: {never:?}");
 }
 
 /// Sets false the one fact of the input or the issue that `guard` reads, for a guard that the
@@ -359,7 +525,6 @@ fn falsify(guard: GuardId, issue: &mut IssueView, input: &mut InputView) -> bool
                 phase: CyclePhase::Development,
                 kind: EvidenceKind::Requirement,
                 state: ItemState::Checked,
-                checked_at: Some(IssueStep::Build),
                 checked_by: Some(super::model::OTHER_AGENT),
             });
             issue.items_due.insert(issue.items.len() - 1);
@@ -368,7 +533,6 @@ fn falsify(guard: GuardId, issue: &mut IssueView, input: &mut InputView) -> bool
             phase,
             kind: EvidenceKind::Test,
             state: ItemState::Open,
-            checked_at: None,
             checked_by: None,
         }),
         GuardId::RefutationAdmitted => {
@@ -459,6 +623,7 @@ fn reports(outcome: &Outcome, code: &Code) -> bool {
         Outcome::Row(TransitionId::G6) => true,
         Outcome::Row(_)
         | Outcome::Reconciliation
+        | Outcome::Unselected
         | Outcome::NotApplicable
         | Outcome::Ambiguous(_) => false,
     }
@@ -467,19 +632,18 @@ fn reports(outcome: &Outcome, code: &Code) -> bool {
 /// The input kinds by which a case of `r` arises: its own, without those that other rows
 /// produce; for I12, the inputs of the rows whose failure it takes.
 fn kinds_of(r: &Transition) -> Vec<InputKind> {
-    let own: Vec<InputKind> = r
-        .input
-        .iter()
-        .copied()
-        .filter(|k| {
-            !matches!(
-                k,
-                InputKind::Chained | InputKind::AttemptEnded | InputKind::Refused(_)
-            )
-        })
-        .collect();
     if r.id != TransitionId::I12 {
-        return own;
+        return r
+            .input
+            .iter()
+            .copied()
+            .filter(|k| {
+                !matches!(
+                    k,
+                    InputKind::Chained | InputKind::AttemptEnded | InputKind::Refused(_)
+                )
+            })
+            .collect();
     }
     let limits = crate::state::selectors::Select::Not(SelectorId::AttemptLimitsReached);
     TRANSITIONS
@@ -489,41 +653,47 @@ fn kinds_of(r: &Transition) -> Vec<InputKind> {
         .collect()
 }
 
-/// The facts a positive case of `r` varies: those of the selection of its pair and those its
-/// guards read.
-fn case_dims(r: &Transition, source: Source, on: InputKind) -> Vec<Dim> {
-    let mut dims: BTreeSet<Dim> = pair_dims(source, on).into_iter().collect();
-    for guard in r.resolved_guards(&crate::state::transitions::GuardContext {
-        on,
-        gate: Some(wayloop_schemas::state::GateKind::Merge),
-        failing: None,
-        outcome: None,
-    }) {
-        dims.extend(guard_reads(guard));
-    }
-    dims.extend([Dim::Items, Dim::Refutes]);
-    dims.into_iter().collect()
-}
-
-/// A positive case of `r`: a model state in which the model step applies it.
-fn positive(r: &Transition) -> Option<(Source, InputKind, IssueView, InputView)> {
+/// The first model state of a pair of `r`, over the facts of its selection and `extra`, for
+/// which `found` gives a value.
+fn first_case<T>(
+    r: &Transition,
+    extra: &[Dim],
+    mut found: impl FnMut(Source, InputKind, &IssueView, &InputView) -> Option<T>,
+) -> Option<T> {
     for source in r.from {
         for on in kinds_of(r) {
-            let (issue, input) = base(*source, on);
-            let mut found = None;
-            visit(&case_dims(r, *source, on), issue, input, |issue, input| {
-                if decide(*source, on, issue, input) == Outcome::Row(r.id) {
-                    found = Some((issue.clone(), input.clone()));
-                    return true;
-                }
-                false
+            let mut hit = None;
+            visit_pair(*source, on, &pair_dims(*source, on, extra), |i, n| {
+                hit = found(*source, on, i, n);
+                hit.is_some()
             });
-            if let Some((issue, input)) = found {
-                return Some((*source, on, issue, input));
+            if hit.is_some() {
+                return hit;
             }
         }
     }
     None
+}
+
+/// A positive case of `r`: a model state, over the facts of its selection and of its guards,
+/// in which the selection applies it.
+fn positive(r: &Transition) -> Option<(Source, InputKind, IssueView, InputView)> {
+    let at = GuardContext {
+        on: InputKind::Chained,
+        gate: Some(GateKind::Merge),
+        failing: None,
+        outcome: None,
+    };
+    let dims: Vec<Dim> = r
+        .resolved_guards(&at)
+        .into_iter()
+        .flat_map(|g| guard_reads(g).iter().copied())
+        .chain([Dim::Items, Dim::Refutes])
+        .collect();
+    first_case(r, &dims, |source, on, i, n| {
+        (evaluate(source, on, i, n) == Outcome::Row(r.id))
+            .then(|| (source, on, i.clone(), n.clone()))
+    })
 }
 
 /// Whether `guard` of `r` has a negative case: a model state of a pair of `r`, which selects
@@ -533,43 +703,27 @@ fn positive(r: &Transition) -> Option<(Source, InputKind, IssueView, InputView)>
 /// since a refusal reports every guard of level 2 in one pass.
 fn negative(r: &Transition, guard: GuardId) -> bool {
     let code = guard.code();
-    let rejected_by_g6 = super::step::REJECTED_BY_G6.contains(&r.id);
-    for source in r.from {
-        for on in kinds_of(r) {
-            let mut dims: BTreeSet<Dim> = pair_dims(*source, on).into_iter().collect();
-            dims.extend(guard_reads(guard));
-            dims.extend([Dim::Items, Dim::Refutes]);
-            let dims: Vec<Dim> = dims.into_iter().collect();
-            let (issue, input) = base(*source, on);
-            let by_fact = falsify(guard, &mut issue.clone(), &mut input.clone());
-            let selected = |i: &IssueView, n: &InputView| match select(*source, on, i, n).as_slice()
-            {
-                [one] => one.row.id == r.id || (rejected_by_g6 && one.row.id == TransitionId::G6),
-                _ => false,
-            };
-            let fails = |i: &IssueView, n: &InputView| {
-                selected(i, n) && !guard.holds(i, n) && reports(&decide(*source, on, i, n), &code)
-            };
-            let found = visit(&dims, issue, input, |issue, input| {
-                if !by_fact {
-                    return fails(issue, input);
-                }
-                if !selected(issue, input) {
-                    return false;
-                }
-                let (mut i, mut n) = (issue.clone(), input.clone());
-                falsify(guard, &mut i, &mut n);
-                fails(&i, &n)
-            });
-            if found {
-                return true;
-            }
-        }
-    }
-    false
+    let by_g6 = EVALUATED_BY_G6.contains(&r.id);
+    let mut extra: Vec<Dim> = guard_reads(guard).to_vec();
+    extra.extend([Dim::Items, Dim::Refutes]);
+    let selected =
+        |source, on, i: &IssueView, n: &InputView| match select(source, on, i, n).as_slice() {
+            [one] => one.row.id == r.id || (by_g6 && one.row.id == TransitionId::G6),
+            _ => false,
+        };
+    first_case(r, &extra, |source, on, i, n| {
+        let (mut i, mut n) = (i.clone(), n.clone());
+        falsify(guard, &mut i, &mut n);
+        (selected(source, on, &i, &n)
+            && !guard.holds(&i, &n)
+            && reports(&evaluate(source, on, &i, &n), &code))
+        .then_some(())
+    })
+    .is_some()
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "full enumeration: uv run just explore")]
 fn each_guard_of_each_row_has_a_positive_and_a_negative_case_that_gives_its_code() {
     // AC1 on the model: each row has a case that applies it, and each of its guards a case,
     // selecting the same row, in which the guard fails and the outcome reports its code (R55).
@@ -583,20 +737,10 @@ fn each_guard_of_each_row_has_a_positive_and_a_negative_case_that_gives_its_code
             no_positive.push(r.id.id());
             continue;
         };
-        let chosen = select(source, on, &issue, &input);
-        let guards = {
-            let mut all = failing_guards(chosen[0], source, on, &issue, &input);
-            assert!(all.is_empty(), "{}: {all:?}", r.id);
-            let at = crate::state::transitions::GuardContext {
-                on,
-                gate: input.gate.map(|g| g.kind),
-                failing: chosen[0].failing,
-                outcome: None,
-            };
-            all = r.resolved_guards(&at);
-            all
-        };
-        for guard in guards {
+        let chosen = select(source, on, &issue, &input)[0];
+        assert!(failing_guards(chosen, source, on, &issue, &input).is_empty());
+        let at = GuardContext::of(on, &input, chosen.failing, None);
+        for guard in r.resolved_guards(&at) {
             if !negative(r, guard) {
                 no_negative.insert(format!("{} {}", r.id, guard.id()));
             }
@@ -636,7 +780,7 @@ fn a_claim_of_a_terminal_issue_is_refused_with_the_code_of_not_terminal() {
         let on = InputKind::Input(InputName::ClaimRequested);
         let (issue, input) = base(source, on);
         assert_eq!(
-            decide(source, on, &issue, &input),
+            evaluate(source, on, &issue, &input),
             Outcome::Refused(vec![GuardId::NotTerminal.code()])
         );
     }
@@ -650,7 +794,7 @@ fn level_one_stops_at_its_first_failure_and_level_two_reports_every_failure_in_o
     let on = InputKind::Input(InputName::StepRequested);
     let (mut issue, mut input) = base(source, on);
     assert_eq!(
-        decide(source, on, &issue, &input),
+        evaluate(source, on, &issue, &input),
         Outcome::Row(TransitionId::I3)
     );
     input.sender_holds_checkout = false;
@@ -659,7 +803,7 @@ fn level_one_stops_at_its_first_failure_and_level_two_reports_every_failure_in_o
         .insert(wayloop_schemas::state::HoldReason::Question);
     issue.budget_available = false;
     assert_eq!(
-        decide(source, on, &issue, &input),
+        evaluate(source, on, &issue, &input),
         Outcome::Refused(vec![
             GuardId::SenderHoldsCheckout.code(),
             GuardId::NoHold.code(),
@@ -668,7 +812,7 @@ fn level_one_stops_at_its_first_failure_and_level_two_reports_every_failure_in_o
     );
     input.step = Some(IssueStep::Checklist);
     assert_eq!(
-        decide(source, on, &issue, &input),
+        evaluate(source, on, &issue, &input),
         Outcome::Refused(vec![GuardId::StepIsCurrent.code()])
     );
 }
@@ -682,12 +826,12 @@ fn a_result_that_fails_a_guard_is_rejected_under_i28_or_i29_and_a_stale_one_refu
     let (mut issue, mut input) = base(source, on);
     Dim::Dispatch.set(1, &mut issue, &mut input);
     assert_eq!(
-        decide(source, on, &issue, &input),
+        evaluate(source, on, &issue, &input),
         Outcome::Row(TransitionId::I9)
     );
     input.schema_valid = false;
     assert_eq!(
-        decide(source, on, &issue, &input),
+        evaluate(source, on, &issue, &input),
         Outcome::Rejected {
             row: TransitionId::I28,
             codes: vec![GuardId::ResultSchemaValid.code()],
@@ -695,7 +839,7 @@ fn a_result_that_fails_a_guard_is_rejected_under_i28_or_i29_and_a_stale_one_refu
     );
     issue.counters.retries_at_limit = true;
     assert!(matches!(
-        decide(source, on, &issue, &input),
+        evaluate(source, on, &issue, &input),
         Outcome::Rejected {
             row: TransitionId::I29,
             ..
@@ -703,7 +847,7 @@ fn a_result_that_fails_a_guard_is_rejected_under_i28_or_i29_and_a_stale_one_refu
     ));
     input.dispatch_current = false;
     assert_eq!(
-        decide(source, on, &issue, &input),
+        evaluate(source, on, &issue, &input),
         Outcome::Refused(vec![GuardId::DispatchCurrent.code()])
     );
 }
@@ -720,15 +864,15 @@ fn a_refuting_result_at_the_limits_keeps_the_guards_of_its_outcome_row() {
     Dim::Items.set(1, &mut issue, &mut input);
     Dim::Refutes.set(1, &mut issue, &mut input);
     input.last_lens = true;
-    input.tally = Some(crate::state::view::Tally::Uncovered);
+    input.tally = Some(Tally::Uncovered);
     issue.counters.attempts_at_limit = true;
     assert_eq!(
-        decide(source, on, &issue, &input),
+        evaluate(source, on, &issue, &input),
         Outcome::Row(TransitionId::I52)
     );
     input.vote_per_unit = false;
     assert!(matches!(
-        decide(source, on, &issue, &input),
+        evaluate(source, on, &issue, &input),
         Outcome::Rejected { codes, .. } if codes == vec![GuardId::VotePerUnit.code()]
     ));
 }

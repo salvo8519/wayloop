@@ -18,7 +18,7 @@ use wayloop_schemas::{
 use super::checklist;
 use super::codes;
 use super::conditions::ConditionId;
-use super::view::{InputView, IssueView};
+use super::view::{Head, InputView, IssueView};
 use crate::Code;
 use crate::artifacts::codes::{HANDOVER_INPUT, TRANSITION_REFUSED};
 
@@ -29,8 +29,9 @@ wayloop_schemas::closed_enum! {
         DispatchCurrent = "dispatch_current",
         /// The context the result names is its dispatch (R84).
         ContextFresh = "context_fresh",
-        /// Every item of the checklist part of the result is one that section Checklists admits
-        /// (R68, R71).
+        /// Every item that the checklist part of the result declares, checks or confirms is one
+        /// that section Checklists admits (R68 to R70); its refutations are
+        /// [`GuardId::RefutationAdmitted`] (R71).
         ChecklistItemsAdmitted = "checklist_items_admitted",
         /// For a result of a dispatch of `review`, every item of `items_due` of its dispatch is
         /// answered (R70).
@@ -298,12 +299,9 @@ impl GuardId {
         let condition = |c: ConditionId| c.holds(issue, input);
         let requests = |step: IssueStep| input.step == Some(step);
         let limited_question = || {
-            input.question.is_some_and(|q| {
-                matches!(
-                    q.category,
-                    QuestionCategory::Decision | QuestionCategory::MethodologyChoice
-                )
-            })
+            input
+                .question
+                .is_some_and(|q| q.category.takes_redo_turns())
         };
         match self {
             Self::DispatchCurrent => input.dispatch_current,
@@ -346,7 +344,7 @@ impl GuardId {
             Self::VerifiedHeadNotPending => !issue
                 .pull_request
                 .as_ref()
-                .is_some_and(|pr| pr.head_pending && input.head == Some(pr.head)),
+                .is_some_and(|pr| pr.head_pending && Head::same(input.head, Some(pr.head))),
             Self::ChecksReported => input.reports_every_check,
             Self::VotePerUnit => input.vote_per_unit,
             Self::VerdictCommitCurrent => input.verdict_commit_current,
@@ -363,7 +361,7 @@ impl GuardId {
             Self::TransitionAllowed => input.transition_allowed,
             Self::ResultHeadIsVerified => {
                 condition(ConditionId::MovedAfterVerify)
-                    || (input.head.is_some() && input.head == issue.verified_head)
+                    || Head::same(input.head, issue.verified_head)
             }
             Self::RefutationAdmitted => checklist::refutations_admitted(issue, input),
             Self::SenderHoldsSession => input.sender_holds_session,
@@ -411,8 +409,13 @@ fn awaiting_external(issue: &IssueView) -> bool {
 
 /// The changed paths are recorded at `verified_head` (I3, R49).
 fn paths_at_verified_head(issue: &IssueView) -> bool {
-    issue.changed_paths_at.is_some() && issue.changed_paths_at == issue.verified_head
+    Head::same(issue.changed_paths_at, issue.verified_head)
 }
+
+/// The guards of level 1 (R6): the state checks of a transition, `transition_not_allowed` and
+/// `step_mismatch`, the first failure of which stops the evaluation; every other guard is of
+/// level 2, and every failure of level 2 is reported in one pass.
+pub const LEVEL_ONE: &[GuardId] = &[GuardId::NotTerminal, GuardId::StepIsCurrent];
 
 /// The guards of readiness (R19), in the order of the table of section Ready work and lanes:
 /// the guard "ready" of I1 and I2.

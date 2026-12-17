@@ -9,7 +9,7 @@ use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::kinds::CheckConclusion;
 use wayloop_schemas::state::IssueState;
 
-use super::view::{InputView, IssueView};
+use super::view::{Head, InputView, IssueView};
 
 wayloop_schemas::closed_enum! {
     /// A named condition of section Named conditions.
@@ -76,11 +76,13 @@ impl ConditionId {
             Self::StaleHead => input
                 .head
                 .is_some_and(|h| issue.in_heads(h) && recorded != Some(h)),
-            Self::AtVerifiedHead => recorded.is_some() && recorded == issue.verified_head,
-            Self::MovedAfterVerify => match (recorded, issue.verified_head) {
-                (Some(head), Some(verified)) => issue.in_heads(verified) && head != verified,
-                (None | Some(_), None) | (None, Some(_)) => false,
-            },
+            Self::AtVerifiedHead => Head::same(recorded, issue.verified_head),
+            Self::MovedAfterVerify => {
+                let (Some(head), Some(verified)) = (recorded, issue.verified_head) else {
+                    return false;
+                };
+                issue.in_heads(verified) && head != verified
+            }
             Self::VerifiedHeadUnpublished => issue
                 .verified_head
                 .is_some_and(|verified| !issue.in_heads(verified)),

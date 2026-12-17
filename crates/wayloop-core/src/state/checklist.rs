@@ -317,7 +317,6 @@ mod tests {
             phase,
             kind,
             state,
-            checked_at: (state != ItemState::Open).then_some(IssueStep::Build),
             checked_by: (state != ItemState::Open).then_some(AUTHOR),
         }
     }

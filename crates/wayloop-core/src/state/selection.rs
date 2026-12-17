@@ -1,0 +1,288 @@
+//! The selection of the row of an input and the evaluation of its guards, on the views of one
+//! issue and of one input (SPEC-0002 plan, Order inside `decide`, steps 1 to 4; R6, R18, R32,
+//! R55; task T15). `decide` (T6a to T7c) calls [`evaluate`] on the projection of the state and of
+//! the input, and the explorer of the table (plan rule 10) calls it on the model, so that the
+//! table is read in one place.
+//!
+//! The rows of the pair of source state and input kind are selected by their clauses, then the
+//! precedence of the column Guard applies: a row evaluated before every other (I0), before the
+//! rows it names (`before`), and G6 before the rows whose guards it evaluates. A failure that
+//! reaches the limits of R27 takes I12 in place of its row, with the precedence of that row. The
+//! guards of the one row selected are evaluated in the two levels of R6, and the class of the
+//! input says what a failure becomes.
+
+use wayloop_schemas::event::machine::InputName;
+
+use super::codes;
+use super::guards::{GuardId, LEVEL_ONE, RuleId};
+use super::selectors::{Select, SelectorId, selects};
+use super::transitions::{
+    Before, EVALUATED_BY_G6, GuardContext, InputClass, InputKind, ResultInput, Source, TRANSITIONS,
+    Transition, TransitionId, row,
+};
+use super::view::{Answer, InputView, IssueView};
+use crate::Code;
+
+/// What an input becomes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The row applies: it is selected and its guards hold.
+    Row(TransitionId),
+    /// A command refused with these codes, or a stale result refused with `dispatch_stale`
+    /// (R6, R18, R21): nothing recorded.
+    Refused(Vec<Code>),
+    /// A result recorded as `result_rejected` by the row I28 or I29, with these codes (R18,
+    /// R23).
+    Rejected {
+        /// I28 or I29.
+        row: TransitionId,
+        /// The codes of the rejection, in the order of the column Guard.
+        codes: Vec<Code>,
+    },
+    /// An observation recorded as `input_ignored` with this code (section Input classes).
+    Ignored(Code),
+    /// An observation that no row of its non-terminal issue takes: held with
+    /// `reconciliation_required` (R32).
+    Reconciliation,
+    /// A row names the input of the pair and none is selected: the selectors of the pair are
+    /// not complete (R55), unless the specification decides the case. The rows I28 and I29
+    /// selecting none for a refused result is this outcome too.
+    Unselected,
+    /// A trigger that does not arise in this state.
+    NotApplicable,
+    /// More than one row selected: the selectors of the pair are not exclusive (R55).
+    Ambiguous(Vec<TransitionId>),
+}
+
+/// A row selected for an input.
+#[derive(Debug, Clone, Copy)]
+pub struct Selected {
+    /// The row.
+    pub row: &'static Transition,
+    /// For I12, the row of the failure that reached the limits of R27.
+    pub failing: Option<&'static Transition>,
+}
+
+impl Selected {
+    /// The row whose selection this is: the failing row that I12 replaces, or the row itself.
+    #[must_use]
+    pub fn taken(&self) -> &'static Transition {
+        self.failing.unwrap_or(self.row)
+    }
+}
+
+/// The rows that take the pair `(source, on)`, in the order of the table.
+pub fn candidates(source: Source, on: InputKind) -> impl Iterator<Item = &'static Transition> {
+    TRANSITIONS
+        .iter()
+        .filter(move |r| r.from.contains(&source) && r.takes(on))
+}
+
+/// The rows the clauses select for `(source, on)`, after the precedence of the table and of G6;
+/// I12 replaces a failing row whose only unmet clause is "limits of R27 not reached".
+#[must_use]
+pub fn select(
+    source: Source,
+    on: InputKind,
+    issue: &IssueView,
+    input: &InputView,
+) -> Vec<Selected> {
+    let limits = Select::Not(SelectorId::AttemptLimitsReached);
+    let i12 = row(TransitionId::I12).filter(|r| r.from.contains(&source));
+    let mut chosen: Vec<Selected> = Vec::new();
+    for candidate in candidates(source, on) {
+        if selects(candidate, source, on, issue, input) {
+            chosen.push(Selected {
+                row: candidate,
+                failing: None,
+            });
+        } else if let Some(i12) = i12 {
+            let at_limits = candidate.selectors.contains(&limits)
+                && SelectorId::AttemptLimitsReached.holds(issue, input)
+                && candidate
+                    .selectors
+                    .iter()
+                    .filter(|clause| **clause != limits)
+                    .all(|clause| clause.holds(source, on, issue, input));
+            if at_limits {
+                chosen.push(Selected {
+                    row: i12,
+                    failing: Some(candidate),
+                });
+            }
+        }
+    }
+    if chosen.iter().any(|s| s.row.before == Before::All) {
+        chosen.retain(|s| s.row.before == Before::All);
+    }
+    let mut preceded: Vec<TransitionId> = Vec::new();
+    for s in &chosen {
+        if let Before::Rows(rows) = s.row.before {
+            preceded.extend_from_slice(rows);
+        }
+        if s.row.id == TransitionId::G6 {
+            preceded.extend_from_slice(EVALUATED_BY_G6);
+        }
+    }
+    chosen.retain(|s| !preceded.contains(&s.taken().id));
+    chosen
+}
+
+/// The row of the outcome of a result that I52 takes: the row the result selects when it
+/// refutes nothing, or the failing row that I12 replaces at the limits of R27 (I52, "the guards
+/// of the row of its outcome").
+fn outcome_row(
+    source: Source,
+    on: InputKind,
+    issue: &IssueView,
+    input: &InputView,
+) -> Option<&'static Transition> {
+    let mut without = input.clone();
+    without
+        .checklist
+        .answers
+        .retain(|(_, answer)| *answer != Answer::Refute);
+    match select(source, on, issue, &without).as_slice() {
+        [one] => Some(one.taken()),
+        [] | [_, _, ..] => None,
+    }
+}
+
+/// The guards of `selected` that fail, in the order of the column Guard.
+#[must_use]
+pub fn failing_guards(
+    selected: Selected,
+    source: Source,
+    on: InputKind,
+    issue: &IssueView,
+    input: &InputView,
+) -> Vec<GuardId> {
+    let outcome = if selected.taken().id == TransitionId::I52 {
+        outcome_row(source, on, issue, input)
+    } else {
+        None
+    };
+    let at = GuardContext::of(on, input, selected.failing, outcome);
+    selected.row.failing_guards(&at, issue, input)
+}
+
+/// What `input`, taken as `on`, becomes for the machine in `source`.
+#[must_use]
+pub fn evaluate(source: Source, on: InputKind, issue: &IssueView, input: &InputView) -> Outcome {
+    outcome(&select(source, on, issue, input), source, on, issue, input)
+}
+
+/// What the input becomes once its rows are selected ([`select`]).
+#[must_use]
+pub fn outcome(
+    chosen: &[Selected],
+    source: Source,
+    on: InputKind,
+    issue: &IssueView,
+    input: &InputView,
+) -> Outcome {
+    match chosen {
+        [] => unmatched(source, on, issue, input),
+        [one] => guarded(*one, source, on, issue, input),
+        [_, _, ..] => Outcome::Ambiguous(chosen.iter().map(|s| s.row.id).collect()),
+    }
+}
+
+/// The outcome of a row selected for an input: the row when its guards hold; otherwise, by the
+/// class of the input, a refusal in the two levels of R6, a rejection under I28 or I29, or an
+/// `input_ignored` with the code of the first failing guard.
+fn guarded(
+    selected: Selected,
+    source: Source,
+    on: InputKind,
+    issue: &IssueView,
+    input: &InputView,
+) -> Outcome {
+    let failing = failing_guards(selected, source, on, issue, input);
+    let Some(first) = failing.first() else {
+        return Outcome::Row(selected.row.id);
+    };
+    let codes = || failing.iter().map(|g| g.code()).collect();
+    match on.class() {
+        Some(InputClass::Command) => match failing.iter().find(|g| LEVEL_ONE.contains(g)) {
+            Some(level_one) => Outcome::Refused(vec![level_one.code()]),
+            None => Outcome::Refused(codes()),
+        },
+        Some(InputClass::Result) => rejected(source, on, issue, input, codes()),
+        Some(InputClass::Observation) | None => Outcome::Ignored(first.code()),
+    }
+}
+
+/// A result that its step does not take, or that fails a guard of its row: refused with
+/// `dispatch_stale` when it does not cite the open dispatch (R21), otherwise recorded by the row
+/// I28 or I29 that its retries select (R18, R23).
+fn rejected(
+    source: Source,
+    on: InputKind,
+    issue: &IssueView,
+    input: &InputView,
+    codes: Vec<Code>,
+) -> Outcome {
+    if !GuardId::DispatchCurrent.holds(issue, input) {
+        return Outcome::Refused(vec![GuardId::DispatchCurrent.code()]);
+    }
+    let refused = if on == InputKind::Input(InputName::VerificationResult) {
+        InputKind::Refused(ResultInput::VerificationResult)
+    } else {
+        InputKind::Refused(ResultInput::StepResult)
+    };
+    let rows: Vec<&Transition> = candidates(source, refused)
+        .filter(|r| selects(r, source, refused, issue, input))
+        .collect();
+    match rows.as_slice() {
+        [one] => Outcome::Rejected { row: one.id, codes },
+        [] => Outcome::Unselected,
+        [_, _, ..] => Outcome::Ambiguous(rows.iter().map(|r| r.id).collect()),
+    }
+}
+
+/// An input that no row selects. A result that cites no open dispatch is stale (R21). When a row
+/// names the input in its column Input, the selection of the pair is incomplete
+/// ([`Outcome::Unselected`]); a row that takes any observation (I0, I36) does not make the pair
+/// present, and a trigger that no row selects does not arise. Otherwise the pair is absent from
+/// the table (R18): a command is refused with `transition_not_allowed`, or `step_mismatch` when it
+/// requests a step other than the current state; a result is of a kind or an outcome its step
+/// does not accept, rejected with `result_kind_mismatch`; an observation of a non-terminal issue
+/// is held for reconciliation (R32), and of a terminal issue, which I36 takes when it is
+/// inconsistent, ignored with `no_effect`.
+fn unmatched(source: Source, on: InputKind, issue: &IssueView, input: &InputView) -> Outcome {
+    let class = on.class();
+    if class == Some(InputClass::Result) && !GuardId::DispatchCurrent.holds(issue, input) {
+        return Outcome::Refused(vec![GuardId::DispatchCurrent.code()]);
+    }
+    let named = candidates(source, on).any(|r| r.input.contains(&on));
+    if named && class.is_some() {
+        return Outcome::Unselected;
+    }
+    match class {
+        Some(InputClass::Command) => {
+            let another_step = on == InputKind::Input(InputName::StepRequested)
+                && issue.step().is_some()
+                && input.step != issue.step();
+            if another_step {
+                Outcome::Refused(vec![codes::STEP_MISMATCH])
+            } else {
+                Outcome::Refused(vec![RuleId::PairAbsent.code()])
+            }
+        }
+        Some(InputClass::Result) => rejected(
+            source,
+            on,
+            issue,
+            input,
+            vec![RuleId::ResultKindMismatch.code()],
+        ),
+        Some(InputClass::Observation) => match source {
+            Source::Issue(state) if !state.is_terminal() => Outcome::Reconciliation,
+            Source::Issue(_) | Source::Session(_) | Source::Gate(_) => {
+                Outcome::Ignored(RuleId::NoEffect.code())
+            }
+        },
+        None => Outcome::NotApplicable,
+    }
+}

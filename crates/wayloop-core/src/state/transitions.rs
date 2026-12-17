@@ -35,7 +35,9 @@ use wayloop_schemas::state::{GateKind, HoldReason, IssueState};
 
 use super::conditions::ConditionId;
 use super::guards::{GuardId, HOLDS_TABLE, READY, subject_guards};
+use super::profiles::GateClass;
 use super::selectors::{Select, SelectorId};
+use super::view::{InputView, IssueView};
 
 wayloop_schemas::closed_enum! {
     /// The identifier of a row of the table (R54): `I<k>`, `S<k>` or `G<k>`. A retired row keeps
@@ -292,21 +294,21 @@ pub enum InputKind {
 }
 
 impl InputKind {
-    /// Whether the input is an observation: an input of the class observation of the table
-    /// Inputs, or any observation (I0, I36).
+    /// The class of the input (R4): the class of an input of the table Inputs, `result` for a
+    /// `step_result` taken or refused, `observation` for any observation; none for a trigger
+    /// that is no input.
     #[must_use]
-    pub const fn is_observation(self) -> bool {
+    pub const fn class(self) -> Option<InputClass> {
         match self {
-            Self::Input(input) => matches!(class(input), InputClass::Observation),
-            Self::AnyObservation => true,
-            Self::StepResult(_)
-            | Self::Refused(_)
-            | Self::LeaseEnded
+            Self::Input(input) => Some(class(input)),
+            Self::StepResult(_) | Self::Refused(_) => Some(InputClass::Result),
+            Self::AnyObservation => Some(InputClass::Observation),
+            Self::LeaseEnded
             | Self::ApprovalState
             | Self::WithdrawalTrigger
             | Self::AttemptEnded
             | Self::HoldsInput
-            | Self::Chained => false,
+            | Self::Chained => None,
         }
     }
 
@@ -582,7 +584,8 @@ impl Transition {
     #[must_use]
     pub fn takes(&self, on: InputKind) -> bool {
         self.input.contains(&on)
-            || (on.is_observation() && self.input.contains(&InputKind::AnyObservation))
+            || (matches!(on.class(), Some(InputClass::Observation))
+                && self.input.contains(&InputKind::AnyObservation))
     }
 
     /// The guards the row evaluates for an input, the prefix first, in the order of the column
@@ -595,6 +598,45 @@ impl Transition {
             guard.resolve(at, &mut out);
         }
         out
+    }
+
+    /// The guards of the row that fail for `issue` and `input`, references resolved in `at`, in
+    /// the order of the column Guard: the one evaluation of the guards of a row.
+    #[must_use]
+    pub fn failing_guards(
+        &self,
+        at: &GuardContext<'_>,
+        issue: &IssueView,
+        input: &InputView,
+    ) -> Vec<GuardId> {
+        self.resolved_guards(at)
+            .into_iter()
+            .filter(|guard| !guard.holds(issue, input))
+            .collect()
+    }
+}
+
+/// The rows whose guards G6 evaluates: an approval or an answer that fails the guards of G2,
+/// G3 or G4 is recorded by G6 (the row G6, "failing G2 to G4"), so G6 is taken before them.
+pub const EVALUATED_BY_G6: &[TransitionId] =
+    &[TransitionId::G2, TransitionId::G3, TransitionId::G4];
+
+impl<'a> GuardContext<'a> {
+    /// The context of `input` taken as `on`, with the failing row of I12 and the row of the
+    /// outcome of I52 when there are.
+    #[must_use]
+    pub fn of(
+        on: InputKind,
+        input: &InputView,
+        failing: Option<&'a Transition>,
+        outcome: Option<&'a Transition>,
+    ) -> Self {
+        Self {
+            on,
+            gate: input.gate.map(GateClass::kind),
+            failing,
+            outcome,
+        }
     }
 }
 

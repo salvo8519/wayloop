@@ -16,16 +16,24 @@ use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::kinds::CheckConclusion;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{
-    CyclePhase, EvidenceKind, GateKind, HoldReason, IssueState, QuestionCategory, RiskTier,
+    CyclePhase, EvidenceKind, HoldReason, IssueState, QuestionCategory, RiskTier,
 };
 
 use super::profiles::GateClass;
-use super::transitions::{GatePhase, SessionPhase};
 
 /// A head of the pull request of an issue: a commit, named by the order in which the projection
 /// first meets it. Two heads are equal exactly when they name one commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Head(pub u32);
+
+impl Head {
+    /// Whether `a` names a head and it is `b`: the one comparison of two heads that the
+    /// predicates make, so that two absent heads are never equal.
+    #[must_use]
+    pub fn same(a: Option<Self>, b: Option<Self>) -> bool {
+        a.is_some() && a == b
+    }
+}
 
 /// An agent `(executor, holder)`, named by the order in which the projection first meets it. Two
 /// agents are equal exactly when both their executor and their holder are equal.
@@ -55,8 +63,6 @@ pub struct ItemView {
     pub kind: EvidenceKind,
     /// Its state.
     pub state: ItemState,
-    /// The step that checked it, while it is checked or confirmed.
-    pub checked_at: Option<IssueStep>,
     /// The agent that checked it, while it is checked or confirmed; absent for an item that the
     /// engine checked.
     pub checked_by: Option<Agent>,
@@ -98,6 +104,7 @@ pub struct Readiness {
     pub entry_checklist_complete: bool,
 }
 
+#[cfg(test)]
 impl Readiness {
     /// Every fact of readiness holds.
     pub const READY: Self = Self {
@@ -185,6 +192,7 @@ pub struct IssueView {
     pub readiness: Readiness,
 }
 
+#[cfg(test)]
 impl Default for IssueView {
     /// An issue at `open`, planned and ready, with no pull request, no checklist and no hold,
     /// under the profile `supervised` without overrides.
@@ -298,17 +306,6 @@ pub enum Tally {
     Uncovered,
 }
 
-/// The gate an input concerns, for the rows of the table Gate transitions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct GateView {
-    /// Its state; `none` before it opens.
-    pub phase: GatePhase,
-    /// Its kind.
-    pub kind: GateKind,
-    /// Its gate class.
-    pub class: GateClass,
-}
-
 /// The view of one input: what the selectors, guards and named conditions read of it (plan
 /// rule 10). Every fact is false, or absent, unless the input carries it.
 #[expect(
@@ -335,10 +332,8 @@ pub struct InputView {
     pub checklist: ChecklistPart,
     /// The question a result raises, or a gate asks.
     pub question: Option<QuestionView>,
-    /// The gate the input concerns.
-    pub gate: Option<GateView>,
-    /// The state of the session the input concerns (section Sessions).
-    pub session: SessionPhase,
+    /// The class of the gate the input concerns; its kind is [`GateClass::kind`].
+    pub gate: Option<GateClass>,
     /// The result cites the open dispatch of its issue (R21).
     pub dispatch_current: bool,
     /// The context a result names is its dispatch (R84).
@@ -434,8 +429,7 @@ pub struct InputView {
 }
 
 impl InputView {
-    /// An input of `input` that carries nothing yet: every fact false or absent, the session
-    /// `none`.
+    /// An input of `input` that carries nothing yet: every fact false or absent.
     #[must_use]
     pub const fn new(input: InputName) -> Self {
         Self {
@@ -451,7 +445,6 @@ impl InputView {
             },
             question: None,
             gate: None,
-            session: SessionPhase::None,
             dispatch_current: false,
             context_fresh: false,
             schema_valid: false,
@@ -501,6 +494,6 @@ impl InputView {
     /// Whether the input is a check run at `head`.
     #[must_use]
     pub fn is_check_run_at(&self, head: Head) -> bool {
-        self.input == InputName::PullRequestChecksCompleted && self.head == Some(head)
+        self.input == InputName::PullRequestChecksCompleted && Head::same(self.head, Some(head))
     }
 }

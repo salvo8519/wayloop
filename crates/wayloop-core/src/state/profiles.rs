@@ -28,6 +28,18 @@ pub enum GateClass {
     NoCoverageUnit,
 }
 
+impl GateClass {
+    /// The gate kind of the class.
+    #[must_use]
+    pub const fn kind(self) -> GateKind {
+        match self {
+            Self::Kind(kind) => kind,
+            Self::Merge(_) => GateKind::Merge,
+            Self::Question(_) | Self::NoCoverageUnit => GateKind::Question,
+        }
+    }
+}
+
 /// What a profile does with a gate class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {

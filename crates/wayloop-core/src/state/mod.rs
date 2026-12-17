@@ -23,8 +23,11 @@
 //!   condition is one predicate (task T15, plan rule 4); the projection of the state onto them
 //!   comes with T5, that of an input with T6a.
 //!
-//! The module `explore`, compiled for tests only, holds the model of one issue and the model step
-//! that interprets the table on the views (plan rule 10, Model). `decide` reads the table and
+//! - [`selection`]: the selection of the row of an input and the evaluation of its guards in the
+//!   two levels of R6, which `decide` and the explorer call.
+//!
+//! The module `explore`, compiled for tests only, holds the model of one issue on which the
+//! explorer evaluates the table (plan rule 10, Model). `decide` reads the table and
 //! never encodes a transition in a match of its own (plan rule 1). The test
 //! `tests/state_table.rs` keeps the table equal to the copy
 //! of the specification in `tests/state_table.txt`, and `tests/process/test_state_table.py`
@@ -41,6 +44,7 @@ pub mod conditions;
 mod explore;
 pub mod guards;
 pub mod profiles;
+pub mod selection;
 pub mod selectors;
 pub mod transitions;
 pub mod view;

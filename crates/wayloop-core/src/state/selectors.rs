@@ -7,16 +7,16 @@
 //! a row.
 
 use wayloop_schemas::IssueStep;
-use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{GateKind, HoldReason, IssueState};
 
 use super::checklist;
 use super::conditions::ConditionId;
 use super::profiles::{FLOOR, GateClass};
 use super::transitions::{
-    GuardContext, InputKind, Source, Transition, TransitionId, counts_a_turn, row,
+    EVALUATED_BY_G6, GatePhase, GuardContext, InputKind, Source, Transition, TransitionId,
+    counts_a_turn, row,
 };
-use super::view::{InputView, IssueView, Tally};
+use super::view::{Head, InputView, IssueView, Tally};
 
 wayloop_schemas::closed_enum! {
     /// A selector: a named predicate without a code.
@@ -195,8 +195,8 @@ impl SelectorId {
     #[must_use]
     pub fn holds(self, issue: &IssueView, input: &InputView) -> bool {
         let condition = |c: ConditionId| c.holds(issue, input);
-        let observed_at_recorded = input.head.is_some() && input.head == issue.recorded_head();
-        let observed_at_verified = input.head.is_some() && input.head == issue.verified_head;
+        let observed_at_recorded = Head::same(input.head, issue.recorded_head());
+        let observed_at_verified = Head::same(input.head, issue.verified_head);
         match self {
             Self::ExternalIdRecorded => input.external_id_recorded,
             Self::InconsistentWithTerminalState => input.inconsistent_with_terminal_state,
@@ -256,26 +256,26 @@ impl SelectorId {
             Self::GuardsFail => guards_fail(issue, input),
             Self::DecisionApprove => input.decision_approve,
             Self::ChangesRequested => input.changes_requested,
-            Self::QuestionGate => input.gate.is_some_and(|g| g.kind == GateKind::Question),
-            Self::GateClassWaived => input.gate.is_some_and(|g| class_waived(issue, g.class)),
-            Self::SubjectGuardsHold => input.gate.is_some_and(|gate| {
-                super::guards::subject_guards(gate.kind)
+            Self::QuestionGate => input.gate.is_some_and(|g| g.kind() == GateKind::Question),
+            Self::GateClassWaived => input.gate.is_some_and(|g| class_waived(issue, g)),
+            Self::SubjectGuardsHold => input.gate.map(GateClass::kind).is_some_and(|kind| {
+                super::guards::subject_guards(kind)
                     .iter()
                     .all(|guard| guard.holds(issue, input))
                     && (!matches!(
-                        gate.kind,
+                        kind,
                         GateKind::Specification | GateKind::Brief | GateKind::RoadmapChange
                     ) || input.waiver_conditions_hold)
             }),
-            Self::CounterReviewRecorded => input.gate.is_some_and(|gate| {
+            Self::CounterReviewRecorded => input.gate.map(GateClass::kind).is_some_and(|kind| {
                 !matches!(
-                    gate.kind,
+                    kind,
                     GateKind::Specification | GateKind::CouncilReport | GateKind::Roadmap
                 ) || input.counter_review_recorded
             }),
             Self::MergeWaivable => input
                 .gate
-                .is_some_and(|gate| gate.kind != GateKind::Merge || merge_waivable(issue)),
+                .is_some_and(|gate| gate.kind() != GateKind::Merge || merge_waivable(issue)),
         }
     }
 }
@@ -291,37 +291,27 @@ fn class_waived(issue: &IssueView, class: GateClass) -> bool {
 /// security-sensitive, no rule waiver that no recorded approver gave is used, and the recorded
 /// policy lists at least one required check.
 fn merge_waivable(issue: &IssueView) -> bool {
-    issue.changed_paths_at.is_some()
-        && issue.changed_paths_at == issue.recorded_head()
+    Head::same(issue.changed_paths_at, issue.recorded_head())
         && !issue.security_sensitive_change
         && !issue.unapproved_rule_waiver
         && !issue.checks.is_empty()
 }
 
-/// G6: the approval or the answer fails a guard of the row of G2 to G4 that it would take
-/// otherwise: the decision `approve` takes G2, `reject` G3, an answer to a question G4.
+/// G6: the approval or the answer fails a guard of the row of G2 to G4 that its other clauses
+/// select ([`EVALUATED_BY_G6`]): the decision `approve` takes G2, `reject` G3, an answer to a
+/// question G4.
 fn guards_fail(issue: &IssueView, input: &InputView) -> bool {
-    let id = if input.input == InputName::Approval && input.decision_approve {
-        TransitionId::G2
-    } else if input.input == InputName::Approval {
-        TransitionId::G3
-    } else if input.input == InputName::Answer {
-        TransitionId::G4
-    } else {
-        return false;
-    };
-    let at = GuardContext {
-        on: InputKind::Input(input.input),
-        gate: input.gate.map(|g| g.kind),
-        failing: None,
-        outcome: None,
-    };
-    row(id).is_some_and(|gate_row| {
-        gate_row
-            .resolved_guards(&at)
-            .iter()
-            .any(|guard| !guard.holds(issue, input))
-    })
+    let source = Source::Gate(GatePhase::Pending);
+    let on = InputKind::Input(input.input);
+    EVALUATED_BY_G6
+        .iter()
+        .filter_map(|id| row(*id))
+        .filter(|gate_row| selects(gate_row, source, on, issue, input))
+        .any(|gate_row| {
+            !gate_row
+                .failing_guards(&GuardContext::of(on, input, None, None), issue, input)
+                .is_empty()
+        })
 }
 
 /// Whether the clauses of `row` select it for the pair `(source, on)`: the row takes that
