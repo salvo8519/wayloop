@@ -285,9 +285,9 @@ pub use embedded::EMBEDDED;
 pub use events::{EVENT_COUNT, EVENTS};
 pub use registry::{
     Area, BRIEF, CHANGE, COMMANDS, COMMIT, CONTRACTS, COUNCIL_REPORT, Changed, CommandEntry,
-    CommandStatus, Contract, ContractFile, EPIC, Embedded, GATE, HANDOVER, MILESTONE, PULL_REQUEST,
-    PULL_REQUEST_RESULT, Part, SPECIFICATION, STEPS, STEPS_ENTRY, STORY, TASK, VALIDATE,
-    VALIDATE_ENTRY, VERSION, VERSION_ENTRY,
+    CommandStatus, Contract, ContractFile, EPIC, EXAMPLE_CASES, Embedded, GATE, HANDOVER,
+    MILESTONE, PULL_REQUEST, PULL_REQUEST_RESULT, Part, SPECIFICATION, STEPS, STEPS_ENTRY, STORY,
+    TASK, VALIDATE, VALIDATE_ENTRY, VERSION, VERSION_ENTRY, case_path,
 };
 
 /// `parts` joined in their order into one array of `N` elements, for the lists of the registry

@@ -29,10 +29,7 @@ use core::num::NonZeroU32;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use wayloop_schemas::contract::CommandEntry;
-
-/// The cases whose inputs are the examples of a tool, in their order (SPEC-0004 R38).
-pub const EXAMPLE_CASES: [&str; 2] = ["minimal", "maximal"];
+use wayloop_schemas::contract::{CommandEntry, EXAMPLE_CASES, case_path};
 
 /// Why the parts of a tool could not be built, naming the command version.
 #[derive(Debug)]
@@ -96,10 +93,7 @@ fn example(
         case,
         detail,
     };
-    let path = cases
-        .join(entry.id())
-        .join(format!("v{version}"))
-        .join(format!("{case}.json"));
+    let path = cases.join(case_path(entry.id(), version, case));
     let text = std::fs::read_to_string(&path).map_err(|e| fault(format!("cannot be read: {e}")))?;
     let mut document: Value =
         serde_json::from_str(&text).map_err(|e| fault(format!("is not JSON: {e}")))?;
@@ -149,7 +143,7 @@ pub fn tool(entry: &CommandEntry, version: NonZeroU32, cases: &Path) -> Result<V
 pub fn tools(entries: &[CommandEntry], cases: &Path) -> Result<Vec<Value>, ToolFault> {
     let mut found = Vec::new();
     for entry in entries.iter().filter(|e| !e.person_only) {
-        for version in (1..=entry.version().get()).filter_map(NonZeroU32::new) {
+        for version in entry.versions() {
             found.push(tool(entry, version, cases)?);
         }
     }

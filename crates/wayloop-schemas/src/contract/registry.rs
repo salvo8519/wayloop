@@ -282,7 +282,7 @@ const RESULT: Contract = Contract {
 pub const CONTRACTS: &[Contract] = &ALL;
 
 /// The contracts of [`CONTRACTS`] whose folders sort before `events/`.
-const BEFORE_EVENTS: [Contract; 14] = [
+const ARTIFACTS: [Contract; 10] = [
     BRIEF,
     CHANGE,
     COUNCIL_REPORT,
@@ -293,18 +293,44 @@ const BEFORE_EVENTS: [Contract; 14] = [
     SPECIFICATION,
     STORY,
     TASK,
-    STEPS,
-    VALIDATE,
-    VERSION,
-    RESULT,
 ];
+
+/// The contract of every command of [`COMMANDS`], in its order: the list of the command
+/// contracts is the list of the commands, defined once.
+const COMMAND_CONTRACTS: [Contract; COMMANDS.len()] = contracts_of(COMMANDS, RESULT);
+
+/// The contract of each of `entries`, in their order; `fill` is overwritten. A length `N` other
+/// than the number of entries fails when the constant is compiled.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "evaluated when compiled: an index out of bounds does not compile"
+)]
+const fn contracts_of<const N: usize>(entries: &[CommandEntry], fill: Contract) -> [Contract; N] {
+    let mut all = [fill; N];
+    let mut i = 0;
+    while i < entries.len() {
+        all[i] = *entries[i].contract;
+        i += 1;
+    }
+    assert!(i == N, "the entries do not fill the list");
+    all
+}
 
 /// The contracts of [`CONTRACTS`] whose folders sort after `events/`.
 const AFTER_EVENTS: [Contract; 3] = [COMMIT, PULL_REQUEST, PULL_REQUEST_RESULT];
 
 /// Every contract, as an array.
-const ALL: [Contract; BEFORE_EVENTS.len() + EVENT_COUNT + AFTER_EVENTS.len()] =
-    joined(&[&BEFORE_EVENTS, &EVENTS, &AFTER_EVENTS], RESULT);
+const ALL: [Contract; ARTIFACTS.len() + COMMANDS.len() + 1 + EVENT_COUNT + AFTER_EVENTS.len()] =
+    joined(
+        &[
+            &ARTIFACTS,
+            &COMMAND_CONTRACTS,
+            &[RESULT],
+            &EVENTS,
+            &AFTER_EVENTS,
+        ],
+        RESULT,
+    );
 
 crate::closed_enum! {
     /// What a command changes, one value of the list `changes` of its entry (SPEC-0004 R19,
@@ -392,6 +418,23 @@ impl CommandEntry {
     pub fn words(&self) -> impl Iterator<Item = &'static str> {
         self.id().split('_')
     }
+
+    /// Every version of the command, from 1 to the current one: a contract never drops a
+    /// version (ADR 0030 G5).
+    pub fn versions(&self) -> impl Iterator<Item = NonZeroU32> {
+        (1..=self.version().get()).filter_map(NonZeroU32::new)
+    }
+}
+
+/// The contract cases every command version keeps, whose inputs are its minimal and maximal
+/// inputs and the examples of its tool definition, in that order (SPEC-0004 R38).
+pub const EXAMPLE_CASES: [&str; 2] = ["minimal", "maximal"];
+
+/// The path of the contract case `case` of `version` of the command `id`, under
+/// `tests/contract/`, for example `version/v1/minimal.json`.
+#[must_use]
+pub fn case_path(id: &str, version: NonZeroU32, case: &str) -> String {
+    format!("{id}/v{version}/{case}.json")
 }
 
 /// The command `steps` (SPEC-0004, section Commands).
@@ -456,19 +499,19 @@ macro_rules! __commands {
     };
 }
 
-/// The array of the entries of the list of `__commands!`.
+/// [`COMMANDS`], from the list of `__commands!`.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __command_entries {
-    ($vis:vis const $name:ident; $($(#[doc = $doc:literal])* $variant:ident = $entry:expr),+ $(,)?) => {
-        $vis const $name: [$crate::contract::CommandEntry; { let n: &[&str] = &[$(stringify!($variant)),+]; n.len() }] = [$($entry),+];
+    ($(#[doc = $doc:literal])*; $($(#[doc = $vdoc:literal])* $variant:ident = $entry:expr),+ $(,)?) => {
+        $(#[doc = $doc])*
+        pub const COMMANDS: &[$crate::contract::CommandEntry] = &[$($entry),+];
     };
 }
 
-crate::__commands!(__command_entries; const ENTRIES);
-
-/// Every command of the registry, once, in the byte order of their identifiers.
-pub const COMMANDS: &[CommandEntry] = &ENTRIES;
+crate::__commands!(__command_entries;
+    /// Every command of the registry, once, in the byte order of their identifiers.
+);
 
 /// The enum of the commands of the registry, with one value per entry of [`COMMANDS`] in its
 /// order, its doc comments and its attributes as written; `ALL`, every value in that order; and
@@ -506,8 +549,7 @@ macro_rules! __command_enum {
 
         impl $name {
             /// Every command, in the order of the registry.
-            pub const ALL: [Self; { let n: &[&str] = &[$(stringify!($variant)),+]; n.len() }] =
-                [$(Self::$variant),+];
+            pub const ALL: [Self; $crate::contract::COMMANDS.len()] = [$(Self::$variant),+];
 
             /// The entry of the command in the registry of `wayloop-schemas`.
             #[must_use]
@@ -778,6 +820,26 @@ mod tests {
             assert_eq!(parts, [Part::Schema, Part::Output], "{}", entry.id());
             assert!(entry.owner.starts_with("SPEC-"), "{}", entry.id());
         }
+    }
+
+    #[test]
+    fn a_command_has_every_version_to_the_current_one_and_its_cases_their_paths() {
+        const THREE: NonZeroU32 = NonZeroU32::new(3).unwrap();
+        const AT_THREE: Contract = Contract {
+            version: THREE,
+            ..super::VERSION
+        };
+        let entry = CommandEntry {
+            contract: &AT_THREE,
+            ..super::VERSION_ENTRY
+        };
+        let three = THREE;
+        let versions: Vec<u32> = entry.versions().map(NonZeroU32::get).collect();
+        assert_eq!(versions, [1, 2, 3]);
+        assert_eq!(
+            super::case_path("config_show", three, super::EXAMPLE_CASES[1]),
+            "config_show/v3/maximal.json"
+        );
     }
 
     #[test]

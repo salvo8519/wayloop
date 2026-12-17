@@ -35,11 +35,9 @@ use std::process::{Command as Process, Stdio};
 use serde_json::Value;
 use wayloop_core::schema::Schema;
 use wayloop_core::{Code, Command, Context, Envelope, envelope_json, run, run_json};
-use wayloop_schemas::contract::{ContractFile, Direction, Part, VALIDATE};
-
-/// The names of the two cases every command version keeps, whose inputs are the examples of
-/// its tool definition (SPEC-0004 R38).
-const EXAMPLES: [&str; 2] = ["minimal", "maximal"];
+use wayloop_schemas::contract::{
+    ContractFile, Direction, EXAMPLE_CASES, Part, VALIDATE, case_path,
+};
 
 /// One contract case: the command and the version of its folder, its name and its document.
 struct Case {
@@ -146,8 +144,8 @@ fn discover(dir: &Path) -> Result<Vec<Case>, String> {
         }
     }
     for command in Command::ALL {
-        for version in (1..=command.version().get()).filter_map(NonZeroU32::new) {
-            for example in EXAMPLES {
+        for version in command.entry().versions() {
+            for example in EXAMPLE_CASES {
                 let given = found
                     .iter()
                     .any(|c| c.command == command && c.version == version && c.name == example);
@@ -653,11 +651,11 @@ fn layout(tag: &str, extra: &[&str]) -> PathBuf {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     for command in Command::ALL {
-        for version in 1..=command.version().get() {
-            let folder = dir.join(command.id()).join(format!("v{version}"));
-            std::fs::create_dir_all(&folder).unwrap();
-            for example in EXAMPLES {
-                std::fs::write(folder.join(format!("{example}.json")), "{}").unwrap();
+        for version in command.entry().versions() {
+            for example in EXAMPLE_CASES {
+                let file = dir.join(case_path(command.id(), version, example));
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "{}").unwrap();
             }
         }
     }
@@ -674,7 +672,7 @@ fn a_folder_of_the_cases_that_names_no_command_or_no_version_fails() {
     let dir = layout("complete", &[]);
     assert_eq!(
         discover(&dir).unwrap().len(),
-        Command::ALL.len() * EXAMPLES.len()
+        Command::ALL.len() * EXAMPLE_CASES.len()
     );
     std::fs::remove_dir_all(&dir).unwrap();
     for (extra, named) in [
@@ -705,7 +703,7 @@ fn a_folder_of_the_cases_that_names_no_command_or_no_version_fails() {
 #[test]
 fn a_command_version_without_its_minimal_or_maximal_case_fails() {
     // SPEC-0004 R38: the two cases whose inputs are the examples of its tool definition.
-    for example in EXAMPLES {
+    for example in EXAMPLE_CASES {
         let dir = layout(example, &[]);
         std::fs::remove_file(dir.join("steps/v1").join(format!("{example}.json"))).unwrap();
         let refused = discover(&dir).map(|c| c.len()).unwrap_err();

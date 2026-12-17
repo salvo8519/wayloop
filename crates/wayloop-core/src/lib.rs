@@ -180,7 +180,7 @@ fn requested(
     if command.runs(version) {
         return Ok((version, Vec::new()));
     }
-    let known: Vec<u32> = (1..=current.get()).collect();
+    let known: Vec<u32> = command.entry().versions().map(NonZeroU32::get).collect();
     let message = format!(
         "The command {command} has no version {version}; the versions it runs are 1 to {current}."
     );

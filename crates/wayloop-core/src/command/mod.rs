@@ -57,11 +57,11 @@ impl Command {
         self.entry().version()
     }
 
-    /// Whether the engine runs `version` of the command: every version from 1 to the current
-    /// one, since a contract never drops a version (ADR 0030 G5).
+    /// Whether the engine runs `version` of the command: one of its versions
+    /// (`CommandEntry::versions`), since a contract never drops a version (ADR 0030 G5).
     #[must_use]
-    pub const fn runs(self, version: NonZeroU32) -> bool {
-        version.get() <= self.version().get()
+    pub fn runs(self, version: NonZeroU32) -> bool {
+        self.entry().versions().any(|v| v == version)
     }
 
     /// The command whose identifier is `id`.
