@@ -52,3 +52,12 @@ string_slice = "warn"
 # arithmetic_side_effects is left off: it flags every `+` on an index or a counter and would
 # turn the code into checked arithmetic everywhere. Arithmetic on values read from input uses
 # checked_* explicitly, and the specification that introduces such a value says so.
+
+# The tests of mutation testing (`just mutants`): with debug assertions off, the full enumerations
+# of the explorer of the state machine run (they are ignored in a debug build), at an
+# optimisation that keeps a rebuild of a mutant short (SPEC-0002 plan rule 10, D3).
+[profile.mutants]
+inherits = "dev"
+opt-level = 1
+debug = false
+debug-assertions = false

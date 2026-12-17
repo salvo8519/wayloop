@@ -113,6 +113,9 @@ jobs:
         run: cargo install --locked cargo-llvm-cov@0.9.1
       - name: Rust tests with line coverage (cargo-llvm-cov)
         run: cargo llvm-cov --workspace --no-report
+      - name: Explorer of the state machine, full enumerations in release mode (justfile)
+        timeout-minutes: 10
+        run: uv run just explore
       - name: Rust documentation tests (not instrumented on stable)
         run: cargo test --workspace --doc
       - name: Rust API documentation, broken links refused (justfile)
