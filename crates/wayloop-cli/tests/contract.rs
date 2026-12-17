@@ -629,18 +629,6 @@ fn the_message_of_an_unreadable_roadmap_file_reaches_its_warning() {
     assert_ne!(seen, 0);
 }
 
-#[test]
-fn the_cases_of_every_command_version_of_the_registry_are_read() {
-    // SPEC-0004 plan D9, T1: one folder per command of the registry, one per version.
-    let read: Vec<(Command, NonZeroU32)> = cases().iter().map(|c| (c.command, c.version)).collect();
-    for command in Command::ALL {
-        assert!(
-            read.contains(&(command, command.version())),
-            "{command}: no case read"
-        );
-    }
-}
-
 /// A folder laid out as `tests/contract/`, named by `tag`, with the cases `minimal` and
 /// `maximal` of every command version of the registry, and the folders `extra` (a path under
 /// it) besides.

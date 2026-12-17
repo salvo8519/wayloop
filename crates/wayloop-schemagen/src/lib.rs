@@ -198,7 +198,7 @@ mod tests {
         // schema and the envelope with its data at its current version.
         let document = generate().unwrap();
         for entry in wayloop_schemas::contract::COMMANDS {
-            let folder = format!("commands/{}", entry.id());
+            let folder = entry.contract.folder();
             let contract = document["contracts"]
                 .as_array()
                 .unwrap()
@@ -211,8 +211,8 @@ mod tests {
                     ) == folder
                 })
                 .unwrap_or_else(|| panic!("{folder}: not generated"));
-            let version = entry.version().get();
-            assert_eq!(contract["version"], version, "{folder}");
+            let version = entry.version();
+            assert_eq!(contract["version"], version.get(), "{folder}");
             let paths: Vec<&str> = contract["files"]
                 .as_array()
                 .unwrap()
@@ -222,8 +222,8 @@ mod tests {
             assert_eq!(
                 paths,
                 [
-                    format!("{folder}/v{version}.json"),
-                    format!("{folder}/v{version}.output.json")
+                    entry.contract.path(Part::Schema, version),
+                    entry.contract.path(Part::Output, version)
                 ],
                 "{folder}"
             );

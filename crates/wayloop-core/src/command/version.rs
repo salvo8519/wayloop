@@ -4,7 +4,7 @@
 use wayloop_schemas::commands::VersionData;
 
 /// The name of the engine, the data of `version`.
-pub const ENGINE_NAME: &str = "wayloop";
+const ENGINE_NAME: &str = "wayloop";
 
 /// The data of `version`.
 pub(super) fn data() -> VersionData {

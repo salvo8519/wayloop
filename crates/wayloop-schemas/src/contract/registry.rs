@@ -7,12 +7,8 @@
 //! Beside the contract of each command, the registry holds one [`CommandEntry`] with the
 //! attributes of SPEC-0004 R19 (plan of SPEC-0004, D2). The commands are listed once, by the
 //! macro `__commands!`, which builds [`COMMANDS`] here and the enum `Command` of `wayloop-core`
-//! through [`command_enum!`](crate::command_enum!). Adding a command takes, in this crate, its
-//! input and data types in `commands/`, its output registration and types in `contract::TYPES`,
-//! its contract with `command!`, its entry and one line of `__commands!`; in the core, its
-//! module in `command/` and its arm in `command::ran`; then its contract cases `minimal.json`
-//! and `maximal.json`, `just generate`, its reference page and a release fragment. The skill
-//! `add-command` (`.agents/skills/add-command/SKILL.md`) gives every step.
+//! through [`command_enum!`](crate::command_enum!). The skill `add-command`
+//! (`.agents/skills/add-command/SKILL.md`) lists every step of adding a command.
 
 use core::num::NonZeroU32;
 

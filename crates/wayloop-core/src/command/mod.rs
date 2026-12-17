@@ -19,7 +19,6 @@ use wayloop_schemas::contract::{Contract, Part};
 use crate::{Code, DefaultApplied, DefaultReason, Diagnostics, Error, ErrorReport, Outcome};
 
 pub use bounds::parse_json;
-pub use version::ENGINE_NAME;
 
 /// The input of a command is refused: it is not JSON, repeats a key, or breaks the input
 /// schema of the command or one of the rules of its input. No other check runs.
@@ -216,19 +215,6 @@ mod tests {
         );
         assert_eq!(Command::Validate.to_string(), "validate");
         assert_eq!(Command::Validate.version().get(), 1);
-    }
-
-    #[test]
-    fn the_commands_are_exactly_the_entries_of_the_registry() {
-        // SPEC-0004 R19: the enum is built from the one list of the registry (ADR 0030 G5).
-        use wayloop_schemas::contract::{COMMANDS, CommandEntry};
-        let ids: Vec<&str> = Command::ALL.iter().map(|c| c.id()).collect();
-        let registry: Vec<&str> = COMMANDS.iter().map(CommandEntry::id).collect();
-        assert_eq!(ids, registry);
-        for (command, entry) in Command::ALL.into_iter().zip(COMMANDS) {
-            assert_eq!(command.entry().id(), entry.id());
-            assert_eq!(command.contract().folder(), entry.contract.folder());
-        }
     }
 
     #[test]

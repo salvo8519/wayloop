@@ -170,7 +170,7 @@ fn run(args: &[String], stdin: &mut impl Read, out: &mut impl Write) -> Result<R
     };
     match options.input {
         Some(path) => from_input(command, path, options.context, stdin, out),
-        None if command == Command::Validate => from_project(
+        None if options.project => from_project(
             command,
             &options.paths,
             options.reference,
@@ -192,6 +192,9 @@ fn run(args: &[String], stdin: &mut impl Read, out: &mut impl Write) -> Result<R
 
 /// The options of a command line after the words of its command.
 struct Options<'a> {
+    /// Whether the command gathers its input from the project when `--input` is not given:
+    /// `validate` only; it alone takes `--base` and paths.
+    project: bool,
     /// The file of `--input`, `-` for standard input.
     input: Option<&'a str>,
     /// The git reference of `--base`, for `validate` only.
@@ -213,6 +216,7 @@ impl<'a> Options<'a> {
             (false, COMMAND_OPTIONS)
         };
         let mut options = Options {
+            project,
             input: None,
             reference: None,
             paths: Vec::new(),
@@ -225,7 +229,7 @@ impl<'a> Options<'a> {
                 "--input" if options.input.is_none() => {
                     options.input = Some(args.next().ok_or(refused)?.as_str());
                 }
-                "--base" if project && options.reference.is_none() => {
+                "--base" if options.project && options.reference.is_none() => {
                     options.reference = Some(args.next().ok_or(refused)?.as_str());
                 }
                 "--command-version" if !version_given => {
@@ -237,7 +241,7 @@ impl<'a> Options<'a> {
                     options.context = options.context.with_command_version(version);
                     version_given = true;
                 }
-                path if project && !path.starts_with("--") => options.paths.push(path),
+                path if options.project && !path.starts_with("--") => options.paths.push(path),
                 _ => return Err(refused),
             }
         }

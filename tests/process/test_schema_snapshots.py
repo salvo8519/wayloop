@@ -937,17 +937,13 @@ def committed(area: str, name: str) -> Contract:
     version = int(history["current"])
     record = history["versions"][str(version)]
     directions = {"schema": "input", "output": "output"}
-    files = tuple(
-        File(
-            part=part,
-            direction=direction,
-            path=record[snapshots.keys(part)[0]],
-            text=read(ROOT, f"{snapshots.SCHEMAS}/{record[snapshots.keys(part)[0]]}"),
-        )
-        for part, direction in directions.items()
-    )
+    files = []
+    for part, direction in directions.items():
+        path = record[snapshots.keys(part)[0]]
+        text = read(ROOT, f"{snapshots.SCHEMAS}/{path}")
+        files.append(File(part=part, direction=direction, path=path, text=text))
     return Contract(
-        area=area, name=name, version=version, files=files, every_change_is_a_version=False
+        area=area, name=name, version=version, files=tuple(files), every_change_is_a_version=False
     )
 
 

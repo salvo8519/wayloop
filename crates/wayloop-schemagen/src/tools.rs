@@ -34,7 +34,7 @@ use wayloop_schemas::contract::{CommandEntry, EXAMPLE_CASES, case_path};
 /// Why the parts of a tool could not be built, naming the command version.
 #[derive(Debug)]
 pub enum ToolFault {
-    /// A case of the examples is missing or cannot be read as JSON.
+    /// A case of the examples is missing, cannot be read as JSON or has no member `input`.
     Case {
         /// The identifier of the command.
         command: &'static str,
@@ -44,15 +44,6 @@ pub enum ToolFault {
         case: &'static str,
         /// What went wrong.
         detail: String,
-    },
-    /// A case of the examples has no member `input`, so no example.
-    NoInput {
-        /// The identifier of the command.
-        command: &'static str,
-        /// The version of the command.
-        version: NonZeroU32,
-        /// The name of the case.
-        case: &'static str,
     },
 }
 
@@ -65,14 +56,6 @@ impl fmt::Display for ToolFault {
                 case,
                 detail,
             } => write!(f, "{command} v{version}: the case {case}.json {detail}"),
-            ToolFault::NoInput {
-                command,
-                version,
-                case,
-            } => write!(
-                f,
-                "{command} v{version}: the case {case}.json has no member `input`"
-            ),
         }
     }
 }
@@ -100,11 +83,7 @@ fn example(
     document
         .get_mut("input")
         .map(Value::take)
-        .ok_or(ToolFault::NoInput {
-            command: entry.id(),
-            version,
-            case,
-        })
+        .ok_or_else(|| fault("has no member `input`".to_owned()))
 }
 
 /// The parts of the tool of `version` of `entry`, with the examples of its cases under `cases`.

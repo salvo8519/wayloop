@@ -56,9 +56,7 @@ use core::num::NonZeroU32;
 use serde::Serialize;
 use serde_json::Value;
 
-pub use command::{
-    COMMAND_INPUT, CURRENT_COMMAND_VERSION, Command, Context, ENGINE_NAME, parse_json,
-};
+pub use command::{COMMAND_INPUT, CURRENT_COMMAND_VERSION, Command, Context, parse_json};
 pub use envelope::envelope_json;
 pub use naming::unicode::is_default_ignorable;
 pub use wayloop_schemas::{
