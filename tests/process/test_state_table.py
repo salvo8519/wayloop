@@ -1157,7 +1157,7 @@ def outcome_lines() -> list[str]:
 
 def input_lines() -> list[str]:
     """The class of each input of the table Inputs (R4): the first word of its column Class."""
-    lines = []
+    lines: list[str] = []
     for cells in INPUT_ROWS:
         input_class = cells[1].split(",")[0].split()[0].lower()
         lines.extend(f"input {name} | class {input_class}" for name in TICKED.findall(cells[0]))
