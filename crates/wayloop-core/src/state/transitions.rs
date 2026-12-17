@@ -31,10 +31,10 @@ use wayloop_schemas::event::machine::{
     StepRetried, StepStarted,
 };
 use wayloop_schemas::event::{EventKind, Payload};
-use wayloop_schemas::state::{HoldReason, IssueState};
+use wayloop_schemas::state::{GateKind, HoldReason, IssueState};
 
 use super::conditions::ConditionId;
-use super::guards::GuardId;
+use super::guards::{GuardId, HOLDS_TABLE, READY, subject_guards};
 use super::selectors::{Select, SelectorId};
 
 wayloop_schemas::closed_enum! {
@@ -292,6 +292,24 @@ pub enum InputKind {
 }
 
 impl InputKind {
+    /// Whether the input is an observation: an input of the class observation of the table
+    /// Inputs, or any observation (I0, I36).
+    #[must_use]
+    pub const fn is_observation(self) -> bool {
+        match self {
+            Self::Input(input) => matches!(class(input), InputClass::Observation),
+            Self::AnyObservation => true,
+            Self::StepResult(_)
+            | Self::Refused(_)
+            | Self::LeaseEnded
+            | Self::ApprovalState
+            | Self::WithdrawalTrigger
+            | Self::AttemptEnded
+            | Self::HoldsInput
+            | Self::Chained => false,
+        }
+    }
+
     /// The name of the input in the specification: the input of the table Inputs, or the name
     /// of the trigger.
     #[must_use]
@@ -558,6 +576,143 @@ impl Transition {
             .map(|guard| Guard::Check(*guard))
             .chain(self.guards.iter().copied())
     }
+
+    /// Whether the row takes `on`: its column Input names it, or names any observation and
+    /// `on` is one.
+    #[must_use]
+    pub fn takes(&self, on: InputKind) -> bool {
+        self.input.contains(&on)
+            || (on.is_observation() && self.input.contains(&InputKind::AnyObservation))
+    }
+
+    /// The guards the row evaluates for an input, the prefix first, in the order of the column
+    /// Guard, each reference resolved in `at` (R6). A guard of one input applies to that input
+    /// only.
+    #[must_use]
+    pub fn resolved_guards(&self, at: &GuardContext<'_>) -> Vec<GuardId> {
+        let mut out: Vec<GuardId> = self.prefix.guards().to_vec();
+        for guard in self.guards {
+            guard.resolve(at, &mut out);
+        }
+        out
+    }
+}
+
+/// What the references of the column Guard resolve to for one input (R6).
+#[derive(Debug, Clone, Copy)]
+pub struct GuardContext<'a> {
+    /// The input kind the row takes.
+    pub on: InputKind,
+    /// The kind of the gate of a gate row, whose subject guards apply (R15).
+    pub gate: Option<GateKind>,
+    /// The failing row of I12.
+    pub failing: Option<&'a Transition>,
+    /// The row of the outcome of the result of I52.
+    pub outcome: Option<&'a Transition>,
+}
+
+impl Guard {
+    /// Appends to `out` the guards this entry of the column Guard names, in order, in `at`.
+    fn resolve(self, at: &GuardContext<'_>, out: &mut Vec<GuardId>) {
+        match self {
+            Self::Check(guard) => out.push(guard),
+            Self::OfRow(id) => {
+                if let Some(other) = row(id) {
+                    for guard in other.guards {
+                        guard.resolve(at, out);
+                    }
+                }
+            }
+            Self::OfFailingRow => {
+                if let Some(failing) = at.failing {
+                    out.extend(failing.resolved_guards(at));
+                }
+            }
+            Self::OfOutcomeRowExceptItems => {
+                if let Some(outcome) = at.outcome {
+                    let mut own = Vec::new();
+                    for guard in outcome.guards {
+                        guard.resolve(at, &mut own);
+                    }
+                    out.extend(
+                        own.into_iter()
+                            .filter(|guard| *guard != GuardId::PhaseItemsChecked),
+                    );
+                }
+            }
+            Self::Ready => out.extend_from_slice(READY),
+            Self::HoldsTable => out.extend_from_slice(HOLDS_TABLE),
+            Self::ForInput(on, guard) => {
+                if on == at.on {
+                    out.push(guard);
+                }
+            }
+            Self::Subject => {
+                if let Some(kind) = at.gate {
+                    out.extend_from_slice(subject_guards(kind));
+                }
+            }
+        }
+    }
+}
+
+/// The class of an input (R4, section Input classes; the column Class of the table Inputs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputClass {
+    /// A command: refused when it does not fit the state.
+    Command,
+    /// A result of a dispatch.
+    Result,
+    /// An observation: never refused for its state (R32).
+    Observation,
+}
+
+/// The class of `input`, the column Class of the table Inputs.
+#[must_use]
+pub const fn class(input: InputName) -> InputClass {
+    match input {
+        InputName::RunStartRequested
+        | InputName::SessionStartRequested
+        | InputName::ClaimRequested
+        | InputName::StepRequested
+        | InputName::ProjectStepRequested
+        | InputName::LeaseRenewalRequested
+        | InputName::SessionEndRequested
+        | InputName::HandoverSubmitted
+        | InputName::SpecificationSubmitted => InputClass::Command,
+        InputName::StepResult
+        | InputName::VerificationResult
+        | InputName::ExecutorFailure
+        | InputName::CouncilReport
+        | InputName::PlanProposal
+        | InputName::RoadmapChangeProposal
+        | InputName::CounterReviewReport => InputClass::Result,
+        InputName::PlanObserved
+        | InputName::BranchChangesObserved
+        | InputName::BriefSubmitted
+        | InputName::Approval
+        | InputName::Answer
+        | InputName::UnblockRequested
+        | InputName::StopRequested
+        | InputName::StatusChangeRequested
+        | InputName::PullRequestOpened
+        | InputName::PullRequestSynchronized
+        | InputName::PullRequestChecksCompleted
+        | InputName::PullRequestReviewSubmitted
+        | InputName::PullRequestMerged
+        | InputName::PullRequestClosed
+        | InputName::PullRequestReopened
+        | InputName::IssueClosed
+        | InputName::IssueReopened
+        | InputName::DefaultBranchPushed
+        | InputName::TrackerBlockInvalid => InputClass::Observation,
+    }
+}
+
+/// Whether starting `step` counts a turn: an executor step (table Issue states, column Turn).
+#[must_use]
+pub fn counts_a_turn(step: IssueStep) -> bool {
+    EXECUTOR_STEPS.contains(&from(step))
 }
 
 /// The row of `id`.

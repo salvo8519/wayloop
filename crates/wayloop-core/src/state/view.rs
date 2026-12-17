@@ -1,0 +1,506 @@
+//! The views on which every selector, guard and named condition is evaluated (SPEC-0002 plan
+//! rule 10; plan, Signatures): [`IssueView`], what one issue holds, and [`InputView`], what one
+//! input carries. The explorer of the table (T16) and `decide` (T6a to T7c) read the same views,
+//! so that one predicate serves both (plan rule 4).
+//!
+//! A view holds what the predicates read and nothing else. Heads are abstract: a [`Head`] names
+//! a commit by the order in which the projection first meets it, since the named conditions only
+//! compare heads and test whether one is in `heads` (plan rule 10, Model). A fact that compares
+//! concrete values, such as an approver, a current dispatch or an independent verifier, is
+//! computed by the projection once and read here as a boolean (plan, Signatures); the projection
+//! of the state comes with T5 and that of an input with T6a.
+
+use std::collections::BTreeSet;
+
+use wayloop_schemas::IssueStep;
+use wayloop_schemas::event::kinds::CheckConclusion;
+use wayloop_schemas::event::machine::InputName;
+use wayloop_schemas::state::{
+    CyclePhase, EvidenceKind, GateKind, HoldReason, IssueState, QuestionCategory, RiskTier,
+};
+
+use super::profiles::GateClass;
+use super::transitions::{GatePhase, SessionPhase};
+
+/// A head of the pull request of an issue: a commit, named by the order in which the projection
+/// first meets it. Two heads are equal exactly when they name one commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Head(pub u32);
+
+/// An agent `(executor, holder)`, named by the order in which the projection first meets it. Two
+/// agents are equal exactly when both their executor and their holder are equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Agent(pub u32);
+
+wayloop_schemas::closed_enum! {
+    /// The state of an item of the checklist (section Checklists, R87).
+    pub enum ItemState {
+        /// Declared and not checked, or reopened (R71).
+        Open = "open",
+        /// Checked by the step that did its work (R69).
+        Checked = "checked",
+        /// Confirmed (R70).
+        Confirmed = "confirmed",
+        /// Dropped with the check that was its target (R87); counts as confirmed.
+        Dropped = "dropped",
+    }
+}
+
+/// An item of the checklist of an issue, as the predicates read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ItemView {
+    /// The cycle phase it belongs to (R68).
+    pub phase: CyclePhase,
+    /// The evidence it requires.
+    pub kind: EvidenceKind,
+    /// Its state.
+    pub state: ItemState,
+    /// The step that checked it, while it is checked or confirmed.
+    pub checked_at: Option<IssueStep>,
+    /// The agent that checked it, while it is checked or confirmed; absent for an item that the
+    /// engine checked.
+    pub checked_by: Option<Agent>,
+}
+
+/// The pull request of an issue.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PullRequestView {
+    /// The recorded head.
+    pub head: Head,
+    /// The heads that a row recorded as the recorded head, as a set: the named conditions read
+    /// only whether a head is in it (plan rule 10, Model). It holds `head` (invariant 10).
+    pub heads: BTreeSet<Head>,
+    /// `head_pending`: a failed required check asks for a new head (I20, Q23).
+    pub head_pending: bool,
+}
+
+/// The facts of readiness (R19) that the plan and the lanes give, each a comparison of the
+/// projection.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a view is a set of facts, each one boolean read by one guard"
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Readiness {
+    /// The task is `approved` or `implementing`.
+    pub task_approved: bool,
+    /// The epic and the milestone are `approved` or `implementing`.
+    pub plan_approved: bool,
+    /// Every cited specification is `approved`, `implementing` or `done`.
+    pub specifications_approved: bool,
+    /// Every task of `depends_on` is `done`.
+    pub dependencies_done: bool,
+    /// No other issue occupies the lane of the issue, nor its awaited lane.
+    pub lane_free: bool,
+    /// The issue is in exactly one lane, its area an area of the recorded policy.
+    pub in_one_lane: bool,
+    /// The entry checklist of the task is complete (R73).
+    pub entry_checklist_complete: bool,
+}
+
+impl Readiness {
+    /// Every fact of readiness holds.
+    pub const READY: Self = Self {
+        task_approved: true,
+        plan_approved: true,
+        specifications_approved: true,
+        dependencies_done: true,
+        lane_free: true,
+        in_one_lane: true,
+        entry_checklist_complete: true,
+    };
+}
+
+/// Where the counters of an issue stand against their limits: each below its limit or at it
+/// (plan rule 10, Model).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a view is a set of facts, each one boolean read by one selector or guard"
+)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Counters {
+    /// `turns` is at least `limits.turns_per_issue` (R28).
+    pub turns_at_limit: bool,
+    /// A failure now reaches the limits of R27.
+    pub attempts_at_limit: bool,
+    /// `retries` is at least `limits.executor_retries`, or, for a dispatch of `review` of the
+    /// tier `contract`, the repetition of the panel is used (R8).
+    pub retries_at_limit: bool,
+    /// `agent_questions` is at least `limits.questions_per_issue` (R83).
+    pub agent_questions_at_limit: bool,
+}
+
+/// The view of one issue: what the selectors, guards and named conditions read of its state
+/// (plan rule 10, Model).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a view is a set of facts, each one boolean read by a predicate"
+)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct IssueView {
+    /// `issue_state`.
+    pub state: IssueState,
+    /// The issue is checked out.
+    pub checked_out: bool,
+    /// A dispatch of the issue is open.
+    pub dispatch_open: bool,
+    /// The reasons of its holds.
+    pub holds: BTreeSet<HoldReason>,
+    /// The pull request, when one is recorded.
+    pub pull_request: Option<PullRequestView>,
+    /// `verified_head`.
+    pub verified_head: Option<Head>,
+    /// The head at which the changed paths are recorded, when they are.
+    pub changed_paths_at: Option<Head>,
+    /// For each required check of the recorded policy, in its order, its conclusion in `checks`
+    /// at the recorded head, absent when no run reported it; empty when the policy lists no
+    /// required check.
+    pub checks: Vec<Option<CheckConclusion>>,
+    /// `pull_request_pass_completed`.
+    pub pull_request_pass_completed: bool,
+    /// The checklist, in the order of the identifiers of its items.
+    pub items: Vec<ItemView>,
+    /// `items_due` of the open dispatch of `review`: positions in `items` (R70).
+    pub items_due: BTreeSet<usize>,
+    /// The effective set of person gates of the recorded policy (R60), computed once by
+    /// [`effective_set`](super::profiles::effective_set).
+    pub person_gates: BTreeSet<GateClass>,
+    /// The tier computed at the recorded head (R25).
+    pub tier: RiskTier,
+    /// A changed path at the recorded head matches a security-sensitive path of the recorded
+    /// policy (R66).
+    pub security_sensitive_change: bool,
+    /// The pull request at the recorded head uses a rule waiver that no recorded approver gave
+    /// (R66).
+    pub unapproved_rule_waiver: bool,
+    /// The merge gate of the issue is `approved` or waived.
+    pub merge_gate_passed: bool,
+    /// The task has no coverage unit (I46).
+    pub no_coverage_unit: bool,
+    /// The counters against their limits.
+    pub counters: Counters,
+    /// No budget scope of the issue is exhausted (R29, R74).
+    pub budget_available: bool,
+    /// The facts of readiness from the plan and the lanes.
+    pub readiness: Readiness,
+}
+
+impl Default for IssueView {
+    /// An issue at `open`, planned and ready, with no pull request, no checklist and no hold,
+    /// under the profile `supervised` without overrides.
+    fn default() -> Self {
+        Self {
+            state: IssueState::Open,
+            checked_out: false,
+            dispatch_open: false,
+            holds: BTreeSet::new(),
+            pull_request: None,
+            verified_head: None,
+            changed_paths_at: None,
+            checks: Vec::new(),
+            pull_request_pass_completed: false,
+            items: Vec::new(),
+            items_due: BTreeSet::new(),
+            person_gates: super::profiles::effective_set(
+                wayloop_schemas::state::AutonomyProfile::Supervised,
+                &[],
+                &[],
+            ),
+            tier: RiskTier::Substantial,
+            security_sensitive_change: false,
+            unapproved_rule_waiver: false,
+            merge_gate_passed: false,
+            no_coverage_unit: false,
+            counters: Counters::default(),
+            budget_available: true,
+            readiness: Readiness::READY,
+        }
+    }
+}
+
+impl IssueView {
+    /// The recorded head, when a pull request is recorded.
+    #[must_use]
+    pub fn recorded_head(&self) -> Option<Head> {
+        self.pull_request.as_ref().map(|pr| pr.head)
+    }
+
+    /// Whether `head` is in `heads`.
+    #[must_use]
+    pub fn in_heads(&self, head: Head) -> bool {
+        self.pull_request
+            .as_ref()
+            .is_some_and(|pr| pr.heads.contains(&head))
+    }
+
+    /// The step of the current state, when it is a step.
+    #[must_use]
+    pub const fn step(&self) -> Option<IssueStep> {
+        match self.state {
+            IssueState::Step(step) => Some(step),
+            IssueState::Open | IssueState::Done | IssueState::Superseded => None,
+        }
+    }
+}
+
+/// What a result does to an item of the checklist (R69 to R71).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Answer {
+    /// Checks it, with the evidence of its kind.
+    Check,
+    /// Confirms it.
+    Confirm,
+    /// Refutes it.
+    Refute,
+}
+
+/// An item that a result declares (R68).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Declared {
+    /// Its cycle phase.
+    pub phase: CyclePhase,
+    /// Its evidence kind.
+    pub kind: EvidenceKind,
+    /// The task or the policy admits its target (R68).
+    pub target_admitted: bool,
+    /// The result checks it in the same result.
+    pub checked: bool,
+}
+
+/// The checklist part of a result (section Issue transitions, the checklist events).
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ChecklistPart {
+    /// The items it declares, in order.
+    pub declared: Vec<Declared>,
+    /// What it does to the items already declared: positions in [`IssueView::items`].
+    pub answers: Vec<(usize, Answer)>,
+}
+
+/// A question raised by an agent (I27) or opened by the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct QuestionView {
+    /// Its category.
+    pub category: QuestionCategory,
+    /// It has its context, its options with their cost and its recommendation (SPEC-0007 R1).
+    pub valid: bool,
+    /// `redo_turns` is at least `limits.question_min_redo_turns` (R83).
+    pub redo_turns_at_threshold: bool,
+}
+
+/// What the tally of R9 gives, read after the vote of a lens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tally {
+    /// Every unit `covered`.
+    Covered,
+    /// No unit `uncovered` and a unit `needs_validation`.
+    NeedsValidation,
+    /// A unit `uncovered`.
+    Uncovered,
+}
+
+/// The gate an input concerns, for the rows of the table Gate transitions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GateView {
+    /// Its state; `none` before it opens.
+    pub phase: GatePhase,
+    /// Its kind.
+    pub kind: GateKind,
+    /// Its gate class.
+    pub class: GateClass,
+}
+
+/// The view of one input: what the selectors, guards and named conditions read of it (plan
+/// rule 10). Every fact is false, or absent, unless the input carries it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a view is a set of facts, each one boolean read by a predicate"
+)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct InputView {
+    /// The input of the table Inputs.
+    pub input: InputName,
+    /// The `external_id` of an observation is already recorded (R33).
+    pub external_id_recorded: bool,
+    /// The head the input names: the head an observation reports, the head a result verified
+    /// or named.
+    pub head: Option<Head>,
+    /// For a check run, for each required check of the recorded policy, in its order, the
+    /// conclusion the run reports for it, absent when it does not report it.
+    pub run: Vec<Option<CheckConclusion>>,
+    /// The step a command requests, or the step of the dispatch of a result.
+    pub step: Option<IssueStep>,
+    /// The agent of a result.
+    pub agent: Option<Agent>,
+    /// The checklist part of a result.
+    pub checklist: ChecklistPart,
+    /// The question a result raises, or a gate asks.
+    pub question: Option<QuestionView>,
+    /// The gate the input concerns.
+    pub gate: Option<GateView>,
+    /// The state of the session the input concerns (section Sessions).
+    pub session: SessionPhase,
+    /// The result cites the open dispatch of its issue (R21).
+    pub dispatch_current: bool,
+    /// The context a result names is its dispatch (R84).
+    pub context_fresh: bool,
+    /// The result is valid against the schema of its step (R23).
+    pub schema_valid: bool,
+    /// Every check of the `verification_result` and every item that `verify` confirms passed.
+    pub verification_passed: bool,
+    /// The `verification_result` reports every check of `verify_checks` and every item that
+    /// `verify` confirms (R78).
+    pub reports_every_check: bool,
+    /// The result of `claim` reports the branch and the worktree of the checkout (I5).
+    pub checkout_names_match: bool,
+    /// Every objection of a result of `counter_review` is ruled (R24).
+    pub objections_ruled: bool,
+    /// The checklist names every cited requirement (R24).
+    pub cited_requirements_listed: bool,
+    /// One vote of the lens per coverage unit (R24).
+    pub vote_per_unit: bool,
+    /// The evidence of each verdict is produced on the head it judges (SPEC-0003 R17).
+    pub verdict_commit_current: bool,
+    /// The evidence of each verdict is produced on a clean working tree (SPEC-0003 R17).
+    pub verdict_tree_clean: bool,
+    /// The result is of the last lens of R49.
+    pub last_lens: bool,
+    /// The tally after the vote, for a result of a lens.
+    pub tally: Option<Tally>,
+    /// The session of a claim is open.
+    pub session_open: bool,
+    /// The sender holds the checkout of the issue.
+    pub sender_holds_checkout: bool,
+    /// The verifier of a request of `counter_review` or `review` is independent as R81 or R49
+    /// requires.
+    pub verifier_independent: bool,
+    /// The lens of a request of `review` is the next lens R49 requires.
+    pub lens_expected: bool,
+    /// A dispatch of `review` is covered by the verification reserve (R29).
+    pub covered_by_reserve: bool,
+    /// The actor or the reviewer is a recorded approver (R14).
+    pub actor_is_approver: bool,
+    /// The transition of SPEC-0001 is allowed (I34).
+    pub transition_allowed: bool,
+    /// The sender is the holder of the session.
+    pub sender_holds_session: bool,
+    /// The session holds a checkout.
+    pub session_holds_checkout: bool,
+    /// The input carries a hand-over.
+    pub handover_carried: bool,
+    /// The hand-over is valid (SPEC-0001 R22).
+    pub handover_valid: bool,
+    /// The hand-over is within its budget (SPEC-0003 R12).
+    pub handover_within_budget: bool,
+    /// The late hand-over is allowed (S5).
+    pub late_handover_allowed: bool,
+    /// `now` is not earlier than the end of the lease of the session.
+    pub lease_end_reached: bool,
+    /// The observation is not consistent with the terminal state of the issue (I36).
+    pub inconsistent_with_terminal_state: bool,
+    /// The pull request is on the branch of the issue and its body closes it (SPEC-0001 R10).
+    pub closes_issue: bool,
+    /// The reopened pull request is the one kept in `closed_pull_request` (I26).
+    pub reopens_closed_pull_request: bool,
+    /// The `issue_closed` is caused by the closing pull request (I35, I45).
+    pub by_pull_request: bool,
+    /// The tier computed with the changed paths of the observation is `small` (I48).
+    pub tier_small: bool,
+    /// The status changes of the observation hold a person transition that R79 does not
+    /// allow, or its paths overlap another active lane at a pair not accepted (R85).
+    pub status_or_lane_conflict: bool,
+    /// The approval approves its gate.
+    pub decision_approve: bool,
+    /// The review has the state `changes_requested`.
+    pub changes_requested: bool,
+    /// The answer is one of the options of its question (G4).
+    pub option_known: bool,
+    /// The subject of the gate is valid (R15).
+    pub subject_valid: bool,
+    /// Every question of the council report is answered (R15).
+    pub questions_answered: bool,
+    /// The content carried matches the proposal of the gate (R15).
+    pub proposal_matches: bool,
+    /// The change of the roadmap applies to the current plan (R15).
+    pub change_applies: bool,
+    /// The proposal still differs from the recorded configuration (R15).
+    pub configuration_changed: bool,
+    /// For `specification`, no question is open, and for `brief` and `roadmap_change`, the
+    /// origin and the limit of R67 hold (G7).
+    pub waiver_conditions_hold: bool,
+    /// For `specification`, `council_report` and `roadmap`, a `counter_review_recorded` of its
+    /// subject at the content to be approved, by an agent other than its author, with no
+    /// blocking finding (R82).
+    pub counter_review_recorded: bool,
+}
+
+impl InputView {
+    /// An input of `input` that carries nothing yet: every fact false or absent, the session
+    /// `none`.
+    #[must_use]
+    pub const fn new(input: InputName) -> Self {
+        Self {
+            input,
+            external_id_recorded: false,
+            head: None,
+            run: Vec::new(),
+            step: None,
+            agent: None,
+            checklist: ChecklistPart {
+                declared: Vec::new(),
+                answers: Vec::new(),
+            },
+            question: None,
+            gate: None,
+            session: SessionPhase::None,
+            dispatch_current: false,
+            context_fresh: false,
+            schema_valid: false,
+            verification_passed: false,
+            reports_every_check: false,
+            checkout_names_match: false,
+            objections_ruled: false,
+            cited_requirements_listed: false,
+            vote_per_unit: false,
+            verdict_commit_current: false,
+            verdict_tree_clean: false,
+            last_lens: false,
+            tally: None,
+            session_open: false,
+            sender_holds_checkout: false,
+            verifier_independent: false,
+            lens_expected: false,
+            covered_by_reserve: false,
+            actor_is_approver: false,
+            transition_allowed: false,
+            sender_holds_session: false,
+            session_holds_checkout: false,
+            handover_carried: false,
+            handover_valid: false,
+            handover_within_budget: false,
+            late_handover_allowed: false,
+            lease_end_reached: false,
+            inconsistent_with_terminal_state: false,
+            closes_issue: false,
+            reopens_closed_pull_request: false,
+            by_pull_request: false,
+            tier_small: false,
+            status_or_lane_conflict: false,
+            decision_approve: false,
+            changes_requested: false,
+            option_known: false,
+            subject_valid: false,
+            questions_answered: false,
+            proposal_matches: false,
+            change_applies: false,
+            configuration_changed: false,
+            waiver_conditions_hold: false,
+            counter_review_recorded: false,
+        }
+    }
+
+    /// Whether the input is a check run at `head`.
+    #[must_use]
+    pub fn is_check_run_at(&self, head: Head) -> bool {
+        self.input == InputName::PullRequestChecksCompleted && self.head == Some(head)
+    }
+}

@@ -16,13 +16,17 @@
 //! - [`codes`]: the codes of the guards and rules that no other module of the contracts
 //!   declares, as constants of [`Code`](crate::Code).
 //! - [`checklist`]: the map of the cycle phases and the table Evidence kinds of section
-//!   Checklists.
+//!   Checklists, and the predicates of R68 to R72 and R87.
 //! - [`profiles`]: the table Profiles of section Autonomy profiles, from which the effective set
 //!   of person gates of R60 is read.
+//! - [`view`]: the views of an issue and of an input, on which every guard, selector and named
+//!   condition is one predicate (task T15, plan rule 4); the projection of the state onto them
+//!   comes with T5, that of an input with T6a.
 //!
-//! The predicates of the guards, selectors and conditions, on the views of an issue and of an
-//! input, come with task T15; `decide` reads the table and never encodes a transition in a match
-//! of its own (plan rule 1). The test `tests/state_table.rs` keeps the table equal to the copy
+//! The module `explore`, compiled for tests only, holds the model of one issue and the model step
+//! that interprets the table on the views (plan rule 10, Model). `decide` reads the table and
+//! never encodes a transition in a match of its own (plan rule 1). The test
+//! `tests/state_table.rs` keeps the table equal to the copy
 //! of the specification in `tests/state_table.txt`, and `tests/process/test_state_table.py`
 //! keeps that copy equal to `spec.md` (AC54, AC55): a test of the core reads no file outside its
 //! crate.
@@ -33,7 +37,10 @@
 pub mod checklist;
 pub mod codes;
 pub mod conditions;
+#[cfg(test)]
+mod explore;
 pub mod guards;
 pub mod profiles;
 pub mod selectors;
 pub mod transitions;
+pub mod view;
