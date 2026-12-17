@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 698f509e1eb7
+source_hash: e3a1410f05a6
 ---
 # Riferimento
 
@@ -22,7 +22,8 @@ senza `--input`, `version` e `steps` inviano l'oggetto vuoto e `validate` legge 
 | `wayloop validate` | La validazione di un insieme di artefatti e di input | [wayloop validate](validate.md) |
 
 Un comando di più parole, come `config show`, si nomina con le sue parole, il suo identificativo
-`config_show` diviso ai trattini bassi. Qualunque altro comando, o nessun comando, stampa sullo
+`config_show` diviso ai trattini bassi; l'identificativo scritto come una parola sola non nomina
+alcun comando. Qualunque altro comando, o nessun comando, stampa sullo
 standard output l'envelope di un errore d'uso (codice `usage`, descritto in
 [wayloop validate](validate.md#errori)) il cui `command` è la prima parola data, stampa una riga
 d'uso sullo standard error ed esce con codice 2:

@@ -19,7 +19,8 @@ takes its input from `--input <file|->` and the version of the command from
 | `wayloop validate` | The validation of a set of artifacts and inputs | [wayloop validate](validate.md) |
 
 A command of several words, such as `config show`, is named by its words, its identifier
-`config_show` split at the underscores. Any other command, or no command, prints on standard
+`config_show` split at the underscores; the identifier written as one word names no command.
+Any other command, or no command, prints on standard
 output the envelope of a usage error (code `usage`, described in
 [wayloop validate](validate.md#errors)) whose `command` is the first word given, prints a usage
 line on standard error, and exits with code 2:
