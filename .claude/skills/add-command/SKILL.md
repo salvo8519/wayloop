@@ -13,10 +13,12 @@ changes in place.
 
 ## Produces
 - Contract cases for the command, committed before the code (the `contract-case` skill).
-- In `crates/wayloop-core`: the input and output types, validation that reports every error in
-  one pass, and the decision function, without I/O.
-- In `crates/wayloop-cli`: a subcommand that reads the input, calls the core, prints the
-  envelope and maps the outcome to an exit code. No decision.
+- In `crates/wayloop-schemas`: the input and data types, the contract and the registry entry
+  with the attributes of SPEC-0004 R19, and one line of the list of commands.
+- In `crates/wayloop-core`: validation that reports every error in one pass, and the decision
+  function, without I/O, in its module of `command/`.
+- In `crates/wayloop-cli`: only what the command line cannot derive from the registry, such as
+  an input gathered from the project. No decision.
 - The snapshots `schemas/commands/<command>/v1.json` and `schemas/commands/<command>/v1.output.json`,
   recorded in the schema index (schemas/index.json).
 - The reference page `docs/en/reference/<command>.md` with inputs, outputs, error codes and
@@ -60,17 +62,21 @@ changes in place.
    reason, and one input with three independent errors (SPEC-0004 AC1). Run them and confirm
    they fail because the command does not exist, not because of a fixture. Commit them as
    `test(<scope>): ...`.
-5. **Core.** Add the types and the function in a module of `crates/wayloop-core/src/`,
-   exported from `crates/wayloop-core/src/lib.rs`. Validation collects every error in one
-   pass, the first equal to the top level; pointers follow RFC 6901 from the root of the input
-   sent; absent and null mean not given; every default applied is listed with pointer, value
-   and reason. No file, network, clock or environment access: adapters pass those in. Unit
-   tests for the edges; run `cargo test -p wayloop-core`.
-6. **CLI adapter.** Add the subcommand in `crates/wayloop-cli/src/main.rs`: parse, call the
-   core, print the envelope with `meta` (engine_version, envelope_version, command_version,
-   input_hash, dry_run, defaults_applied), return the exit code of step 3. If the adapter needs
-   a condition on a domain value, that condition belongs in the core. Run
-   `cargo test -p wayloop-cli`.
+5. **Registry and core.** Add the input and data types in
+   `crates/wayloop-schemas/src/commands/<command>.rs`; in
+   `crates/wayloop-schemas/src/contract/registry.rs`, the contract with the macro `command!`,
+   the entry with the row of section Commands of SPEC-0004 (`<COMMAND>_ENTRY`) and one line of
+   the list `__commands!`, which gives the enum `Command` of the core its new value (SPEC-0004
+   R19). Add the function in `crates/wayloop-core/src/command/<command>.rs` and its arm in
+   `command::ran`. Validation collects every error in one pass, the first equal to the top
+   level; pointers follow RFC 6901 from the root of the input sent; absent and null mean not
+   given; every default applied is listed with pointer, value and reason. No file, network,
+   clock or environment access: adapters pass those in. Unit tests for the edges; run
+   `cargo test -p wayloop-core`.
+6. **CLI adapter.** The command line names every command of the registry by its words and
+   passes `--input` and `--command-version` to the entry point, so a command needs no code there
+   unless its input is gathered by the channel. If the adapter needs a condition on a domain
+   value, that condition belongs in the core. Run `cargo test -p wayloop-cli`.
 7. **Snapshots.** Produce `schemas/commands/<command>/v1.json` and
    `schemas/commands/<command>/v1.output.json` from the core types and record them in the
    schema index. A new command starts at version 1. For a command that already exists, check
@@ -78,10 +84,12 @@ changes in place.
    never edited (`.claude/hooks/protect_contracts.py` blocks it); a removed, renamed, retyped
    or newly nullable field needs `v<N+1>`, `!` in the header and the label `breaking-change`;
    a new optional field is additive and keeps the version (C5).
-8. **Tool definition.** Generate it from the snapshots with the generator of SPEC-0016, with
-   the minimal and maximal cases as examples, the hints of step 3, and `_meta` carrying the
-   command version and status. Never write it by hand. If the generator does not exist yet,
-   record it as not done in the report and on the issue.
+8. **Tool definition.** The hints, the `_meta` with the command version and status, and the
+   examples from the minimal and maximal cases come from the registry entry and the cases
+   (`wayloop_schemagen::tools`, tested by `cargo test -p wayloop-schemagen`). The whole
+   definition is generated from the snapshots with the generator of SPEC-0016. Never write it
+   by hand. If that generator does not exist yet, record it as not done in the report and on
+   the issue.
 9. **Documentation.** Delegate to the docs-writer role (`.agents/agents/docs-writer.md`): the
    reference page with an example taken from the cases, the error code table and the exit
    codes. Run `uv run python scripts/docs_sync.py coverage`,

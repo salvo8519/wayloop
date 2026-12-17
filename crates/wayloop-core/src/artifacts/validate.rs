@@ -19,8 +19,8 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 use wayloop_schemas::artifact::ArtifactKind;
+use wayloop_schemas::contract::VALIDATE;
 use wayloop_schemas::contract::rules::{ID, KIND, STATUS};
-use wayloop_schemas::contract::{Part, VALIDATE};
 use wayloop_schemas::validate::{
     ArtifactFolder, DocumentSummary, InputKind, Origin, Policy, ReadBound, RoadmapFault,
     RoadmapUnreadable, ValidateData, Waiver,
@@ -38,7 +38,7 @@ use super::naming::{self, Named, Pointers};
 use super::titles::{self, Titled};
 use super::{areas, links, parts, statuses};
 use super::{checks, codes, markdown};
-use crate::command::COMMAND_INPUT;
+use crate::command;
 use crate::schema::Scope;
 use crate::schema::closest::closest;
 use crate::{Check, Error, Pointer, Reason};
@@ -769,18 +769,10 @@ fn not_an_outcome() -> Outcome<ValidateData> {
 
 /// [`run`] with the types `kinds`.
 pub(crate) fn run_with(input: &Value, kinds: &[Kind]) -> Ran {
-    let Some(snapshot) = VALIDATE.embedded(Part::Schema, VALIDATE.version) else {
-        let path = VALIDATE.path(Part::Schema, VALIDATE.version);
-        return alone(failed(Error::internal(format!(
-            "The schema {path} is not embedded."
-        ))));
-    };
-    let schema = match kinds::load(snapshot) {
-        Ok(schema) => schema,
+    match command::refused_input(&VALIDATE, input) {
         Err(failure) => return alone(failed(*failure)),
-    };
-    if let Some(report) = schema.validate(input, COMMAND_INPUT).into_report() {
-        return alone(refused(report));
+        Ok(Some(report)) => return alone(refused(report)),
+        Ok(None) => {}
     }
     if let Some(report) = ErrorReport::from_errors(input::rules(input)) {
         return alone(refused(report));

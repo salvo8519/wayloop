@@ -3,16 +3,24 @@
 //! snapshots embedded in this crate and, later, the kinds of the core are built from
 //! [`CONTRACTS`]; `scripts/schema_snapshots.py` refuses a folder under `schemas/` that it does
 //! not list.
+//!
+//! Beside the contract of each command, the registry holds one [`CommandEntry`] with the
+//! attributes of SPEC-0004 R19 (plan of SPEC-0004, D2). The commands are listed once, by the
+//! macro `__commands!`, which builds [`COMMANDS`] here and the enum `Command` of `wayloop-core`
+//! through [`command_enum!`](crate::command_enum!): adding a command is one entry, one line of
+//! that list and one module of the core.
 
 use core::num::NonZeroU32;
 
 use super::events::{EVENT_COUNT, EVENTS};
 use super::{Direction, ENVELOPE, Registered, VALIDATE_OUTPUT, joined, reread, schema_for};
+use super::{STEPS_OUTPUT, VERSION_OUTPUT};
 use crate::ENVELOPE_VERSION;
 use crate::artifact::{
     ArtifactKind, Brief, Change, CouncilReport, Epic, Gate, Handover, HandoverInput, Milestone,
     Specification, Story, Task,
 };
+use crate::commands::EmptyInput;
 use crate::input::{Commit, PullRequest};
 use crate::result::PullRequestResult;
 use crate::validate::{InputKind, ValidateInput};
@@ -214,24 +222,41 @@ pub const PULL_REQUEST_RESULT: Contract = Contract {
     }],
 };
 
+/// The contract of a command named `$name` at `$version`: its canonical input, the type
+/// `$input`, closed, and its envelope with its data, `$output`, open (ADR 0009 C5).
+macro_rules! command {
+    ($name:literal, $version:expr, $input:ty, $output:expr) => {
+        Contract {
+            area: Area::Commands,
+            name: $name,
+            version: $version,
+            files: &[
+                ContractFile {
+                    part: Part::Schema,
+                    direction: Direction::Input,
+                    registered: registered!($input),
+                },
+                ContractFile {
+                    part: Part::Output,
+                    direction: Direction::Output,
+                    registered: $output,
+                },
+            ],
+        }
+    };
+}
+
 /// The command `validate` (SPEC-0001): its canonical input and its envelope with its data.
-pub const VALIDATE: Contract = Contract {
-    area: Area::Commands,
-    name: "validate",
-    version: NonZeroU32::MIN,
-    files: &[
-        ContractFile {
-            part: Part::Schema,
-            direction: Direction::Input,
-            registered: registered!(ValidateInput),
-        },
-        ContractFile {
-            part: Part::Output,
-            direction: Direction::Output,
-            registered: VALIDATE_OUTPUT,
-        },
-    ],
-};
+pub const VALIDATE: Contract =
+    command!("validate", NonZeroU32::MIN, ValidateInput, VALIDATE_OUTPUT);
+
+/// The command `version` (SPEC-0004, section version and steps): the empty object and the
+/// envelope with the name of the engine.
+pub const VERSION: Contract = command!("version", NonZeroU32::MIN, EmptyInput, VERSION_OUTPUT);
+
+/// The command `steps` (SPEC-0004, section version and steps): the empty object and the
+/// envelope with the steps of the issue cycle.
+pub const STEPS: Contract = command!("steps", NonZeroU32::MIN, EmptyInput, STEPS_OUTPUT);
 
 /// The envelope `envelope/result`: the envelope that wraps the result of every command, with
 /// data of any shape, at the version of `meta.envelope_version`. The output snapshot of each
@@ -253,7 +278,7 @@ const RESULT: Contract = Contract {
 pub const CONTRACTS: &[Contract] = &ALL;
 
 /// The contracts of [`CONTRACTS`] whose folders sort before `events/`.
-const BEFORE_EVENTS: [Contract; 12] = [
+const BEFORE_EVENTS: [Contract; 14] = [
     BRIEF,
     CHANGE,
     COUNCIL_REPORT,
@@ -264,7 +289,9 @@ const BEFORE_EVENTS: [Contract; 12] = [
     SPECIFICATION,
     STORY,
     TASK,
+    STEPS,
     VALIDATE,
+    VERSION,
     RESULT,
 ];
 
@@ -274,6 +301,205 @@ const AFTER_EVENTS: [Contract; 3] = [COMMIT, PULL_REQUEST, PULL_REQUEST_RESULT];
 /// Every contract, as an array.
 const ALL: [Contract; BEFORE_EVENTS.len() + EVENT_COUNT + AFTER_EVENTS.len()] =
     joined(&[&BEFORE_EVENTS, &EVENTS, &AFTER_EVENTS], RESULT);
+
+crate::closed_enum! {
+    /// What a command changes, one value of the list `changes` of its entry (SPEC-0004 R19,
+    /// section Commands); the empty list means that the command changes nothing. The list
+    /// decides read-only mode (R25), the dry run (R26) and the hint `readOnlyHint` of its tool
+    /// definition (ADR 0024).
+    pub enum Changed {
+        /// Files of the project.
+        Files = "files",
+        /// Issues, pull requests or labels of the tracker.
+        Tracker = "tracker",
+        /// The ledger: the command appends events to it.
+        Ledger = "ledger",
+    }
+}
+
+crate::closed_enum! {
+    /// Whether a command is offered as stable (SPEC-0004 R19): every command enters the
+    /// registry as `preview`, and the maintainer marks it `available`, one line of its entry.
+    pub enum CommandStatus {
+        /// Implemented, and its contract may still change before it is marked available.
+        Preview = "preview",
+        /// Marked available by the maintainer.
+        Available = "available",
+    }
+}
+
+/// A command of the registry with the attributes of SPEC-0004 R19, the row of the table of
+/// section Commands of that specification. Its identifier and its current version are those of
+/// its contract, one source for both; the annotations and the `_meta` of its tool definition are
+/// derived from it (ADR 0024), never written by hand.
+#[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is an independent column of the table of SPEC-0004 R19, not a state"
+)]
+pub struct CommandEntry {
+    /// The contract of its input and its output, whose name is the identifier of the command.
+    pub contract: &'static Contract,
+    /// Whether the runtime loads the ledger and passes it to the entry point (R20).
+    pub reads_ledger: bool,
+    /// What it changes, each once; empty when it changes nothing.
+    pub changes: &'static [Changed],
+    /// Whether it runs the loop (R24).
+    pub runs_loop: bool,
+    /// The JSON pointer of its pageable list in the envelope, such as `/data/events`; none
+    /// when it has none (R27).
+    pub pageable: Option<&'static str>,
+    /// The identifier of the specification that owns its data, such as `SPEC-0004`.
+    pub owner: &'static str,
+    /// Whether only a person at an interactive terminal may run it (SPEC-0003, section
+    /// Person-only commands).
+    pub person_only: bool,
+    /// Whether running it again with the same input changes nothing more.
+    pub idempotent: bool,
+    /// Whether it deletes or overwrites what it changes; false for a command that only appends
+    /// to the ledger or creates files.
+    pub destructive: bool,
+    /// Whether it is offered as stable.
+    pub status: CommandStatus,
+}
+
+impl CommandEntry {
+    /// The identifier of the command, written in `command` of the envelope: the name of its
+    /// contract.
+    #[must_use]
+    pub const fn id(&self) -> &'static str {
+        self.contract.name
+    }
+
+    /// The current version of the input and output schemas of the command.
+    #[must_use]
+    pub const fn version(&self) -> NonZeroU32 {
+        self.contract.version
+    }
+
+    /// Whether the command changes nothing: files, the tracker and the ledger stay as they are.
+    #[must_use]
+    pub const fn changes_nothing(&self) -> bool {
+        self.changes.is_empty()
+    }
+
+    /// The words of the command on the command line: its identifier split at underscores, so
+    /// that `config_show` is `config show` (plan of SPEC-0004, D2).
+    pub fn words(&self) -> impl Iterator<Item = &'static str> {
+        self.id().split('_')
+    }
+}
+
+/// The command `steps` (SPEC-0004, section Commands).
+pub const STEPS_ENTRY: CommandEntry = CommandEntry {
+    contract: &STEPS,
+    reads_ledger: false,
+    changes: &[],
+    runs_loop: false,
+    pageable: None,
+    owner: "SPEC-0004",
+    person_only: false,
+    idempotent: true,
+    destructive: false,
+    status: CommandStatus::Preview,
+};
+
+/// The command `validate` (SPEC-0004, section Commands; its data: SPEC-0001).
+pub const VALIDATE_ENTRY: CommandEntry = CommandEntry {
+    contract: &VALIDATE,
+    owner: "SPEC-0001",
+    ..STEPS_ENTRY
+};
+
+/// The command `version` (SPEC-0004, section Commands).
+pub const VERSION_ENTRY: CommandEntry = CommandEntry {
+    contract: &VERSION,
+    ..STEPS_ENTRY
+};
+
+/// The one list of the commands of the registry, in the byte order of their identifiers, each
+/// with the variant of the enum `Command` of the core and its entry; it calls `$callback` of
+/// this crate with `$args`, then the list. Used by [`COMMANDS`] and by
+/// [`command_enum!`](crate::command_enum!), so that the two cannot differ (ADR 0030 G5).
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __commands {
+    ($callback:ident; $($args:tt)*) => {
+        $crate::$callback! {
+            $($args)*;
+            /// `steps`: the steps of the issue cycle, in order (SPEC-0004).
+            Steps = $crate::contract::STEPS_ENTRY,
+            /// `validate`: checks a set of artifacts and inputs (SPEC-0001).
+            Validate = $crate::contract::VALIDATE_ENTRY,
+            /// `version`: the name of the engine, with its version in the meta (SPEC-0004).
+            Version = $crate::contract::VERSION_ENTRY,
+        }
+    };
+}
+
+/// The array of the entries of the list of `__commands!`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __command_entries {
+    ($vis:vis const $name:ident; $($(#[doc = $doc:literal])* $variant:ident = $entry:expr),+ $(,)?) => {
+        $vis const $name: [$crate::contract::CommandEntry; { let n: &[&str] = &[$(stringify!($variant)),+]; n.len() }] = [$($entry),+];
+    };
+}
+
+crate::__commands!(__command_entries; const ENTRIES);
+
+/// Every command of the registry, once, in the byte order of their identifiers.
+pub const COMMANDS: &[CommandEntry] = &ENTRIES;
+
+/// The enum of the commands of the registry, with one value per entry of [`COMMANDS`] in its
+/// order, its doc comments and its attributes as written; `ALL`, every value in that order; and
+/// `entry()`, the entry of a value. The core declares its enum `Command` with it (SPEC-0004
+/// R19, ADR 0030 G5).
+///
+/// ```
+/// wayloop_schemas::command_enum! {
+///     /// A command.
+///     pub enum Named
+/// }
+/// assert_eq!(Named::ALL.len(), wayloop_schemas::contract::COMMANDS.len());
+/// assert_eq!(Named::Version.entry().id(), "version");
+/// ```
+#[macro_export]
+macro_rules! command_enum {
+    ($(#[$attr:meta])* $vis:vis enum $name:ident) => {
+        $crate::__commands! { __command_enum; $(#[$attr])* $vis enum $name }
+    };
+}
+
+/// The enum of [`command_enum!`](crate::command_enum!), from the list of `__commands!`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __command_enum {
+    (
+        $(#[$attr:meta])* $vis:vis enum $name:ident;
+        $($(#[doc = $doc:literal])* $variant:ident = $entry:expr),+ $(,)?
+    ) => {
+        $(#[$attr])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        $vis enum $name {
+            $($(#[doc = $doc])* $variant,)+
+        }
+
+        impl $name {
+            /// Every command, in the order of the registry.
+            pub const ALL: [Self; { let n: &[&str] = &[$(stringify!($variant)),+]; n.len() }] =
+                [$(Self::$variant),+];
+
+            /// The entry of the command in the registry of `wayloop-schemas`.
+            #[must_use]
+            pub const fn entry(self) -> &'static $crate::contract::CommandEntry {
+                match self {
+                    $(Self::$variant => &$entry,)+
+                }
+            }
+        }
+    };
+}
 
 /// A snapshot embedded in this crate: its path under `schemas/` and its text, byte for byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

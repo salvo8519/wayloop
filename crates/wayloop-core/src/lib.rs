@@ -4,8 +4,10 @@
 //! TypeScript SDKs, MCP server) translate requests into calls to this crate and never
 //! decide anything themselves (ADR 0001). The single entry point of ADR 0028 (command,
 //! canonical input and context in, envelope out) is [`run`], at the root of this crate, and
-//! every channel calls it, or [`run_json`] for an input sent as JSON text. Its one command is
-//! [`Command::Validate`], which validates artifacts against their schemas ([`artifacts`]).
+//! every channel calls it, or [`run_json`] for an input sent as JSON text. Its commands are the
+//! entries of the registry of `wayloop-schemas` ([`Command`]): [`Command::Validate`], which
+//! validates artifacts against their schemas ([`artifacts`]), [`Command::Version`] and
+//! [`Command::Steps`].
 //! `wayloop-runtime` executes the work this crate decides (ADR 0006).
 //!
 //! The crate may depend only on the crates of its reviewed allowlist (`wayloop-schemas`, and
@@ -38,7 +40,7 @@
 
 pub mod artifacts;
 pub mod canonical;
-mod command;
+pub mod command;
 pub mod envelope;
 pub mod ledger;
 mod naming;
@@ -54,7 +56,9 @@ use core::num::NonZeroU32;
 use serde::Serialize;
 use serde_json::Value;
 
-pub use command::{COMMAND_INPUT, CURRENT_COMMAND_VERSION, Command, Context, parse_json};
+pub use command::{
+    COMMAND_INPUT, CURRENT_COMMAND_VERSION, Command, Context, ENGINE_NAME, parse_json,
+};
 pub use envelope::envelope_json;
 pub use naming::unicode::is_default_ignorable;
 pub use wayloop_schemas::{
@@ -69,8 +73,8 @@ pub use wayloop_schemas::{
 /// never panics: a refused input and a failure of the engine are outcomes of the envelope, whose
 /// [`Envelope::exit_code`] the command line exits with. `meta.input_hash` is the SHA-256 of the
 /// canonical JSON of `input` without its members set to null. An input of more than
-/// [`artifacts::locations::MAX_INPUT_BYTES`] counted bytes, or with a value at
-/// [`artifacts::locations::MAX_INPUT_NESTING`] levels, is refused with [`COMMAND_INPUT`],
+/// [`command::bounds::MAX_INPUT_BYTES`] counted bytes, or with a value at
+/// [`command::bounds::MAX_INPUT_NESTING`] levels, is refused with [`COMMAND_INPUT`],
 /// reason `length` at the root, and no check runs (#416); a version of the command the engine
 /// does not run is reported in the same report, before it.
 ///
@@ -84,7 +88,7 @@ pub use wayloop_schemas::{
 #[must_use]
 pub fn run(command: Command, input: &Value, context: &Context) -> Envelope<Value> {
     // An input beyond the bounds of an input is refused before any check (#416).
-    let beyond = command::beyond_bounds(input).map(ErrorReport::single);
+    let beyond = command::bounds::beyond_bounds(input).map(ErrorReport::single);
     let (outcome, diagnostics, version, defaults_applied) =
         match (requested(command, *context), beyond) {
             (Err(stop), beyond) => (
@@ -97,15 +101,11 @@ pub fn run(command: Command, input: &Value, context: &Context) -> Envelope<Value
                 (reported(beyond), Diagnostics::default(), version, defaults)
             }
             (Ok((version, mut defaults)), None) => {
-                // The defaults of the input itself come first, then those of its documents, in the
-                // order of the documents, then in the byte order of their pointers.
-                let (outcome, diagnostics) = match command {
-                    Command::Validate => {
-                        let (outcome, diagnostics, of_documents) = artifacts::run(input);
-                        defaults.extend(of_documents);
-                        (as_value(outcome), diagnostics)
-                    }
-                };
+                // The defaults of the input itself come first, then those of the command, for
+                // `validate` those of its documents, in the order of the documents, then in the
+                // byte order of their pointers.
+                let (outcome, diagnostics, of_command) = command::ran(command, input);
+                defaults.extend(of_command);
                 (outcome, diagnostics, version, defaults)
             }
         };
@@ -281,11 +281,12 @@ mod tests {
     /// JSON, which the envelope hashes, takes about 1 MiB, where one string beyond the bound
     /// takes 64 MiB and most of the time of the unit tests in a debug build (#430). The bound of
     /// one long string is tested where it is counted
-    /// (`command::tests::a_value_is_within_the_bound_of_an_input_by_its_counted_bytes`).
+    /// (`command::bounds::tests::a_value_is_within_the_bound_of_an_input_by_its_counted_bytes`).
     ///
     /// [`VALUE_COST_BYTES`]: crate::artifacts::locations::VALUE_COST_BYTES
     fn beyond_the_bound() -> serde_json::Value {
-        use crate::artifacts::locations::{MAX_INPUT_BYTES, VALUE_COST_BYTES};
+        use crate::artifacts::locations::VALUE_COST_BYTES;
+        use crate::command::bounds::MAX_INPUT_BYTES;
         let many = MAX_INPUT_BYTES / VALUE_COST_BYTES + 1;
         let zeros = serde_json::Value::Array(vec![serde_json::Value::from(0); many]);
         let input = serde_json::json!({"documents": [], "x": zeros});
@@ -332,7 +333,7 @@ mod tests {
     fn a_value_nested_beyond_the_bound_gives_an_envelope_not_a_crash() {
         // #416: a value 200000 levels deep is refused with `length` at the root; its hash is
         // computed without recursion, and the test drops it without recursion too.
-        use crate::command::tests::{dismantle, nested_value};
+        use crate::command::bounds::tests::{dismantle, nested_value};
         // Not `json!`, which would copy the value by recursion.
         let mut input = serde_json::json!({"documents": []});
         input["x"] = nested_value(200_000);

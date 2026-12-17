@@ -5,31 +5,28 @@ Wayloop. There is no release yet; what comes next is in the [roadmap](../project
 
 ## Commands of a build from source
 
-The `wayloop` binary built from `crates/wayloop-cli` answers the commands below. Each prints one
-line of JSON on standard output. `version` and `steps` exit with code 0; the version is the one
-of the workspace manifest. `validate` checks artifacts and inputs against their schemas and is
-described on its own page, [wayloop validate](validate.md).
+The `wayloop` binary built from `crates/wayloop-cli` answers the commands below, the commands
+of the registry of the engine. Each prints one envelope on one line of standard output, with
+`data` when it succeeds and `error` otherwise, and exits with the exit code of the envelope. Each
+takes its input from `--input <file|->` and the version of the command from
+`--command-version <n>`; without `--input`, `version` and `steps` send the empty object and
+`validate` reads the project.
 
-| Command | Output |
-| --- | --- |
-| `wayloop version` (also `wayloop --version`) | The name and the version of the engine |
-| `wayloop steps` | The identifiers of the steps of the issue cycle, in order |
-| `wayloop validate --input <file\|->` | The envelope of the validation of a set of artifacts ([wayloop validate](validate.md)) |
+| Command | Data | Page |
+| --- | --- | --- |
+| `wayloop version` (also `wayloop --version`) | The name of the engine; its version is `meta.engine_version` | [wayloop version and wayloop steps](version.md) |
+| `wayloop steps` | The identifiers of the steps of the issue cycle, in order | [wayloop version and wayloop steps](version.md) |
+| `wayloop validate` | The validation of a set of artifacts and inputs | [wayloop validate](validate.md) |
 
-```console
-$ cargo run -q -p wayloop-cli -- version
-{"name":"wayloop","version":"0.0.0"}
-$ cargo run -q -p wayloop-cli -- steps
-{"issue_steps":["claim","reanalysis","counter_review","checklist","build","verify","review","pull_request","merge"]}
-```
-
-Any other command, or no command, prints on standard output the envelope of a usage error
-(code `usage`, described in [wayloop validate](validate.md#errors)), prints a usage line on
-standard error, and exits with code 2:
+A command of several words, such as `config show`, is named by its words, its identifier
+`config_show` split at the underscores. Any other command, or no command, prints on standard
+output the envelope of a usage error (code `usage`, described in
+[wayloop validate](validate.md#errors)) whose `command` is the first word given, prints a usage
+line on standard error, and exits with code 2:
 
 ```console
 $ cargo run -q -p wayloop-cli 2>&1 >/dev/null
-wayloop: No command was given. Commands: version, steps, validate [<path>...] [--base <ref>] [--command-version <n>], validate --input <file|-> [--command-version <n>].
+wayloop: No command was given. Commands: steps, validate, version, each with [--input <file|->] [--command-version <n>]; validate also [<path>...] [--base <ref>] without --input.
 ```
 
 When standard output cannot be written, for example because the reading end of a pipe is
@@ -37,13 +34,10 @@ closed, the command prints the cause on standard error and exits with code 3, an
 error. The exit codes follow
 [ADR 0009](../project/adr/0009-contract-guidelines.md) (C7).
 
-The step identifiers are `snake_case` values of the contract, as every enum value of the JSON
-contracts ([ADR 0009](../project/adr/0009-contract-guidelines.md), C4), and have the same
-spelling in every channel. Other spellings, such as the labels of the issue tracker, are
-produced by the adapters from these values. Adding a step is an additive change; renaming or
-removing a step is a breaking change of the contract. They are the values of `step` in the
-hand-over record and the hand-over input. The steps themselves are described in
-[The loop](../concepts/the-loop.md#the-issue-cycle).
+The step identifiers that `wayloop steps` gives are described on
+[wayloop version and wayloop steps](version.md). Other spellings, such as the labels of the
+issue tracker, are produced by the adapters from these values. Adding a step is an additive
+change; renaming or removing a step is a breaking change of the contract.
 
 ## JSON contracts
 
@@ -67,6 +61,8 @@ of each version and their SHA-256, is in `schemas/index.json` at the same addres
 | Pull request input ([wayloop validate](validate.md#pull-request-and-commit-inputs)) | `schemas/inputs/pull_request/index.json` |
 | Commit input ([wayloop validate](validate.md#pull-request-and-commit-inputs)) | `schemas/inputs/commit/index.json` |
 | Input and result of `wayloop validate` ([wayloop validate](validate.md)) | `schemas/commands/validate/index.json` |
+| Input and result of `wayloop version` ([wayloop version and wayloop steps](version.md)) | `schemas/commands/version/index.json` |
+| Input and result of `wayloop steps` ([wayloop version and wayloop steps](version.md)) | `schemas/commands/steps/index.json` |
 | Envelope of every command result ([ADR 0009](../project/adr/0009-contract-guidelines.md), C1) | `schemas/envelope/result/index.json` |
 | Event of the ledger, one contract per kind ([Ledger](../concepts/ledger.md)) | `schemas/events/<kind>/index.json` |
 | Result of the step `pull_request`: the pull request and the head of its branch after the step, required | `schemas/results/pull_request/index.json` |

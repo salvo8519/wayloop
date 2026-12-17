@@ -31,7 +31,7 @@ pub fn input_hash(input: &Value) -> Sha256 {
 /// `value` without the members of objects set to null, at any depth; elements of arrays are
 /// kept. The recursion follows the value: call it only on a value whose depth is bounded, such
 /// as an input that passed the bounds of the entry point (at most
-/// [`MAX_INPUT_NESTING`](crate::artifacts::locations::MAX_INPUT_NESTING) levels, #416).
+/// [`MAX_INPUT_NESTING`](crate::command::bounds::MAX_INPUT_NESTING) levels, #416).
 pub(crate) fn without_nulls(value: &Value) -> Value {
     match value {
         Value::Object(members) => Value::Object(

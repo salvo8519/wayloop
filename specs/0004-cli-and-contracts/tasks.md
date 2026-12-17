@@ -39,7 +39,7 @@ states.
 
 ## Implementation
 
-- [ ] **T1 Define every command once in the registry, with `version` and `steps` in the envelope**
+- [x] **T1 Define every command once in the registry, with `version` and `steps` in the envelope**
   - Covers: R4, R9, R19, R38 (the cases and the examples); Q2, Q12; AC3, AC16, AC40, and the
     examples clause of AC36; plan D2, D3, D5. Issue: `Closes #54`.
   - Files: `crates/wayloop-schemas/src/contract/{registry,mod,embedded}.rs` (`CommandEntry` and

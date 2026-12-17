@@ -1,5 +1,161 @@
 //! The parts of the tool definition of every command version that the registry and the
 //! contract cases decide (ADR 0024; SPEC-0004 R19, R38; plan of SPEC-0004, D3).
+//!
+//! For each version of each command of the registry that a channel may expose (not
+//! `person_only`, SPEC-0004 R19), [`tool`] gives the name of the tool, its annotations
+//! `readOnlyHint` (the command changes nothing), `destructiveHint` and `idempotentHint` and its
+//! `_meta` with the version and the status, all from the entry of the registry, never written by
+//! hand; and its examples, the inputs of the cases `minimal.json` and `maximal.json` of that
+//! version under `tests/contract/` (R38):
+//!
+//! ```json
+//! {"name": "version", "annotations": {"readOnlyHint": true, "destructiveHint": false,
+//!   "idempotentHint": true}, "_meta": {"command_version": 1, "status": "preview"},
+//!  "examples": [{}, {}]}
+//! ```
+//!
+//! It is not a whole tool definition: the schema inlined without `$ref` and the optional values
+//! written as `anyOf` with `null` stay with the adapter that ships the definitions (SPEC-0016).
+//! Nothing is written to a file: a published crate cannot embed files of `tests/`.
+
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the generator reads the contract cases: a tool of the repository, not a pure crate"
+)]
+
+use core::fmt;
+use core::num::NonZeroU32;
+use std::path::Path;
+
+use serde_json::{Value, json};
+use wayloop_schemas::contract::CommandEntry;
+
+/// The cases whose inputs are the examples of a tool, in their order (SPEC-0004 R38).
+pub const EXAMPLE_CASES: [&str; 2] = ["minimal", "maximal"];
+
+/// Why the parts of a tool could not be built, naming the command version.
+#[derive(Debug)]
+pub enum ToolFault {
+    /// A case of the examples is missing or cannot be read as JSON.
+    Case {
+        /// The identifier of the command.
+        command: &'static str,
+        /// The version of the command.
+        version: NonZeroU32,
+        /// The name of the case, such as `minimal`.
+        case: &'static str,
+        /// What went wrong.
+        detail: String,
+    },
+    /// A case of the examples has no member `input`, so no example.
+    NoInput {
+        /// The identifier of the command.
+        command: &'static str,
+        /// The version of the command.
+        version: NonZeroU32,
+        /// The name of the case.
+        case: &'static str,
+    },
+}
+
+impl fmt::Display for ToolFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ToolFault::Case {
+                command,
+                version,
+                case,
+                detail,
+            } => write!(f, "{command} v{version}: the case {case}.json {detail}"),
+            ToolFault::NoInput {
+                command,
+                version,
+                case,
+            } => write!(
+                f,
+                "{command} v{version}: the case {case}.json has no member `input`"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ToolFault {}
+
+/// The input of the case `case` of `version` of `entry`, under `cases`, a folder laid out as
+/// `tests/contract/`.
+fn example(
+    entry: &CommandEntry,
+    version: NonZeroU32,
+    case: &'static str,
+    cases: &Path,
+) -> Result<Value, ToolFault> {
+    let fault = |detail: String| ToolFault::Case {
+        command: entry.id(),
+        version,
+        case,
+        detail,
+    };
+    let path = cases
+        .join(entry.id())
+        .join(format!("v{version}"))
+        .join(format!("{case}.json"));
+    let text = std::fs::read_to_string(&path).map_err(|e| fault(format!("cannot be read: {e}")))?;
+    let mut document: Value =
+        serde_json::from_str(&text).map_err(|e| fault(format!("is not JSON: {e}")))?;
+    document
+        .get_mut("input")
+        .map(Value::take)
+        .ok_or(ToolFault::NoInput {
+            command: entry.id(),
+            version,
+            case,
+        })
+}
+
+/// The parts of the tool of `version` of `entry`, with the examples of its cases under `cases`.
+///
+/// # Errors
+///
+/// The [`ToolFault`] of the first case of the examples that is missing, is not JSON or has no
+/// input.
+pub fn tool(entry: &CommandEntry, version: NonZeroU32, cases: &Path) -> Result<Value, ToolFault> {
+    let examples = EXAMPLE_CASES
+        .into_iter()
+        .map(|case| example(entry, version, case, cases))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({
+        "name": entry.id(),
+        "annotations": {
+            "readOnlyHint": entry.changes_nothing(),
+            "destructiveHint": entry.destructive,
+            "idempotentHint": entry.idempotent,
+        },
+        "_meta": {
+            "command_version": version.get(),
+            "status": entry.status.id(),
+        },
+        "examples": examples,
+    }))
+}
+
+/// The parts of the tool of every version of every entry of `entries` that a channel may
+/// expose, in the order of the entries, then of the versions; a `person_only` command has none
+/// (SPEC-0004 R19).
+///
+/// # Errors
+///
+/// The [`ToolFault`] of the first command version whose examples cannot be read.
+pub fn tools(entries: &[CommandEntry], cases: &Path) -> Result<Vec<Value>, ToolFault> {
+    let mut found = Vec::new();
+    for entry in entries.iter().filter(|e| !e.person_only) {
+        for version in (1..=entry.version().get()).filter_map(NonZeroU32::new) {
+            found.push(tool(entry, version, cases)?);
+        }
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     // A test stops at the line that failed.

@@ -46,7 +46,7 @@ struct Case {
     command: Command,
     version: NonZeroU32,
     name: String,
-    case: Value,
+    document: Value,
 }
 
 impl Case {
@@ -140,7 +140,7 @@ fn discover(dir: &Path) -> Result<Vec<Case>, String> {
                     command,
                     version,
                     name: stem.to_owned(),
-                    case,
+                    document: case,
                 });
             }
         }
@@ -173,7 +173,7 @@ fn cases_of(command: Command) -> std::collections::BTreeMap<String, Value> {
     cases()
         .into_iter()
         .filter(|c| c.command == command && c.current())
-        .map(|c| (c.name, c.case))
+        .map(|c| (c.name, c.document))
         .collect()
 }
 
@@ -201,11 +201,11 @@ fn context_args(case: &Value) -> Vec<String> {
 
 /// The envelope of the entry point for the case.
 fn envelope(case: &Case) -> Envelope<Value> {
-    let context = version(&case.case).map_or_else(Context::default, |v| {
+    let context = version(&case.document).map_or_else(Context::default, |v| {
         Context::default().with_command_version(v)
     });
-    let from_bytes = run_json(case.command, &bytes(&case.case), &context);
-    if let Some(input) = case.case.get("input") {
+    let from_bytes = run_json(case.command, &bytes(&case.document), &context);
+    if let Some(input) = case.document.get("input") {
         let from_value = run(case.command, input, &context);
         assert_eq!(from_value, from_bytes, "the value and its text disagree");
     }
@@ -274,7 +274,7 @@ fn binary(args: &[&str], stdin: &[u8]) -> (String, i32) {
 #[test]
 fn every_case_meets_its_expectation_on_the_entry_point() {
     for case in cases() {
-        check_expectation(&case.label(), &case.case, &envelope(&case));
+        check_expectation(&case.label(), &case.document, &envelope(&case));
     }
 }
 
@@ -327,7 +327,7 @@ fn every_envelope_and_every_accepted_input_read_into_their_types() {
         let output = file(case.command, Part::Output).registered.reread;
         assert_eq!(output(&written).unwrap(), written, "{name}");
         let refused_input = written["error"]["code"] == "command_input";
-        if let (Some(input), false) = (case.case.get("input"), refused_input) {
+        if let (Some(input), false) = (case.document.get("input"), refused_input) {
             let mut given = String::new();
             canonical(input, &mut given);
             let given: Value = serde_json::from_str(&given).unwrap();
@@ -407,14 +407,14 @@ fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
     let (mut json, mut text) = (0, 0);
     for case in cases() {
         let name = case.label();
-        let hashed = if let Some(input) = case.case.get("input") {
+        let hashed = if let Some(input) = case.document.get("input") {
             let mut written = String::new();
             canonical(input, &mut written);
             json += 1;
             written
         } else {
             text += 1;
-            case.case["input_text"].as_str().unwrap().to_owned()
+            case.document["input_text"].as_str().unwrap().to_owned()
         };
         let digest = Sha256::digest(hashed.as_bytes());
         let hex = digest.iter().fold(String::new(), |mut hex, byte| {
@@ -423,7 +423,7 @@ fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
         });
         assert_eq!(envelope(&case).meta().input_hash().as_str(), hex, "{name}");
         assert_eq!(
-            case.case["expect"]["values"]["/meta/input_hash"], hex,
+            case.document["expect"]["values"]["/meta/input_hash"], hex,
             "{name}"
         );
     }
@@ -446,8 +446,8 @@ fn the_binary_prints_the_envelope_of_the_entry_point_byte_for_byte() {
         let text = format!("{}\n", envelope_json(&expected).unwrap());
         let code = i32::from(expected.exit_code().code());
         let file = dir.join(format!("{}.json", name.replace('/', "-")));
-        std::fs::write(&file, bytes(&case.case)).unwrap();
-        let extra = context_args(&case.case);
+        std::fs::write(&file, bytes(&case.document)).unwrap();
+        let extra = context_args(&case.document);
         // The words of the command: its identifier split at underscores (SPEC-0004 plan D2).
         let words: Vec<&str> = case.command.id().split('_').collect();
         let mut args = words.clone();
@@ -458,7 +458,7 @@ fn the_binary_prints_the_envelope_of_the_entry_point_byte_for_byte() {
         let mut args = words;
         args.extend(["--input", "-"]);
         args.extend(extra.iter().map(String::as_str));
-        let (stdout, exit) = binary(&args, &bytes(&case.case));
+        let (stdout, exit) = binary(&args, &bytes(&case.document));
         assert_eq!(
             (stdout.as_str(), exit),
             (text.as_str(), code),
@@ -521,7 +521,7 @@ fn a_case_names_what_it_covers_and_nothing_else() {
     ];
     let expect = ["exit_code", "values", "absent", "lengths"];
     for found in cases() {
-        let (name, case) = (found.label(), &found.case);
+        let (name, case) = (found.label(), &found.document);
         let keys: Vec<&String> = case.as_object().unwrap().keys().collect();
         assert!(keys.iter().all(|k| allowed.contains(&k.as_str())), "{name}");
         assert!(case["description"].is_string(), "{name}");
@@ -559,7 +559,7 @@ fn the_maximal_case_gives_every_member_of_the_input() {
     // version, as its description says, or this test names it.
     for case in cases().into_iter().filter(|c| c.name == "maximal") {
         let schema = input_schema(case.command, case.version);
-        let input = case.case["input"].as_object().unwrap();
+        let input = case.document["input"].as_object().unwrap();
         let mut given: Vec<String> = input.keys().cloned().collect();
         given.sort();
         assert_eq!(given, declared(&schema), "{}", case.label());
@@ -593,7 +593,7 @@ fn no_case_asserts_what_changes_as_the_engine_grows() {
     };
     for case in cases() {
         let name = case.label();
-        let expect = &case.case["expect"];
+        let expect = &case.document["expect"];
         let mut pointers: Vec<&str> = Vec::new();
         for list in ["values", "lengths"] {
             if let Some(map) = expect[list].as_object() {
@@ -616,7 +616,7 @@ fn the_message_of_an_unreadable_roadmap_file_reaches_its_warning() {
     let mut seen = 0;
     for case in cases() {
         let name = case.label();
-        let Some(said) = case.case["input"]["roadmap_unreadable"]["message"].as_str() else {
+        let Some(said) = case.document["input"]["roadmap_unreadable"]["message"].as_str() else {
             continue;
         };
         let written = written(&case);
@@ -643,13 +643,13 @@ fn the_cases_of_every_command_version_of_the_registry_are_read() {
     }
 }
 
-/// A folder laid out as `tests/contract/` with the cases `minimal` and `maximal` of every
-/// command version of the registry, and the folders `extra` (a path under it) besides.
-fn layout(extra: &[&str]) -> PathBuf {
+/// A folder laid out as `tests/contract/`, named by `tag`, with the cases `minimal` and
+/// `maximal` of every command version of the registry, and the folders `extra` (a path under
+/// it) besides.
+fn layout(tag: &str, extra: &[&str]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "wayloop-contract-layout-{}-{}",
-        std::process::id(),
-        extra.join("-").replace('/', "_")
+        "wayloop-contract-layout-{}-{tag}",
+        std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
     for command in Command::ALL {
@@ -671,7 +671,7 @@ fn layout(extra: &[&str]) -> PathBuf {
 #[test]
 fn a_folder_of_the_cases_that_names_no_command_or_no_version_fails() {
     // SPEC-0004 T1: the runner fails on a folder of tests/contract/ that names no entry.
-    let dir = layout(&[]);
+    let dir = layout("complete", &[]);
     assert_eq!(
         discover(&dir).unwrap().len(),
         Command::ALL.len() * EXAMPLES.len()
@@ -695,7 +695,7 @@ fn a_folder_of_the_cases_that_names_no_command_or_no_version_fails() {
             "tests/contract/steps/latest: names no version of steps",
         ),
     ] {
-        let dir = layout(&[extra]);
+        let dir = layout(&extra.replace('/', "-"), &[extra]);
         let refused = discover(&dir).map(|c| c.len()).unwrap_err();
         assert_eq!(refused, named, "{extra}");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -706,7 +706,7 @@ fn a_folder_of_the_cases_that_names_no_command_or_no_version_fails() {
 fn a_command_version_without_its_minimal_or_maximal_case_fails() {
     // SPEC-0004 R38: the two cases whose inputs are the examples of its tool definition.
     for example in EXAMPLES {
-        let dir = layout(&[]);
+        let dir = layout(example, &[]);
         std::fs::remove_file(dir.join("steps/v1").join(format!("{example}.json"))).unwrap();
         let refused = discover(&dir).map(|c| c.len()).unwrap_err();
         assert_eq!(

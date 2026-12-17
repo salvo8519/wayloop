@@ -58,6 +58,7 @@ use crate::artifact::{
     Ruling, SpecCriterion, SpecReference, Specification, SpecificationStatus, Story,
     StoryCriterion, Task, Verification,
 };
+use crate::commands::{EmptyInput, StepsData, VersionData};
 use crate::event::{Actor, ActorKind, EventKind};
 use crate::input::{Commit, PullRequest};
 use crate::result::PullRequestResult;
@@ -270,6 +271,12 @@ const ENVELOPE: Registered = registered!(Envelope<Value> as "Envelope");
 /// `v<N>.output.json` of the contract `commands/validate`.
 const VALIDATE_OUTPUT: Registered = registered!(Envelope<ValidateData> as "Envelope<ValidateData>");
 
+/// The output of the command `version`, the file `v<N>.output.json` of `commands/version`.
+const VERSION_OUTPUT: Registered = registered!(Envelope<VersionData> as "Envelope<VersionData>");
+
+/// The output of the command `steps`, the file `v<N>.output.json` of `commands/steps`.
+const STEPS_OUTPUT: Registered = registered!(Envelope<StepsData> as "Envelope<StepsData>");
+
 mod embedded;
 mod events;
 mod registry;
@@ -277,9 +284,10 @@ mod registry;
 pub use embedded::EMBEDDED;
 pub use events::{EVENT_COUNT, EVENTS};
 pub use registry::{
-    Area, BRIEF, CHANGE, COMMIT, CONTRACTS, COUNCIL_REPORT, Contract, ContractFile, EPIC, Embedded,
-    GATE, HANDOVER, MILESTONE, PULL_REQUEST, PULL_REQUEST_RESULT, Part, SPECIFICATION, STORY, TASK,
-    VALIDATE,
+    Area, BRIEF, CHANGE, COMMANDS, COMMIT, CONTRACTS, COUNCIL_REPORT, Changed, CommandEntry,
+    CommandStatus, Contract, ContractFile, EPIC, Embedded, GATE, HANDOVER, MILESTONE, PULL_REQUEST,
+    PULL_REQUEST_RESULT, Part, SPECIFICATION, STEPS, STEPS_ENTRY, STORY, TASK, VALIDATE,
+    VALIDATE_ENTRY, VERSION, VERSION_ENTRY,
 };
 
 /// `parts` joined in their order into one array of `N` elements, for the lists of the registry
@@ -320,7 +328,7 @@ pub const TYPES: [Registered; TYPES_BEFORE_EVENTS.len() + EVENT_COUNT + TYPES_AF
     );
 
 /// The types of [`TYPES`] whose names sort before the headers of the events.
-const TYPES_BEFORE_EVENTS: [Registered; 32] = [
+const TYPES_BEFORE_EVENTS: [Registered; 35] = [
     registered!(ActionKind),
     registered!(Actor),
     registered!(ActorKind),
@@ -346,9 +354,12 @@ const TYPES_BEFORE_EVENTS: [Registered; 32] = [
     registered!(Dissent),
     registered!(DocumentEntry),
     registered!(DocumentSummary),
+    registered!(EmptyInput),
     registered!(EntryFormat),
     ENVELOPE,
+    STEPS_OUTPUT,
     VALIDATE_OUTPUT,
+    VERSION_OUTPUT,
     registered!(Epic),
     registered!(Error),
     registered!(ErrorReport),
@@ -356,7 +367,7 @@ const TYPES_BEFORE_EVENTS: [Registered; 32] = [
 ];
 
 /// The types of [`TYPES`] whose names sort after the headers of the events.
-const TYPES_AFTER_EVENTS: [Registered; 57] = [
+const TYPES_AFTER_EVENTS: [Registered; 59] = [
     registered!(ExtraSection),
     registered!(Gate),
     registered!(GateKind),
@@ -405,6 +416,7 @@ const TYPES_AFTER_EVENTS: [Registered; 57] = [
     registered!(SpecificationStatus),
     registered!(Status),
     registered!(Step),
+    registered!(StepsData),
     registered!(StopReason),
     registered!(Story),
     registered!(StoryCriterion),
@@ -412,6 +424,7 @@ const TYPES_AFTER_EVENTS: [Registered; 57] = [
     registered!(ValidateData),
     registered!(ValidateInput),
     registered!(Verification),
+    registered!(VersionData),
     registered!(Waiver),
     registered!(WaiverSource),
 ];

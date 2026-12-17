@@ -6,8 +6,12 @@ once it is on `main` it is never edited, renamed or deleted; new behaviour gets 
 a released case that is wrong is a question for the maintainer and, if confirmed, a new command
 version with new cases.
 
-Layout: `tests/contract/<command>/v<N>/<case>.json`, one file per case. Expected values come
-from the specification and the ADRs, never from running the code under test.
+Layout: `tests/contract/<command>/v<N>/<case>.json`, one file per case, one folder per command
+of the registry (`wayloop_schemas::contract::COMMANDS`, SPEC-0004 R19) and one per version of
+it. Every command version keeps a case `minimal.json` and a case `maximal.json`, whose inputs
+are the examples of section Commands of SPEC-0004 and of the tool definition of that version
+(SPEC-0004 R38; ADR 0024). Expected values come from the specification and the ADRs, never from
+running the code under test.
 
 ## Format
 
@@ -41,14 +45,17 @@ computed with `hashlib.sha256` of the text in UTF-8 and recomputed by the runner
 
 ## Runner
 
-`crates/wayloop-cli/tests/contract.rs` sends every case to the entry point of the core and to
-the built binary, through a file and through standard input. It checks the expectation on the
-envelope of the entry point; the envelope against the open output snapshot of the command and
-against the schema of the same type generated for the input direction, where every
-object is closed, so that the engine writes no member its contract does not describe (a test,
-not a contract, with no file of its own); each envelope read back into its type and each
-accepted input, without its members set to null, into `ValidateInput` (ADR 0030 G1); the
-input hash of every case against its own computation;
-and that the binary prints that envelope byte for byte and exits with its code. It also
-checks that a command line not understood (exit code 2) and an input file that cannot be read
-(exit code 3) print an envelope.
+`crates/wayloop-cli/tests/contract.rs` reads the cases of every version of every command of the
+registry. It fails on a folder that names no command of the registry or no version of its
+command, and on a command version without its cases `minimal.json` and `maximal.json`. It sends
+every case to the entry point of the core and to the built binary, named by the words of its
+command (its identifier split at underscores), through a file and through standard input. It
+checks the expectation on the envelope of the entry point; the envelope against the open output
+snapshot of its command version and, for the current version, against the schema of the same
+type generated for the input direction, where every object is closed, so that the engine writes
+no member its contract does not describe (a test, not a contract, with no file of its own); for
+the current version, each envelope read back into its type and each accepted input, without its
+members set to null, into the input type of its command (ADR 0030 G1); the input hash of every
+case against its own computation; and that the binary prints that envelope byte for byte and
+exits with its code. It also checks that a command line not understood (exit code 2) and an
+input file that cannot be read (exit code 3) print an envelope.
