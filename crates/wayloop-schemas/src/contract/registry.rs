@@ -7,8 +7,12 @@
 //! Beside the contract of each command, the registry holds one [`CommandEntry`] with the
 //! attributes of SPEC-0004 R19 (plan of SPEC-0004, D2). The commands are listed once, by the
 //! macro `__commands!`, which builds [`COMMANDS`] here and the enum `Command` of `wayloop-core`
-//! through [`command_enum!`](crate::command_enum!): adding a command is one entry, one line of
-//! that list and one module of the core.
+//! through [`command_enum!`](crate::command_enum!). Adding a command takes, in this crate, its
+//! input and data types in `commands/`, its output registration and types in `contract::TYPES`,
+//! its contract with `command!`, its entry and one line of `__commands!`; in the core, its
+//! module in `command/` and its arm in `command::ran`; then its contract cases `minimal.json`
+//! and `maximal.json`, `just generate`, its reference page and a release fragment. The skill
+//! `add-command` (`.agents/skills/add-command/SKILL.md`) gives every step.
 
 use core::num::NonZeroU32;
 
@@ -407,14 +411,29 @@ pub const STEPS_ENTRY: CommandEntry = CommandEntry {
 /// The command `validate` (SPEC-0004, section Commands; its data: SPEC-0001).
 pub const VALIDATE_ENTRY: CommandEntry = CommandEntry {
     contract: &VALIDATE,
+    reads_ledger: false,
+    changes: &[],
+    runs_loop: false,
+    pageable: None,
     owner: "SPEC-0001",
-    ..STEPS_ENTRY
+    person_only: false,
+    idempotent: true,
+    destructive: false,
+    status: CommandStatus::Preview,
 };
 
 /// The command `version` (SPEC-0004, section Commands).
 pub const VERSION_ENTRY: CommandEntry = CommandEntry {
     contract: &VERSION,
-    ..STEPS_ENTRY
+    reads_ledger: false,
+    changes: &[],
+    runs_loop: false,
+    pageable: None,
+    owner: "SPEC-0004",
+    person_only: false,
+    idempotent: true,
+    destructive: false,
+    status: CommandStatus::Preview,
 };
 
 /// The one list of the commands of the registry, in the byte order of their identifiers, each
