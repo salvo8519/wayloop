@@ -39,10 +39,49 @@ from idea to merged code, in your issues, with the autonomy you choose.
 
 ---
 
-> Status: pre-alpha. There is no release yet. The design is recorded in the
-> [architecture decisions](https://salvo8519.github.io/wayloop/project/adr/) and the
-> [specifications](specs/README.md); what comes next is in the
+> Status: pre-alpha, no release yet. The engine is being built in the open: what already
+> runs is in [What works today](#what-works-today), what comes next in the
 > [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+
+## What works today
+
+The deterministic engine is about 50,000 lines of Rust with more than 800 tests, built from four
+approved specifications.
+
+- **`wayloop validate`** reads the briefs, specifications and roadmap of a project and checks
+  them against their versioned schemas. Every error names the file, the line, the accepted
+  values and the correction to write, in JSON that an agent can apply without guessing.
+- **The state machine of the issue cycle**: the full table of about 60 transitions, with their
+  guards, named conditions and autonomy profiles, checked line by line against the
+  specification.
+- **The ledger**: append-only lines, hash-chained, with a verifier that detects a broken or
+  foreign chain.
+- **JSON contracts**: `validate` answers in a versioned envelope with stable error codes and
+  exit codes; the other commands move to the same envelope next.
+
+A misspelt status in a specification:
+
+```text
+$ wayloop validate specs/0001-demo/spec.md
+```
+
+```json
+{
+  "code": "artifact_schema",
+  "message": "The value must be one of \"draft\", \"approved\", \"surveyed\", \"implementing\", \"done\", \"superseded\".",
+  "pointer": "/status",
+  "expected": ["draft", "approved", "surveyed", "implementing", "done", "superseded"],
+  "fix": "draft",
+  "source": { "file": "specs/0001-demo/spec.md", "line": 5 }
+}
+```
+
+The output is shortened to the error; the full envelope also carries the command, the
+diagnostics and the versions. The exit code is 1.
+
+**In progress**, towards an end-to-end demonstration: `wayloop init` creates a project, one
+issue runs its whole cycle on local fixtures with every decision recorded in the ledger, and
+`wayloop next` and `wayloop status` show the ready work and the state.
 
 ## Why Wayloop
 
@@ -66,24 +105,44 @@ in [How the loop works](https://salvo8519.github.io/wayloop/concepts/the-loop/).
 
 ## Install
 
-Wayloop has no release yet, so there is nothing to install; the work towards the first
-release is in the [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+There is no release yet. Build from source with Rust stable:
+
+```text
+git clone https://github.com/salvo8519/wayloop.git
+cd wayloop
+cargo build --release -p wayloop-cli
+```
+
+The binary is `target/release/wayloop`.
 
 ## Quickstart
 
-Not available yet: there is no release to run; see the
-[roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+From the root of a project that keeps its plan in Wayloop's layout (this repository is one):
+
+```text
+wayloop validate
+```
+
+With no path, it reads every brief, specification and roadmap of the project and prints one
+JSON envelope: the documents found, or the errors with their corrections.
 
 ## Use it from an AI agent
 
-Not available yet: the engine exposes no tools to agents; see the
+An agent runs the binary and reads its JSON: every output has the same envelope, with stable
+error codes, a JSON pointer and the correction to write. An MCP server and installable skills,
+generated from the same command registry, are in the
 [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 ## Commands
 
-No command is released yet. A build from source answers `wayloop version` and `wayloop steps`
-([reference](https://salvo8519.github.io/wayloop/reference/)); the commands of the loop are in
-the [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+| Command | What it does |
+| --- | --- |
+| `wayloop validate [<path>...]` | Checks briefs, specifications and the roadmap; reports errors with their corrections |
+| `wayloop validate --input <file>` | Checks a canonical JSON input, for agents and other channels |
+| `wayloop version`, `wayloop steps` | The engine version and the steps of the issue cycle |
+
+The [reference](https://salvo8519.github.io/wayloop/reference/) describes each command; the
+commands of the loop are in the [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 ## Architecture
 
@@ -92,7 +151,9 @@ write the state by hand ([ADR 0001](https://salvo8519.github.io/wayloop/project/
 
 | Part | Path | What it does today |
 | --- | --- | --- |
-| Core | [`crates/wayloop-core`](crates/wayloop-core) | Rust library with no I/O. It fixes the vocabulary of the issue cycle: nine steps in order, their stable identifiers, and which step is an approval state. |
+| Core | [`crates/wayloop-core`](crates/wayloop-core) | Rust library with no I/O and all the decision logic: the artifact model and its validation, the state machine of the issue cycle, the encoding and verification of the ledger. |
+| Contracts | [`crates/wayloop-schemas`](crates/wayloop-schemas) | The types of every versioned JSON contract, from which the schemas in [`schemas/`](schemas) are generated. |
+| Runtime | [`crates/wayloop-runtime`](crates/wayloop-runtime) | Reads the files of a project and the ledger for the core. Decides nothing. |
 | Command line | [`crates/wayloop-cli`](crates/wayloop-cli) | The `wayloop` binary, an adapter only: it parses arguments, calls the core and prints JSON. |
 | Agent content | [`.agents/`](.agents) | Roles and skills in the open Agent Skills format, with generated mirrors for Claude Code. They are used to build Wayloop itself. |
 | Process | [`roadmap/`](roadmap), [`specs/`](specs), [`sprints/`](sprints), [`scripts/`](scripts) | The plan as code, synchronised with the GitHub issues; specifications with numbered requirements; sprint lanes of disjoint paths; the checks run by CI. |

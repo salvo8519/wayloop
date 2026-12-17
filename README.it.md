@@ -1,4 +1,4 @@
-<!-- i18n source: README.md source_hash: 467f19f0632d -->
+<!-- i18n source: README.md source_hash: af043894d167 -->
 <div align="center">
 
 <a href="https://salvo8519.github.io/wayloop/it/">
@@ -40,10 +40,49 @@ dall'idea al codice unito, dentro le tue issue, con l'autonomia che scegli.
 
 ---
 
-> Stato: pre-alpha. Non c'è ancora una release. Il progetto è registrato nelle
-> [decisioni di architettura](https://salvo8519.github.io/wayloop/project/adr/) e nelle
-> [specifiche](specs/README.md); ciò che viene dopo è nella
+> Stato: pre-alpha, nessuna release ancora. Il motore si costruisce in pubblico: ciò che
+> funziona già è in [Cosa funziona oggi](#cosa-funziona-oggi), ciò che viene dopo nella
 > [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+
+## Cosa funziona oggi
+
+Il motore deterministico conta circa 50.000 righe di Rust e oltre 800 test, costruiti a
+partire da quattro specifiche approvate.
+
+- **`wayloop validate`** legge brief, specifiche e roadmap di un progetto e li controlla
+  contro i loro schemi versionati. Ogni errore indica il file, la riga, i valori ammessi e la
+  correzione da scrivere, in JSON che un agente può applicare senza indovinare.
+- **La macchina a stati del ciclo di un'issue**: la tabella completa di circa 60 transizioni,
+  con guardie, condizioni nominate e profili di autonomia, verificata riga per riga contro la
+  specifica.
+- **Il ledger**: righe solo in aggiunta, concatenate con hash, con un verificatore che
+  riconosce una catena rotta o di formato estraneo.
+- **Contratti JSON**: `validate` risponde in un envelope versionato con codici di errore e
+  codici di uscita stabili; gli altri comandi passano allo stesso envelope a seguire.
+
+Uno stato scritto male in una specifica:
+
+```text
+$ wayloop validate specs/0001-demo/spec.md
+```
+
+```json
+{
+  "code": "artifact_schema",
+  "message": "The value must be one of \"draft\", \"approved\", \"surveyed\", \"implementing\", \"done\", \"superseded\".",
+  "pointer": "/status",
+  "expected": ["draft", "approved", "surveyed", "implementing", "done", "superseded"],
+  "fix": "draft",
+  "source": { "file": "specs/0001-demo/spec.md", "line": 5 }
+}
+```
+
+L'output è ridotto all'errore; l'envelope completo riporta anche il comando, la diagnostica e le
+versioni. Il codice di uscita è 1.
+
+**In corso**, verso una dimostrazione completa: `wayloop init` crea un progetto, un'issue
+percorre tutto il suo ciclo su fixture locali con ogni decisione registrata nel ledger, e
+`wayloop next` e `wayloop status` mostrano il lavoro pronto e lo stato.
 
 ## Perché Wayloop
 
@@ -70,24 +109,45 @@ progetto è descritto in
 
 ## Installazione
 
-Wayloop non ha ancora una release, quindi non c'è nulla da installare; il lavoro verso la
-prima release è nella [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+Non c'è ancora una release. Si compila dai sorgenti con Rust stable:
+
+```text
+git clone https://github.com/salvo8519/wayloop.git
+cd wayloop
+cargo build --release -p wayloop-cli
+```
+
+Il binario è `target/release/wayloop`.
 
 ## Guida rapida
 
-Non ancora disponibile: non c'è una release da eseguire; vedi la
-[roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+Dalla radice di un progetto che tiene il piano nella struttura di Wayloop (questo repository
+lo fa):
+
+```text
+wayloop validate
+```
+
+Senza percorsi legge ogni brief, specifica e roadmap del progetto e stampa un solo envelope
+JSON: i documenti trovati, oppure gli errori con le loro correzioni.
 
 ## Usarlo da un agente AI
 
-Non ancora disponibile: il motore non espone strumenti agli agenti; vedi la
+Un agente esegue il binario e legge il suo JSON: ogni output ha lo stesso envelope, con codici
+di errore stabili, un JSON pointer e la correzione da scrivere. Un server MCP e skill
+installabili, generati dallo stesso registro dei comandi, sono nella
 [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 ## Comandi
 
-Nessun comando è ancora rilasciato. Una build dai sorgenti risponde a `wayloop version` e
-`wayloop steps` ([riferimento](https://salvo8519.github.io/wayloop/it/reference/)); i comandi
-del loop sono nella [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+| Comando | Cosa fa |
+| --- | --- |
+| `wayloop validate [<path>...]` | Controlla brief, specifiche e roadmap; riporta gli errori con le loro correzioni |
+| `wayloop validate --input <file>` | Controlla un input JSON canonico, per agenti e altri canali |
+| `wayloop version`, `wayloop steps` | La versione del motore e i passi del ciclo di un'issue |
+
+Il [riferimento](https://salvo8519.github.io/wayloop/it/reference/) descrive ogni comando; i
+comandi del loop sono nella [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 ## Architettura
 
@@ -97,7 +157,9 @@ agenti non scrivono mai lo stato a mano
 
 | Parte | Percorso | Cosa fa oggi |
 | --- | --- | --- |
-| Core | [`crates/wayloop-core`](crates/wayloop-core) | Libreria Rust senza I/O. Fissa il vocabolario del ciclo di un'issue: nove passi in ordine, i loro identificativi stabili e quale passo è uno stato di approvazione. |
+| Core | [`crates/wayloop-core`](crates/wayloop-core) | Libreria Rust senza I/O con tutta la logica di decisione: il modello degli artefatti e la sua validazione, la macchina a stati del ciclo di un'issue, la codifica e la verifica del ledger. |
+| Contratti | [`crates/wayloop-schemas`](crates/wayloop-schemas) | I tipi di ogni contratto JSON versionato, da cui sono generati gli schemi in [`schemas/`](schemas). |
+| Runtime | [`crates/wayloop-runtime`](crates/wayloop-runtime) | Legge i file di un progetto e il ledger per il core. Non decide nulla. |
 | Riga di comando | [`crates/wayloop-cli`](crates/wayloop-cli) | Il binario `wayloop`, solo un adattatore: legge gli argomenti, chiama il core e stampa JSON. |
 | Contenuti per agenti | [`.agents/`](.agents) | Ruoli e skill nel formato aperto Agent Skills, con mirror generati per Claude Code. Servono a costruire Wayloop stesso. |
 | Processo | [`roadmap/`](roadmap), [`specs/`](specs), [`sprints/`](sprints), [`scripts/`](scripts) | Il piano come codice, sincronizzato con le issue di GitHub; specifiche con requisiti numerati; corsie degli sprint con percorsi disgiunti; i controlli eseguiti dalla CI. |
