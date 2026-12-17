@@ -142,8 +142,9 @@ pub(crate) fn select(
     chosen
 }
 
-/// The row of the outcome of a result that I52 takes: the row the result would select if it
-/// refuted nothing (I52, "the guards of the row of its outcome").
+/// The row of the outcome of a result that I52 takes: the row the result selects when it
+/// refutes nothing, or the failing row that I12 replaces at the limits of R27 (I52, "the guards
+/// of the row of its outcome").
 fn outcome_row(
     source: Source,
     on: InputKind,
@@ -155,12 +156,10 @@ fn outcome_row(
         .checklist
         .answers
         .retain(|(_, answer)| *answer != Answer::Refute);
-    let Before::Rows(rows) = row(TransitionId::I52)?.before else {
-        return None;
-    };
-    rows.iter()
-        .filter_map(|id| row(*id))
-        .find(|r| selects(r, source, on, issue, &without))
+    match select(source, on, issue, &without).as_slice() {
+        [one] => Some(one.failing.unwrap_or(one.row)),
+        [] | [_, _, ..] => None,
+    }
 }
 
 /// The guards of `selected` that fail, in the order of the column Guard.
@@ -171,7 +170,7 @@ pub(crate) fn failing_guards(
     issue: &IssueView,
     input: &InputView,
 ) -> Vec<GuardId> {
-    let outcome = if selected.row.id == TransitionId::I52 {
+    let outcome = if selected.failing.unwrap_or(selected.row).id == TransitionId::I52 {
         outcome_row(source, on, issue, input)
     } else {
         None

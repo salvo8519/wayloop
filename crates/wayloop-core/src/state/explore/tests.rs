@@ -707,3 +707,28 @@ fn a_result_that_fails_a_guard_is_rejected_under_i28_or_i29_and_a_stale_one_refu
         Outcome::Refused(vec![GuardId::DispatchCurrent.code()])
     );
 }
+
+#[test]
+fn a_refuting_result_at_the_limits_keeps_the_guards_of_its_outcome_row() {
+    // I52 takes the guards of the row of its outcome; at the limits of R27 that row is I14,
+    // replaced by I12, and its guards still apply: a lens without one vote per unit is
+    // rejected with `vote_missing`.
+    let source = Source::Issue(IssueState::Step(IssueStep::Review));
+    let on = InputKind::StepResult(crate::state::transitions::ResultOutcome::Completed);
+    let (mut issue, mut input) = base(source, on);
+    Dim::Dispatch.set(1, &mut issue, &mut input);
+    Dim::Items.set(1, &mut issue, &mut input);
+    Dim::Refutes.set(1, &mut issue, &mut input);
+    input.last_lens = true;
+    input.tally = Some(crate::state::view::Tally::Uncovered);
+    issue.counters.attempts_at_limit = true;
+    assert_eq!(
+        decide(source, on, &issue, &input),
+        Outcome::Row(TransitionId::I52)
+    );
+    input.vote_per_unit = false;
+    assert!(matches!(
+        decide(source, on, &issue, &input),
+        Outcome::Rejected { codes, .. } if codes == vec![GuardId::VotePerUnit.code()]
+    ));
+}
