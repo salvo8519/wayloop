@@ -187,7 +187,7 @@ crates/wayloop-core/src/
   state/codes.rs          the codes of the guards, as constants of Code
   state/guards.rs         one named predicate per guard, each with its Code
   state/selectors.rs      one named predicate per selector, without a code
-  state/conditions.rs     the seven conditions of section Named conditions, one predicate each
+  state/conditions.rs     the eight conditions of section Named conditions, one predicate each
   state/explore/          #[cfg(test)]: model, model step, environment, explorer,
                           properties E1 to E5, regressions, conformance (plan rule 10)
   state/decide.rs         decide
@@ -312,9 +312,10 @@ task applies them, and the review checks them.
     T16 come before `apply` (T5) and every task of `decide`:
     - **Table.** The rows of the slice, I0 to I54 (I52 to I54 added by #376), S1 to S6 and G1 to G7, are one constant table
       (rule 1), kept equal to `spec.md` by the test of AC54, with the map of guards and codes of
-      AC55 (T14). The table also holds the seven conditions of section Named conditions of the
+      AC55 (T14). The table also holds the eight conditions of section Named conditions of the
       specification (`new_head`, `stale_head`, `at_verified_head`, `moved_after_verify`,
-      `verified_head_unpublished`, `required_checks_green`, `required_check_failed`), each
+      `verified_head_unpublished`, `required_checks_green`, `required_check_failed`,
+      `awaiting_required_checks`), each
       defined once and cited by the rows of its column Cited by, so that each condition is one
       predicate in code. A retired row keeps its number, never reused (section Issue transitions);
       I16 and I17 cover a policy with no required check, and a row chained by I15, I22, I26 or I44 records its events

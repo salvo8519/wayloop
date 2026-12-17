@@ -1313,8 +1313,10 @@ fails the verification (I11), with the item in `failing_items`. An item of the k
 `requirement` outside the phase `review` is confirmed only by a verifier of `review`: it is due at
 the first dispatch of `review` that starts after its check, listed in `items_due` of that
 `step_started` and in the brief (SPEC-0008), and the result of that dispatch answers each item
-due (`checklist_confirmation_missing`); an answer to an item that is not due is refused with
-`checklist_item_invalid` and the reason `state`. R49 keeps every verifier of `review` apart from
+due (`checklist_confirmation_missing`); a confirmation of an item that is not due is refused with
+`checklist_item_invalid` and the reason `state`. This rule binds confirmations only: a refutation
+follows R71 alone, so that a verifier of `review` may refute an item already confirmed, which is
+never due (#358, decided by the maintainer on 2026-12-13). R49 keeps every verifier of `review` apart from
 every other executor step of the issue, so that no verifier confirms an item it checked (#376,
 Q41, decided by the maintainer on 2026-11-29: one place confirms the items that only an agent
 can confirm, which leaves fewer points of attack and fewer points to maintain). No item waits
@@ -1912,7 +1914,7 @@ observation is not refused; `readiness`, the code is reported for an issue that 
 | R41 | `revision_stale` | `stale` | refusal | The current revision |
 | R69, I6, I8, I9 | `checklist_items_unchecked` | `missing` | recorded (`result_rejected`) | The identifiers of the items of the phase not checked (#376) |
 | R70 | `checklist_confirmation_missing` | `missing` | recorded (`result_rejected`) | The identifiers of the items of `items_due` of the dispatch of `review` that the result does not answer (#376) |
-| R68, R71, I6 to I9, I13, I14, I27, I38, I52 | `checklist_item_invalid` | `enum`, `missing`, `requires`, `state` | recorded (`result_rejected`) | One meaning: an item of the checklist part of a result that the rules of section Checklists do not admit, at the pointer of the item. `enum`: an item of a phase the step may not declare, with the phases it may declare in `expected` (empty for a lens of `review`); `missing`: an item of `exploration` or `analysis_and_planning` declared without its check; `requires`: a target that the task or the policy does not admit, no `expected`; `state`: an answer to an item that is not due, or a refutation that R71 does not accept, no `expected` (#376, Q39 with critic findings 7 and 8; the reasons, decided by the orchestrator on 2026-11-29 by the maintainer's criterion) |
+| R68, R71, I6 to I9, I13, I14, I27, I38, I52 | `checklist_item_invalid` | `enum`, `missing`, `requires`, `state` | recorded (`result_rejected`) | One meaning: an item of the checklist part of a result that the rules of section Checklists do not admit, at the pointer of the item. `enum`: an item of a phase the step may not declare, with the phases it may declare in `expected` (empty for a lens of `review`); `missing`: an item of `exploration` or `analysis_and_planning` declared without its check; `requires`: a target that the task or the policy does not admit, no `expected`; `state`: a confirmation of an item that is not due, or a refutation that R71 does not accept (#358, decided by the maintainer on 2026-12-13), no `expected` (#376, Q39 with critic findings 7 and 8; the reasons, decided by the orchestrator on 2026-11-29 by the maintainer's criterion) |
 | R73, R19 | `entry_checklist_incomplete` | `missing` | readiness | The members of the entry checklist that are missing: `requirements`, `coverage_planned` or `depends_on` (#376; the area reported by `not_in_lane`, critic finding 20; `complexity` deferred, Q45) |
 | R78, R52, R53 | `verify_checks_empty` | `missing` | refusal | None (#376) |
 | R78, I10 | `checks_incomplete` | `missing` | recorded (`result_rejected`) | The checks of `verify_checks` and the items that `verify` confirms that the result does not report (#376) |
