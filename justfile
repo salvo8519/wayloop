@@ -137,7 +137,16 @@ coverage-floor floor=pure_coverage_floor:
         cargo llvm-cov report --package "$crate" --summary-only --fail-under-lines {{floor}} >/dev/null || { echo "Line coverage of $crate is below the floor of {{floor}} percent: add the missing tests." >&2; exit 1; }
     done
 
-# Mutation testing of the pure crates (cargo-mutants); surviving mutants in target/mutants/mutants.out/missed.txt.
+# The full enumerations of the explorer of the state machine (SPEC-0002 plan rule 10, task T15),
+# ignored in a debug build: every pair of source state and input kind over every model state, and
+# a positive and a negative case of each guard. Release mode, within the time budget of the rule.
+explore:
+    cargo test --release -p wayloop-core --lib state::explore -- --include-ignored
+
+# Mutation testing of the pure crates (cargo-mutants); surviving mutants in
+# target/mutants/mutants.out/missed.txt. Built with the profile `mutants` of Cargo.toml and run
+# with `--include-ignored`, so that the full enumerations of the explorer, ignored in a debug
+# build, also catch mutants.
 # Arguments pass to cargo-mutants: `--in-diff <file>` on a pull request, `--shard k/n` weekly.
 # Every mutant runs the tests of every pure crate: the contract cases of wayloop-schemas live in
 # wayloop-core/tests, and by default cargo-mutants runs only the tests of the mutated package.
@@ -147,7 +156,7 @@ coverage-floor floor=pure_coverage_floor:
 [positional-arguments]
 mutants *args:
     mkdir -p target/mutants
-    cargo mutants $(printf -- '--package %s ' {{pure_crates}}) $(printf -- '--test-package %s ' {{pure_crates}}) --no-shuffle --minimum-test-timeout 60 --output target/mutants "$@"
+    cargo mutants $(printf -- '--package %s ' {{pure_crates}}) $(printf -- '--test-package %s ' {{pure_crates}}) --profile mutants --no-shuffle --minimum-test-timeout 60 --output target/mutants "$@" -- -- --include-ignored
 
 # Format everything.
 fmt:

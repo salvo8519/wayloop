@@ -39,7 +39,7 @@ row I18 | from merge | input pull_request_merged | guards - | before - | to done
 row I19 | from merge | input approval pull_request_review_submitted | guards actor_not_authorised | before - | to build | holds - | attempt yes | records pull_request_review_submitted approval_recorded gate_resolved attempt_failed | effects attempt_plus_one | selectors approval/not:decision_approve not:attempt_limits_reached pull_request_review_submitted/changes_requested pull_request_review_submitted/observed_at_recorded_head
 row I20 | from merge pull_request | input pull_request_checks_completed | guards - | before - | to build | holds - | attempt yes | records pull_request_checks_completed gate_withdrawn attempt_failed | effects attempt_plus_one checks_updated head_pending | selectors check_run_at_the_pull_request not:attempt_limits_reached unless:verified_head_unpublished when:required_check_failed
 row I21 | from pull_request | input pull_request_synchronized | guards head_unchanged | before - | to same | holds - | attempt no | records pull_request_synchronized | effects head_pending_cleared head_recorded | selectors dispatch_is_open observed_head_is_verified pull_request_recorded
-row I22 | from merge pull_request | input pull_request_synchronized | guards head_unchanged | before - | to pull_request | holds - | attempt no | records pull_request_synchronized gate_withdrawn chain:I12|I16|I17|I20|I54 | effects head_pending_cleared head_recorded | selectors not:dispatch_is_open observed_head_is_verified
+row I22 | from merge pull_request | input pull_request_synchronized | guards head_unchanged | before - | to pull_request | holds - | attempt no | records pull_request_synchronized gate_withdrawn chain:I12|I16|I17|I20|I54 | effects head_pending_cleared head_recorded | selectors not:dispatch_is_open observed_head_is_verified pull_request_recorded
 row I23 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input pull_request_checks_completed pull_request_review_submitted | guards - | before - | to same | holds - | attempt no | records pull_request_checks_completed input_ignored | effects seen_checks_kept | selectors pull_request_recorded when:stale_head
 row I24 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input pull_request_merged | guards - | before - | to done | holds - | attempt no | records pull_request_merged issue_done gate_bypassed gate_withdrawn checkout_released reconciliation_required artifact_status_changed coverage_stale issue_base_moved | effects closed_pull_request_dropped holds_cleared released | selectors not_row:I18
 row I25 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input pull_request_closed | guards - | before - | to same | holds pull_request_closed | attempt no | records pull_request_closed gate_withdrawn checkout_released issue_blocked | effects hold:pull_request_closed pull_request_closed_kept released | selectors pull_request_recorded
@@ -71,6 +71,7 @@ row I51 | from pull_request | input pull_request_checks_completed | guards - | b
 row I52 | from build checklist counter_review review | input step_result:completed step_result:question_raised | guards dispatch_stale context_not_fresh checklist_item_invalid checklist_confirmation_missing outcome_row checklist_item_invalid | before I7 I8 I9 I13 I14 I27 I38 | to refuted_step | holds - | attempt yes | records executor_call_recorded ruling_recorded checklist_events step_completed attempt_failed | effects attempt_plus_one dispatch_closed items_reopened review_abandoned verified_head_cleared | selectors dispatch_is_open refutes_item
 row I53 | from build checklist claim counter_review merge open pull_request reanalysis review verify | input branch_changes_observed | guards - | before I43 I48 I50 | to selected_row | holds question reconciliation_required | attempt no | records branch_changes_observed selected_row reconciliation_required issue_blocked gate_opened issue_blocked gate_waived resolution_events | effects changed_paths_recorded hold:question hold:reconciliation_required | selectors status_or_lane_conflict
 row I54 | from pull_request | input chained pull_request_checks_completed | guards - | before - | to same | holds reconciliation_required | attempt no | records pull_request_checks_completed reconciliation_required issue_blocked | effects hold:reconciliation_required pull_request_checks_completed/checks_updated | selectors check_run_at_the_pull_request not:items_confirmed_or_dropped when:at_verified_head when:required_checks_green
+row I55 | from pull_request | input pull_request_synchronized | guards - | before I39 | to same | holds - | attempt no | records pull_request_synchronized | effects - | selectors not:pull_request_recorded
 outside P1 P2 P3 P4 P5 P6 P7 P8 P9 P10 P11 P12 P13 P14 P15 P16 P17
 outcomes step_result | completed question_raised
 condition new_head | rows I21 I22 I26 I39 I41 I43 | errors head_unchanged | elsewhere R37
@@ -162,3 +163,38 @@ evidence command | outside engine I10 | review engine I16 I17
 evidence file | outside engine I10 | review -
 evidence test | outside engine I10 | review -
 evidence requirement | outside agent I13 I14 I27 I38 I52 | review engine I13
+input run_start_requested | class command
+input session_start_requested | class command
+input claim_requested | class command
+input step_requested | class command
+input project_step_requested | class command
+input lease_renewal_requested | class command
+input session_end_requested | class command
+input handover_submitted | class command
+input specification_submitted | class command
+input step_result | class result
+input verification_result | class result
+input executor_failure | class result
+input council_report | class result
+input plan_proposal | class result
+input roadmap_change_proposal | class result
+input counter_review_report | class result
+input plan_observed | class observation
+input branch_changes_observed | class observation
+input brief_submitted | class observation
+input approval | class observation
+input answer | class observation
+input unblock_requested | class observation
+input stop_requested | class observation
+input status_change_requested | class observation
+input pull_request_opened | class observation
+input pull_request_synchronized | class observation
+input pull_request_checks_completed | class observation
+input pull_request_review_submitted | class observation
+input pull_request_merged | class observation
+input pull_request_closed | class observation
+input pull_request_reopened | class observation
+input issue_closed | class observation
+input issue_reopened | class observation
+input default_branch_pushed | class observation
+input tracker_block_invalid | class observation

@@ -6,13 +6,16 @@
 //! - [`confirmation`], the column Confirmed by of the table Evidence kinds. The evidence given
 //!   when an item is checked, the column Evidence of that table, is
 //!   [`EvidenceForm::of`](wayloop_schemas::event::checklist::EvidenceForm::of), a contract of
-//!   `wayloop-schemas`, not repeated here.
+//!   `wayloop-schemas`, not repeated here;
+//! - the predicates of the rules R68 to R72 and R87 on the views of an issue and of a result
+//!   (task T15), which the guards and selectors of the checklist call.
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::checklist::ConfirmationSource;
 use wayloop_schemas::state::{CyclePhase, EvidenceKind, IssueState};
 
 use super::transitions::TransitionId;
+use super::view::{Answer, InputView, IssueView, ItemState, ItemView};
 
 /// Who checks the items of a cycle phase (table Cycle phases, column Items checked by).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,5 +124,412 @@ pub const fn confirmation(kind: EvidenceKind, phase: CyclePhase) -> Option<Confi
                 TransitionId::I52,
             ],
         }),
+    }
+}
+
+/// The row of the table Cycle phases that spans `state`.
+#[must_use]
+pub fn phase_row(state: IssueState) -> Option<&'static PhaseRow> {
+    CYCLE_PHASES.iter().find(|row| row.states.contains(&state))
+}
+
+/// The cycle phase of `step` (R68).
+#[must_use]
+pub fn phase_of(step: IssueStep) -> Option<CyclePhase> {
+    phase_row(IssueState::Step(step)).map(|row| row.phase)
+}
+
+/// Whether the result of `step` checks the items of `phase` (table Cycle phases, column Items
+/// checked by).
+fn checks_phase(step: IssueStep, phase: CyclePhase) -> bool {
+    CYCLE_PHASES.iter().any(|row| {
+        row.phase == phase
+            && match row.checked_by {
+                CheckedBy::Results(steps) => steps.contains(&step),
+                CheckedBy::Engine => false,
+            }
+    })
+}
+
+/// Whether the result of `step` may declare an item of `phase` (section Checklists, Sources of
+/// the items): its own phase, and for `checklist` also `development`; the agents of `review`
+/// declare none.
+fn declares(step: IssueStep, phase: CyclePhase) -> bool {
+    checks_phase(step, phase) || (step == IssueStep::Checklist && phase == CyclePhase::Development)
+}
+
+/// Whether an item of `phase` is checked in the result that declares it: those of
+/// `exploration` and `analysis_and_planning`, which no later step of the phase would check.
+const fn checked_when_declared(phase: CyclePhase) -> bool {
+    matches!(
+        phase,
+        CyclePhase::Exploration | CyclePhase::AnalysisAndPlanning
+    )
+}
+
+/// R68, R69, R70: every item the result declares, checks or confirms is one that section
+/// Checklists admits. A declared item is of a phase its step declares, with a target the task or
+/// the policy admits; it is checked in the same result only by a step that checks its phase, and
+/// is checked at once when it is of `exploration` or `analysis_and_planning`; a checked item is
+/// open and of a phase whose items the step checks; a confirmed item is due at the dispatch of
+/// `review` (`items_due`). The refutations are admitted by [`refutations_admitted`] (R71), the
+/// guard of I52, the one row that takes a result that refutes.
+#[must_use]
+pub fn items_admitted(issue: &IssueView, input: &InputView) -> bool {
+    let Some(step) = input.step else {
+        return input.checklist.declared.is_empty() && input.checklist.answers.is_empty();
+    };
+    let declared = input.checklist.declared.iter().all(|item| {
+        declares(step, item.phase)
+            && item.target_admitted
+            && if item.checked {
+                checks_phase(step, item.phase)
+            } else {
+                !checked_when_declared(item.phase)
+            }
+    });
+    let answered = input.checklist.answers.iter().all(|(at, answer)| {
+        let Some(item) = issue.items.get(*at) else {
+            return false;
+        };
+        match answer {
+            Answer::Check => item.state == ItemState::Open && checks_phase(step, item.phase),
+            Answer::Confirm => step == IssueStep::Review && issue.items_due.contains(at),
+            Answer::Refute => true,
+        }
+    });
+    declared && answered
+}
+
+/// R70: a result of a dispatch of `review` answers every item of `items_due` with `confirmed`
+/// or `refuted`; a result of any other step has no item due.
+#[must_use]
+pub fn items_due_answered(issue: &IssueView, input: &InputView) -> bool {
+    input.step != Some(IssueStep::Review)
+        || issue.items_due.iter().all(|due| {
+            input
+                .checklist
+                .answers
+                .iter()
+                .any(|(at, answer)| at == due && matches!(answer, Answer::Confirm | Answer::Refute))
+        })
+}
+
+/// R69: after the result, every item of the cycle phase of its step is checked: declared and
+/// checked in the result, checked by it, or already checked, confirmed or dropped.
+#[must_use]
+pub fn phase_items_checked(issue: &IssueView, input: &InputView) -> bool {
+    let Some(phase) = input.step.and_then(phase_of) else {
+        return true;
+    };
+    let declared = input
+        .checklist
+        .declared
+        .iter()
+        .all(|item| item.phase != phase || item.checked);
+    let held = issue.items.iter().enumerate().all(|(at, item)| {
+        item.phase != phase
+            || item.state != ItemState::Open
+            || input
+                .checklist
+                .answers
+                .iter()
+                .any(|(answered, answer)| *answered == at && *answer == Answer::Check)
+    });
+    declared && held
+}
+
+/// R71: each item the result refutes was checked by another agent, and, when it is confirmed,
+/// the result is of a dispatch of `review`; an open or dropped item is never refuted.
+#[must_use]
+pub fn refutations_admitted(issue: &IssueView, input: &InputView) -> bool {
+    input
+        .checklist
+        .answers
+        .iter()
+        .filter(|(_, answer)| *answer == Answer::Refute)
+        .all(|(at, _)| {
+            issue.items.get(*at).is_some_and(|item| match item.state {
+                ItemState::Checked => item.checked_by != input.agent,
+                ItemState::Confirmed => {
+                    item.checked_by != input.agent && input.step == Some(IssueStep::Review)
+                }
+                ItemState::Open | ItemState::Dropped => false,
+            })
+        })
+}
+
+/// R71: the result refutes at least one item.
+#[must_use]
+pub fn refutes_an_item(input: &InputView) -> bool {
+    input
+        .checklist
+        .answers
+        .iter()
+        .any(|(_, answer)| *answer == Answer::Refute)
+}
+
+/// Whether the item counts for the merge: every item other than the `command` items of the
+/// phase `review`, which I16 and I17 confirm themselves.
+fn counts_before_merge(item: &ItemView) -> bool {
+    !(item.kind == EvidenceKind::Command && item.phase == CyclePhase::Review)
+}
+
+/// R70, R87: every item of the checklist other than the `command` items of the phase `review`
+/// is confirmed or dropped, a dropped item counting as confirmed.
+#[must_use]
+pub fn confirmed_or_dropped(issue: &IssueView) -> bool {
+    issue
+        .items
+        .iter()
+        .filter(|item| counts_before_merge(item))
+        .all(|item| matches!(item.state, ItemState::Confirmed | ItemState::Dropped))
+}
+
+/// R72: the tier may skip `review` only while every item checked and not yet confirmed is of a
+/// kind that `verify` confirms: an item of the kind `requirement` that is checked and not
+/// confirmed prevents the skip, since only a verifier of `review` can confirm it.
+#[must_use]
+pub fn review_skip_allowed(issue: &IssueView) -> bool {
+    !issue
+        .items
+        .iter()
+        .any(|item| item.state == ItemState::Checked && item.kind == EvidenceKind::Requirement)
+}
+
+#[cfg(test)]
+mod tests {
+    use wayloop_schemas::IssueStep;
+    use wayloop_schemas::event::machine::InputName;
+    use wayloop_schemas::state::{CyclePhase, EvidenceKind, IssueState};
+
+    use super::{
+        confirmed_or_dropped, items_admitted, items_due_answered, phase_items_checked,
+        refutations_admitted, review_skip_allowed,
+    };
+    use crate::state::view::{Agent, Answer, Declared, InputView, IssueView, ItemState, ItemView};
+
+    const AUTHOR: Agent = Agent(1);
+    const VERIFIER: Agent = Agent(2);
+
+    fn item(phase: CyclePhase, kind: EvidenceKind, state: ItemState) -> ItemView {
+        ItemView {
+            phase,
+            kind,
+            state,
+            checked_by: (state != ItemState::Open).then_some(AUTHOR),
+        }
+    }
+
+    fn result(step: IssueStep, agent: Agent) -> InputView {
+        let mut input = InputView::new(InputName::StepResult);
+        input.step = Some(step);
+        input.agent = Some(agent);
+        input
+    }
+
+    fn declared(phase: CyclePhase, checked: bool) -> Declared {
+        Declared {
+            phase,
+            kind: EvidenceKind::Requirement,
+            target_admitted: true,
+            checked,
+        }
+    }
+
+    #[test]
+    fn a_result_declares_only_items_of_the_phases_its_step_declares() {
+        // R68, section Checklists, Sources of the items.
+        let issue = IssueView::default();
+        let mut input = result(IssueStep::Checklist, AUTHOR);
+        input.checklist.declared = vec![
+            declared(CyclePhase::AnalysisAndPlanning, true),
+            declared(CyclePhase::Development, false),
+        ];
+        assert!(items_admitted(&issue, &input));
+        input.checklist.declared = vec![declared(CyclePhase::Development, true)];
+        assert!(
+            !items_admitted(&issue, &input),
+            "an item of development checked by the step that only declares it"
+        );
+        input.checklist.declared = vec![declared(CyclePhase::Review, false)];
+        assert!(
+            !items_admitted(&issue, &input),
+            "a phase the step does not declare"
+        );
+        input.checklist.declared = vec![declared(CyclePhase::AnalysisAndPlanning, false)];
+        assert!(
+            !items_admitted(&issue, &input),
+            "declared without its check"
+        );
+        let mut target = declared(CyclePhase::Development, false);
+        target.target_admitted = false;
+        input.checklist.declared = vec![target];
+        assert!(!items_admitted(&issue, &input), "a target not admitted");
+        let mut review = result(IssueStep::Review, VERIFIER);
+        review.checklist.declared = vec![declared(CyclePhase::Review, false)];
+        assert!(
+            !items_admitted(&issue, &review),
+            "the agents of review declare none"
+        );
+    }
+
+    #[test]
+    fn an_item_is_checked_by_the_step_of_its_phase_and_confirmed_only_when_due() {
+        // R69, R70.
+        let mut issue = IssueView {
+            items: vec![
+                item(CyclePhase::Development, EvidenceKind::Test, ItemState::Open),
+                item(
+                    CyclePhase::Development,
+                    EvidenceKind::Requirement,
+                    ItemState::Checked,
+                ),
+            ],
+            ..IssueView::default()
+        };
+        let mut build = result(IssueStep::Build, AUTHOR);
+        build.checklist.answers = vec![(0, Answer::Check)];
+        assert!(items_admitted(&issue, &build));
+        let mut checklist = result(IssueStep::Checklist, AUTHOR);
+        checklist.checklist.answers = vec![(0, Answer::Check)];
+        assert!(
+            !items_admitted(&issue, &checklist),
+            "checklist does not check development"
+        );
+        build.checklist.answers = vec![(1, Answer::Check)];
+        assert!(!items_admitted(&issue, &build), "an item already checked");
+        build.checklist.answers = vec![(1, Answer::Confirm)];
+        assert!(
+            !items_admitted(&issue, &build),
+            "only a verifier of review confirms"
+        );
+        let mut review = result(IssueStep::Review, VERIFIER);
+        review.checklist.answers = vec![(1, Answer::Confirm)];
+        assert!(!items_admitted(&issue, &review), "an item not due");
+        issue.state = IssueState::Step(IssueStep::Review);
+        issue.items_due.insert(1);
+        assert!(items_admitted(&issue, &review));
+        assert!(items_due_answered(&issue, &review));
+        review.checklist.answers.clear();
+        assert!(
+            !items_due_answered(&issue, &review),
+            "an item due without its answer"
+        );
+        assert!(
+            items_due_answered(&issue, &build),
+            "no step but review has items due"
+        );
+        build.checklist.answers = vec![(7, Answer::Check)];
+        assert!(
+            !items_admitted(&issue, &build),
+            "an item that does not exist"
+        );
+    }
+
+    #[test]
+    fn a_step_leaves_its_phase_only_with_every_item_of_it_checked() {
+        // R69.
+        let issue = IssueView {
+            items: vec![item(
+                CyclePhase::Development,
+                EvidenceKind::Test,
+                ItemState::Open,
+            )],
+            ..IssueView::default()
+        };
+        let mut build = result(IssueStep::Build, AUTHOR);
+        assert!(!phase_items_checked(&issue, &build));
+        build.checklist.answers = vec![(0, Answer::Check)];
+        assert!(phase_items_checked(&issue, &build));
+        build.checklist.declared = vec![declared(CyclePhase::Development, false)];
+        assert!(
+            !phase_items_checked(&issue, &build),
+            "a declared item left unchecked"
+        );
+        let checklist = result(IssueStep::Checklist, AUTHOR);
+        assert!(phase_items_checked(&issue, &checklist), "another phase");
+    }
+
+    #[test]
+    fn a_refutation_comes_from_another_agent_and_of_a_confirmed_item_from_review() {
+        // R71.
+        let issue = IssueView {
+            items: vec![
+                item(
+                    CyclePhase::Development,
+                    EvidenceKind::Test,
+                    ItemState::Checked,
+                ),
+                item(
+                    CyclePhase::Development,
+                    EvidenceKind::Test,
+                    ItemState::Confirmed,
+                ),
+                item(CyclePhase::Development, EvidenceKind::Test, ItemState::Open),
+                item(
+                    CyclePhase::Development,
+                    EvidenceKind::Test,
+                    ItemState::Dropped,
+                ),
+            ],
+            ..IssueView::default()
+        };
+        let refute = |step, agent, at| {
+            let mut input = result(step, agent);
+            input.checklist.answers = vec![(at, Answer::Refute)];
+            refutations_admitted(&issue, &input)
+        };
+        assert!(refute(IssueStep::Build, VERIFIER, 0));
+        assert!(
+            !refute(IssueStep::Build, AUTHOR, 0),
+            "the agent that checked it"
+        );
+        assert!(
+            !refute(IssueStep::Build, VERIFIER, 1),
+            "confirmed, outside review"
+        );
+        assert!(refute(IssueStep::Review, VERIFIER, 1));
+        assert!(!refute(IssueStep::Review, VERIFIER, 2), "an open item");
+        assert!(!refute(IssueStep::Review, VERIFIER, 3), "a dropped item");
+    }
+
+    #[test]
+    fn the_merge_waits_for_every_item_but_the_commands_of_review_and_a_dropped_one_counts() {
+        // R70, R87, R72.
+        let mut issue = IssueView {
+            items: vec![
+                item(CyclePhase::Review, EvidenceKind::Command, ItemState::Open),
+                item(
+                    CyclePhase::Development,
+                    EvidenceKind::Command,
+                    ItemState::Dropped,
+                ),
+                item(
+                    CyclePhase::Development,
+                    EvidenceKind::Test,
+                    ItemState::Confirmed,
+                ),
+            ],
+            ..IssueView::default()
+        };
+        assert!(confirmed_or_dropped(&issue));
+        assert!(review_skip_allowed(&issue));
+        issue.items.push(item(
+            CyclePhase::Development,
+            EvidenceKind::File,
+            ItemState::Checked,
+        ));
+        assert!(!confirmed_or_dropped(&issue));
+        assert!(review_skip_allowed(&issue), "verify confirms a file item");
+        issue.items.push(item(
+            CyclePhase::AnalysisAndPlanning,
+            EvidenceKind::Requirement,
+            ItemState::Checked,
+        ));
+        assert!(
+            !review_skip_allowed(&issue),
+            "only review confirms a requirement"
+        );
     }
 }

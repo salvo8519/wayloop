@@ -1,9 +1,16 @@
 //! The named conditions of SPEC-0002, section Named conditions: each defined once, cited by its
-//! name, never restated by a row (R55). The predicate of each, on the view of one issue, comes
-//! with task T15; here each condition holds the places that cite it outside the transition
-//! table. The rows that cite it are those whose [`conditions`](super::transitions::Transition)
-//! name it, and the codes that cite it are those of the guards and rules whose
+//! name, never restated by a row (R55). Each is one predicate on the views of one issue and of an
+//! input, [`ConditionId::holds`] (task T15), which the guards and selectors that cite it call;
+//! each also holds the places that cite it outside the transition table. The rows that cite it
+//! are those whose [`conditions`](super::transitions::Transition) name it, and the codes that
+//! cite it are those of the guards and rules whose
 //! [`condition`](super::guards::GuardId::condition) it is.
+
+use wayloop_schemas::IssueStep;
+use wayloop_schemas::event::kinds::CheckConclusion;
+use wayloop_schemas::state::IssueState;
+
+use super::view::{Head, InputView, IssueView};
 
 wayloop_schemas::closed_enum! {
     /// A named condition of section Named conditions.
@@ -54,4 +61,76 @@ impl ConditionId {
             Self::AwaitingRequiredChecks => &["R38", "field `checks_wait`", "section Stop reasons"],
         }
     }
+}
+
+impl ConditionId {
+    /// Whether the condition holds for `issue` and `input`. The head `h` of `new_head(h)` and
+    /// `stale_head(h)` is the head the input names, and neither holds for an input that names
+    /// none. `required_checks_green` and `required_check_failed` read `checks` after a check run
+    /// at the recorded head is applied, as a row decided on that run reads them (second
+    /// counter-review B3).
+    #[must_use]
+    pub fn holds(self, issue: &IssueView, input: &InputView) -> bool {
+        let recorded = issue.recorded_head();
+        match self {
+            Self::NewHead => input.head.is_some_and(|h| recorded != Some(h)),
+            Self::StaleHead => input
+                .head
+                .is_some_and(|h| issue.in_heads(h) && recorded != Some(h)),
+            Self::AtVerifiedHead => Head::same(recorded, issue.verified_head),
+            Self::MovedAfterVerify => {
+                let (Some(head), Some(verified)) = (recorded, issue.verified_head) else {
+                    return false;
+                };
+                issue.in_heads(verified) && head != verified
+            }
+            Self::VerifiedHeadUnpublished => issue
+                .verified_head
+                .is_some_and(|verified| !issue.in_heads(verified)),
+            Self::RequiredChecksGreen => {
+                checks_after(issue, input).all(|c| c == Some(CheckConclusion::Success))
+            }
+            Self::RequiredCheckFailed => checks_after(issue, input).any(|c| {
+                matches!(
+                    c,
+                    Some(CheckConclusion::Failure | CheckConclusion::TimedOut)
+                )
+            }),
+            Self::AwaitingRequiredChecks => {
+                issue.state == IssueState::Step(IssueStep::PullRequest)
+                    && !issue.dispatch_open
+                    && issue
+                        .pull_request
+                        .as_ref()
+                        .is_some_and(|pr| !pr.head_pending)
+                    && issue.pull_request_pass_completed
+                    && Self::AtVerifiedHead.holds(issue, input)
+                    && !Self::RequiredChecksGreen.holds(issue, input)
+                    && !Self::RequiredCheckFailed.holds(issue, input)
+            }
+        }
+    }
+}
+
+/// The conclusion of each required check in `checks` after the input: a check run at the
+/// recorded head is applied over `checks`, a check it does not report and a `cancelled`
+/// conclusion leaving the entry unchanged (R38); any other input leaves `checks` as it is.
+fn checks_after<'a>(
+    issue: &'a IssueView,
+    input: &'a InputView,
+) -> impl Iterator<Item = Option<CheckConclusion>> + 'a {
+    let applies = issue
+        .recorded_head()
+        .is_some_and(|head| input.is_check_run_at(head));
+    issue.checks.iter().enumerate().map(move |(i, held)| {
+        let run = if applies {
+            input.run.get(i).copied().flatten()
+        } else {
+            None
+        };
+        match run {
+            Some(CheckConclusion::Cancelled) | None => *held,
+            Some(conclusion) => Some(conclusion),
+        }
+    })
 }

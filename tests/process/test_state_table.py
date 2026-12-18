@@ -1155,6 +1155,15 @@ def outcome_lines() -> list[str]:
     return ["outcomes step_result | " + " ".join(sorted(outcomes))]
 
 
+def input_lines() -> list[str]:
+    """The class of each input of the table Inputs (R4): the first word of its column Class."""
+    lines: list[str] = []
+    for cells in INPUT_ROWS:
+        input_class = cells[1].split(",")[0].split()[0].lower()
+        lines.extend(f"input {name} | class {input_class}" for name in TICKED.findall(cells[0]))
+    return lines
+
+
 def specification_lines() -> list[str]:
     """Every line the copy must hold, in its order."""
     return [
@@ -1164,6 +1173,7 @@ def specification_lines() -> list[str]:
         *code_lines(),
         *profile_lines(),
         *checklist_lines(),
+        *input_lines(),
     ]
 
 

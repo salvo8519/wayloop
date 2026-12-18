@@ -2,10 +2,21 @@
 //! between rows of one source state and input, and never refuse, so they have no code. A
 //! selector is either written "Selector:" in the column Guard of its row, or is a condition that
 //! the columns From and Input name to pick the row: the presence of the pull request and of the
-//! dispatch, a hold, or the head an observation names. The predicates come with task T15.
+//! dispatch, a hold, or the head an observation names. Each is one predicate on the views of an
+//! issue and of an input, [`SelectorId::holds`] (task T15); [`selects`] evaluates the clauses of
+//! a row.
 
+use wayloop_schemas::IssueStep;
+use wayloop_schemas::state::{GateKind, HoldReason, IssueState};
+
+use super::checklist;
 use super::conditions::ConditionId;
-use super::transitions::{InputKind, TransitionId};
+use super::profiles::{FLOOR, GateClass};
+use super::transitions::{
+    EVALUATED_BY_G6, GatePhase, GuardContext, InputKind, Source, Transition, TransitionId,
+    counts_a_turn, row,
+};
+use super::view::{Head, InputView, IssueView, Tally};
 
 wayloop_schemas::closed_enum! {
     /// A selector: a named predicate without a code.
@@ -178,6 +189,150 @@ impl SelectorId {
     }
 }
 
+impl SelectorId {
+    /// Whether the selector holds for `issue` and `input` (R55, plan rule 4). A selector that
+    /// reads a named condition calls it ([`SelectorId::conditions`]).
+    #[must_use]
+    pub fn holds(self, issue: &IssueView, input: &InputView) -> bool {
+        let condition = |c: ConditionId| c.holds(issue, input);
+        let observed_at_recorded = Head::same(input.head, issue.recorded_head());
+        let observed_at_verified = Head::same(input.head, issue.verified_head);
+        match self {
+            Self::ExternalIdRecorded => input.external_id_recorded,
+            Self::InconsistentWithTerminalState => input.inconsistent_with_terminal_state,
+            Self::PullRequestRecorded => issue.pull_request.is_some(),
+            Self::DispatchIsOpen => issue.dispatch_open,
+            Self::AtPullRequest => issue.state == IssueState::Step(IssueStep::PullRequest),
+            Self::Held => !issue.holds.is_empty(),
+            Self::LeaseEndReached => input.lease_end_reached,
+            Self::PullRequestClosesIssue => input.closes_issue,
+            Self::HeldPullRequestClosed => issue.holds.contains(&HoldReason::PullRequestClosed),
+            Self::ReopensClosedPullRequest => input.reopens_closed_pull_request,
+            Self::TurnLimitReached => input.step.is_some_and(|step| {
+                counts_a_turn(step)
+                    && issue.counters.turns_at_limit
+                    && !(step == IssueStep::Review && input.covered_by_reserve)
+            }),
+            Self::NoCoverageUnit => issue.no_coverage_unit,
+            Self::VerificationPassed => input.verification_passed,
+            Self::AttemptLimitsReached => issue.counters.attempts_at_limit,
+            Self::RetriesExhausted => issue.counters.retries_at_limit,
+            Self::LensPendingOrAllCovered => {
+                !input.last_lens || input.tally == Some(Tally::Covered)
+            }
+            Self::LastLens => input.last_lens,
+            Self::TallyUncovered => input.tally == Some(Tally::Uncovered),
+            Self::TallyNeedsValidation => input.tally == Some(Tally::NeedsValidation),
+            Self::ObservedHeadIsVerified => observed_at_verified,
+            Self::ReviewAtVerifiedHead => {
+                issue.state != IssueState::Step(IssueStep::Review) || observed_at_verified
+            }
+            Self::ObservedAtRecordedHead | Self::MergedAtRecordedHead => observed_at_recorded,
+            Self::CheckRunAtThePullRequest => {
+                issue.pull_request.is_some() && !issue.dispatch_open && observed_at_recorded
+            }
+            Self::HeadNotInHeads => {
+                issue.pull_request.is_some() && input.head.is_some_and(|h| !issue.in_heads(h))
+            }
+            Self::NoFailureAtMerge => {
+                issue.state != IssueState::Step(IssueStep::Merge)
+                    || !condition(ConditionId::RequiredCheckFailed)
+            }
+            Self::MergeGateKept => {
+                !(class_waived(issue, GateClass::Merge(issue.tier)) && merge_waivable(issue))
+            }
+            Self::ItemsConfirmedOrDropped => checklist::confirmed_or_dropped(issue),
+            Self::ChecksUndecidedOrUnpublished => {
+                (!condition(ConditionId::RequiredChecksGreen)
+                    && !condition(ConditionId::RequiredCheckFailed))
+                    || condition(ConditionId::VerifiedHeadUnpublished)
+            }
+            Self::MergeGateApprovedOrWaived => issue.merge_gate_passed,
+            Self::ClosedByPullRequest => input.by_pull_request,
+            Self::TierSmall => input.tier_small,
+            Self::RefutesItem => checklist::refutes_an_item(input),
+            Self::StatusOrLaneConflict => input.status_or_lane_conflict,
+            Self::HandoverCarried => input.handover_carried,
+            Self::GuardsFail => guards_fail(issue, input),
+            Self::DecisionApprove => input.decision_approve,
+            Self::ChangesRequested => input.changes_requested,
+            Self::QuestionGate => input.gate.is_some_and(|g| g.kind() == GateKind::Question),
+            Self::GateClassWaived => input.gate.is_some_and(|g| class_waived(issue, g)),
+            Self::SubjectGuardsHold => input.gate.map(GateClass::kind).is_some_and(|kind| {
+                super::guards::subject_guards(kind)
+                    .iter()
+                    .all(|guard| guard.holds(issue, input))
+                    && (!matches!(
+                        kind,
+                        GateKind::Specification | GateKind::Brief | GateKind::RoadmapChange
+                    ) || input.waiver_conditions_hold)
+            }),
+            Self::CounterReviewRecorded => input.gate.map(GateClass::kind).is_some_and(|kind| {
+                !matches!(
+                    kind,
+                    GateKind::Specification | GateKind::CouncilReport | GateKind::Roadmap
+                ) || input.counter_review_recorded
+            }),
+            Self::MergeWaivable => input
+                .gate
+                .is_some_and(|gate| gate.kind() != GateKind::Merge || merge_waivable(issue)),
+        }
+    }
+}
+
+/// Whether `class` is waived for the issue: outside the floor (R61) and outside the effective
+/// set of person gates of the recorded policy (R60).
+fn class_waived(issue: &IssueView, class: GateClass) -> bool {
+    !FLOOR.contains(&class) && !issue.person_gates.contains(&class)
+}
+
+/// The facts of the issue under which its merge gate may be waived, beside its class (R25,
+/// R61, R66, R78): the changed paths at the recorded head are recorded, none is
+/// security-sensitive, no rule waiver that no recorded approver gave is used, and the recorded
+/// policy lists at least one required check.
+fn merge_waivable(issue: &IssueView) -> bool {
+    Head::same(issue.changed_paths_at, issue.recorded_head())
+        && !issue.security_sensitive_change
+        && !issue.unapproved_rule_waiver
+        && !issue.checks.is_empty()
+}
+
+/// G6: the approval or the answer fails a guard of the row of G2 to G4 that its other clauses
+/// select ([`EVALUATED_BY_G6`]): the decision `approve` takes G2, `reject` G3, an answer to a
+/// question G4.
+fn guards_fail(issue: &IssueView, input: &InputView) -> bool {
+    let source = Source::Gate(GatePhase::Pending);
+    let on = InputKind::Input(input.input);
+    EVALUATED_BY_G6
+        .iter()
+        .filter_map(|id| row(*id))
+        .filter(|gate_row| selects(gate_row, source, on, issue, input))
+        .any(|gate_row| {
+            !gate_row
+                .failing_guards(&GuardContext::of(on, input, None, None), issue, input)
+                .is_empty()
+        })
+}
+
+/// Whether the clauses of `row` select it for the pair `(source, on)`: the row takes that
+/// source state and that input, and each clause of its column Guard marked "Selector" holds
+/// (R55). A clause "not I4" holds when that row is not selected for the same pair.
+#[must_use]
+pub fn selects(
+    candidate: &Transition,
+    source: Source,
+    on: InputKind,
+    issue: &IssueView,
+    input: &InputView,
+) -> bool {
+    candidate.from.contains(&source)
+        && candidate.takes(on)
+        && candidate
+            .selectors
+            .iter()
+            .all(|clause| clause.holds(source, on, issue, input))
+}
+
 /// One clause of the selection of a row: a selector or a named condition that holds or does
 /// not, or the selection of another row that does not apply ("not I4").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,6 +358,35 @@ impl Select {
         match self {
             Self::When(condition) | Self::Unless(condition) => Some(condition),
             Self::Is(_) | Self::Not(_) | Self::NotRow(_) | Self::ForInput(..) => None,
+        }
+    }
+}
+
+impl Select {
+    /// Whether the clause holds for the pair `(source, on)`, `issue` and `input`: a clause of
+    /// one input holds for any other input.
+    #[must_use]
+    pub fn holds(
+        self,
+        source: Source,
+        on: InputKind,
+        issue: &IssueView,
+        input: &InputView,
+    ) -> bool {
+        match self {
+            Self::Is(selector) => selector.holds(issue, input),
+            Self::Not(selector) => !selector.holds(issue, input),
+            Self::When(condition) => condition.holds(issue, input),
+            Self::Unless(condition) => !condition.holds(issue, input),
+            Self::NotRow(id) => {
+                !row(id).is_some_and(|other| selects(other, source, on, issue, input))
+            }
+            Self::ForInput(only, clauses) => {
+                only != on
+                    || clauses
+                        .iter()
+                        .all(|clause| clause.holds(source, on, issue, input))
+            }
         }
     }
 }

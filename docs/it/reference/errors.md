@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 8e2c9ed99e28
+source_hash: 97f9646beb4d
 ---
 # Codici di errore del ledger e della macchina a stati
 
@@ -18,7 +18,7 @@ I codici di `wayloop validate` sono nella sua pagina ([wayloop validate](validat
 | `head_unchanged` | `state` | `input_ignored` | La head registrata | Nessuno | Un `pull_request_synchronized` nomina la head già registrata per la pull request; nient'altro cambia |
 | `checklist_items_unchecked` | `missing` | `result_rejected` | Le voci della fase non spuntate | Nessuno | Un risultato porterebbe l'issue fuori da una fase del ciclo mentre una voce di quella fase non è spuntata |
 | `checklist_confirmation_missing` | `missing` | `result_rejected` | Le voci in attesa del dispatch di `review` a cui il risultato non risponde | Nessuno | Un risultato di un dispatch di `review` non risponde, `confirmed` o `refuted`, a ogni voce in attesa della sua conferma |
-| `checklist_item_invalid` | `enum`, `missing`, `requires`, `state` | `result_rejected` | Per `enum`, le fasi che il passo può dichiarare (vuoto per una lente di `review`); nessuno per gli altri motivi | Nessuno | Una voce della parte checklist di un risultato che le regole delle checklist non ammettono, al pointer della voce: `enum`, una voce di una fase che il passo non può dichiarare; `missing`, una voce di `exploration` o `analysis_and_planning` dichiarata senza la sua spunta; `requires`, un target che il task o la policy non ammettono; `state`, una risposta a una voce non in attesa, o una confutazione non accettata |
+| `checklist_item_invalid` | `enum`, `missing`, `requires`, `state` | `result_rejected` | Per `enum`, le fasi che il passo può dichiarare (vuoto per una lente di `review`); nessuno per gli altri motivi | Nessuno | Una voce della parte checklist di un risultato che le regole delle checklist non ammettono, al pointer della voce: `enum`, una voce di una fase che il passo non può dichiarare; `missing`, una voce di `exploration` o `analysis_and_planning` dichiarata senza la sua spunta; `requires`, un target che il task o la policy non ammettono; `state`, una conferma di una voce non in attesa, o una confutazione che R71 non accetta |
 | `checks_incomplete` | `missing` | `result_rejected` | I controlli di `verify_checks` e le voci confermate da `verify` che il risultato non riporta | Nessuno | Un risultato riuscito di `verify` non riporta ogni controllo che `verify` esegue e ogni voce che conferma |
 | `question_below_threshold` | `range` | `result_rejected` | Nessuno | I `redo_turns` dati dalla domanda, un intero | Una domanda delle categorie `decision` e `methodology_choice` dichiara meno `redo_turns` di `limits.question_min_redo_turns` |
 | `question_limit` | `range` | `result_rejected` | Nessuno | Il numero di domande delle categorie `decision` e `methodology_choice` registrate per l'issue, un intero | Viene posta un'ulteriore domanda di quelle categorie quando ne sono già registrate `limits.questions_per_issue` per l'issue |

@@ -3,18 +3,22 @@
 //! that table with the severity `refusal` or `recorded` is produced by a guard or by a rule named
 //! here. A selector chooses a row and has no code ([`selectors`](super::selectors)).
 //!
-//! The predicates, on the views of an issue and of an input, come with task T15; this module
-//! names each guard, its code, and the named condition it reads when it reads one.
+//! Each guard is one predicate on the views of an issue and of an input, [`GuardId::holds`]
+//! (task T15); this module also names its code, and the named condition it reads when it reads
+//! one, which the predicate calls rather than restates.
 
-use wayloop_schemas::state::GateKind;
+use wayloop_schemas::IssueStep;
+use wayloop_schemas::state::{GateKind, IssueState, QuestionCategory};
 use wayloop_schemas::{
     CHECKLIST_CONFIRMATION_MISSING, CHECKLIST_ITEM_INVALID, CHECKLIST_ITEMS_UNCHECKED,
     CHECKS_INCOMPLETE, CONTEXT_NOT_FRESH, ENTRY_CHECKLIST_INCOMPLETE, HEAD_UNCHANGED,
     QUESTION_BELOW_THRESHOLD, QUESTION_LIMIT, RESULT_HEAD_MISMATCH, VERIFY_CHECKS_EMPTY,
 };
 
+use super::checklist;
 use super::codes;
 use super::conditions::ConditionId;
+use super::view::{Head, InputView, IssueView};
 use crate::Code;
 use crate::artifacts::codes::{HANDOVER_INPUT, TRANSITION_REFUSED};
 
@@ -25,8 +29,9 @@ wayloop_schemas::closed_enum! {
         DispatchCurrent = "dispatch_current",
         /// The context the result names is its dispatch (R84).
         ContextFresh = "context_fresh",
-        /// Every item of the checklist part of the result is one that section Checklists admits
-        /// (R68, R71).
+        /// Every item that the checklist part of the result declares, checks or confirms is one
+        /// that section Checklists admits (R68 to R70); its refutations are
+        /// [`GuardId::RefutationAdmitted`] (R71).
         ChecklistItemsAdmitted = "checklist_items_admitted",
         /// For a result of a dispatch of `review`, every item of `items_due` of its dispatch is
         /// answered (R70).
@@ -284,6 +289,133 @@ impl GuardId {
         }
     }
 }
+
+impl GuardId {
+    /// Whether the guard holds for `issue` and `input` (R55, plan rule 4). A guard that names a
+    /// step (`counter_review`, `review`) or a category holds for any other step or category. A
+    /// guard that reads a named condition calls it ([`GuardId::condition`]).
+    #[must_use]
+    pub fn holds(self, issue: &IssueView, input: &InputView) -> bool {
+        let condition = |c: ConditionId| c.holds(issue, input);
+        let requests = |step: IssueStep| input.step == Some(step);
+        let limited_question = || {
+            input
+                .question
+                .is_some_and(|q| q.category.takes_redo_turns())
+        };
+        match self {
+            Self::DispatchCurrent => input.dispatch_current,
+            Self::ContextFresh => input.context_fresh,
+            Self::ChecklistItemsAdmitted => checklist::items_admitted(issue, input),
+            Self::ItemsDueAnswered => checklist::items_due_answered(issue, input),
+            Self::ResultSchemaValid => input.schema_valid,
+            Self::SessionOpen => input.session_open,
+            Self::NotTerminal => !issue.state.is_terminal(),
+            Self::NotAwaitingExternal => !awaiting_external(issue),
+            Self::TaskApproved => issue.readiness.task_approved,
+            Self::PlanApproved => issue.readiness.plan_approved,
+            Self::SpecificationsApproved => issue.readiness.specifications_approved,
+            Self::DependenciesDone => issue.readiness.dependencies_done,
+            Self::NoHold => issue.holds.is_empty(),
+            Self::NoCheckout => !issue.checked_out,
+            Self::LaneFree => issue.readiness.lane_free,
+            Self::InOneLane => issue.readiness.in_one_lane,
+            Self::EntryChecklistComplete => issue.readiness.entry_checklist_complete,
+            Self::IssueBudgetAvailable => issue.budget_available,
+            Self::SenderHoldsCheckout => input.sender_holds_checkout,
+            Self::StepIsCurrent => input.step.is_some() && input.step == issue.step(),
+            Self::NoOpenDispatch => !issue.dispatch_open,
+            Self::CounterReviewerIndependent => {
+                !requests(IssueStep::CounterReview) || input.verifier_independent
+            }
+            Self::LensExpected => !requests(IssueStep::Review) || input.lens_expected,
+            Self::ReviewerIndependent => !requests(IssueStep::Review) || input.verifier_independent,
+            Self::PathsAtVerifiedHead => {
+                !requests(IssueStep::Review) || paths_at_verified_head(issue)
+            }
+            Self::StepBudgetAvailable => {
+                issue.budget_available || (requests(IssueStep::Review) && input.covered_by_reserve)
+            }
+            Self::CheckoutNamesMatch => input.checkout_names_match,
+            Self::PhaseItemsChecked => checklist::phase_items_checked(issue, input),
+            Self::ObjectionsRuled => input.objections_ruled,
+            Self::CitedRequirementsListed => input.cited_requirements_listed,
+            Self::VerifiedHeadNotStale => !condition(ConditionId::StaleHead),
+            Self::VerifiedHeadNotPending => !issue
+                .pull_request
+                .as_ref()
+                .is_some_and(|pr| pr.head_pending && Head::same(input.head, Some(pr.head))),
+            Self::ChecksReported => input.reports_every_check,
+            Self::VotePerUnit => input.vote_per_unit,
+            Self::VerdictCommitCurrent => input.verdict_commit_current,
+            Self::VerdictTreeClean => input.verdict_tree_clean,
+            Self::ActorIsApprover => input.actor_is_approver,
+            Self::NewHead => condition(ConditionId::NewHead),
+            Self::QuestionValid => input.question.is_some_and(|q| q.valid),
+            Self::QuestionAboveThreshold => {
+                !limited_question() || input.question.is_some_and(|q| q.redo_turns_at_threshold)
+            }
+            Self::QuestionWithinLimit => {
+                !limited_question() || !issue.counters.agent_questions_at_limit
+            }
+            Self::TransitionAllowed => input.transition_allowed,
+            Self::ResultHeadIsVerified => {
+                condition(ConditionId::MovedAfterVerify)
+                    || Head::same(input.head, issue.verified_head)
+            }
+            Self::RefutationAdmitted => checklist::refutations_admitted(issue, input),
+            Self::SenderHoldsSession => input.sender_holds_session,
+            Self::SessionHoldsCheckout => input.session_holds_checkout,
+            Self::SessionHoldsNoCheckout => !input.session_holds_checkout,
+            Self::HandoverValid => input.handover_valid,
+            Self::HandoverWithinBudget => input.handover_within_budget,
+            Self::LateHandoverAllowed => input.late_handover_allowed,
+            Self::OptionKnown => {
+                !input.question.is_some_and(|q| {
+                    matches!(
+                        q.category,
+                        QuestionCategory::RepeatedFailure | QuestionCategory::LaneOverlap
+                    )
+                }) || input.option_known
+            }
+            Self::SubjectValid => input.subject_valid,
+            Self::QuestionsAnswered => input.questions_answered,
+            Self::ProposalMatches => input.proposal_matches,
+            Self::ChangeApplies => input.change_applies,
+            Self::ChecksGreen => condition(ConditionId::RequiredChecksGreen),
+            Self::ConfigurationChanged => input.configuration_changed,
+        }
+    }
+}
+
+/// Readiness (R19, section Ready work and lanes, the first row of its table): an issue at
+/// `merge`, at `pull_request` while `pull_request_pass_completed` is set and no new head is
+/// awaited after a failed check (`head_pending`), or at `review` before the changed paths at
+/// `verified_head` are observed, waits for a person or the tracker, not for an agent.
+fn awaiting_external(issue: &IssueView) -> bool {
+    match issue.state {
+        IssueState::Step(IssueStep::Merge) => true,
+        IssueState::Step(IssueStep::PullRequest) => {
+            issue.pull_request_pass_completed
+                && !issue
+                    .pull_request
+                    .as_ref()
+                    .is_some_and(|pr| pr.head_pending)
+        }
+        IssueState::Step(IssueStep::Review) => !paths_at_verified_head(issue),
+        IssueState::Step(_) | IssueState::Open | IssueState::Done | IssueState::Superseded => false,
+    }
+}
+
+/// The changed paths are recorded at `verified_head` (I3, R49).
+fn paths_at_verified_head(issue: &IssueView) -> bool {
+    Head::same(issue.changed_paths_at, issue.verified_head)
+}
+
+/// The guards of level 1 (R6): the state checks of a transition, `transition_not_allowed` and
+/// `step_mismatch`, the first failure of which stops the evaluation; every other guard is of
+/// level 2, and every failure of level 2 is reported in one pass.
+pub const LEVEL_ONE: &[GuardId] = &[GuardId::NotTerminal, GuardId::StepIsCurrent];
 
 /// The guards of readiness (R19), in the order of the table of section Ready work and lanes:
 /// the guard "ready" of I1 and I2.
