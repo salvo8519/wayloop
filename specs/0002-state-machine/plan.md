@@ -216,7 +216,7 @@ pub fn genesis(configuration: &Configuration, ledger_id: LedgerId, at: Timestamp
 pub enum Integrity { Valid, Broken, Regressed, Unsupported } // Unsupported: #441, decided by the maintainer on 2026-12-06, review of #442
 
 pub struct Transition {
-    pub id: TransitionId,          // I0 to I54, S1 to S6, G1 to G7, P1 to P17
+    pub id: TransitionId,          // I0 to I55, S1 to S6, G1 to G7, P1 to P17
     pub from: &'static [From],     // source states, as in the From column
     pub input: InputKind,
     pub selectors: &'static [SelectorId], // choose the row; no code (R55)
@@ -310,7 +310,7 @@ task applies them, and the review checks them.
 10. **The table is explored before code builds on it** (decided by the maintainer on 2026-11-25:
     reading-based reviews converge slowly; the explorer finds row interactions). Tasks T14 to
     T16 come before `apply` (T5) and every task of `decide`:
-    - **Table.** The rows of the slice, I0 to I54 (I52 to I54 added by #376), S1 to S6 and G1 to G7, are one constant table
+    - **Table.** The rows of the slice, I0 to I55 (I52 to I54 added by #376, I55 by #358), S1 to S6 and G1 to G7, are one constant table
       (rule 1), kept equal to `spec.md` by the test of AC54, with the map of guards and codes of
       AC55 (T14). The table also holds the eight conditions of section Named conditions of the
       specification (`new_head`, `stale_head`, `at_verified_head`, `moved_after_verify`,

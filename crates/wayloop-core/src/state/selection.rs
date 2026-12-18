@@ -23,6 +23,12 @@ use super::transitions::{
 use super::view::{Answer, InputView, IssueView};
 use crate::Code;
 
+/// The observations that no row takes and that are ignored with `no_effect` rather than held
+/// for reconciliation (R32): a review of a pull request, `changes_requested` outside `merge` and a
+/// review at a head not yet in `heads` included, which changes nothing and lets the issue proceed
+/// (section Gates and approval states; #358, decided by the maintainer on 2026-12-17).
+pub const IGNORED_WITHOUT_A_ROW: &[InputName] = &[InputName::PullRequestReviewSubmitted];
+
 /// What an input becomes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -248,8 +254,9 @@ fn rejected(
 /// is refused with `transition_not_allowed`, or `step_mismatch` when it requests a step other
 /// than the current state (R18); a result is of a kind or an outcome its step does not accept,
 /// rejected with `result_kind_mismatch` (R18); an observation of a non-terminal issue is held for
-/// reconciliation (R32), whether or not a row names it, and of a terminal issue, which I36 takes
-/// when it is inconsistent, ignored with `no_effect`.
+/// reconciliation (R32), whether or not a row names it, except those of
+/// [`IGNORED_WITHOUT_A_ROW`], and of a terminal issue, which I36 takes when it is inconsistent,
+/// ignored with `no_effect`.
 fn unmatched(source: Source, on: InputKind, issue: &IssueView, input: &InputView) -> Outcome {
     let class = on.class();
     if class == Some(InputClass::Result) && !GuardId::DispatchCurrent.holds(issue, input) {
@@ -278,7 +285,11 @@ fn unmatched(source: Source, on: InputKind, issue: &IssueView, input: &InputView
             vec![RuleId::ResultKindMismatch.code()],
         ),
         Some(InputClass::Observation) => match source {
-            Source::Issue(state) if !state.is_terminal() => Outcome::Reconciliation,
+            Source::Issue(state)
+                if !state.is_terminal() && !IGNORED_WITHOUT_A_ROW.contains(&input.input) =>
+            {
+                Outcome::Reconciliation
+            }
             Source::Issue(_) | Source::Session(_) | Source::Gate(_) => {
                 Outcome::Ignored(RuleId::NoEffect.code())
             }

@@ -345,40 +345,25 @@ fn ids(codes: &[Code]) -> String {
     codes.iter().map(Code::id).collect::<Vec<_>>().join("+")
 }
 
-/// Why a case whose rows select none is not a defect of the selectors, or the question it
-/// leaves to the maintainer (#358).
-fn unselected_reason(
-    source: Source,
-    on: InputKind,
-    issue: &IssueView,
-    input: &InputView,
-) -> &'static str {
+/// The decision of the specification that takes an observation that a row names and that no
+/// row selects: R32 holds the issue for reconciliation.
+fn unselected_reason(on: InputKind, issue: &IssueView, input: &InputView) -> &'static str {
     let about_a_pull_request = matches!(
         input.input,
         InputName::PullRequestOpened
             | InputName::PullRequestSynchronized
             | InputName::PullRequestChecksCompleted
-            | InputName::PullRequestReviewSubmitted
             | InputName::PullRequestClosed
     );
-    let at_pull_request = source == Source::Issue(IssueState::Step(IssueStep::PullRequest));
     match on {
-        InputKind::Input(InputName::PullRequestSynchronized)
-            if at_pull_request && issue.pull_request.is_none() =>
-        {
-            "question 3: a push at pull_request before the pull request is observed"
-        }
         InputKind::Input(_) if about_a_pull_request && issue.pull_request.is_none() => {
             "R32: an observation of a pull request that is not recorded"
         }
         InputKind::Input(InputName::PullRequestReopened) => {
             "R32: a reopen that I26 does not take (field closed_pull_request)"
         }
-        InputKind::Input(InputName::PullRequestReviewSubmitted) => {
-            "question 1: a review that no row takes"
-        }
         InputKind::Input(InputName::PullRequestOpened) => {
-            "question 2: a pull request opened while one is recorded"
+            "R32: a pull request opened while one is recorded (observation_inconsistent; #358)"
         }
         InputKind::Input(_)
         | InputKind::StepResult(_)
@@ -393,8 +378,11 @@ fn unselected_reason(
     }
 }
 
-/// The reasons that the cases whose rows select none have, by input: each the decision of the
-/// specification that takes the case, or a question to the maintainer (#358).
+/// The reasons of the observations that a row names and that no row selects, by input: each a
+/// decision of the specification under R32. A review that no row takes is ignored with
+/// `no_effect` ([`IGNORED_WITHOUT_A_ROW`](crate::state::selection::IGNORED_WITHOUT_A_ROW)), and
+/// a push at `pull_request` before the pull request is observed is deferred by I55 (#358,
+/// decided by the maintainer on 2026-12-17).
 const UNSELECTED: &[(&str, &str)] = &[
     (
         "pull_request_checks_completed",
@@ -406,27 +394,15 @@ const UNSELECTED: &[(&str, &str)] = &[
     ),
     (
         "pull_request_opened",
-        "question 2: a pull request opened while one is recorded",
+        "R32: a pull request opened while one is recorded (observation_inconsistent; #358)",
     ),
     (
         "pull_request_reopened",
         "R32: a reopen that I26 does not take (field closed_pull_request)",
     ),
     (
-        "pull_request_review_submitted",
-        "R32: an observation of a pull request that is not recorded",
-    ),
-    (
-        "pull_request_review_submitted",
-        "question 1: a review that no row takes",
-    ),
-    (
         "pull_request_synchronized",
         "R32: an observation of a pull request that is not recorded",
-    ),
-    (
-        "pull_request_synchronized",
-        "question 3: a push at pull_request before the pull request is observed",
     ),
 ];
 
@@ -436,7 +412,7 @@ fn every_pair_selects_exactly_one_row_one_refusal_or_one_recorded_rejection() {
     // AC1, its selector clause, on the model (E1 of plan rule 10; R6, R18, R32, R55): every
     // model state and input of every pair of source state and input kind gives exactly one
     // outcome; two rows selected is a defect of the table, and every case whose rows select
-    // none has a reason of UNSELECTED: a decision of the specification or an open question.
+    // none has a reason of UNSELECTED, a decision of the specification.
     let mut defects: BTreeMap<String, usize> = BTreeMap::new();
     let mut unselected: BTreeMap<(&str, &str), (usize, String)> = BTreeMap::new();
     let mut seen: BTreeSet<TransitionId> = BTreeSet::new();
@@ -453,7 +429,7 @@ fn every_pair_selects_exactly_one_row_one_refusal_or_one_recorded_rejection() {
                 let named =
                     chosen.is_empty() && candidates(source, on).any(|r| r.input.contains(&on));
                 if named && found == Outcome::Reconciliation {
-                    let reason = unselected_reason(source, on, issue, input);
+                    let reason = unselected_reason(on, issue, input);
                     let entry = unselected
                         .entry((on.id(), reason))
                         .or_insert_with(|| (0, format!("{pair}: {issue:?} {input:?}")));
@@ -889,5 +865,22 @@ fn an_observation_that_no_row_selects_is_held_for_reconciliation() {
     assert_eq!(
         evaluate(source, on, &issue, &input),
         Outcome::Reconciliation
+    );
+}
+
+#[test]
+fn a_review_that_no_row_takes_is_ignored_with_no_effect() {
+    // Section Gates and approval states (#358, decided by the maintainer on 2026-12-17): a
+    // review that no row takes, `changes_requested` outside `merge` included, is recorded as
+    // `input_ignored` with `no_effect`, and the issue proceeds.
+    let source = Source::Issue(IssueState::Step(IssueStep::Build));
+    let on = InputKind::Input(InputName::PullRequestReviewSubmitted);
+    let (mut issue, mut input) = base(source, on);
+    Dim::Heads.set(6 + 1, &mut issue, &mut input);
+    input.changes_requested = true;
+    assert_eq!(input.head, issue.recorded_head());
+    assert_eq!(
+        evaluate(source, on, &issue, &input),
+        Outcome::Ignored(crate::state::guards::RuleId::NoEffect.code())
     );
 }

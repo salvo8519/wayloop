@@ -151,6 +151,8 @@ wayloop_schemas::closed_enum! {
         I53 = "I53",
         /// The checks green while an item is not confirmed.
         I54 = "I54",
+        /// A push at `pull_request` before the pull request is observed, deferred.
+        I55 = "I55",
         /// The start of a session.
         S1 = "S1",
         /// The end of a session with a hand-over.
@@ -1367,6 +1369,7 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[
             Select::Not(Sel::DispatchIsOpen),
             Select::Is(Sel::ObservedHeadIsVerified),
+            Select::Is(Sel::PullRequestRecorded),
         ],
         to: &[to(IssueStep::PullRequest)],
         records: &[
@@ -1973,6 +1976,15 @@ pub const TRANSITIONS: &[Transition] = &[
             ev!(ReconciliationRequired),
             ev!(IssueBlocked),
         ],
+        ..ROW
+    },
+    Transition {
+        id: T::I55,
+        from: &[PULL_REQUEST],
+        input: &[InputKind::Input(In::PullRequestSynchronized)],
+        selectors: &[Select::Not(Sel::PullRequestRecorded)],
+        records: &[ev!(PullRequestSynchronized)],
+        before: Before::Rows(&[T::I39]),
         ..ROW
     },
     Transition {

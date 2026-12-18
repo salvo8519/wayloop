@@ -431,6 +431,7 @@ fn implications(
     effects: &[Effect],
     all: &[&Record],
     result_row: bool,
+    no_pull_request: bool,
 ) -> [(&'static str, bool, bool); 15] {
     let records = |kind: EventKind| all.contains(&&Record::Event(kind));
     let has = |effect: Effect| effects.contains(&effect);
@@ -494,9 +495,11 @@ fn implications(
             records(kind::<PullRequestOpened>()),
             has(Effect::PullRequestRecorded),
         ),
+        // A push before the pull request is observed is deferred: no pull request holds a head
+        // (I55; #358, decided by the maintainer on 2026-12-17).
         (
             "pull_request_synchronized: head recorded",
-            records(kind::<PullRequestSynchronized>()),
+            records(kind::<PullRequestSynchronized>()) && !no_pull_request,
             has(Effect::HeadRecorded),
         ),
         (
@@ -538,7 +541,10 @@ fn the_events_a_row_records_imply_the_effects_that_they_report() {
             .iter()
             .flat_map(|i| records_at(row, *i, case))
             .collect();
-        let rules = implications(&effects, &all, row.prefix != Prefix::None);
+        let no_pull_request = row
+            .selectors
+            .contains(&Select::Not(SelectorId::PullRequestRecorded));
+        let rules = implications(&effects, &all, row.prefix != Prefix::None, no_pull_request);
         for (rule, when, then) in rules {
             if when && !then {
                 wrong.push(format!("{at}: {rule}"));

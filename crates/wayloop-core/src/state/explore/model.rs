@@ -663,7 +663,8 @@ pub(crate) const fn names_a_head(input: InputName) -> bool {
 /// The facts that [`possible`] reads for an input of `name` in `source`, which the enumeration
 /// of a pair varies with those of its selection: the heads, for an input that names one and at
 /// `pull_request` and `merge`; the gate, for an `answer`; the hand-over and the decision, for the
-/// end of a session and an approval seen by an issue.
+/// end of a session and an approval seen by an issue; the state of a review, so that
+/// `changes_requested` is enumerated in every state, `merge` aside included.
 pub(crate) fn possible_reads(source: Source, name: InputName) -> Vec<Dim> {
     let mut dims = Vec::new();
     let at_the_pull_request = matches!(
@@ -682,6 +683,9 @@ pub(crate) fn possible_reads(source: Source, name: InputName) -> Vec<Dim> {
         }
         if name == InputName::Approval {
             dims.push(Dim::Decision);
+        }
+        if name == InputName::PullRequestReviewSubmitted {
+            dims.push(Dim::ChangesRequested);
         }
     }
     dims
