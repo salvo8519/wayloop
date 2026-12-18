@@ -113,8 +113,8 @@ impl ConditionId {
 }
 
 /// The conclusion of each required check in `checks` after the input: a check run at the
-/// recorded head is applied over `checks`, a check it does not report and a `cancelled`
-/// conclusion leaving the entry unchanged (R38); any other input leaves `checks` as it is.
+/// recorded head is applied over `checks` ([`after_run`]); any other input leaves `checks` as it
+/// is.
 fn checks_after<'a>(
     issue: &'a IssueView,
     input: &'a InputView,
@@ -122,15 +122,22 @@ fn checks_after<'a>(
     let applies = issue
         .recorded_head()
         .is_some_and(|head| input.is_check_run_at(head));
-    issue.checks.iter().enumerate().map(move |(i, held)| {
-        let run = if applies {
-            input.run.get(i).copied().flatten()
-        } else {
-            None
-        };
-        match run {
+    let run: &[Option<CheckConclusion>] = if applies { &input.run } else { &[] };
+    after_run(&issue.checks, run)
+}
+
+/// The conclusions of `held`, one per required check, after a run that reports `run`: a check
+/// the run does not report and a `cancelled` conclusion leave the entry unchanged (R38). The one
+/// rule of a run over the conclusions of a head, which the guards, the selectors and the model of
+/// `apply` read.
+pub fn after_run<'a>(
+    held: &'a [Option<CheckConclusion>],
+    run: &'a [Option<CheckConclusion>],
+) -> impl Iterator<Item = Option<CheckConclusion>> + 'a {
+    held.iter()
+        .enumerate()
+        .map(move |(i, held)| match run.get(i).copied().flatten() {
             Some(CheckConclusion::Cancelled) | None => *held,
             Some(conclusion) => Some(conclusion),
-        }
-    })
+        })
 }
