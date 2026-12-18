@@ -437,7 +437,7 @@ fn every_pair_selects_exactly_one_row_one_refusal_or_one_recorded_rejection() {
     // model state and input of every pair of source state and input kind gives exactly one
     // outcome; two rows selected is a defect of the table, and every case whose rows select
     // none has a reason of UNSELECTED: a decision of the specification or an open question.
-    let mut ambiguous: BTreeMap<String, usize> = BTreeMap::new();
+    let mut defects: BTreeMap<String, usize> = BTreeMap::new();
     let mut unselected: BTreeMap<(&str, &str), (usize, String)> = BTreeMap::new();
     let mut seen: BTreeSet<TransitionId> = BTreeSet::new();
     for source in sources() {
@@ -463,13 +463,8 @@ fn every_pair_selects_exactly_one_row_one_refusal_or_one_recorded_rejection() {
                     Outcome::Rejected { row, .. } => {
                         seen.insert(*row);
                     }
-                    Outcome::Ambiguous(_) => {
-                        *ambiguous
-                            .entry(format!("{pair} {}", label(&found)))
-                            .or_default() += 1;
-                    }
-                    Outcome::Unselected => {
-                        *ambiguous
+                    Outcome::Ambiguous(_) | Outcome::Unselected => {
+                        *defects
                             .entry(format!("{pair} {}", label(&found)))
                             .or_default() += 1;
                     }
@@ -483,7 +478,7 @@ fn every_pair_selects_exactly_one_row_one_refusal_or_one_recorded_rejection() {
             });
         }
     }
-    assert!(ambiguous.is_empty(), "{ambiguous:#?}");
+    assert!(defects.is_empty(), "{defects:#?}");
     let found: BTreeSet<(&str, &str)> = unselected.keys().copied().collect();
     let expected: BTreeSet<(&str, &str)> = UNSELECTED.iter().copied().collect();
     let summary: Vec<String> = unselected
