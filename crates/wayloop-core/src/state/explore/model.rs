@@ -22,6 +22,7 @@ use wayloop_schemas::state::{
     RiskTier,
 };
 
+use super::super::checklist::checks_phase;
 use super::super::conditions::ConditionId;
 use super::super::guards::GuardId;
 use super::super::profiles::{GateClass, effective_set};
@@ -114,7 +115,8 @@ wayloop_schemas::closed_enum! {
         /// The facts of R66 and R25 on the merge: a security-sensitive path, a rule waiver, and
         /// the head of the changed paths.
         MergeFacts = "merge_facts",
-        /// The checklist: every item confirmed, or one checked and not confirmed.
+        /// The checklist: every item confirmed, one checked and not confirmed, or no item, as
+        /// before the first result that declares one.
         Items = "items",
         /// The merge gate approved or waived.
         MergeGate = "merge_gate",
@@ -207,7 +209,7 @@ impl Dim {
     /// The number of values of the fact.
     pub(crate) const fn size(self) -> usize {
         match self {
-            Self::Holds => 3,
+            Self::Holds | Self::Items => 3,
             // No pull request: `verified_head` absent or H1, the input at no head, H1 or H2;
             // a pull request at H1: four sets of heads, four verified heads, four input heads.
             Self::Heads => 2 * 3 + 4 * 4 * 4,
@@ -226,7 +228,6 @@ impl Dim {
             | Self::Retries
             | Self::AgentQuestions
             | Self::Coverage
-            | Self::Items
             | Self::MergeGate
             | Self::Step
             | Self::ExternalId
@@ -306,7 +307,7 @@ impl Dim {
                 issue.unapproved_rule_waiver = (v / 3) % 2 == 1;
                 issue.changed_paths_at = [None, Some(H1), Some(H2)][v % 3];
             }
-            Self::Items => issue.items = items(on),
+            Self::Items => issue.items = if v == 2 { Vec::new() } else { items(on) },
             Self::MergeGate => issue.merge_gate_passed = on,
             Self::Step => {
                 input.step = if on {
@@ -422,6 +423,27 @@ fn items(one_unconfirmed: bool) -> Vec<ItemView> {
         }
     }
     items
+}
+
+/// The step whose result checked an item of `phase` of an issue at `state` in the model: the
+/// latest step at or before `state` (every step, for a terminal state) that checks the phase (table Cycle phases, column Items
+/// checked by), and for the derived items of `review` the step `build`, whose work I13 checks
+/// them by (critic finding 17); none when no step at or before `state` checks the phase, a state
+/// that R71 makes unreachable, since a refutation reopens every item of the later phases.
+pub(crate) fn checked_at(phase: CyclePhase, state: IssueState) -> Option<IssueStep> {
+    let current = match state {
+        IssueState::Open => return None,
+        IssueState::Step(step) => IssueStep::ALL.iter().position(|s| *s == step)?,
+        IssueState::Done | IssueState::Superseded => IssueStep::ALL.len(),
+    };
+    IssueStep::ALL
+        .iter()
+        .take(current + 1)
+        .rev()
+        .copied()
+        .find(|step| {
+            checks_phase(*step, phase) || (phase == CyclePhase::Review && *step == IssueStep::Build)
+        })
 }
 
 /// The facts a selector reads.
@@ -621,7 +643,8 @@ pub(crate) const fn guard_reads(guard: GuardId) -> &'static [Dim] {
 /// `session_end_requested` without a hand-over concerns no issue, since a session that holds a
 /// checkout ends only with a hand-over (S3), so the issue machine sees only the one of I30; and an
 /// `approval` that approves concerns its gate (G2), the issue machine taking only the rejection of
-/// I19.
+/// I19; and an item checked or confirmed was checked by a step at or before the current state,
+/// since a refutation reopens every item of the later phases (R71).
 pub(crate) fn possible(source: Source, issue: &IssueView, input: &InputView) -> bool {
     let names_a_head = names_a_head(input.input);
     let dispatch_allowed =
@@ -629,6 +652,10 @@ pub(crate) fn possible(source: Source, issue: &IssueView, input: &InputView) -> 
     let at = |step| issue.state == IssueState::Step(step);
     let verified_kept =
         !(at(IssueStep::PullRequest) || at(IssueStep::Merge)) || issue.verified_head.is_some();
+    let items_in_order = issue
+        .items
+        .iter()
+        .all(|item| item.state == ItemState::Open || checked_at(item.phase, issue.state).is_some());
     let merge_at_verified = !at(IssueStep::Merge)
         || issue.pull_request.is_none()
         || issue.recorded_head() == issue.verified_head;
@@ -637,6 +664,7 @@ pub(crate) fn possible(source: Source, issue: &IssueView, input: &InputView) -> 
         && (!issue.state.is_terminal() || issue.holds.is_empty())
         && verified_kept
         && merge_at_verified
+        && items_in_order
         && (input.input != InputName::Answer
             || input.gate.is_none_or(|g| g.kind() == GateKind::Question))
         && !(matches!(source, Source::Issue(_))

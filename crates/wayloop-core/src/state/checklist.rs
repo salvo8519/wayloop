@@ -141,7 +141,7 @@ pub fn phase_of(step: IssueStep) -> Option<CyclePhase> {
 
 /// Whether the result of `step` checks the items of `phase` (table Cycle phases, column Items
 /// checked by).
-fn checks_phase(step: IssueStep, phase: CyclePhase) -> bool {
+pub(crate) fn checks_phase(step: IssueStep, phase: CyclePhase) -> bool {
     CYCLE_PHASES.iter().any(|row| {
         row.phase == phase
             && match row.checked_by {
