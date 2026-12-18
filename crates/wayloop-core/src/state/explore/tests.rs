@@ -154,7 +154,9 @@ fn visit_pair(
 ) -> bool {
     let (issue, input) = base(source, on);
     if !dims.contains(&Dim::Gate) {
-        return visit(dims, issue, input, |i, n| possible(i, n) && each(i, n));
+        return visit(dims, issue, input, |i, n| {
+            possible(source, i, n) && each(i, n)
+        });
     }
     for (at, class) in GATES.iter().enumerate() {
         let (mut issue, mut input) = (issue.clone(), input.clone());
@@ -165,7 +167,9 @@ fn visit_pair(
             .filter(|d| *d != Dim::Gate)
             .filter(|d| class.kind() == GateKind::Merge || !MERGE_ONLY.contains(d))
             .collect();
-        if visit(&dims, issue, input, |i, n| possible(i, n) && each(i, n)) {
+        if visit(&dims, issue, input, |i, n| {
+            possible(source, i, n) && each(i, n)
+        }) {
             return true;
         }
     }
@@ -359,10 +363,6 @@ fn unselected_reason(
     );
     let at_pull_request = source == Source::Issue(IssueState::Step(IssueStep::PullRequest));
     match on {
-        InputKind::Input(InputName::SessionEndRequested) => "S3: the session without a checkout",
-        InputKind::Input(InputName::Approval) if input.decision_approve => {
-            "G2: an approval resolves its gate"
-        }
         InputKind::Input(InputName::PullRequestSynchronized)
             if at_pull_request && issue.pull_request.is_none() =>
         {
@@ -396,7 +396,6 @@ fn unselected_reason(
 /// The reasons that the cases whose rows select none have, by input: each the decision of the
 /// specification that takes the case, or a question to the maintainer (#358).
 const UNSELECTED: &[(&str, &str)] = &[
-    ("approval", "G2: an approval resolves its gate"),
     (
         "pull_request_checks_completed",
         "R32: an observation of a pull request that is not recorded",
@@ -429,10 +428,6 @@ const UNSELECTED: &[(&str, &str)] = &[
         "pull_request_synchronized",
         "question 3: a push at pull_request before the pull request is observed",
     ),
-    (
-        "session_end_requested",
-        "S3: the session without a checkout",
-    ),
 ];
 
 #[test]
@@ -452,6 +447,18 @@ fn every_pair_selects_exactly_one_row_one_refusal_or_one_recorded_rejection() {
                 let chosen = select(source, on, issue, input);
                 seen.extend(chosen.iter().map(|s| s.row.id));
                 let found = outcome(&chosen, source, on, issue, input);
+                // An observation that a row names and that no row selects: R32 holds the issue
+                // for reconciliation; each such case has its reason in UNSELECTED. A command or a
+                // result in that case is `Unselected`, a defect reported above.
+                let named =
+                    chosen.is_empty() && candidates(source, on).any(|r| r.input.contains(&on));
+                if named && found == Outcome::Reconciliation {
+                    let reason = unselected_reason(source, on, issue, input);
+                    let entry = unselected
+                        .entry((on.id(), reason))
+                        .or_insert_with(|| (0, format!("{pair}: {issue:?} {input:?}")));
+                    entry.0 += 1;
+                }
                 match &found {
                     Outcome::Rejected { row, .. } => {
                         seen.insert(*row);
@@ -462,11 +469,9 @@ fn every_pair_selects_exactly_one_row_one_refusal_or_one_recorded_rejection() {
                             .or_default() += 1;
                     }
                     Outcome::Unselected => {
-                        let reason = unselected_reason(source, on, issue, input);
-                        let entry = unselected
-                            .entry((on.id(), reason))
-                            .or_insert_with(|| (0, format!("{pair}: {issue:?} {input:?}")));
-                        entry.0 += 1;
+                        *ambiguous
+                            .entry(format!("{pair} {}", label(&found)))
+                            .or_default() += 1;
                     }
                     Outcome::Row(_)
                     | Outcome::Refused(_)
@@ -875,4 +880,19 @@ fn a_refuting_result_at_the_limits_keeps_the_guards_of_its_outcome_row() {
         evaluate(source, on, &issue, &input),
         Outcome::Rejected { codes, .. } if codes == vec![GuardId::VotePerUnit.code()]
     ));
+}
+
+#[test]
+fn an_observation_that_no_row_selects_is_held_for_reconciliation() {
+    // R32: an observation of a non-terminal issue that no row takes, even when rows name its
+    // input, is held with `reconciliation_required`; it is never an internal defect.
+    let source = Source::Issue(IssueState::Step(IssueStep::Build));
+    let on = InputKind::Input(InputName::PullRequestClosed);
+    let (issue, input) = base(source, on);
+    assert!(issue.pull_request.is_none());
+    assert!(candidates(source, on).any(|r| r.input.contains(&on)));
+    assert_eq!(
+        evaluate(source, on, &issue, &input),
+        Outcome::Reconciliation
+    );
 }

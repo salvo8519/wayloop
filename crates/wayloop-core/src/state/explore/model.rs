@@ -616,9 +616,13 @@ pub(crate) const fn guard_reads(guard: GuardId) -> &'static [Dim] {
 /// that enters them comes from `verify` (I10, which sets it), `review` (I13, I48) or `merge`
 /// (I22), and only the rows that leave them for `verify` or an earlier step clear it (I39, I43,
 /// I52); at `merge` a recorded pull request is at `verified_head`, since I16 and I17 enter
-/// `merge` only under `at_verified_head` and every new head leaves it (I22, I39); and an `answer`
-/// concerns a question gate (table Inputs: "person, question gate, text").
-pub(crate) fn possible(issue: &IssueView, input: &InputView) -> bool {
+/// `merge` only under `at_verified_head` and every new head leaves it (I22, I39); an `answer`
+/// concerns a question gate (table Inputs: "person, question gate, text"); and a
+/// `session_end_requested` without a hand-over concerns no issue, since a session that holds a
+/// checkout ends only with a hand-over (S3), so the issue machine sees only the one of I30; and an
+/// `approval` that approves concerns its gate (G2), the issue machine taking only the rejection of
+/// I19.
+pub(crate) fn possible(source: Source, issue: &IssueView, input: &InputView) -> bool {
     let names_a_head = names_a_head(input.input);
     let dispatch_allowed =
         matches!(issue.state, IssueState::Step(step) if step != IssueStep::Merge);
@@ -635,6 +639,9 @@ pub(crate) fn possible(issue: &IssueView, input: &InputView) -> bool {
         && merge_at_verified
         && (input.input != InputName::Answer
             || input.gate.is_none_or(|g| g.kind() == GateKind::Question))
+        && !(matches!(source, Source::Issue(_))
+            && ((input.input == InputName::SessionEndRequested && !input.handover_carried)
+                || (input.input == InputName::Approval && input.decision_approve)))
 }
 
 /// Whether every `input` names a head: every observation of a pull request or of a branch, and
@@ -655,7 +662,8 @@ pub(crate) const fn names_a_head(input: InputName) -> bool {
 
 /// The facts that [`possible`] reads for an input of `name` in `source`, which the enumeration
 /// of a pair varies with those of its selection: the heads, for an input that names one and at
-/// `pull_request` and `merge`; the gate, for an `answer`.
+/// `pull_request` and `merge`; the gate, for an `answer`; the hand-over and the decision, for the
+/// end of a session and an approval seen by an issue.
 pub(crate) fn possible_reads(source: Source, name: InputName) -> Vec<Dim> {
     let mut dims = Vec::new();
     let at_the_pull_request = matches!(
@@ -667,6 +675,14 @@ pub(crate) fn possible_reads(source: Source, name: InputName) -> Vec<Dim> {
     }
     if name == InputName::Answer {
         dims.push(Dim::Gate);
+    }
+    if matches!(source, Source::Issue(_)) {
+        if name == InputName::SessionEndRequested {
+            dims.push(Dim::Handover);
+        }
+        if name == InputName::Approval {
+            dims.push(Dim::Decision);
+        }
     }
     dims
 }

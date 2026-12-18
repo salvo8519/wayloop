@@ -44,9 +44,10 @@ pub enum Outcome {
     /// An observation that no row of its non-terminal issue takes: held with
     /// `reconciliation_required` (R32).
     Reconciliation,
-    /// A row names the input of the pair and none is selected: the selectors of the pair are
-    /// not complete (R55), unless the specification decides the case. The rows I28 and I29
-    /// selecting none for a refused result is this outcome too.
+    /// A command or a result that a row names and that no row selects, or a refused result that
+    /// neither I28 nor I29 selects: a defect of the selectors (R55), never an outcome of `decide`.
+    /// The explorer of the table shows that no model state gives it; an observation is never
+    /// this outcome, since R32 decides every observation that no row takes.
     Unselected,
     /// A trigger that does not arise in this state.
     NotApplicable,
@@ -241,22 +242,21 @@ fn rejected(
     }
 }
 
-/// An input that no row selects. A result that cites no open dispatch is stale (R21). When a row
-/// names the input in its column Input, the selection of the pair is incomplete
-/// ([`Outcome::Unselected`]); a row that takes any observation (I0, I36) does not make the pair
-/// present, and a trigger that no row selects does not arise. Otherwise the pair is absent from
-/// the table (R18): a command is refused with `transition_not_allowed`, or `step_mismatch` when it
-/// requests a step other than the current state; a result is of a kind or an outcome its step
-/// does not accept, rejected with `result_kind_mismatch`; an observation of a non-terminal issue
-/// is held for reconciliation (R32), and of a terminal issue, which I36 takes when it is
-/// inconsistent, ignored with `no_effect`.
+/// An input that no row selects. A result that cites no open dispatch is stale (R21). A command
+/// or a result that a row names in its column Input is a defect of the selectors
+/// ([`Outcome::Unselected`]); a trigger that no row selects does not arise. Otherwise: a command
+/// is refused with `transition_not_allowed`, or `step_mismatch` when it requests a step other
+/// than the current state (R18); a result is of a kind or an outcome its step does not accept,
+/// rejected with `result_kind_mismatch` (R18); an observation of a non-terminal issue is held for
+/// reconciliation (R32), whether or not a row names it, and of a terminal issue, which I36 takes
+/// when it is inconsistent, ignored with `no_effect`.
 fn unmatched(source: Source, on: InputKind, issue: &IssueView, input: &InputView) -> Outcome {
     let class = on.class();
     if class == Some(InputClass::Result) && !GuardId::DispatchCurrent.holds(issue, input) {
         return Outcome::Refused(vec![GuardId::DispatchCurrent.code()]);
     }
     let named = candidates(source, on).any(|r| r.input.contains(&on));
-    if named && class.is_some() {
+    if named && matches!(class, Some(InputClass::Command | InputClass::Result)) {
         return Outcome::Unselected;
     }
     match class {
