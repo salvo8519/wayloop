@@ -187,6 +187,8 @@ crates/wayloop-core/src/
   state/codes.rs          the codes of the guards, as constants of Code
   state/guards.rs         one named predicate per guard, each with its Code
   state/selectors.rs      one named predicate per selector, without a code
+  state/selection.rs      the selection of the row of an input, its precedence and the two levels
+                          of R6, which decide and the explorer call (T15)
   state/conditions.rs     the eight conditions of section Named conditions, one predicate each
   state/explore/          #[cfg(test)]: model, model step, environment, explorer,
                           properties E1 to E5, regressions, conformance (plan rule 10)
@@ -348,7 +350,19 @@ task applies them, and the review checks them.
       are abstract values `H1` to `H3`; the conclusion of each required check is `success`,
       `failure`, `timed_out` or `cancelled`. The model step interprets the row of the table:
       selectors, guards in the order of R6, then `to` and `records` with their chained rows
-      (T15).
+      (T15). The enumeration of T15 leaves out the model states that no sequence of inputs
+      reaches, each for a reason read from the table, not from an invariant of the
+      specification: an issue at `pull_request` or `merge` has `verified_head`, since every row
+      that enters them comes from `verify` (I10, which sets it), `review` (I13, I48) or `merge`
+      (I22), and only the rows that leave them for `verify` or an earlier step clear it (I39,
+      I43, I52); and at `merge` a recorded pull request is at `verified_head`, since I16 and I17
+      enter `merge` only under `at_verified_head` and every new head leaves it (I22, I39). The
+      same narrowing leaves out the inputs that the table Inputs and the other machines rule out
+      (an observation of a pull request without its head, an `answer` to a gate that is no
+      question, the end of a session without a hand-over and an approval that approves, which
+      concern the session and the gate), and the states that invariants 2 and 4 forbid. T16,
+      which reaches states by inputs, checks that every state it reaches is one that the
+      narrowing keeps (second review of #358, 2026-12-17).
     - **Environment.** The explorer models what the actors outside the engine can produce, and
       only that: the agent and the engine produce results of the open dispatch; the runtime
       produces the due events of an ended lease; a person (a recorded approver, or not) produces
