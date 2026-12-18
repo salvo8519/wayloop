@@ -1638,7 +1638,8 @@ fn a_migration_that_gives_an_invalid_document_is_a_failure_of_the_engine() {
     let validation = validate_with(&read, &loaded);
     assert_eq!(validation.failures.len(), 1);
     assert_eq!(validation.errors.len(), 1);
-    let (outcome, diagnostics, _) = run_with(&input, &[kind]);
+    let (outcome, diagnostics, _) =
+        run_with(&input, wayloop_schemas::contract::VALIDATE.version, &[kind]);
     assert_eq!(outcome.exit_code(), crate::ExitCode::InternalError);
     assert_eq!(outcome.report().unwrap().first().reason(), Reason::Internal);
     assert_eq!(diagnostics, wayloop_schemas::Diagnostics::default());
@@ -1684,7 +1685,11 @@ fn a_type_whose_schemas_cannot_be_loaded_is_a_failure_of_the_engine() {
     ] {
         let failure = kinds::load_all(core::slice::from_ref(&kind)).unwrap_err();
         assert_eq!(failure.reason(), Reason::Internal, "{failure}");
-        let (outcome, _, _) = run_with(&json!({"documents": []}), &[kind]);
+        let (outcome, _, _) = run_with(
+            &json!({"documents": []}),
+            wayloop_schemas::contract::VALIDATE.version,
+            &[kind],
+        );
         assert_eq!(outcome.exit_code(), crate::ExitCode::InternalError);
     }
 }
@@ -3213,7 +3218,11 @@ fn errors_of_a_schema_beyond_the_cap_of_the_report_are_counted_not_lost() {
         .chain((0..3).map(|i| schema_error(&format!("/users/{i}"), Reason::Type)))
         .collect();
     assert_eq!(found(&validation.errors), listed);
-    let (outcome, _, _) = run_with(&input, &built());
+    let (outcome, _, _) = run_with(
+        &input,
+        wayloop_schemas::contract::VALIDATE.version,
+        &built(),
+    );
     let report = outcome.report().unwrap();
     assert_eq!(
         found(&report.errors().cloned().collect::<Vec<_>>()),
@@ -3225,7 +3234,11 @@ fn errors_of_a_schema_beyond_the_cap_of_the_report_are_counted_not_lost() {
     );
     // The input schema of the command counts its errors beyond the cap in the same way.
     let input = json!({"documents": vec![0; wrong]});
-    let (outcome, _, _) = run_with(&input, &built());
+    let (outcome, _, _) = run_with(
+        &input,
+        wayloop_schemas::contract::VALIDATE.version,
+        &built(),
+    );
     let report = outcome.report().unwrap();
     assert_eq!(report.errors().count(), REPORT_ERRORS_MAX);
     assert_eq!(

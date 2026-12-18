@@ -1,122 +1,54 @@
-//! The commands of the entry point (ADR 0028), the context a channel passes with them, and the
-//! reading of an input sent as JSON text.
+//! The bounds of the input of every command, and the reading of an input sent as JSON text
+//! within them (SPEC-0004 R22; #416). Moved here from `artifacts::locations` under SPEC-0004
+//! Q12, with the bounds of a stored file left there: the input of every command has these
+//! bounds, not only the input of `validate`.
 
 use core::cell::{Cell, RefCell};
 use core::fmt;
-use core::num::NonZeroU32;
 
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
-
-use wayloop_schemas::contract::{Contract, VALIDATE};
 
 use wayloop_schemas::KeptErrors;
 // Named in the documentation only.
 #[cfg(doc)]
 use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
 
-use crate::artifacts::locations::{MAX_INPUT_BYTES, MAX_INPUT_NESTING, counted_bytes};
-use crate::{Code, DefaultReason, Error, ErrorReport, Pointer, Reason};
+use super::COMMAND_INPUT;
+use crate::artifacts::locations::{MAX_NESTING, MAX_PROJECT_BYTES, VALUE_COST_BYTES};
+use crate::{Error, ErrorReport, Pointer, Reason};
 
-/// The input of a command is refused: it is not JSON, repeats a key, or breaks the input
-/// schema of the command or one of the rules of its input. No other check runs.
-pub const COMMAND_INPUT: Code = Code::new("command_input");
+// Named in the documentation only.
+#[cfg(doc)]
+use crate::artifacts::locations::MAX_DOCUMENT_BYTES;
 
-/// Why the engine applied the current version of a command: the channel did not request one
-/// (ADR 0028, amended on 2026-11-20).
-pub const CURRENT_COMMAND_VERSION: DefaultReason = DefaultReason::new("current_command_version");
-
-/// A command of the engine. Its identifier and its versions are those of its contract in the
-/// registry of `wayloop-schemas` (ADR 0030 G5): one source for both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[non_exhaustive]
-pub enum Command {
-    /// `validate`: checks a set of artifacts and inputs (SPEC-0001).
-    Validate,
+/// The counted bytes of `values` values or entries whose text takes `text` bytes:
+/// [`VALUE_COST_BYTES`] for each and the bytes of the text. The one rule of counted bytes for
+/// every channel: the values, keys and line pointers of a parsed document, the values and keys
+/// of an input, and the pointers an input reader puts in its report (#416, decided by the
+/// maintainer on 2026-11-30).
+#[must_use]
+pub const fn counted_bytes(values: usize, text: usize) -> usize {
+    values.saturating_mul(VALUE_COST_BYTES).saturating_add(text)
 }
 
-impl Command {
-    /// All commands.
-    pub const ALL: [Command; 1] = [Command::Validate];
+/// Most bytes of the input of one command (64 MiB): the bytes of the JSON text a channel sends,
+/// or the counted bytes of the JSON value it passes, counted as for [`MAX_DOCUMENT_BYTES`]
+/// (the text of every string and key, and [`VALUE_COST_BYTES`] for every value); JSON text also
+/// counts the pointer of every error its reader keeps, with [`VALUE_COST_BYTES`] for each, as
+/// a document counts the pointers of its lines ([`counted_bytes`]). Twice
+/// [`MAX_PROJECT_BYTES`], since an input read from a project holds the documents of the set and
+/// the statuses of its base, each read within that bound; a larger input is refused before any
+/// check runs (#416, decided by the maintainer on 2026-11-30).
+pub const MAX_INPUT_BYTES: usize = 2 * MAX_PROJECT_BYTES;
 
-    /// The contract of the command.
-    #[must_use]
-    pub const fn contract(self) -> &'static Contract {
-        match self {
-            Command::Validate => &VALIDATE,
-        }
-    }
-
-    /// Identifier of the command, written in `command` of the envelope: the name of its
-    /// contract.
-    #[must_use]
-    pub const fn id(self) -> &'static str {
-        self.contract().name
-    }
-
-    /// Current version of the input and output schemas of the command.
-    #[must_use]
-    pub const fn version(self) -> NonZeroU32 {
-        self.contract().version
-    }
-
-    /// Whether the engine runs `version` of the command: every version from 1 to the current
-    /// one, since a contract never drops a version (ADR 0030 G5).
-    #[must_use]
-    pub const fn runs(self, version: NonZeroU32) -> bool {
-        version.get() <= self.version().get()
-    }
-
-    /// The command whose identifier is `id`.
-    #[must_use]
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|c| c.id() == id)
-    }
-}
-
-impl fmt::Display for Command {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.id())
-    }
-}
-
-/// The settings of a channel, passed to the entry point with the command (ADR 0028): the
-/// engine computes their effect and reports them in the envelope.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Context {
-    dry_run: bool,
-    command_version: Option<NonZeroU32>,
-}
-
-impl Context {
-    /// The context with the version of the command the channel requests (ADR 0028, amended
-    /// on 2026-11-20). Without one, the engine runs the current version and lists it in
-    /// `meta.defaults_applied`; an unknown version is refused.
-    #[must_use]
-    pub const fn with_command_version(mut self, version: NonZeroU32) -> Self {
-        self.command_version = Some(version);
-        self
-    }
-
-    /// The version of the command the channel requested, if any.
-    #[must_use]
-    pub const fn command_version(self) -> Option<NonZeroU32> {
-        self.command_version
-    }
-
-    /// The context with `dry_run` set: the command only reports the changes it would make.
-    #[must_use]
-    pub const fn with_dry_run(mut self, dry_run: bool) -> Self {
-        self.dry_run = dry_run;
-        self
-    }
-
-    /// Whether the command only reports the changes it would make, written in `meta.dry_run`.
-    #[must_use]
-    pub const fn dry_run(self) -> bool {
-        self.dry_run
-    }
-}
+/// Deepest nesting of the input of a command (128), counted as [`MAX_NESTING`] counts it: the
+/// root is level 1, each array or object adds one level to its members, and an input with a
+/// value at this level is refused before any check runs (#416). Twice [`MAX_NESTING`], so that a
+/// document of the deepest nesting fits inside the members that hold it; it is also the depth
+/// at which `serde_json` stops reading JSON text (127 nested arrays or objects), so the two
+/// channels of an input refuse the same values.
+pub const MAX_INPUT_NESTING: usize = 2 * MAX_NESTING;
 
 /// The JSON value of `text`, or every error that refuses it with the code
 /// [`COMMAND_INPUT`]: `length` at the root when it has more than [`MAX_INPUT_BYTES`] bytes,
@@ -531,9 +463,9 @@ impl<'de> Visitor<'de> for Seed<'_> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{COMMAND_INPUT, Command, Context, parse_json};
-    use crate::Reason;
-    use crate::artifacts::locations::{MAX_INPUT_BYTES, counted_bytes};
+    use super::{COMMAND_INPUT, MAX_INPUT_BYTES, MAX_INPUT_NESTING, counted_bytes, parse_json};
+    use crate::artifacts::locations::VALUE_COST_BYTES;
+    use crate::{Command, Context, Reason};
     use serde_json::json;
     use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
 
@@ -544,6 +476,14 @@ pub(crate) mod tests {
             .inspect(|e| assert_eq!(*e.code(), COMMAND_INPUT))
             .map(|e| (e.pointer().to_string(), e.reason()))
             .collect()
+    }
+
+    #[test]
+    fn the_bounds_of_an_input() {
+        assert_eq!(MAX_INPUT_BYTES, 67_108_864);
+        assert_eq!(MAX_INPUT_NESTING, 128);
+        assert_eq!(counted_bytes(2, 5), 2 * VALUE_COST_BYTES + 5);
+        assert_eq!(counted_bytes(usize::MAX, 1), usize::MAX);
     }
 
     #[test]
@@ -729,7 +669,6 @@ pub(crate) mod tests {
     #[test]
     fn text_beyond_the_bound_of_an_input_is_refused_with_length_unread() {
         // #416: the size of the text is checked before it is parsed.
-        use crate::artifacts::locations::MAX_INPUT_BYTES;
         let mut text = vec![b' '; MAX_INPUT_BYTES + 1];
         text[0] = b'{';
         assert_eq!(
@@ -746,7 +685,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_value_is_within_the_bound_of_an_input_by_its_counted_bytes() {
-        use crate::artifacts::locations::{MAX_INPUT_BYTES, VALUE_COST_BYTES};
         let within_bound = |value: &serde_json::Value| super::beyond_bounds(value).is_none();
         assert!(within_bound(&json!({"documents": []})));
         // One string: the string value and the root object each cost VALUE_COST_BYTES, plus the
@@ -769,7 +707,6 @@ pub(crate) mod tests {
     /// The counted bytes of `value`, written apart from the walk of the core: recursive, with
     /// no bound, as an independent reference.
     fn counted(value: &serde_json::Value) -> usize {
-        use crate::artifacts::locations::VALUE_COST_BYTES;
         VALUE_COST_BYTES
             + match value {
                 serde_json::Value::String(text) => text.len(),
@@ -830,7 +767,6 @@ pub(crate) mod tests {
     fn a_long_array_is_counted_before_its_members_are_walked() {
         // #416: the members of an array are counted together before they are put on the
         // stack, so the walk stops at once.
-        use crate::artifacts::locations::VALUE_COST_BYTES;
         let long = serde_json::Value::Array(vec![serde_json::Value::Null; 1_000_000]);
         let limit = 10 * VALUE_COST_BYTES;
         assert_eq!(super::beyond(&long, limit), Err(super::Passed::Bytes));
@@ -850,7 +786,6 @@ pub(crate) mod tests {
     fn json_text_is_refused_at_the_nesting_of_an_input_by_its_bound() {
         // #416: the root is level 1; a value at `MAX_INPUT_NESTING` levels is refused with
         // `length` at the root, by the bound of the input before the limit of the parser.
-        use crate::artifacts::locations::MAX_INPUT_NESTING;
         let deepest = MAX_INPUT_NESTING - 2;
         assert!(parse_json(nested_text(deepest).as_bytes()).is_ok());
         for levels in [deepest + 1, 100_000] {
@@ -894,7 +829,6 @@ pub(crate) mod tests {
     #[test]
     fn a_value_is_refused_at_the_nesting_of_an_input_as_json_text_is() {
         // #416: the two channels refuse the same values.
-        use crate::artifacts::locations::MAX_INPUT_NESTING;
         for levels in [MAX_INPUT_NESTING - 2, MAX_INPUT_NESTING - 1, 200_000] {
             let value = nested_value(levels);
             let by_value = super::beyond_bounds(&value).map(|e| e.reason());
@@ -904,38 +838,5 @@ pub(crate) mod tests {
             assert_eq!(by_value, by_text, "{levels}");
             dismantle(value);
         }
-    }
-
-    #[test]
-    fn a_command_has_an_identifier_and_a_version() {
-        assert_eq!(Command::ALL.map(Command::id), ["validate"]);
-        assert_eq!(Command::Validate.to_string(), "validate");
-        assert_eq!(Command::Validate.version().get(), 1);
-    }
-
-    #[test]
-    fn the_context_carries_the_dry_run_and_the_command_version() {
-        assert!(!Context::default().dry_run());
-        assert!(Context::default().with_dry_run(true).dry_run());
-        assert_eq!(Context::default().command_version(), None);
-        let two = core::num::NonZeroU32::new(2).unwrap();
-        assert_eq!(
-            Context::default()
-                .with_command_version(two)
-                .command_version(),
-            Some(two)
-        );
-    }
-
-    #[test]
-    fn a_command_is_found_by_its_identifier_and_runs_its_versions() {
-        assert_eq!(Command::from_id("validate"), Some(Command::Validate));
-        assert_eq!(Command::from_id("Validate"), None);
-        assert_eq!(Command::from_id(""), None);
-        let current = Command::Validate.version();
-        assert!(Command::Validate.runs(core::num::NonZeroU32::MIN));
-        assert!(Command::Validate.runs(current));
-        assert!(!Command::Validate.runs(current.saturating_add(1)));
-        assert_eq!(Command::Validate.contract().name, "validate");
     }
 }

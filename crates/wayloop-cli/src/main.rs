@@ -1,6 +1,14 @@
 //! `wayloop` command-line interface. An adapter: it parses arguments, calls the core and
 //! prints JSON. It holds no decision logic (ADR 0001, ADR 0028).
 //!
+//! Every command of the registry is named by its words, its identifier split at underscores:
+//! the core maps the first words of the command line to a command by the longest prefix
+//! (`Command::from_words`, plan of SPEC-0004, D2); when no prefix names one, the usage envelope
+//! names the first word. `wayloop --version` is the alias of `wayloop version` (SPEC-0004 Q2).
+//! Every command takes its canonical input from `--input <file|->` and the requested version
+//! from `--command-version <n>`; without `--input`, a command other than `validate` sends the
+//! empty object, the input of `version` and `steps`.
+//!
 //! `wayloop validate [<path>...] [--base <ref>] [--command-version <n>]` reads the stored
 //! artifacts of the project in the current folder with `wayloop-runtime`: every artifact at the
 //! locations of the core, or the files named, as one set, with the statuses of the stored
@@ -30,7 +38,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use serde_json::Value;
-use wayloop_core::artifacts::locations::{self, MAX_INPUT_BYTES, Refused};
+use wayloop_core::artifacts::locations::{self, Refused};
+use wayloop_core::command::bounds::MAX_INPUT_BYTES;
 use wayloop_core::{
     Command, Context, Envelope, Reason, envelope_json, input_unreadable, is_default_ignorable,
     run_json, usage_error,
@@ -38,14 +47,33 @@ use wayloop_core::{
 use wayloop_runtime::project::{self, LoadError};
 use wayloop_runtime::regular::{FinalLink, open_regular};
 
-/// The usage line, for a person, on standard error.
-const USAGE_LINE: &str = "Commands: version, steps, \
-     validate [<path>...] [--base <ref>] [--command-version <n>], \
-     validate --input <file|-> [--command-version <n>].";
+/// The alias of `wayloop version` (SPEC-0004 Q2).
+const VERSION_FLAG: &str = "--version";
+
+/// The options of every command, for a person.
+const OPTIONS: &str = "[--input <file|->] [--command-version <n>]";
 
 /// The options of `validate`, for a person.
 const VALIDATE_OPTIONS: &str = "The options are --input <file|->, --base <ref> and \
      --command-version <n>, each once; paths and --base without --input.";
+
+/// The options of every other command, for a person.
+const COMMAND_OPTIONS: &str = "The options are --input <file|-> and --command-version <n>, \
+     each once.";
+
+/// The usage line, for a person, on standard error: every command of the registry by its
+/// words, with the options of every command and those of `validate`.
+fn usage_line() -> String {
+    let commands: Vec<String> = Command::ALL
+        .iter()
+        .map(|c| c.entry().words().collect::<Vec<_>>().join(" "))
+        .collect();
+    format!(
+        "Commands: {}, each with {OPTIONS}; validate also [<path>...] [--base <ref>] without \
+         --input.",
+        commands.join(", ")
+    )
+}
 
 /// What a run did: its exit code and a message for a person, if any, for standard error.
 #[derive(Debug)]
@@ -119,85 +147,108 @@ fn printable(text: &str) -> String {
 /// Runs one command, reading standard input from `stdin`, and writes its JSON result to `out`.
 fn run(args: &[String], stdin: &mut impl Read, out: &mut impl Write) -> Result<Ran, Failure> {
     let first = args.first().map(String::as_str);
-    if first.and_then(Command::from_id) == Some(Command::Validate) {
-        return validate(args.get(1..).unwrap_or_default(), stdin, out);
-    }
-    let text = match first {
-        Some("--version" | "version") => format!(
-            "{{\"name\":\"wayloop\",\"version\":\"{}\"}}",
-            wayloop_core::VERSION
-        ),
-        Some("steps") => {
-            let ids: Vec<String> = wayloop_core::IssueStep::ALL
-                .iter()
-                .map(|s| format!("\"{}\"", s.id()))
-                .collect();
-            format!("{{\"issue_steps\":[{}]}}", ids.join(","))
-        }
-        other => {
-            let command = other.unwrap_or_default();
-            let detail = if command.is_empty() {
-                "No command was given."
-            } else {
-                "The command is not known."
-            };
-            return usage(command, detail, out);
-        }
+    let named = if first == Some(VERSION_FLAG) {
+        Some((Command::Version, 1))
+    } else {
+        Command::from_words(args)
     };
-    write(out, &text)?;
-    Ok(Ran {
-        code: ExitCode::from(wayloop_core::ExitCode::Success.code()),
-        message: None,
-    })
+    let Some((command, taken)) = named else {
+        // The usage envelope names the first word given, even an option (plan of SPEC-0004, D2).
+        let command = first.unwrap_or_default();
+        let detail = if command.is_empty() {
+            "No command was given."
+        } else if command.starts_with("--") {
+            "An option was given before a command."
+        } else {
+            "The command is not known."
+        };
+        return usage(command, detail, out);
+    };
+    let options = match Options::parse(command, args.get(taken..).unwrap_or_default()) {
+        Ok(options) => options,
+        Err(detail) => return usage(command.id(), detail, out),
+    };
+    match options.input {
+        Some(path) => from_input(command, path, options.context, stdin, out),
+        None if options.project => from_project(
+            command,
+            &options.paths,
+            options.reference,
+            options.context,
+            out,
+        ),
+        // A command without a member in its input: the empty object (SPEC-0004, section
+        // version and steps).
+        None => {
+            let envelope = wayloop_core::run(
+                command,
+                &Value::Object(serde_json::Map::new()),
+                &options.context,
+            );
+            print(&envelope, out, None)
+        }
+    }
 }
 
-/// `wayloop validate` with its arguments `args`.
-fn validate(args: &[String], stdin: &mut impl Read, out: &mut impl Write) -> Result<Ran, Failure> {
-    let command = Command::Validate;
-    let mut input = None;
-    let mut reference = None;
-    let mut context = Context::default();
-    let mut version_given = false;
-    let mut paths = Vec::new();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--input" if input.is_none() => {
-                let Some(path) = args.next() else {
-                    return usage(command.id(), VALIDATE_OPTIONS, out);
-                };
-                input = Some(path);
+/// The options of a command line after the words of its command.
+struct Options<'a> {
+    /// Whether the command gathers its input from the project when `--input` is not given:
+    /// `validate` only; it alone takes `--base` and paths.
+    project: bool,
+    /// The file of `--input`, `-` for standard input.
+    input: Option<&'a str>,
+    /// The git reference of `--base`, for `validate` only.
+    reference: Option<&'a str>,
+    /// The paths named, for `validate` only.
+    paths: Vec<&'a str>,
+    /// The context, with the version of `--command-version`.
+    context: Context,
+}
+
+impl<'a> Options<'a> {
+    /// The options of `command` in `args`, or the detail of the usage error: an option given
+    /// twice, unknown or without its value, and for `validate` paths or `--base` with
+    /// `--input`; `--base` and paths belong to `validate` only.
+    fn parse(command: Command, args: &'a [String]) -> Result<Self, &'static str> {
+        let (project, refused) = if command == Command::Validate {
+            (true, VALIDATE_OPTIONS)
+        } else {
+            (false, COMMAND_OPTIONS)
+        };
+        let mut options = Options {
+            project,
+            input: None,
+            reference: None,
+            paths: Vec::new(),
+            context: Context::default(),
+        };
+        let mut version_given = false;
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--input" if options.input.is_none() => {
+                    options.input = Some(args.next().ok_or(refused)?.as_str());
+                }
+                "--base" if options.project && options.reference.is_none() => {
+                    options.reference = Some(args.next().ok_or(refused)?.as_str());
+                }
+                "--command-version" if !version_given => {
+                    let version = args
+                        .next()
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .and_then(NonZeroU32::new)
+                        .ok_or("--command-version takes an integer from 1.")?;
+                    options.context = options.context.with_command_version(version);
+                    version_given = true;
+                }
+                path if options.project && !path.starts_with("--") => options.paths.push(path),
+                _ => return Err(refused),
             }
-            "--base" if reference.is_none() => {
-                let Some(named) = args.next() else {
-                    return usage(command.id(), VALIDATE_OPTIONS, out);
-                };
-                reference = Some(named.as_str());
-            }
-            "--command-version" if !version_given => {
-                let Some(version) = args
-                    .next()
-                    .and_then(|n| n.parse::<u32>().ok())
-                    .and_then(NonZeroU32::new)
-                else {
-                    let detail = "--command-version takes an integer from 1.";
-                    return usage(command.id(), detail, out);
-                };
-                context = context.with_command_version(version);
-                version_given = true;
-            }
-            option if option.starts_with("--") => {
-                return usage(command.id(), VALIDATE_OPTIONS, out);
-            }
-            path => paths.push(path),
         }
-    }
-    match input {
-        Some(_) if !paths.is_empty() || reference.is_some() => {
-            usage(command.id(), VALIDATE_OPTIONS, out)
+        if options.input.is_some() && (!options.paths.is_empty() || options.reference.is_some()) {
+            return Err(refused);
         }
-        Some(path) => from_input(command, path, context, stdin, out),
-        None => from_project(command, &paths, reference, context, out),
+        Ok(options)
     }
 }
 
@@ -291,9 +342,10 @@ fn refuse(
     out: &mut impl Write,
 ) -> Result<Ran, Failure> {
     let envelope = usage_error(command.id(), &refused.message());
+    let line = usage_line();
     let message = match path {
-        Some(path) => format!("{path}: {refused} {USAGE_LINE}"),
-        None => format!("{refused} {USAGE_LINE}"),
+        Some(path) => format!("{path}: {refused} {line}"),
+        None => format!("{refused} {line}"),
     };
     print(&envelope, out, Some(message))
 }
@@ -317,7 +369,7 @@ fn unreadable(
 /// Prints the envelope of a command line that is not understood, with the usage line.
 fn usage(command: &str, detail: &str, out: &mut impl Write) -> Result<Ran, Failure> {
     let envelope = usage_error(command, detail);
-    print(&envelope, out, Some(format!("{detail} {USAGE_LINE}")))
+    print(&envelope, out, Some(format!("{detail} {}", usage_line())))
 }
 
 /// Prints `envelope` and gives its exit code, with `message` for standard error.
@@ -381,22 +433,55 @@ mod tests {
     }
 
     #[test]
-    fn version_and_steps_print_one_json_line() {
+    fn version_and_steps_print_their_envelope_with_data_and_exit_with_0() {
+        // SPEC-0004 R19, AC16, Q2: both are commands of the registry and print the envelope.
+        let (version, code) = envelope(&["version"], b"");
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert_eq!(version["command"], "version");
+        assert_eq!(version["data"]["name"], "wayloop");
+        assert_eq!(version["meta"]["engine_version"], wayloop_core::VERSION);
+        assert!(version.get("error").is_none());
+        let (steps, code) = envelope(&["steps"], b"");
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert_eq!(steps["command"], "steps");
+        assert_eq!(
+            steps["data"]["issue_steps"],
+            serde_json::json!([
+                "claim",
+                "reanalysis",
+                "counter_review",
+                "checklist",
+                "build",
+                "verify",
+                "review",
+                "pull_request",
+                "merge"
+            ])
+        );
+    }
+
+    #[test]
+    fn the_version_flag_prints_the_envelope_of_the_version_command_byte_for_byte() {
+        // SPEC-0004 AC16: `wayloop --version` is an alias of `wayloop version`.
         let version = output(&["version"]);
-        assert_eq!(
-            version,
-            format!(
-                "{{\"name\":\"wayloop\",\"version\":\"{}\"}}\n",
-                wayloop_core::VERSION
-            )
-        );
         assert_eq!(output(&["--version"]), version);
-        assert_eq!(with_stdin(&["steps"], b"").unwrap().1, ExitCode::SUCCESS);
-        assert_eq!(
-            output(&["steps"]),
-            "{\"issue_steps\":[\"claim\",\"reanalysis\",\"counter_review\",\"checklist\",\
-             \"build\",\"verify\",\"review\",\"pull_request\",\"merge\"]}\n"
-        );
+        assert!(version.starts_with("{\"command\":\"version\""), "{version}");
+    }
+
+    #[test]
+    fn version_and_steps_read_their_input_and_version_as_every_command() {
+        for command in ["version", "steps"] {
+            let (by_default, _) = envelope(&[command], b"");
+            let (from_stdin, code) = envelope(&[command, "--input", "-"], b"{}");
+            assert_eq!(code, ExitCode::SUCCESS, "{command}");
+            assert_eq!(from_stdin, by_default, "{command}");
+            let (refused, code) = envelope(&[command, "--input", "-"], br#"{"x": 1}"#);
+            assert_eq!(code, ExitCode::from(1), "{command}");
+            assert_eq!(refused["error"]["reason"], "unknown_field", "{command}");
+            let (unknown, code) = envelope(&[command, "--command-version", "2"], b"");
+            assert_eq!(code, ExitCode::from(1), "{command}");
+            assert_eq!(unknown["error"]["reason"], "enum", "{command}");
+        }
     }
 
     #[test]
@@ -404,6 +489,11 @@ mod tests {
         for (args, command) in [
             (&[][..], ""),
             (&["nope"][..], "nope"),
+            // No prefix of the words names a command: the command named is the first word.
+            (&["config", "nope"][..], "config"),
+            (&["version", "extra"][..], "version"),
+            (&["steps", "--base", "main"][..], "steps"),
+            (&["--version", "--input"][..], "version"),
             (&["validate", "--input"][..], "validate"),
             (&["validate", "--command-version"][..], "validate"),
             (&["validate", "a.yaml", "--input", "-"][..], "validate"),
@@ -450,6 +540,23 @@ mod tests {
                 "no path in the envelope"
             );
         }
+    }
+
+    #[test]
+    fn an_option_before_a_command_is_a_usage_error_that_says_so() {
+        // Review of #54, finding 7: the command named is still the first word (plan D2), and
+        // the message says what was not understood.
+        let (value, code) = envelope(&["--input", "x"], b"");
+        assert_eq!(code, ExitCode::from(2));
+        assert_eq!(value["command"], "--input");
+        assert_eq!(
+            value["error"]["message"],
+            "An option was given before a command."
+        );
+        let (value, _) = envelope(&["nope"], b"");
+        assert_eq!(value["error"]["message"], "The command is not known.");
+        let (value, _) = envelope(&[], b"");
+        assert_eq!(value["error"]["message"], "No command was given.");
     }
 
     #[test]
@@ -501,7 +608,7 @@ mod tests {
     fn an_input_beyond_its_bound_is_read_only_up_to_the_bound_and_refused() {
         // #416: standard input is read through `take`, one byte beyond the bound of the core,
         // which refuses it with `length` at the root.
-        use wayloop_core::artifacts::locations::MAX_INPUT_BYTES;
+        use wayloop_core::command::bounds::MAX_INPUT_BYTES;
         let mut stdin = vec![b' '; MAX_INPUT_BYTES + 4096];
         stdin[0] = b'{';
         let mut source = &stdin[..];

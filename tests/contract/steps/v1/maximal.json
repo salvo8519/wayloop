@@ -1,0 +1,35 @@
+{
+  "description": "The input of steps has no member, so its maximal input is the empty object too, with the same data.",
+  "covers": [
+    "SPEC-0004 R38",
+    "SPEC-0004 AC16"
+  ],
+  "input": {},
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "steps",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/data/issue_steps": [
+        "claim",
+        "reanalysis",
+        "counter_review",
+        "checklist",
+        "build",
+        "verify",
+        "review",
+        "pull_request",
+        "merge"
+      ],
+      "/meta/input_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/issue_steps": 9
+    }
+  }
+}

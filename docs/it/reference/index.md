@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 1b075c6ba6c1
+source_hash: e3a1410f05a6
 ---
 # Riferimento
 
@@ -9,31 +9,28 @@ di Wayloop. Non c'è ancora una release; ciò che viene dopo è nella [roadmap](
 
 ## Comandi di una build dai sorgenti
 
-Il binario `wayloop` costruito da `crates/wayloop-cli` risponde ai comandi qui sotto. Ognuno
-stampa una riga di JSON sullo standard output. `version` e `steps` escono con codice 0; la
-versione è quella del manifest del workspace. `validate` controlla gli artefatti e gli input
-rispetto ai loro schemi ed è descritto in una pagina propria, [wayloop validate](validate.md).
+Il binario `wayloop` costruito da `crates/wayloop-cli` risponde ai comandi qui sotto, i comandi
+del registro del motore. Ognuno stampa un envelope su una riga dello standard output, con
+`data` quando riesce e `error` altrimenti, ed esce con il codice di uscita dell'envelope. Ognuno
+prende il suo input da `--input <file|->` e la versione del comando da `--command-version <n>`;
+senza `--input`, `version` e `steps` inviano l'oggetto vuoto e `validate` legge il progetto.
 
-| Comando | Uscita |
-| --- | --- |
-| `wayloop version` (anche `wayloop --version`) | Il nome e la versione del motore |
-| `wayloop steps` | Gli identificativi dei passi del ciclo di un'issue, in ordine |
-| `wayloop validate --input <file\|->` | L'envelope della validazione di un insieme di artefatti ([wayloop validate](validate.md)) |
+| Comando | Dati | Pagina |
+| --- | --- | --- |
+| `wayloop version` (anche `wayloop --version`) | Il nome del motore; la sua versione è `meta.engine_version` | [wayloop version e wayloop steps](version.md) |
+| `wayloop steps` | Gli identificativi dei passi del ciclo di un'issue, in ordine | [wayloop version e wayloop steps](version.md) |
+| `wayloop validate` | La validazione di un insieme di artefatti e di input | [wayloop validate](validate.md) |
 
-```console
-$ cargo run -q -p wayloop-cli -- version
-{"name":"wayloop","version":"0.0.0"}
-$ cargo run -q -p wayloop-cli -- steps
-{"issue_steps":["claim","reanalysis","counter_review","checklist","build","verify","review","pull_request","merge"]}
-```
-
-Qualunque altro comando, o nessun comando, stampa sullo standard output l'envelope di un errore
-d'uso (codice `usage`, descritto in [wayloop validate](validate.md#errori)), stampa una riga
+Un comando di più parole, come `config show`, si nomina con le sue parole, il suo identificativo
+`config_show` diviso ai trattini bassi; l'identificativo scritto come una parola sola non nomina
+alcun comando. Qualunque altro comando, o nessun comando, stampa sullo
+standard output l'envelope di un errore d'uso (codice `usage`, descritto in
+[wayloop validate](validate.md#errori)) il cui `command` è la prima parola data, stampa una riga
 d'uso sullo standard error ed esce con codice 2:
 
 ```console
 $ cargo run -q -p wayloop-cli 2>&1 >/dev/null
-wayloop: No command was given. Commands: version, steps, validate [<path>...] [--base <ref>] [--command-version <n>], validate --input <file|-> [--command-version <n>].
+wayloop: No command was given. Commands: steps, validate, version, each with [--input <file|->] [--command-version <n>]; validate also [<path>...] [--base <ref>] without --input.
 ```
 
 Quando lo standard output non si può scrivere, per esempio perché l'estremità in lettura di
@@ -41,14 +38,10 @@ una pipe è chiusa, il comando stampa la causa sullo standard error ed esce con 
 errore d'ambiente. I codici di uscita seguono
 l'[ADR 0009](https://salvo8519.github.io/wayloop/project/adr/0009-contract-guidelines/) (C7).
 
-Gli identificativi dei passi sono valori `snake_case` del contratto, come ogni valore
-enumerato dei contratti JSON
-(l'[ADR 0009](https://salvo8519.github.io/wayloop/project/adr/0009-contract-guidelines/), C4),
-e si scrivono allo stesso modo in ogni canale. Le altre grafie, come le etichette del tracker
+Gli identificativi dei passi che dà `wayloop steps` sono descritti in
+[wayloop version e wayloop steps](version.md). Le altre grafie, come le etichette del tracker
 delle issue, sono prodotte dagli adattatori a partire da questi valori. Aggiungere un passo è una
 modifica additiva; rinominare o rimuovere un passo è una modifica incompatibile del contratto.
-Sono i valori di `step` nel record e nell'input di passaggio di mano. I passi sono descritti in
-[Il loop](../concepts/the-loop.md#il-ciclo-di-unissue).
 
 ## Contratti JSON
 
@@ -72,6 +65,8 @@ nella cartella di ciascun contratto.
 | Input pull request ([wayloop validate](validate.md#input-pull-request-e-commit)) | `schemas/inputs/pull_request/index.json` |
 | Input commit ([wayloop validate](validate.md#input-pull-request-e-commit)) | `schemas/inputs/commit/index.json` |
 | Input e risultato di `wayloop validate` ([wayloop validate](validate.md)) | `schemas/commands/validate/index.json` |
+| Input e risultato di `wayloop version` ([wayloop version e wayloop steps](version.md)) | `schemas/commands/version/index.json` |
+| Input e risultato di `wayloop steps` ([wayloop version e wayloop steps](version.md)) | `schemas/commands/steps/index.json` |
 | Envelope del risultato di ogni comando ([ADR 0009](https://salvo8519.github.io/wayloop/project/adr/0009-contract-guidelines/), C1) | `schemas/envelope/result/index.json` |
 | Evento del ledger, un contratto per tipo ([Ledger](../concepts/ledger.md)) | `schemas/events/<kind>/index.json` |
 | Risultato del passo `pull_request`: la pull request e la head del suo branch dopo il passo, obbligatoria | `schemas/results/pull_request/index.json` |

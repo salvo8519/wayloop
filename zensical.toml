@@ -35,6 +35,7 @@ nav = [
   { "Reference" = [
     "reference/index.md",
     "reference/validate.md",
+    "reference/version.md",
     "reference/errors.md",
   ] },
   { "Project" = [

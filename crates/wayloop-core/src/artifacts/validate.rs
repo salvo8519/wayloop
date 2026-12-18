@@ -14,13 +14,14 @@
 //! read into its contract type (ADR 0030 G1); a failure there is a defect of the engine.
 
 use core::cell::OnceCell;
+use core::num::NonZeroU32;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 use wayloop_schemas::artifact::ArtifactKind;
+use wayloop_schemas::contract::VALIDATE;
 use wayloop_schemas::contract::rules::{ID, KIND, STATUS};
-use wayloop_schemas::contract::{Part, VALIDATE};
 use wayloop_schemas::validate::{
     ArtifactFolder, DocumentSummary, InputKind, Origin, Policy, ReadBound, RoadmapFault,
     RoadmapUnreadable, ValidateData, Waiver,
@@ -38,7 +39,7 @@ use super::naming::{self, Named, Pointers};
 use super::titles::{self, Titled};
 use super::{areas, links, parts, statuses};
 use super::{checks, codes, markdown};
-use crate::command::COMMAND_INPUT;
+use crate::command;
 use crate::schema::Scope;
 use crate::schema::closest::closest;
 use crate::{Check, Error, Pointer, Reason};
@@ -734,14 +735,15 @@ fn summary(
 /// documents, in the order of the documents, then in the byte order of their pointers.
 pub(crate) type Ran = (Outcome<ValidateData>, Diagnostics, Vec<DefaultApplied>);
 
-/// The outcome of `validate` on the canonical `input`, with its diagnostics and its defaults:
-/// the input is checked against the input schema of the command and its rules, then the set is
+/// The outcome of `version` of `validate` on the canonical `input`, with its diagnostics and its
+/// defaults: the input is checked against the input schema of that version and the rules of the
+/// input, then the set is
 /// validated. The defaults are those of the documents, `kind` and `schema_version` of a living
 /// specification sent as Markdown; none when the input is refused or the engine fails before
 /// the set is validated.
-pub(crate) fn run(input: &Value) -> Ran {
+pub(crate) fn run(input: &Value, version: NonZeroU32) -> Ran {
     match kinds::built() {
-        Ok(kinds) => run_with(input, &kinds),
+        Ok(kinds) => run_with(input, version, &kinds),
         Err(failure) => alone(failed(*failure)),
     }
 }
@@ -768,19 +770,11 @@ fn not_an_outcome() -> Outcome<ValidateData> {
 }
 
 /// [`run`] with the types `kinds`.
-pub(crate) fn run_with(input: &Value, kinds: &[Kind]) -> Ran {
-    let Some(snapshot) = VALIDATE.embedded(Part::Schema, VALIDATE.version) else {
-        let path = VALIDATE.path(Part::Schema, VALIDATE.version);
-        return alone(failed(Error::internal(format!(
-            "The schema {path} is not embedded."
-        ))));
-    };
-    let schema = match kinds::load(snapshot) {
-        Ok(schema) => schema,
+pub(crate) fn run_with(input: &Value, version: NonZeroU32, kinds: &[Kind]) -> Ran {
+    match command::refused_input(&VALIDATE, version, input) {
         Err(failure) => return alone(failed(*failure)),
-    };
-    if let Some(report) = schema.validate(input, COMMAND_INPUT).into_report() {
-        return alone(refused(report));
+        Ok(Some(report)) => return alone(refused(report)),
+        Ok(None) => {}
     }
     if let Some(report) = ErrorReport::from_errors(input::rules(input)) {
         return alone(refused(report));

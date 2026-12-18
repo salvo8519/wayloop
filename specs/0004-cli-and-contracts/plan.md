@@ -80,11 +80,15 @@ context and the layers, and prints the envelope.
   one module. The command line maps its words to an identifier by the longest prefix of words
   that names a registry identifier joined by `_` (`config show` to `config_show`, `ledger
   verify` to `ledger_verify`); when no prefix names one, it prints a usage envelope whose
-  `command` is the first word.
+  `command` is the first word. A command is named only by its words (`config show`), never by
+  its identifier written as one word (`config_show`), so that each command has one spelling on
+  the command line (#54, decided by the maintainer on 2026-12-17). `wayloop --version` takes the options of `version`, and a usage
+  envelope names as `command` the first word given, even when it is an option (#54, decided by the maintainer on 2026-12-17).
 - **D3. Annotations, `_meta` and examples derived from the registry.** A function of
   `wayloop-schemagen` (unpublished, at the adapter level) gives, for each command version, the
   annotations `readOnlyHint`, `destructiveHint` and `idempotentHint` and the `_meta` with the
-  version and the status, from its registry entry (R19), and the examples, from its cases
+  version and the status, whose keys are `command_version` and `status` (#54, decided by the maintainer on 2026-12-17), from its
+  registry entry (R19), and the examples, from its cases
   `minimal.json` and `maximal.json` (R38). It is not a whole tool definition: the inlining
   without `$ref` and the optional values written as `anyOf` with `null` of ADR 0024 stay with
   the adapter that ships tool definitions (SPEC-0016, #222). Nothing is committed: a published

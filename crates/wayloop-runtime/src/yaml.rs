@@ -42,7 +42,8 @@ use std::collections::BTreeMap;
 use saphyr_parser::{Event, Parser, ScalarStyle, Tag};
 use serde_json::{Map, Number, Value};
 use wayloop_core::Pointer;
-use wayloop_core::artifacts::locations::{MAX_NESTING, VALUE_COST_BYTES, counted_bytes};
+use wayloop_core::artifacts::locations::{MAX_NESTING, VALUE_COST_BYTES};
+use wayloop_core::command::bounds::counted_bytes;
 use wayloop_schemas::validate::{Lines, ParseError, ReadBound};
 use wayloop_schemas::value::Line;
 

@@ -1,0 +1,9 @@
+{
+  "$id": "https://salvo8519.github.io/wayloop/schemas/commands/version/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The input of a command that takes no member: the empty object, its only form (SPEC-0004, section version and steps). An input with a member is refused, as every input is closed.",
+  "properties": {},
+  "title": "EmptyInput",
+  "type": "object"
+}

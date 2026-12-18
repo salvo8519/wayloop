@@ -1,12 +1,15 @@
-//! Contract cases of `wayloop validate`, version 1 (`tests/contract/validate/v1/`, SPEC-0001
-//! plan D6; format in `tests/contract/README.md`).
+//! Contract cases of every command version of the registry (`tests/contract/<command>/v<N>/`,
+//! SPEC-0001 plan D6, SPEC-0004 plan D9; format in `tests/contract/README.md`).
 //!
-//! Each case is sent to the entry point of the core, with the context it names, and to the
-//! built binary. The test checks the expectation of the case on the envelope of the entry
-//! point; checks that envelope against the open output snapshot of the command, and against
-//! the schema of the same type generated for the input direction, where every object is
-//! closed, so that the engine writes no member its contract does not describe; reads each
-//! envelope back into its type and each accepted input into `ValidateInput` (ADR 0030 G1);
+//! The runner reads the cases of every version of every command of the registry,
+//! `wayloop_schemas::contract::COMMANDS`, and fails on a folder of `tests/contract/` that names
+//! no command or no version of it (SPEC-0004 R19, R37). Each case is sent to the entry point of
+//! the core, with the context it names, and to the built binary. The test checks the
+//! expectation of the case on the envelope of the entry point; checks that envelope against the
+//! open output snapshot of its command version, and, for the current version, against the
+//! schema of the same type generated for the input direction, where every object is closed, so
+//! that the engine writes no member its contract does not describe; reads each envelope back
+//! into its type and each accepted input into the input type of the command (ADR 0030 G1);
 //! recomputes `meta.input_hash` with its own canonical JSON and the `sha2` crate, independently
 //! of the core; and checks that the binary prints the same envelope byte for byte and exits
 //! with its code (SPEC-0004 R14, R16, AC10).
@@ -25,7 +28,6 @@
 
 use core::fmt::Write as _;
 use core::num::NonZeroU32;
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
@@ -33,35 +35,144 @@ use std::process::{Command as Process, Stdio};
 use serde_json::Value;
 use wayloop_core::schema::Schema;
 use wayloop_core::{Code, Command, Context, Envelope, envelope_json, run, run_json};
-use wayloop_schemas::contract::{Direction, Part, VALIDATE, reread, schema_for};
-use wayloop_schemas::validate::{ValidateData, ValidateInput};
+use wayloop_schemas::contract::{
+    ContractFile, Direction, EXAMPLE_CASES, Part, VALIDATE, case_path,
+};
 
-/// The text of the current output snapshot of `validate`.
-fn output_snapshot() -> &'static str {
-    VALIDATE
-        .embedded(Part::Output, VALIDATE.version)
-        .unwrap()
-        .text
+/// One contract case: the command and the version of its folder, its name and its document.
+struct Case {
+    command: Command,
+    version: NonZeroU32,
+    name: String,
+    document: Value,
+}
+
+impl Case {
+    /// The case named for a message: `<command>/v<N>/<name>`.
+    fn label(&self) -> String {
+        format!("{}/v{}/{}", self.command, self.version, self.name)
+    }
+
+    /// Whether the case is of the current version of its command, whose types exist.
+    fn current(&self) -> bool {
+        self.version == self.command.version()
+    }
 }
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Every case of `validate` v1, by file name.
-fn cases() -> BTreeMap<String, Value> {
-    let dir = root().join("tests/contract/validate/v1");
-    let mut cases = BTreeMap::new();
-    for entry in std::fs::read_dir(&dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "json") {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
-            cases.insert(name, serde_json::from_str(&text).unwrap());
+/// The file of `part` of the current version of `command` in the registry.
+fn file(command: Command, part: Part) -> &'static ContractFile {
+    command
+        .contract()
+        .files
+        .iter()
+        .find(|f| f.part == part)
+        .unwrap_or_else(|| panic!("{command}: no file {part}"))
+}
+
+/// The text of the output snapshot of `command` at `version`.
+fn output_snapshot(command: Command, version: NonZeroU32) -> &'static str {
+    command
+        .contract()
+        .embedded(Part::Output, version)
+        .unwrap_or_else(|| panic!("{command} v{version}: the output snapshot is not embedded"))
+        .text
+}
+
+/// The entries of `dir` in the byte order of their names, each with its name.
+fn entries(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let read = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut found = Vec::new();
+    for entry in read {
+        let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| format!("{}: a name that is not UTF-8", path.display()))?
+            .to_owned();
+        found.push((name, path));
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// The version a folder `v<N>` names, from 1 and without a leading zero.
+fn folder_version(name: &str) -> Option<NonZeroU32> {
+    let digits = name.strip_prefix('v')?;
+    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    NonZeroU32::new(digits.parse().ok()?)
+}
+
+/// Every case under `dir`, a folder laid out as `tests/contract/`: `<command>/v<N>/<case>.json`
+/// for every version of every command of the registry, in the order of the registry, then of
+/// the versions and of the names of the cases. A folder that names no command of the registry,
+/// or no version of its command, a version without its cases `minimal` and `maximal`, and a
+/// command version of the registry without a folder are refused, each named. Files beside the
+/// folders of the commands, such as the README, are not cases.
+fn discover(dir: &Path) -> Result<Vec<Case>, String> {
+    let mut found = Vec::new();
+    for (name, path) in entries(dir)? {
+        if !path.is_dir() {
+            continue;
+        }
+        let command = Command::from_id(&name)
+            .ok_or_else(|| format!("tests/contract/{name}: names no command of the registry"))?;
+        for (folder, path) in entries(&path)? {
+            let version = folder_version(&folder)
+                .filter(|v| command.runs(*v))
+                .ok_or_else(|| {
+                    format!("tests/contract/{name}/{folder}: names no version of {command}")
+                })?;
+            for (file, path) in entries(&path)? {
+                let Some(stem) = file.strip_suffix(".json") else {
+                    return Err(format!("tests/contract/{name}/{folder}/{file}: not a case"));
+                };
+                let text = std::fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
+                let case = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+                found.push(Case {
+                    command,
+                    version,
+                    name: stem.to_owned(),
+                    document: case,
+                });
+            }
         }
     }
-    assert_ne!(cases.len(), 0, "no case in {}", dir.display());
-    cases
+    for command in Command::ALL {
+        for version in command.entry().versions() {
+            for example in EXAMPLE_CASES {
+                let given = found
+                    .iter()
+                    .any(|c| c.command == command && c.version == version && c.name == example);
+                if !given {
+                    return Err(format!(
+                        "tests/contract/{command}/v{version}: the case {example}.json is missing"
+                    ));
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| (a.command, a.version, &a.name).cmp(&(b.command, b.version, &b.name)));
+    Ok(found)
+}
+
+/// Every case of the repository.
+fn cases() -> Vec<Case> {
+    discover(&root().join("tests/contract")).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The cases of the current version of `command`, by name.
+fn cases_of(command: Command) -> std::collections::BTreeMap<String, Value> {
+    cases()
+        .into_iter()
+        .filter(|c| c.command == command && c.current())
+        .map(|c| (c.name, c.document))
+        .collect()
 }
 
 /// The bytes the case sends: its text, or its input written as JSON.
@@ -79,7 +190,7 @@ fn version(case: &Value) -> Option<NonZeroU32> {
     NonZeroU32::new(u32::try_from(version).unwrap())
 }
 
-/// The arguments of the binary for the case, after `validate --input <path>`.
+/// The arguments of the binary for the case, after `<command> --input <path>`.
 fn context_args(case: &Value) -> Vec<String> {
     version(case).map_or_else(Vec::new, |v| {
         vec!["--command-version".to_owned(), v.to_string()]
@@ -87,16 +198,21 @@ fn context_args(case: &Value) -> Vec<String> {
 }
 
 /// The envelope of the entry point for the case.
-fn envelope(case: &Value) -> Envelope<Value> {
-    let context = version(case).map_or_else(Context::default, |v| {
+fn envelope(case: &Case) -> Envelope<Value> {
+    let context = version(&case.document).map_or_else(Context::default, |v| {
         Context::default().with_command_version(v)
     });
-    let from_bytes = run_json(Command::Validate, &bytes(case), &context);
-    if let Some(input) = case.get("input") {
-        let from_value = run(Command::Validate, input, &context);
+    let from_bytes = run_json(case.command, &bytes(&case.document), &context);
+    if let Some(input) = case.document.get("input") {
+        let from_value = run(case.command, input, &context);
         assert_eq!(from_value, from_bytes, "the value and its text disagree");
     }
     from_bytes
+}
+
+/// The envelope of the entry point for the case, as written.
+fn written(case: &Case) -> Value {
+    serde_json::from_str(&envelope_json(&envelope(case)).unwrap()).unwrap()
 }
 
 fn check_expectation(name: &str, case: &Value, envelope: &Envelope<Value>) {
@@ -155,59 +271,65 @@ fn binary(args: &[&str], stdin: &[u8]) -> (String, i32) {
 
 #[test]
 fn every_case_meets_its_expectation_on_the_entry_point() {
-    for (name, case) in cases() {
-        check_expectation(&name, &case, &envelope(&case));
+    for case in cases() {
+        check_expectation(&case.label(), &case.document, &envelope(&case));
     }
 }
 
-/// The open output snapshot, and the strict schema of the same type: generated for the input
-/// direction, every object closed. The strict one is a test, not a contract, and is not
-/// written to a file: it comes from the one type.
-fn schemas() -> [Schema; 2] {
-    let open: Value = serde_json::from_str(output_snapshot()).unwrap();
-    let strict = schema_for::<Envelope<ValidateData>>(Direction::Input).unwrap();
-    [open, strict].map(|schema| Schema::load(&schema).unwrap())
+/// The open output snapshot of `command` at `version`.
+fn open_schema(command: Command, version: NonZeroU32) -> Schema {
+    let open: Value = serde_json::from_str(output_snapshot(command, version)).unwrap();
+    Schema::load(&open).unwrap()
+}
+
+/// The strict schema of the output of the current version of `command`: its type generated for
+/// the input direction, every object closed. A test, not a contract, and not written to a
+/// file: it comes from the one type.
+fn strict_schema(command: Command) -> Schema {
+    let strict = (file(command, Part::Output).registered.schema)(Direction::Input).unwrap();
+    Schema::load(&strict).unwrap()
 }
 
 #[test]
 fn every_envelope_conforms_to_the_output_snapshot_and_its_closed_form() {
-    let [open, strict] = schemas();
-    for (name, case) in cases() {
-        let written: Value =
-            serde_json::from_str(&envelope_json(&envelope(&case)).unwrap()).unwrap();
+    for case in cases() {
+        let written = written(&case);
+        let name = case.label();
+        let open = open_schema(case.command, case.version);
         assert_eq!(
             open.validate(&written, Code::new("output")).kept(),
             [],
             "{name}: {written}"
         );
-        assert_eq!(
-            strict.validate(&written, Code::new("strict")).kept(),
-            [],
-            "{name}: {written}"
-        );
+        // Earlier versions keep their snapshot only, not their types (ADR 0030 G5).
+        if case.current() {
+            let strict = strict_schema(case.command);
+            assert_eq!(
+                strict.validate(&written, Code::new("strict")).kept(),
+                [],
+                "{name}: {written}"
+            );
+        }
+        assert!(!output_snapshot(case.command, case.version).contains("additionalProperties"));
     }
-    assert!(!output_snapshot().contains("additionalProperties"));
 }
 
 #[test]
 fn every_envelope_and_every_accepted_input_read_into_their_types() {
     // ADR 0030 G1, both ways: what the engine writes reads back into its type unchanged, and
-    // an input that passed the schema and the rules of the input reads into `ValidateInput`,
-    // without its members set to null, which are not given (SPEC-0001 R1).
-    for (name, case) in cases() {
-        let written: Value =
-            serde_json::from_str(&envelope_json(&envelope(&case)).unwrap()).unwrap();
-        assert_eq!(
-            reread::<Envelope<ValidateData>>(&written).unwrap(),
-            written,
-            "{name}"
-        );
+    // an input that passed the schema and the rules of the input reads into the input type of
+    // its command, without its members set to null, which are not given (SPEC-0001 R1).
+    for case in cases().into_iter().filter(Case::current) {
+        let written = written(&case);
+        let name = case.label();
+        let output = file(case.command, Part::Output).registered.reread;
+        assert_eq!(output(&written).unwrap(), written, "{name}");
         let refused_input = written["error"]["code"] == "command_input";
-        if let (Some(input), false) = (case.get("input"), refused_input) {
+        if let (Some(input), false) = (case.document.get("input"), refused_input) {
             let mut given = String::new();
             canonical(input, &mut given);
             let given: Value = serde_json::from_str(&given).unwrap();
-            let read = reread::<ValidateInput>(&given)
+            let read = (file(case.command, Part::Schema).registered.reread)(&given)
                 .unwrap_or_else(|e| panic!("{name}: the input does not read: {e}"));
             assert!(read.is_object(), "{name}");
         }
@@ -281,15 +403,16 @@ fn canonical(value: &Value, out: &mut String) {
 fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
     use sha2::{Digest, Sha256};
     let (mut json, mut text) = (0, 0);
-    for (name, case) in cases() {
-        let hashed = if let Some(input) = case.get("input") {
+    for case in cases() {
+        let name = case.label();
+        let hashed = if let Some(input) = case.document.get("input") {
             let mut written = String::new();
             canonical(input, &mut written);
             json += 1;
             written
         } else {
             text += 1;
-            case["input_text"].as_str().unwrap().to_owned()
+            case.document["input_text"].as_str().unwrap().to_owned()
         };
         let digest = Sha256::digest(hashed.as_bytes());
         let hex = digest.iter().fold(String::new(), |mut hex, byte| {
@@ -297,11 +420,14 @@ fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
             hex
         });
         assert_eq!(envelope(&case).meta().input_hash().as_str(), hex, "{name}");
-        assert_eq!(case["expect"]["values"]["/meta/input_hash"], hex, "{name}");
+        assert_eq!(
+            case.document["expect"]["values"]["/meta/input_hash"], hex,
+            "{name}"
+        );
     }
     assert!(json > 0 && text > 0);
     // Members set to null are not given: the two cases differ only by nulls.
-    let all = cases();
+    let all = cases_of(Command::Validate);
     assert_eq!(
         all["null-is-absent"]["expect"]["values"]["/meta/input_hash"],
         all["brief-valid"]["expect"]["values"]["/meta/input_hash"]
@@ -312,20 +438,25 @@ fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
 fn the_binary_prints_the_envelope_of_the_entry_point_byte_for_byte() {
     let dir = std::env::temp_dir().join(format!("wayloop-contract-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for (name, case) in cases() {
+    for case in cases() {
+        let name = case.label();
         let expected = envelope(&case);
         let text = format!("{}\n", envelope_json(&expected).unwrap());
         let code = i32::from(expected.exit_code().code());
-        let file = dir.join(format!("{name}.json"));
-        std::fs::write(&file, bytes(&case)).unwrap();
-        let extra = context_args(&case);
-        let mut args = vec!["validate", "--input", file.to_str().unwrap()];
+        let file = dir.join(format!("{}.json", name.replace('/', "-")));
+        std::fs::write(&file, bytes(&case.document)).unwrap();
+        let extra = context_args(&case.document);
+        // The words of the command: its identifier split at underscores (SPEC-0004 plan D2).
+        let words: Vec<&str> = case.command.entry().words().collect();
+        let mut args = words.clone();
+        args.extend(["--input", file.to_str().unwrap()]);
         args.extend(extra.iter().map(String::as_str));
         let (stdout, exit) = binary(&args, b"");
         assert_eq!((stdout.as_str(), exit), (text.as_str(), code), "{name}");
-        let mut args = vec!["validate", "--input", "-"];
+        let mut args = words;
+        args.extend(["--input", "-"]);
         args.extend(extra.iter().map(String::as_str));
-        let (stdout, exit) = binary(&args, &bytes(&case));
+        let (stdout, exit) = binary(&args, &bytes(&case.document));
         assert_eq!(
             (stdout.as_str(), exit),
             (text.as_str(), code),
@@ -338,7 +469,8 @@ fn the_binary_prints_the_envelope_of_the_entry_point_byte_for_byte() {
 #[test]
 fn usage_and_unreadable_input_print_an_envelope_with_exit_codes_2_and_3() {
     // M7: the binary always prints an envelope; the message for a person is on stderr.
-    let [open, strict] = schemas();
+    let open = open_schema(Command::Validate, VALIDATE.version);
+    let strict = strict_schema(Command::Validate);
     for (args, code, error) in [
         (&["validate", "--input"][..], 2, "usage"),
         (&["validate", "/nonexistent/wayloop.yaml"][..], 2, "usage"),
@@ -353,6 +485,7 @@ fn usage_and_unreadable_input_print_an_envelope_with_exit_codes_2_and_3() {
             "input_unreadable",
         ),
         (&["nope"][..], 2, "usage"),
+        (&["config", "nope"][..], 2, "usage"),
     ] {
         let (stdout, exit) = binary(args, b"");
         assert_eq!(exit, code, "{args:?}");
@@ -385,7 +518,8 @@ fn a_case_names_what_it_covers_and_nothing_else() {
         "expect",
     ];
     let expect = ["exit_code", "values", "absent", "lengths"];
-    for (name, case) in cases() {
+    for found in cases() {
+        let (name, case) = (found.label(), &found.document);
         let keys: Vec<&String> = case.as_object().unwrap().keys().collect();
         assert!(keys.iter().all(|k| allowed.contains(&k.as_str())), "{name}");
         assert!(case["description"].is_string(), "{name}");
@@ -400,30 +534,36 @@ fn a_case_names_what_it_covers_and_nothing_else() {
     }
 }
 
+/// The members `schema` declares, sorted; none when it declares no `properties`.
+fn declared(schema: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .map(|p| p.keys().cloned().collect())
+        .unwrap_or_default();
+    keys.sort();
+    keys
+}
+
+/// The input schema of `command` at `version`.
+fn input_schema(command: Command, version: NonZeroU32) -> Value {
+    let embedded = command.contract().embedded(Part::Schema, version).unwrap();
+    serde_json::from_str(embedded.text).unwrap()
+}
+
 #[test]
 fn the_maximal_case_gives_every_member_of_the_input() {
-    // Review of #320: a new member of the input must reach the maximal case, as its
-    // description says, or this test names it.
-    let schema: Value = serde_json::from_str(
-        VALIDATE
-            .embedded(Part::Schema, VALIDATE.version)
-            .unwrap()
-            .text,
-    )
-    .unwrap();
-    let declared = |schema: &Value| -> Vec<String> {
-        let mut keys: Vec<String> = schema["properties"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect();
-        keys.sort();
-        keys
-    };
-    let input = &cases()["maximal"]["input"];
-    let given: Vec<String> = input.as_object().unwrap().keys().cloned().collect();
-    assert_eq!(given, declared(&schema));
+    // Review of #320: a new member of the input must reach the maximal case of its command
+    // version, as its description says, or this test names it.
+    for case in cases().into_iter().filter(|c| c.name == "maximal") {
+        let schema = input_schema(case.command, case.version);
+        let input = case.document["input"].as_object().unwrap();
+        let mut given: Vec<String> = input.keys().cloned().collect();
+        given.sort();
+        assert_eq!(given, declared(&schema), "{}", case.label());
+    }
+    let schema = input_schema(Command::Validate, VALIDATE.version);
+    let input = &cases_of(Command::Validate)["maximal"]["input"];
     let mut members: Vec<String> = input["documents"]
         .as_array()
         .unwrap()
@@ -449,8 +589,9 @@ fn no_case_asserts_what_changes_as_the_engine_grows() {
             || pointer.starts_with("/diagnostics/checks")
             || pointer.starts_with("/diagnostics/not_done")
     };
-    for (name, case) in cases() {
-        let expect = &case["expect"];
+    for case in cases() {
+        let name = case.label();
+        let expect = &case.document["expect"];
         let mut pointers: Vec<&str> = Vec::new();
         for list in ["values", "lengths"] {
             if let Some(map) = expect[list].as_object() {
@@ -471,12 +612,12 @@ fn the_message_of_an_unreadable_roadmap_file_reaches_its_warning() {
     // does not assert the wording of a message, so the carriage is checked here, on every
     // case that gives a message no longer than the bound of a quote.
     let mut seen = 0;
-    for (name, case) in cases() {
-        let Some(said) = case["input"]["roadmap_unreadable"]["message"].as_str() else {
+    for case in cases() {
+        let name = case.label();
+        let Some(said) = case.document["input"]["roadmap_unreadable"]["message"].as_str() else {
             continue;
         };
-        let written: Value =
-            serde_json::from_str(&envelope_json(&envelope(&case)).unwrap()).unwrap();
+        let written = written(&case);
         let warnings = written["diagnostics"]["warnings"].as_array().unwrap();
         let carried = warnings.iter().any(|w| {
             w["code"] == "roadmap_unreadable"
@@ -486,4 +627,78 @@ fn the_message_of_an_unreadable_roadmap_file_reaches_its_warning() {
         seen += 1;
     }
     assert_ne!(seen, 0);
+}
+
+/// A folder laid out as `tests/contract/`, named by `tag`, with the cases `minimal` and
+/// `maximal` of every command version of the registry, and the folders `extra` (a path under
+/// it) besides.
+fn layout(tag: &str, extra: &[&str]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "wayloop-contract-layout-{}-{tag}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    for command in Command::ALL {
+        for version in command.entry().versions() {
+            for example in EXAMPLE_CASES {
+                let file = dir.join(case_path(command.id(), version, example));
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "{}").unwrap();
+            }
+        }
+    }
+    std::fs::write(dir.join("README.md"), "Not a case.").unwrap();
+    for path in extra {
+        std::fs::create_dir_all(dir.join(path)).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn a_folder_of_the_cases_that_names_no_command_or_no_version_fails() {
+    // SPEC-0004 T1: the runner fails on a folder of tests/contract/ that names no entry.
+    let dir = layout("complete", &[]);
+    assert_eq!(
+        discover(&dir).unwrap().len(),
+        Command::ALL.len() * EXAMPLE_CASES.len()
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    for (extra, named) in [
+        (
+            "nope/v1",
+            "tests/contract/nope: names no command of the registry",
+        ),
+        (
+            "version/v2",
+            "tests/contract/version/v2: names no version of version",
+        ),
+        (
+            "version/v01",
+            "tests/contract/version/v01: names no version of version",
+        ),
+        (
+            "steps/latest",
+            "tests/contract/steps/latest: names no version of steps",
+        ),
+    ] {
+        let dir = layout(&extra.replace('/', "-"), &[extra]);
+        let refused = discover(&dir).map(|c| c.len()).unwrap_err();
+        assert_eq!(refused, named, "{extra}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn a_command_version_without_its_minimal_or_maximal_case_fails() {
+    // SPEC-0004 R38: the two cases whose inputs are the examples of its tool definition.
+    for example in EXAMPLE_CASES {
+        let dir = layout(example, &[]);
+        std::fs::remove_file(dir.join("steps/v1").join(format!("{example}.json"))).unwrap();
+        let refused = discover(&dir).map(|c| c.len()).unwrap_err();
+        assert_eq!(
+            refused,
+            format!("tests/contract/steps/v1: the case {example}.json is missing")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

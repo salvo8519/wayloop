@@ -924,3 +924,73 @@ def test_the_documentation_build_publishes_the_snapshots_and_the_history(tmp_pat
     assert json.loads(read(site, "envelope/result/index.json")) == manifest(tmp_path)
     assert json.loads(read(site, "index.json")) == snapshots.schema_history(tmp_path)
     assert not stale.exists()
+
+
+# ---- the commands of the registry (SPEC-0004 R4, R9, AC3, AC40)
+
+
+def committed(area: str, name: str) -> Contract:
+    """The contract `area/name` as the repository commits it, at its current version: the files
+    its history records, with the direction of each part of a command."""
+    history = snapshots.read_manifest(ROOT, f"{area}/{name}")
+    assert history is not None, f"{area}/{name}: no history committed"
+    version = int(history["current"])
+    record = history["versions"][str(version)]
+    directions = {"schema": "input", "output": "output"}
+    files = []
+    for part, direction in directions.items():
+        path = record[snapshots.keys(part)[0]]
+        text = read(ROOT, f"{snapshots.SCHEMAS}/{path}")
+        files.append(File(part=part, direction=direction, path=path, text=text))
+    return Contract(
+        area=area, name=name, version=version, files=tuple(files), every_change_is_a_version=False
+    )
+
+
+@pytest.mark.parametrize("name", ["version", "steps"])
+def test_ac40_the_new_commands_have_their_snapshots_and_history_and_a_second_run_changes_nothing(
+    tmp_path: Path, name: str
+) -> None:
+    found = committed("commands", name)
+    assert [f.path for f in found.files] == [
+        f"commands/{name}/v1.json",
+        f"commands/{name}/v1.output.json",
+    ]
+    write(tmp_path, found)
+    assert manifest(tmp_path, f"commands/{name}") == manifest(ROOT, f"commands/{name}")
+    files = sorted(p for p in tmp_path.rglob("*") if p.is_file())
+    before = {p: p.read_bytes() for p in files}
+    write(tmp_path, found)
+    assert {p: p.read_bytes() for p in sorted(tmp_path.rglob("*")) if p.is_file()} == before
+
+
+def test_ac3_an_output_member_of_a_released_command_renamed_in_place_fails(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # SPEC-0004 AC3, on a base where `commands/version` v1 is released, so that the rename is
+    # breaking (ADR 0030, amendment of 2026-11-20).
+    released = committed("commands", "version")
+    root = released_base(git_repo, released)
+    schema_file, output_file = released.files
+    output = json.loads(output_file.text)
+    data = output["$defs"]["VersionData"]
+    data["properties"]["title"] = data["properties"].pop("name")
+    data["required"] = ["title" if m == "name" else m for m in data["required"]]
+    text = json.dumps(output, indent=2, ensure_ascii=False) + "\n"
+    renamed = Contract(
+        area=released.area,
+        name=released.name,
+        version=released.version,
+        files=(schema_file, File(output_file.part, output_file.direction, output_file.path, text)),
+        every_change_is_a_version=False,
+    )
+    write(root, renamed)
+    rewritten, found, unreleased, additive = diff(root, renamed)
+    assert (rewritten, unreleased, additive) == ([], [], [])
+    assert found == [
+        "schemas/commands/version/v1.output.json#/$defs/VersionData/properties/name: member removed"
+    ]
+    # The command fails, as CI runs it.
+    monkeypatch.setattr(snapshots, "generated", lambda root: [renamed])
+    with pytest.raises(SystemExit, match=r"Breaking changes of a current version(.|\n)*name"):
+        snapshots.main(["--diff-against", "main"], root=root)
