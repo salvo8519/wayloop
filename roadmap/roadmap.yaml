@@ -390,6 +390,7 @@ milestones:
           - { issue: 107, title: "Approved specification of the MCP server", spec: "0016", status: open }
           - { issue: 110, title: "Tool definitions generated from the command schemas", spec: "0016", status: open }
           - { issue: 113, title: "Server with a small tool set, budgets and read-only mode", spec: "0016", status: open }
+          - { issue: 468, title: "Agents reach Wayloop and receive its steps through the Agent2Agent protocol", status: open }
       - title: "Plugins and skills"
         issue: 36
         labels: ["area:plugins"]
