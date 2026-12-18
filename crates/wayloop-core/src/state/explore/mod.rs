@@ -3,13 +3,18 @@
 //!
 //! - [`model`]: the facts of the model of one issue and the enumeration of its states, on which
 //!   the selection of the core ([`selection`](super::selection)) is evaluated.
+//! - [`step`]: the model step of the effects: the state and the events that the row of an input
+//!   gives on the model, with the rows it chains, and the check against the columns To and
+//!   Recorded of each row.
 //!
 //! The tests below are those of task T15: the named conditions over every model state, the
 //! selection of exactly one row, one refusal or one recorded rejection for every pair of source
-//! state and input kind, and a positive and a negative case of each guard of each row. The two
-//! that enumerate every model state run in a release build (`uv run just explore`), as the
-//! search of plan rule 10 does.
+//! state and input kind, a positive and a negative case of each guard of each row, and the step
+//! of every row in its columns To and Recorded. The three that enumerate every model state run in
+//! a release build (`uv run just explore`), as the search of plan rule 10 does.
 
 mod model;
+
+mod step;
 
 mod tests;

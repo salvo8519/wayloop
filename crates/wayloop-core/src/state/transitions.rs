@@ -1744,8 +1744,9 @@ pub const TRANSITIONS: &[Transition] = &[
         effects: &[
             Effect::DispatchCancelled,
             Effect::VerifiedHeadCleared,
-            // Applied while the question of I46 is pending, with its `gate_withdrawn`
-            // (`review_left`): the predicate is checked by `apply` (T15).
+            // Applied only while the question of I46 is pending, with its `gate_withdrawn`
+            // (`review_left`): a clause of the column To that the step applies, as the model
+            // step of T15 does (`state/explore/step.rs`).
             Effect::HoldRemoved(HoldReason::Question),
             Effect::ForInput(
                 InputKind::Input(In::BranchChangesObserved),
@@ -1837,8 +1838,9 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::ChangedPathsRecorded,
             Effect::PullRequestPassCleared,
             Effect::HoldRemoved(HoldReason::ReconciliationRequired),
-            // Applied while the question of I46 is pending, with its `gate_withdrawn`
-            // (`review_left`): the predicate is checked by `apply` (T15).
+            // Applied only while the question of I46 is pending, with its `gate_withdrawn`
+            // (`review_left`): a clause of the column To that the step applies, as the model
+            // step of T15 does (`state/explore/step.rs`).
             Effect::HoldRemoved(HoldReason::Question),
         ],
         records: &[

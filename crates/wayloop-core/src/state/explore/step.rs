@@ -1,0 +1,1364 @@
+//! The model step of the effects (plan rule 10, Model; task T15): the state and the recorded
+//! events that the row an input selects gives on the model of one issue, with the rows it chains,
+//! and the check that each lands in the columns To and Recorded of its row.
+//!
+//! The step reads the table as `decide` and `apply` will (T6a to T7c): the row comes from the
+//! selection of the core ([`evaluate`]); a column that names several outcomes is resolved by the
+//! clause the specification writes for it, a chained row is the one that the selection gives in
+//! the state the issue has reached, and the move of I39 at once is the shared step of `apply`
+//! (section The functions of the core). It is a test oracle, never shipped.
+//!
+//! What the model does not hold is recorded as a group, never guessed: the checklist events, the
+//! artifact transitions, the events of the resolution of a gate and those of the row of an
+//! approval are leaves without an event; an event written "for each" of a list the model does not
+//! hold (a ruling, an accepted status change, a stale unit, a moved issue) is recorded once. The
+//! counters are where they stand against their limits, so an increment changes nothing.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use wayloop_schemas::IssueStep;
+use wayloop_schemas::event::checklist::{
+    ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemsDefined,
+};
+use wayloop_schemas::event::kinds::{
+    CheckConclusion, CheckoutReleased, PullRequestChecksCompleted, PullRequestOpened,
+    PullRequestReviewSubmitted, PullRequestSynchronized,
+};
+use wayloop_schemas::event::machine::{
+    ApprovalRecorded, AttemptFailed, BranchChangesObserved, GateWithdrawn, InputName,
+    IssueUnblocked, StepCompleted,
+};
+use wayloop_schemas::event::{EventKind, Payload};
+use wayloop_schemas::state::{
+    CyclePhase, EvidenceKind, HoldReason, IssueState, QuestionCategory, RiskTier,
+};
+
+use super::super::conditions::{ConditionId, after_run};
+use super::super::profiles::GateClass;
+use super::super::selection::{Outcome, Selected, evaluate, select};
+use super::super::transitions::{
+    Effect, InputKind, Record, Source, Target, Transition, TransitionId, row,
+};
+use super::super::view::{
+    Answer, Head, InputView, IssueView, ItemState, ItemView, PullRequestView,
+};
+use super::model::checked_at;
+
+/// The conclusions of the required checks at one head, one per check of the recorded policy.
+type Conclusions = Vec<Option<CheckConclusion>>;
+
+/// A pull request cleared by I25 and kept in `closed_pull_request`, with what I26 restores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Closed {
+    /// The pull request with its head, `heads` and `head_pending`.
+    pub(crate) pull_request: PullRequestView,
+    /// `checks` at its head.
+    pub(crate) checks: Conclusions,
+    /// `seen_checks`, a member of the pull request.
+    pub(crate) seen_checks: BTreeMap<Head, Conclusions>,
+}
+
+/// The model of one issue that the step reads and changes: its view, and the fields of the state
+/// that no predicate reads and that an effect or a later row of the same input does.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a model is a set of facts, each one boolean read by one clause of the table"
+)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModelIssue {
+    /// What the predicates read.
+    pub(crate) view: IssueView,
+    /// `seen_checks` of the recorded pull request.
+    pub(crate) seen_checks: BTreeMap<Head, Conclusions>,
+    /// `pending_checks` (I47).
+    pub(crate) pending_checks: BTreeMap<Head, Conclusions>,
+    /// `closed_pull_request` (I25, I26).
+    pub(crate) closed: Option<Closed>,
+    /// `base_moved` (R91, I2).
+    pub(crate) base_moved: bool,
+    /// The tier skips `counter_review` (R25, I6).
+    pub(crate) counter_review_skipped: bool,
+    /// R72 allows the skip of `review` (I10).
+    pub(crate) review_skip_allowed: bool,
+    /// The question of I46 is pending: the hold `question` of the issue is the one I46 entered.
+    pub(crate) no_unit_question_pending: bool,
+    /// `no_unit_acknowledged` (R49).
+    pub(crate) no_unit_acknowledged: bool,
+    /// The hold `reconciliation_required` has the code `status_change_unapproved` (R79).
+    pub(crate) status_change_hold: bool,
+    /// The conflict of an observation that I53 takes is a lane overlap (R85); otherwise an
+    /// unapproved status change (R79).
+    pub(crate) lane_overlap: bool,
+    /// `pull_request_step_completed` (I44).
+    pub(crate) pull_request_step_completed: bool,
+    /// For each item of the checklist, the step whose result checked it (R71, I52).
+    pub(crate) item_steps: Vec<IssueStep>,
+}
+
+impl ModelIssue {
+    /// The model of `view`, every other field at its initial value; a hold `pull_request_closed`
+    /// keeps the recorded pull request, or one at the head `H1`, in `closed_pull_request`
+    /// (invariant 9).
+    pub(crate) fn from_view(view: IssueView) -> Self {
+        let item_steps = view
+            .items
+            .iter()
+            // `possible` rejects a state where no step at or before it checks the item (R71).
+            .map(|i| checked_at(i.phase, view.state).unwrap_or(IssueStep::Build))
+            .collect();
+        let closed = view
+            .holds
+            .contains(&HoldReason::PullRequestClosed)
+            .then(|| Closed {
+                pull_request: view.pull_request.clone().unwrap_or(PullRequestView {
+                    head: super::model::H1,
+                    heads: BTreeSet::from([super::model::H1]),
+                    head_pending: false,
+                }),
+                checks: view.checks.clone(),
+                seen_checks: BTreeMap::new(),
+            });
+        Self {
+            view,
+            seen_checks: BTreeMap::new(),
+            pending_checks: BTreeMap::new(),
+            closed,
+            base_moved: false,
+            counter_review_skipped: false,
+            review_skip_allowed: false,
+            no_unit_question_pending: false,
+            no_unit_acknowledged: false,
+            status_change_hold: false,
+            lane_overlap: false,
+            pull_request_step_completed: false,
+            item_steps,
+        }
+    }
+
+    /// Sets every fact of the model that the views do not hold to `on`, as far as the state
+    /// allows it: the question of I46 pending only at `review` while a hold `question` is held,
+    /// `no_unit_acknowledged` only at `review` once that question is answered, the code
+    /// `status_change_unapproved` only on a hold `reconciliation_required`.
+    pub(crate) fn set_extras(&mut self, on: bool) {
+        let at_review = self.view.state == IssueState::Step(IssueStep::Review);
+        let held = |reason| self.view.holds.contains(&reason);
+        self.no_unit_question_pending = on && at_review && held(HoldReason::Question);
+        self.no_unit_acknowledged = on && at_review && !self.no_unit_question_pending;
+        self.status_change_hold = on && held(HoldReason::ReconciliationRequired);
+        if self.no_unit_question_pending || self.no_unit_acknowledged {
+            self.view.no_coverage_unit = true;
+        }
+        self.base_moved = on;
+        self.counter_review_skipped = on;
+        self.review_skip_allowed = on;
+        self.lane_overlap = on;
+    }
+}
+
+/// An entry of the column Recorded that the step recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Leaf {
+    /// The row whose column Recorded holds it.
+    pub(crate) from: TransitionId,
+    /// The entry, as the row holds it.
+    pub(crate) record: &'static Record,
+    /// The event it records; none for a group the model does not hold.
+    pub(crate) event: Option<EventKind>,
+}
+
+/// A row the step applied, in the order of application.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Applied {
+    /// The row.
+    pub(crate) row: &'static Transition,
+    /// The state of the machine before its target.
+    pub(crate) before: Source,
+    /// The state it left the machine in.
+    pub(crate) after: Source,
+    /// The row that chained it, none for the row of the input and for the shared move of I39.
+    pub(crate) by: Option<TransitionId>,
+    /// The observed event the row did not receive, for a chained row.
+    pub(crate) unobserved: Option<InputName>,
+}
+
+/// What an input does to the model: its row, the final state, the events recorded and the rows
+/// applied.
+#[derive(Debug, Clone)]
+pub(crate) struct Step {
+    /// The row the input takes: I12 in place of I52 at the limits of R27.
+    pub(crate) row: TransitionId,
+    /// The state the machine ends in.
+    pub(crate) state: Source,
+    /// The entries recorded, in order.
+    pub(crate) records: Vec<Leaf>,
+    /// The rows applied, in order.
+    pub(crate) applied: Vec<Applied>,
+    /// The rows whose events are recorded without the row being applied: the failing row of
+    /// I12, and the rows S2 and I31 that I30 and S6 chain for a session.
+    pub(crate) contributing: Vec<TransitionId>,
+    /// The model after the input.
+    pub(crate) model: ModelIssue,
+    /// What the step could not decide: a column whose clause selects no outcome or two.
+    pub(crate) problems: Vec<String>,
+}
+
+/// The step of `input` taken as `on` on `model` in `source`, when the input selects a row whose
+/// guards hold; none otherwise.
+pub(crate) fn step(
+    source: Source,
+    on: InputKind,
+    model: &ModelIssue,
+    input: &InputView,
+) -> Option<Step> {
+    let Outcome::Row(id) = evaluate(source, on, &model.view, input) else {
+        return None;
+    };
+    let selected = select(source, on, &model.view, input)
+        .into_iter()
+        .find(|s| s.row.id == id)?;
+    let mut run = Run {
+        state: source,
+        model: model.clone(),
+        records: Vec::new(),
+        applied: Vec::new(),
+        contributing: Vec::new(),
+        problems: Vec::new(),
+        removed: false,
+    };
+    let row = run.take(selected, on, input, None);
+    run.shared_move(None);
+    Some(Step {
+        row,
+        state: run.state,
+        records: run.records,
+        applied: run.applied,
+        contributing: run.contributing,
+        model: run.model,
+        problems: run.problems,
+    })
+}
+
+/// The kind of the event that records the observation `name`, for the observations that a row
+/// records as its observed event (I39, I43) or that a chained row did not receive.
+fn observed(name: InputName) -> Option<EventKind> {
+    [
+        (
+            InputName::PullRequestOpened,
+            <PullRequestOpened as Payload>::KIND,
+        ),
+        (
+            InputName::PullRequestSynchronized,
+            <PullRequestSynchronized as Payload>::KIND,
+        ),
+        (
+            InputName::PullRequestChecksCompleted,
+            <PullRequestChecksCompleted as Payload>::KIND,
+        ),
+        (
+            InputName::PullRequestReviewSubmitted,
+            <PullRequestReviewSubmitted as Payload>::KIND,
+        ),
+        (
+            InputName::BranchChangesObserved,
+            <BranchChangesObserved as Payload>::KIND,
+        ),
+    ]
+    .into_iter()
+    .find_map(|(input, kind)| (input == name).then_some(kind))
+}
+
+/// The event an entry records, when it is one event.
+fn event_of(record: &Record) -> Option<EventKind> {
+    if let Record::Event(kind) = record {
+        Some(kind.clone())
+    } else {
+        None
+    }
+}
+
+/// The position of `state` in the order of the issue states.
+fn rank(state: IssueState) -> usize {
+    IssueState::ALL
+        .iter()
+        .position(|s| *s == state)
+        .unwrap_or(usize::MAX)
+}
+
+/// The state `build`, the one that a failure returns to.
+const fn at_build() -> IssueState {
+    IssueState::Step(IssueStep::Build)
+}
+
+/// The issue state of a step.
+const fn at(step: IssueStep) -> Source {
+    Source::Issue(IssueState::Step(step))
+}
+
+/// The facts read before a row applies its effects, which its conditional events cite.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the facts a row reads before its effects, each one boolean"
+)]
+#[derive(Debug, Clone, Copy)]
+struct Before {
+    /// The state of the machine.
+    source: Source,
+    /// The issue is checked out.
+    checked_out: bool,
+    /// A merge gate is pending: the issue is at `merge` and its gate neither approved nor
+    /// waived.
+    merge_gate_pending: bool,
+    /// A gate of the issue is pending: the merge gate, or the question of a hold `question`.
+    gates_pending: bool,
+    /// The question of I46 is pending.
+    no_unit_question_pending: bool,
+}
+
+/// What the walk of the column Recorded of a row reads.
+struct Pass<'a> {
+    /// The failing row that I12 replaces.
+    failing: Option<&'static Transition>,
+    /// The input kind the row takes.
+    on: InputKind,
+    /// The input.
+    input: &'a InputView,
+    /// The facts before the row.
+    pre: Before,
+    /// The observed event a chained row did not receive.
+    skip: Option<EventKind>,
+    /// The row is chained.
+    chained: bool,
+}
+
+/// The step in progress.
+struct Run {
+    /// The state of the machine.
+    state: Source,
+    /// The model.
+    model: ModelIssue,
+    /// The entries recorded.
+    records: Vec<Leaf>,
+    /// The rows applied.
+    applied: Vec<Applied>,
+    /// The rows whose events are recorded without being applied.
+    contributing: Vec<TransitionId>,
+    /// What the step could not decide.
+    problems: Vec<String>,
+    /// A hold was removed by the input (R31: `issue_unblocked` when the last one is).
+    removed: bool,
+}
+
+impl Run {
+    /// The facts before a row.
+    fn before(&self) -> Before {
+        let v = &self.model.view;
+        let merge_gate_pending = self.state == at(IssueStep::Merge) && !v.merge_gate_passed;
+        Before {
+            source: self.state,
+            checked_out: v.checked_out,
+            merge_gate_pending,
+            gates_pending: merge_gate_pending || v.holds.contains(&HoldReason::Question),
+            no_unit_question_pending: self.model.no_unit_question_pending,
+        }
+    }
+
+    /// Moves the machine to `state`, the view of the issue with it.
+    fn set_state(&mut self, state: Source) {
+        self.state = state;
+        if let Source::Issue(s) = state {
+            self.model.view.state = s;
+            if s != IssueState::Step(IssueStep::Review) {
+                self.model.no_unit_acknowledged = false;
+            }
+        }
+    }
+
+    /// Takes the row `selected` for `input` as `on`, chained by `by` when a row chains it: I12
+    /// in place of I52 when the step of the refuted item is `build` and the limits of R27 are
+    /// reached. Returns the row applied.
+    fn take(
+        &mut self,
+        selected: Selected,
+        on: InputKind,
+        input: &InputView,
+        by: Option<TransitionId>,
+    ) -> TransitionId {
+        let i12 = row(TransitionId::I12);
+        if let (TransitionId::I52, Some(i12)) = (selected.row.id, i12) {
+            let to_build = self.refuted_step(input) == Some(IssueStep::Build);
+            if to_build && self.model.view.counters.attempts_at_limit {
+                self.apply(i12, Some(selected.row), on, input, by, by.is_some());
+                return TransitionId::I12;
+            }
+        }
+        let chained = by.is_some();
+        self.apply(selected.row, selected.failing, on, input, by, chained);
+        selected.row.id
+    }
+
+    /// Applies `r` for `input` as `on`: the checklist part of a result, the effects of its
+    /// failing row first (I12), its own, its target, then its records with the rows they chain.
+    /// A chained row, by `by` or as the shared move of I39, records neither the observed event
+    /// it did not receive nor `issue_unblocked`, which the row of the input records last (R31).
+    fn apply(
+        &mut self,
+        r: &'static Transition,
+        failing: Option<&'static Transition>,
+        on: InputKind,
+        input: &InputView,
+        by: Option<TransitionId>,
+        chained: bool,
+    ) {
+        let pre = self.before();
+        let unobserved = by.and(observed(input.input).map(|_| input.input));
+        let checklist = Record::ChecklistEvents;
+        if r.records.contains(&checklist) || failing.is_some_and(|f| f.records.contains(&checklist))
+        {
+            self.checklist(input);
+        }
+        if let Some(f) = failing {
+            self.contributing.push(f.id);
+            self.effects(f, on, input, pre);
+        }
+        self.effects(r, on, input, pre);
+        let target = self.target(r, on, input, pre);
+        self.set_state(target);
+        let at = self.applied.len();
+        self.applied.push(Applied {
+            row: r,
+            before: pre.source,
+            after: target,
+            by,
+            unobserved,
+        });
+        let pass = Pass {
+            failing,
+            on,
+            input,
+            pre,
+            skip: if chained { observed(input.input) } else { None },
+            chained,
+        };
+        if r.id == TransitionId::I26 {
+            self.reopen(r, &pass, at);
+        } else if r.id == TransitionId::I32 {
+            self.holds_removed(r, &pass, at);
+        } else {
+            self.walk(r, r.records, &pass);
+        }
+        if r.id == TransitionId::I53 {
+            if let Some(entry) = self.applied.get_mut(at) {
+                entry.after = self.state;
+            }
+        }
+    }
+
+    /// The step that checked the earliest refuted item of `input`, in the order of the issue
+    /// states (I52).
+    fn refuted_step(&self, input: &InputView) -> Option<IssueStep> {
+        input
+            .checklist
+            .answers
+            .iter()
+            .filter(|(_, answer)| *answer == Answer::Refute)
+            .filter_map(|(at, _)| self.model.item_steps.get(*at).copied())
+            .min_by_key(|step| rank(IssueState::Step(*step)))
+    }
+
+    /// The state `r` leaves the machine in, from its column To and the clause the specification
+    /// writes for a column of several targets; I26, I32 and I53 set theirs as they apply.
+    fn target(&mut self, r: &Transition, on: InputKind, input: &InputView, pre: Before) -> Source {
+        let same = pre.source;
+        let id = r.id;
+        let step = |taken: bool, yes: IssueStep, no: IssueStep| at(if taken { yes } else { no });
+        if id == TransitionId::I2 {
+            let v = &self.model.view;
+            let released = v.pull_request.is_none() && self.model.closed.is_none();
+            let built = matches!(same, Source::Issue(s) if rank(s) >= rank(at_build()));
+            if released && self.model.base_moved && built {
+                at(IssueStep::Build)
+            } else {
+                same
+            }
+        } else if id == TransitionId::I6 {
+            step(
+                self.model.counter_review_skipped,
+                IssueStep::Checklist,
+                IssueStep::CounterReview,
+            )
+        } else if id == TransitionId::I10 {
+            step(
+                self.skips_review(input),
+                IssueStep::PullRequest,
+                IssueStep::Review,
+            )
+        } else if id == TransitionId::I13 {
+            step(input.last_lens, IssueStep::PullRequest, IssueStep::Review)
+        } else if id == TransitionId::I15 && same == at(IssueStep::Merge) {
+            at(IssueStep::PullRequest)
+        } else if id == TransitionId::I52 {
+            self.refuted_step(input).map_or(same, at)
+        } else if matches!(
+            id,
+            TransitionId::I15 | TransitionId::I26 | TransitionId::I32 | TransitionId::I53
+        ) {
+            same
+        } else if let [one] = r.to {
+            resolve(*one, same).unwrap_or(same)
+        } else {
+            self.problems
+                .push(format!("{id:?} {}: several targets", on.id()));
+            same
+        }
+    }
+
+    /// Whether `verify` moves the issue to `pull_request` (I10): the tier at the head it verified
+    /// skips `review` (R25), the changed paths are recorded at that head, and R72 allows the
+    /// skip.
+    fn skips_review(&self, input: &InputView) -> bool {
+        let v = &self.model.view;
+        v.tier == RiskTier::Small
+            && Head::same(v.changed_paths_at, input.head)
+            && self.model.review_skip_allowed
+    }
+
+    /// Applies the checklist part of a result: the items it declares, then what it does to the
+    /// items already declared; a refutation is applied by I52 ([`Effect::ItemsReopened`]).
+    fn checklist(&mut self, input: &InputView) {
+        let step = self.model.view.step().unwrap_or(IssueStep::Build);
+        for d in &input.checklist.declared {
+            self.model.view.items.push(ItemView {
+                phase: d.phase,
+                kind: d.kind,
+                state: if d.checked {
+                    ItemState::Checked
+                } else {
+                    ItemState::Open
+                },
+                checked_by: d.checked.then_some(input.agent).flatten(),
+            });
+            self.model.item_steps.push(step);
+        }
+        for (at, answer) in &input.checklist.answers {
+            let (Some(item), Some(by)) = (
+                self.model.view.items.get_mut(*at),
+                self.model.item_steps.get_mut(*at),
+            ) else {
+                continue;
+            };
+            match answer {
+                Answer::Check => {
+                    item.state = ItemState::Checked;
+                    item.checked_by = input.agent;
+                    *by = step;
+                }
+                Answer::Confirm => item.state = ItemState::Confirmed,
+                Answer::Refute => {}
+            }
+        }
+    }
+
+    /// Applies the effects of `r`.
+    fn effects(&mut self, r: &Transition, on: InputKind, input: &InputView, pre: Before) {
+        for effect in r.effects {
+            self.effect(*effect, r, on, input, pre);
+        }
+    }
+
+    /// Removes the hold `reason`, noting that the input removed one.
+    fn remove_hold(&mut self, reason: HoldReason) {
+        if self.model.view.holds.remove(&reason) {
+            self.removed = true;
+        }
+    }
+
+    /// Applies one effect of `r`, under the clause its column To writes for it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per effect of the table, each a few lines"
+    )]
+    fn effect(
+        &mut self,
+        effect: Effect,
+        r: &Transition,
+        on: InputKind,
+        input: &InputView,
+        pre: Before,
+    ) {
+        let id = r.id;
+        let n = self.model.view.checks.len();
+        let v = &mut self.model.view;
+        match effect {
+            Effect::CheckedOut => v.checked_out = true,
+            Effect::Released => v.checked_out = false,
+            Effect::DispatchOpened => v.dispatch_open = true,
+            Effect::DispatchClosed | Effect::DispatchCancelled => {
+                v.dispatch_open = false;
+                v.items_due.clear();
+            }
+            // I53 enters its holds after the row it selects (R79, R85).
+            Effect::Hold(_) if id == TransitionId::I53 => {}
+            Effect::Hold(reason) => {
+                v.holds.insert(reason);
+                if id == TransitionId::I46 {
+                    self.model.no_unit_question_pending = true;
+                }
+            }
+            Effect::HoldRemoved(HoldReason::Question) => {
+                if matches!(id, TransitionId::I43 | TransitionId::I48) {
+                    if pre.no_unit_question_pending {
+                        self.model.no_unit_question_pending = false;
+                        self.remove_hold(HoldReason::Question);
+                    }
+                } else {
+                    self.remove_hold(HoldReason::Question);
+                }
+            }
+            Effect::HoldRemoved(HoldReason::ReconciliationRequired) => {
+                if self.model.status_change_hold {
+                    self.model.status_change_hold = false;
+                    self.remove_hold(HoldReason::ReconciliationRequired);
+                }
+            }
+            Effect::HoldRemoved(reason) => self.remove_hold(reason),
+            Effect::NamedHoldRemoved => {
+                if id == TransitionId::I26 {
+                    self.remove_hold(HoldReason::PullRequestClosed);
+                }
+            }
+            Effect::HoldsCleared => {
+                v.holds.clear();
+                self.model.no_unit_question_pending = false;
+                self.model.status_change_hold = false;
+            }
+            Effect::AttemptPlusOne
+            | Effect::RetriesPlusOne
+            | Effect::AgentQuestionsPlusOne
+            | Effect::FailuresReset
+            | Effect::ReviewAbandoned
+            | Effect::LeaseExtended => {}
+            Effect::ItemsDueSet => {
+                if input.step == Some(IssueStep::Review) {
+                    v.items_due = v
+                        .items
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, i)| {
+                            i.kind == EvidenceKind::Requirement && i.state == ItemState::Checked
+                        })
+                        .map(|(at, _)| at)
+                        .collect();
+                }
+            }
+            Effect::PullRequestRecorded => {
+                if on == InputKind::Input(InputName::PullRequestOpened) {
+                    v.pull_request = None;
+                    self.model.seen_checks.clear();
+                }
+            }
+            Effect::HeadRecorded => {
+                // I26 records the head of the reopen through the row of the moved head.
+                if on != InputKind::Chained && id != TransitionId::I26 {
+                    self.record_head(input.head);
+                }
+            }
+            Effect::HeadPending => {
+                if let Some(pr) = v.pull_request.as_mut() {
+                    pr.head_pending = true;
+                }
+            }
+            Effect::HeadPendingCleared if id == TransitionId::I26 => {}
+            Effect::HeadPendingCleared => {
+                if let Some(pr) = v.pull_request.as_mut() {
+                    pr.head_pending = false;
+                }
+            }
+            Effect::ChecksUpdated => {
+                if let Some(head) = v.recorded_head() {
+                    if input.is_check_run_at(head) {
+                        v.checks = after_run(&v.checks, &input.run).collect();
+                    }
+                }
+            }
+            Effect::PendingChecksKept | Effect::SeenChecksKept => {
+                if let (Some(head), InputName::PullRequestChecksCompleted) =
+                    (input.head, input.input)
+                {
+                    let kept = if effect == Effect::PendingChecksKept {
+                        &mut self.model.pending_checks
+                    } else {
+                        &mut self.model.seen_checks
+                    };
+                    let held = kept.remove(&head).unwrap_or_else(|| vec![None; n]);
+                    kept.insert(head, after_run(&held, &input.run).collect());
+                }
+            }
+            Effect::VerifiedHeadSet => v.verified_head = input.head,
+            Effect::VerifiedHeadCleared => {
+                let before_verify = id != TransitionId::I52
+                    || self.refuted_step(input).is_some_and(|s| {
+                        rank(IssueState::Step(s)) < rank(IssueState::Step(IssueStep::Verify))
+                    });
+                if before_verify {
+                    self.model.view.verified_head = None;
+                }
+            }
+            Effect::PullRequestClosedKept => {
+                if let Some(pull_request) = v.pull_request.take() {
+                    self.model.closed = Some(Closed {
+                        pull_request,
+                        checks: std::mem::replace(&mut v.checks, vec![None; n]),
+                        seen_checks: std::mem::take(&mut self.model.seen_checks),
+                    });
+                }
+            }
+            Effect::ClosedPullRequestRestored => {
+                if let Some(closed) = self.model.closed.take() {
+                    v.pull_request = Some(closed.pull_request);
+                    v.checks = closed.checks;
+                    self.model.seen_checks = closed.seen_checks;
+                }
+            }
+            Effect::ClosedPullRequestDropped => self.model.closed = None,
+            Effect::PullRequestStepCompleted => self.model.pull_request_step_completed = true,
+            Effect::PullRequestPassCompleted => v.pull_request_pass_completed = true,
+            Effect::PullRequestPassCleared => {
+                // Cleared when the row moves the issue to `pull_request` (I10, I13).
+                let to_pull_request = if id == TransitionId::I10 {
+                    self.skips_review(input)
+                } else {
+                    id != TransitionId::I13 || input.last_lens
+                };
+                if to_pull_request {
+                    self.model.view.pull_request_pass_completed = false;
+                }
+            }
+            Effect::ChangedPathsRecorded => v.changed_paths_at = input.head,
+            Effect::ItemsReopened => {
+                for (at, answer) in &input.checklist.answers {
+                    if *answer == Answer::Refute {
+                        if let Some(item) = v.items.get_mut(*at) {
+                            item.state = ItemState::Open;
+                            item.checked_by = None;
+                        }
+                    }
+                }
+            }
+            Effect::BaseResumed => {
+                let released = v.pull_request.is_none() && self.model.closed.is_none();
+                let built = rank(v.state) >= rank(at_build());
+                if released && self.model.base_moved && built {
+                    v.verified_head = None;
+                    for item in &mut v.items {
+                        if matches!(item.phase, CyclePhase::Development | CyclePhase::Review) {
+                            item.state = ItemState::Open;
+                            item.checked_by = None;
+                        }
+                    }
+                }
+                self.model.base_moved = false;
+            }
+            Effect::ForInput(kind, effects) => {
+                if kind == on {
+                    for e in effects {
+                        self.effect(*e, r, on, input, pre);
+                    }
+                }
+            }
+            Effect::If(clause, effects) => {
+                if clause.holds(pre.source, on, &self.model.view, input) {
+                    for e in effects {
+                        self.effect(*e, r, on, input, pre);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Records `head` as the head of the pull request, as the field `seen_checks` says: `checks`
+    /// kept in `seen_checks` at the head it replaces, then `checks` the entry at `head`, or empty,
+    /// with the runs of `pending_checks` at `head` applied over it. A pull request not recorded
+    /// is recorded at `head`; the recorded head appends nothing.
+    fn record_head(&mut self, head: Option<Head>) {
+        let Some(head) = head else {
+            return;
+        };
+        let n = self.model.view.checks.len();
+        let v = &mut self.model.view;
+        match v.pull_request.as_mut() {
+            Some(pr) if pr.head == head => return,
+            Some(pr) => {
+                let replaced = std::mem::take(&mut v.checks);
+                self.model.seen_checks.insert(pr.head, replaced);
+                pr.head = head;
+                pr.heads.insert(head);
+            }
+            None => {
+                v.pull_request = Some(PullRequestView {
+                    head,
+                    heads: BTreeSet::from([head]),
+                    head_pending: false,
+                });
+            }
+        }
+        let kept = self
+            .model
+            .seen_checks
+            .remove(&head)
+            .unwrap_or_else(|| vec![None; n]);
+        let runs = self.model.pending_checks.remove(&head).unwrap_or_default();
+        self.model.view.checks = after_run(&kept, &runs).collect();
+    }
+
+    /// Walks the entries `records` of `r`, recording each that applies and applying each row it
+    /// chains.
+    fn walk(&mut self, r: &'static Transition, records: &'static [Record], pass: &Pass<'_>) {
+        let (on, input, pre) = (pass.on, pass.input, pass.pre);
+        for (index, record) in records.iter().enumerate() {
+            match record {
+                Record::Event(kind) => {
+                    if pass.skip.as_ref() != Some(kind) && self.keeps(r, index, kind, pass) {
+                        self.leaf(r.id, record, Some(kind.clone()));
+                    }
+                }
+                Record::ObservedEvent => {
+                    if !pass.chained {
+                        self.leaf(r.id, record, observed(input.input));
+                    }
+                }
+                Record::ChecklistEvents
+                | Record::ChecklistEventsOf(_)
+                | Record::ArtifactTransitions
+                | Record::ApprovalRow => self.leaf(r.id, record, None),
+                Record::ResolutionEvents => {
+                    if r.id != TransitionId::I53 || self.waived_overlap() {
+                        self.leaf(r.id, record, None);
+                    }
+                }
+                Record::FailingRowThrough(kind) => {
+                    if let Some(f) = pass.failing {
+                        let through = f
+                            .records
+                            .iter()
+                            .position(|e| e == &Record::Event(kind.clone()))
+                            .map_or(f.records.len(), |p| p + 1);
+                        let (head, _) = f.records.split_at(through);
+                        self.walk(f, head, pass);
+                    }
+                }
+                Record::SelectedRow => self.selected_row(r, input),
+                Record::MovedHeadRow => {}
+                Record::Chain(TransitionId::I39) => self.shared_move(Some(r.id)),
+                Record::Chain(other) => self.chain_events(*other),
+                Record::ChainOneOf(rows) => {
+                    // I44 chains the row of the checks only at `verified_head` with no head
+                    // pending; the other rows whenever the checks select one.
+                    let v = &self.model.view;
+                    let applies = r.id != TransitionId::I44
+                        || (ConditionId::AtVerifiedHead.holds(v, input)
+                            && !v.pull_request.as_ref().is_some_and(|pr| pr.head_pending));
+                    if applies {
+                        self.chain_checks(rows, r.id);
+                    }
+                }
+                Record::If(clause, inner) => {
+                    if clause.holds(pre.source, on, &self.model.view, input) {
+                        self.walk(r, inner, pass);
+                    }
+                }
+                Record::ForInput(kind, inner) => {
+                    if *kind == on {
+                        self.walk(r, inner, pass);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Records an entry.
+    fn leaf(&mut self, from: TransitionId, record: &'static Record, event: Option<EventKind>) {
+        self.records.push(Leaf {
+            from,
+            record,
+            event,
+        });
+    }
+
+    /// Whether the conflict of I53 is a lane overlap whose question class is waived (R85, G7).
+    fn waived_overlap(&self) -> bool {
+        self.model.lane_overlap
+            && !self
+                .model
+                .view
+                .person_gates
+                .contains(&GateClass::Question(QuestionCategory::LaneOverlap))
+    }
+
+    /// Whether the event `kind` at `index` of the column Recorded of `r` is recorded, under the
+    /// clause the column writes for it; a chained row records no `issue_unblocked`, which the
+    /// row of the input records last (R31).
+    fn keeps(&self, r: &Transition, index: usize, kind: &EventKind, pass: &Pass<'_>) -> bool {
+        let (on, input, pre) = (pass.on, pass.input, pass.pre);
+        let v = &self.model.view;
+        let id = r.id;
+        if *kind == <IssueUnblocked as Payload>::KIND {
+            return !pass.chained && self.removed && v.holds.is_empty();
+        }
+        if id == TransitionId::I53 {
+            let waived = self.waived_overlap();
+            return match index {
+                2 | 3 => !self.model.lane_overlap,
+                4 | 5 => self.model.lane_overlap && !waived,
+                6 => waived,
+                _ => true,
+            };
+        }
+        if *kind == <GateWithdrawn as Payload>::KIND {
+            return if id == TransitionId::I20 {
+                pre.source == at(IssueStep::Merge)
+            } else if matches!(id, TransitionId::I22 | TransitionId::I39) {
+                pre.merge_gate_pending
+            } else if matches!(id, TransitionId::I24 | TransitionId::I34) {
+                pre.gates_pending
+            } else if matches!(id, TransitionId::I43 | TransitionId::I48) {
+                pre.no_unit_question_pending
+            } else {
+                true
+            };
+        }
+        if *kind == <CheckoutReleased as Payload>::KIND {
+            return pre.checked_out
+                || !matches!(
+                    id,
+                    TransitionId::I24 | TransitionId::I25 | TransitionId::I34 | TransitionId::I44
+                );
+        }
+        if *kind == <PullRequestReviewSubmitted as Payload>::KIND && id == TransitionId::I19 {
+            return on == InputKind::Input(InputName::PullRequestReviewSubmitted);
+        }
+        if *kind == <PullRequestChecksCompleted as Payload>::KIND && id == TransitionId::I23 {
+            return input.input == InputName::PullRequestChecksCompleted;
+        }
+        if id == TransitionId::I13
+            && [
+                <ChecklistItemsDefined as Payload>::KIND,
+                <ChecklistItemChecked as Payload>::KIND,
+                <ChecklistItemConfirmed as Payload>::KIND,
+            ]
+            .contains(kind)
+        {
+            return self.state == at(IssueStep::PullRequest);
+        }
+        if *kind == <AttemptFailed as Payload>::KIND && id == TransitionId::I52 {
+            return self.refuted_step(input) == Some(IssueStep::Build);
+        }
+        true
+    }
+
+    /// Records the events of `other` that a row chains for a session (S2 for I30, I31 for S6),
+    /// as its column Recorded writes them: those rows change no state of the model.
+    fn chain_events(&mut self, other: TransitionId) {
+        let Some(r) = row(other) else {
+            return;
+        };
+        self.contributing.push(other);
+        for record in r.records {
+            self.leaf(other, record, event_of(record));
+        }
+    }
+
+    /// The shared move of I39 at once, chained by `by` (section The functions of the core): at
+    /// `pull_request` with no open dispatch, `head_pending` false and `moved_after_verify`.
+    fn shared_move(&mut self, by: Option<TransitionId>) {
+        let input = InputView::new(InputName::PlanObserved);
+        let v = &self.model.view;
+        let applies = self.state == at(IssueStep::PullRequest)
+            && !v.dispatch_open
+            && v.pull_request.as_ref().is_some_and(|pr| !pr.head_pending)
+            && ConditionId::MovedAfterVerify.holds(v, &input);
+        if let (true, Some(i39)) = (applies, row(TransitionId::I39)) {
+            self.apply(i39, None, InputKind::Chained, &input, by, true);
+        }
+    }
+
+    /// The row of `rows` that the checks recorded at the recorded head select in the state the
+    /// issue is in, chained by `by`: selected as a check run at that head that reports nothing,
+    /// or as a chained row (I15, I22, I26, I44).
+    fn chain_checks(&mut self, rows: &[TransitionId], by: TransitionId) {
+        let v = &self.model.view;
+        let mut run = InputView::new(InputName::PullRequestChecksCompleted);
+        run.head = v.recorded_head();
+        let mut found: Vec<(Selected, InputKind)> = Vec::new();
+        for on in [
+            InputKind::Input(InputName::PullRequestChecksCompleted),
+            InputKind::Chained,
+        ] {
+            for s in select(self.state, on, v, &run) {
+                if rows.contains(&s.row.id) && !found.iter().any(|(f, _)| f.row.id == s.row.id) {
+                    found.push((s, on));
+                }
+            }
+        }
+        match found.as_slice() {
+            [] => {}
+            [(s, on)] => {
+                let (s, on) = (*s, *on);
+                self.take(s, on, &run, Some(by));
+            }
+            _ => self.problems.push(format!(
+                "{by:?}: the checks select {:?}",
+                found.iter().map(|(s, _)| s.row.id).collect::<Vec<_>>()
+            )),
+        }
+    }
+
+    /// I53: the row I43, I48 or I50 that the observation selects without the conflict, chained
+    /// without its observed event, then the hold of R79, or the question of R85 unless its class
+    /// is waived.
+    fn selected_row(&mut self, r: &'static Transition, input: &InputView) {
+        let on = InputKind::Input(InputName::BranchChangesObserved);
+        let mut plain = input.clone();
+        plain.status_or_lane_conflict = false;
+        let rows = [TransitionId::I43, TransitionId::I48, TransitionId::I50];
+        let chosen: Vec<Selected> = select(self.state, on, &self.model.view, &plain)
+            .into_iter()
+            .filter(|s| rows.contains(&s.row.id))
+            .collect();
+        match chosen.as_slice() {
+            [one] => {
+                let one = *one;
+                self.take(one, on, &plain, Some(r.id));
+            }
+            _ => self.problems.push(format!(
+                "I53: the observation selects {:?}",
+                chosen.iter().map(|s| s.row.id).collect::<Vec<_>>()
+            )),
+        }
+        if !self.model.lane_overlap {
+            self.model
+                .view
+                .holds
+                .insert(HoldReason::ReconciliationRequired);
+            self.model.status_change_hold = true;
+        } else if !self.waived_overlap() {
+            self.model.view.holds.insert(HoldReason::Question);
+        }
+    }
+
+    /// I26: the pull request restored, the row of a moved head chained, the hold removed, the
+    /// state `pull_request` from `pull_request` or `merge`, the move of R49, then the row of the
+    /// checks at `pull_request` with no dispatch, and `issue_unblocked` last.
+    fn reopen(&mut self, r: &'static Transition, pass: &Pass<'_>, at_entry: usize) {
+        for record in r.records {
+            match record {
+                Record::MovedHeadRow => {
+                    self.moved_head(r.id, pass.input);
+                    let own = if matches!(
+                        self.state,
+                        Source::Issue(IssueState::Step(IssueStep::PullRequest | IssueStep::Merge))
+                    ) {
+                        at(IssueStep::PullRequest)
+                    } else {
+                        self.state
+                    };
+                    if let Some(entry) = self.applied.get_mut(at_entry) {
+                        entry.before = self.state;
+                        entry.after = own;
+                    }
+                    self.set_state(own);
+                }
+                Record::Event(kind) if *kind == <StepCompleted as Payload>::KIND => {
+                    if self.no_unit_move() {
+                        if let Some(entry) = self.applied.get_mut(at_entry) {
+                            entry.after = self.state;
+                        }
+                        self.leaf(r.id, record, Some(kind.clone()));
+                    }
+                }
+                Record::ChainOneOf(rows) => {
+                    let v = &self.model.view;
+                    if self.state == at(IssueStep::PullRequest)
+                        && !v.dispatch_open
+                        && v.pull_request.is_some()
+                    {
+                        self.chain_checks(rows, r.id);
+                    }
+                }
+                Record::Event(_)
+                | Record::ChecklistEvents
+                | Record::ChecklistEventsOf(_)
+                | Record::FailingRowThrough(_)
+                | Record::SelectedRow
+                | Record::ResolutionEvents
+                | Record::ApprovalRow
+                | Record::Chain(_)
+                | Record::ObservedEvent
+                | Record::ArtifactTransitions
+                | Record::If(..)
+                | Record::ForInput(..) => {
+                    self.walk(r, std::slice::from_ref(record), pass);
+                }
+            }
+        }
+    }
+
+    /// The row that a `pull_request_synchronized` at the head of the reopen selects in the state
+    /// the issue is in, chained by I26 without its observed event, when `new_head` holds for
+    /// that head against the restored pull request.
+    fn moved_head(&mut self, by: TransitionId, input: &InputView) {
+        let mut push = input.clone();
+        push.input = InputName::PullRequestSynchronized;
+        if !ConditionId::NewHead.holds(&self.model.view, &push) {
+            return;
+        }
+        let sync = InputKind::Input(InputName::PullRequestSynchronized);
+        let chosen = select(self.state, sync, &self.model.view, &push);
+        match chosen.as_slice() {
+            [one] => {
+                let one = *one;
+                self.take(one, sync, &push, Some(by));
+            }
+            [] => {
+                self.record_head(push.head);
+                if let Some(pr) = self.model.view.pull_request.as_mut() {
+                    pr.head_pending = false;
+                }
+            }
+            _ => self.problems.push(format!(
+                "I26: the moved head selects {:?}",
+                chosen.iter().map(|s| s.row.id).collect::<Vec<_>>()
+            )),
+        }
+    }
+
+    /// The move of R49 while `no_unit_acknowledged` is set: at `review` with no hold left, the
+    /// issue moves to `pull_request`; returns whether it did.
+    fn no_unit_move(&mut self) -> bool {
+        let moves = self.model.no_unit_acknowledged
+            && self.state == at(IssueStep::Review)
+            && self.model.view.holds.is_empty();
+        if moves {
+            self.model.view.pull_request_pass_completed = false;
+            self.set_state(at(IssueStep::PullRequest));
+        }
+        moves
+    }
+
+    /// I32: the hold the input names removed, the first of the issue in the model, with the
+    /// target of the table Holds from the state at that moment; at the last hold, the move of
+    /// R49 while `no_unit_acknowledged` is set; `issue_unblocked` when no hold remains.
+    fn holds_removed(&mut self, r: &'static Transition, pass: &Pass<'_>, at_entry: usize) {
+        let Some(reason) = self.model.view.holds.iter().next().copied() else {
+            return;
+        };
+        self.remove_hold(reason);
+        let mut approval = false;
+        let target = if reason == HoldReason::PullRequestClosed {
+            self.model.closed = None;
+            self.model.view.dispatch_open = false;
+            at(IssueStep::Build)
+        } else if reason == HoldReason::StoppedByPolicy {
+            at(IssueStep::Build)
+        } else {
+            if reason == HoldReason::Question && self.model.no_unit_question_pending {
+                self.model.no_unit_question_pending = false;
+                self.model.no_unit_acknowledged = true;
+            }
+            if reason == HoldReason::ReconciliationRequired {
+                approval = std::mem::take(&mut self.model.status_change_hold);
+            }
+            self.state
+        };
+        self.set_state(target);
+        for record in r.records {
+            let Record::Event(kind) = record else {
+                continue;
+            };
+            let keep = if *kind == <ApprovalRecorded as Payload>::KIND {
+                approval
+            } else if *kind == <StepCompleted as Payload>::KIND {
+                self.no_unit_move()
+            } else {
+                self.keeps(r, 0, kind, pass)
+            };
+            if keep {
+                self.leaf(r.id, record, Some(kind.clone()));
+            }
+        }
+        if let Some(entry) = self.applied.get_mut(at_entry) {
+            entry.after = self.state;
+        }
+    }
+}
+
+/// The state a simple target gives from `same`; none for a target computed as the row applies.
+const fn resolve(target: Target, same: Source) -> Option<Source> {
+    match target {
+        Target::Same => Some(same),
+        Target::Issue(s) => Some(Source::Issue(s)),
+        Target::Session(p) => Some(Source::Session(p)),
+        Target::Gate(p) => Some(Source::Gate(p)),
+        Target::RefutedStep | Target::HoldsTarget | Target::SelectedRow => None,
+    }
+}
+
+/// The states the column To of `r` allows from `before`: a step from `reanalysis` to `before`
+/// for the step of a refuted item (I52), `before` or `build` for the target of the table Holds
+/// (I32), and the targets of I43, I48 and I50 for the row that I53 selects.
+fn allowed(r: &Transition, before: Source) -> Vec<Source> {
+    let mut out = Vec::new();
+    for target in r.to {
+        match *target {
+            Target::RefutedStep => {
+                if let Source::Issue(state) = before {
+                    out.extend(
+                        IssueStep::ALL
+                            .iter()
+                            .map(|s| IssueState::Step(*s))
+                            .filter(|s| {
+                                rank(*s) >= rank(IssueState::Step(IssueStep::Reanalysis))
+                                    && rank(*s) <= rank(state)
+                            })
+                            .map(Source::Issue),
+                    );
+                }
+            }
+            Target::HoldsTarget => out.extend([before, at(IssueStep::Build)]),
+            Target::SelectedRow => {
+                for id in [TransitionId::I43, TransitionId::I48, TransitionId::I50] {
+                    if let Some(other) = row(id) {
+                        out.extend(allowed(other, before));
+                    }
+                }
+            }
+            simple @ (Target::Same | Target::Issue(_) | Target::Session(_) | Target::Gate(_)) => {
+                out.extend(resolve(simple, before));
+            }
+        }
+    }
+    out
+}
+
+/// Whether `records` hold `target`, at their top or under a clause. Records are compared by
+/// value: the table is a constant, so the address of an entry is not stable.
+fn holds_record(records: &'static [Record], target: &Record) -> bool {
+    records.iter().any(|r| {
+        r == target
+            || matches!(r, Record::If(_, inner) | Record::ForInput(_, inner) if holds_record(inner, target))
+    })
+}
+
+/// Whether the column Recorded of `parent` chains `child`.
+fn chains(parent: &Transition, child: TransitionId) -> bool {
+    fn within(records: &[Record], child: TransitionId) -> bool {
+        records.iter().any(|r| match r {
+            Record::Chain(id) => *id == child,
+            Record::ChainOneOf(ids) => ids.contains(&child),
+            Record::If(_, inner) | Record::ForInput(_, inner) => within(inner, child),
+            Record::SelectedRow => matches!(
+                child,
+                TransitionId::I43 | TransitionId::I48 | TransitionId::I50
+            ),
+            Record::MovedHeadRow => row(child).is_some_and(|c| {
+                c.input
+                    .contains(&InputKind::Input(InputName::PullRequestSynchronized))
+            }),
+            Record::Event(_)
+            | Record::ChecklistEvents
+            | Record::ChecklistEventsOf(_)
+            | Record::FailingRowThrough(_)
+            | Record::ResolutionEvents
+            | Record::ApprovalRow
+            | Record::ObservedEvent
+            | Record::ArtifactTransitions => false,
+        })
+    }
+    within(parent.records, child)
+}
+
+/// The problems of `found`: a state outside the column To of a row, a row applied that neither
+/// the row of the input nor its chains name, an event outside the column Recorded of its row, an
+/// observed event that a chained row records, and an event of a failing row after
+/// `attempt_failed`.
+pub(crate) fn check(found: &Step) -> Vec<String> {
+    let mut problems = found.problems.clone();
+    for (i, a) in found.applied.iter().enumerate() {
+        if !allowed(a.row, a.before).contains(&a.after) {
+            problems.push(format!(
+                "{:?} from {:?} to {:?}",
+                a.row.id, a.before, a.after
+            ));
+        }
+        let first = i == 0 && a.row.id == found.row;
+        let shared = a.row.id == TransitionId::I39 && a.by.is_none();
+        let chained =
+            a.by.and_then(row)
+                .is_some_and(|parent| chains(parent, a.row.id));
+        if !(first || shared || chained) {
+            problems.push(format!("{:?} applied by {:?}", a.row.id, a.by));
+        }
+    }
+    for leaf in &found.records {
+        let Some(r) = row(leaf.from) else {
+            problems.push(format!("{:?}: no row", leaf.from));
+            continue;
+        };
+        let applied: Vec<&Applied> = found
+            .applied
+            .iter()
+            .filter(|a| a.row.id == leaf.from)
+            .collect();
+        if applied.is_empty() && !found.contributing.contains(&leaf.from) {
+            problems.push(format!("{:?} records without being applied", leaf.from));
+        }
+        if !holds_record(r.records, leaf.record) {
+            problems.push(format!(
+                "{:?} records {:?} outside its column",
+                leaf.from, leaf.record
+            ));
+        }
+        if *leaf.record == Record::ObservedEvent {
+            let taken = r
+                .input
+                .iter()
+                .any(|k| matches!(k, InputKind::Input(name) if observed(*name) == leaf.event));
+            if !taken || leaf.event.is_none() {
+                problems.push(format!("{:?} observes {:?}", leaf.from, leaf.event));
+            }
+        }
+        let unobserved = applied
+            .iter()
+            .filter_map(|a| a.unobserved.and_then(observed))
+            .any(|kind| leaf.event.as_ref() == Some(&kind));
+        if unobserved && applied.iter().all(|a| a.by.is_some()) {
+            problems.push(format!(
+                "{:?} chained records its observed event",
+                leaf.from
+            ));
+        }
+        if found.contributing.contains(&leaf.from) && applied.is_empty() {
+            let through = found.applied.iter().find_map(|a| {
+                a.row.records.iter().find_map(|rec| {
+                    if let Record::FailingRowThrough(kind) = rec {
+                        Some(kind.clone())
+                    } else {
+                        None
+                    }
+                })
+            });
+            if let Some(kind) = through {
+                let limit = r
+                    .records
+                    .iter()
+                    .position(|e| e == &Record::Event(kind.clone()));
+                let position = r.records.iter().position(|e| e == leaf.record);
+                if let (Some(limit), Some(position)) = (limit, position) {
+                    if position > limit {
+                        problems.push(format!("{:?} records past attempt_failed", leaf.from));
+                    }
+                }
+            }
+        }
+    }
+    problems
+}
