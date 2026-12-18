@@ -1036,3 +1036,110 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         counter_review_recorded: _,          // Dim::Subject
     } = input;
 }
+
+/// The outcome of `on` in `source` from the base views, after `change`.
+fn outcome_after(
+    source: Source,
+    on: InputKind,
+    change: impl FnOnce(&mut IssueView, &mut InputView),
+) -> Outcome {
+    let (mut issue, mut input) = base(source, on);
+    change(&mut issue, &mut input);
+    evaluate(source, on, &issue, &input)
+}
+
+/// The issue state of a step, as a source.
+const fn at_step(step: IssueStep) -> Source {
+    Source::Issue(IssueState::Step(step))
+}
+
+#[test]
+fn the_selection_applies_the_precedence_of_the_table() {
+    // The paths of `select` that the enumerations cover in a release build, kept in the debug
+    // run so that the line coverage of the core does not rest on them (second review of #358,
+    // N5). I0 is taken before every other row (R33); I52 before the row of its outcome; I46
+    // before I4; G6 before the rows whose guards it evaluates; I12 in place of a failing row at
+    // the limits of R27, and with its precedence.
+    let checks = InputKind::Input(InputName::PullRequestChecksCompleted);
+    let found = outcome_after(at_step(IssueStep::Build), checks, |i, n| {
+        Dim::Heads.set(7, i, n);
+        n.external_id_recorded = true;
+    });
+    assert_eq!(found, Outcome::Row(TransitionId::I0));
+
+    let completed = InputKind::StepResult(crate::state::transitions::ResultOutcome::Completed);
+    let found = outcome_after(at_step(IssueStep::Build), completed, |i, n| {
+        Dim::Dispatch.set(1, i, n);
+        Dim::Items.set(1, i, n);
+        Dim::Refutes.set(1, i, n);
+    });
+    assert_eq!(found, Outcome::Row(TransitionId::I52));
+
+    let request = InputKind::Input(InputName::StepRequested);
+    let found = outcome_after(at_step(IssueStep::Review), request, |i, _| {
+        i.no_coverage_unit = true;
+        i.counters.turns_at_limit = true;
+        i.changed_paths_at = Some(super::model::H1);
+        i.verified_head = Some(super::model::H1);
+    });
+    assert_eq!(found, Outcome::Row(TransitionId::I46));
+
+    let approval = InputKind::Input(InputName::Approval);
+    let found = outcome_after(Source::Gate(GatePhase::Pending), approval, |_, n| {
+        n.decision_approve = true;
+        n.actor_is_approver = false;
+    });
+    assert_eq!(found, Outcome::Row(TransitionId::G6));
+
+    let verification = InputKind::Input(InputName::VerificationResult);
+    let found = outcome_after(at_step(IssueStep::Verify), verification, |i, n| {
+        Dim::Dispatch.set(1, i, n);
+        n.head = Some(super::model::H1);
+        i.counters.attempts_at_limit = true;
+    });
+    assert_eq!(found, Outcome::Row(TransitionId::I12));
+}
+
+#[test]
+fn an_input_that_no_row_selects_follows_its_class() {
+    // R18, R21, R32 and the triggers: the paths of `unmatched`.
+    let request = InputKind::Input(InputName::StepRequested);
+    assert_eq!(
+        outcome_after(Source::Issue(IssueState::Open), request, |_, _| {}),
+        Outcome::Refused(vec![crate::state::guards::RuleId::PairAbsent.code()])
+    );
+    let completed = InputKind::StepResult(crate::state::transitions::ResultOutcome::Completed);
+    assert_eq!(
+        outcome_after(at_step(IssueStep::Verify), completed, |i, n| Dim::Dispatch
+            .set(1, i, n)),
+        Outcome::Rejected {
+            row: TransitionId::I28,
+            codes: vec![crate::state::guards::RuleId::ResultKindMismatch.code()],
+        }
+    );
+    assert_eq!(
+        outcome_after(at_step(IssueStep::Verify), completed, |_, _| {}),
+        Outcome::Refused(vec![GuardId::DispatchCurrent.code()])
+    );
+    let closed = InputKind::Input(InputName::PullRequestClosed);
+    assert_eq!(
+        outcome_after(Source::Issue(IssueState::Done), closed, |_, _| {}),
+        Outcome::Ignored(crate::state::guards::RuleId::NoEffect.code())
+    );
+    assert_eq!(
+        outcome_after(at_step(IssueStep::Build), InputKind::HoldsInput, |_, _| {}),
+        Outcome::NotApplicable
+    );
+}
+
+#[test]
+fn an_observation_that_fails_a_guard_is_ignored_with_its_code() {
+    // Section Input classes: a `pull_request_synchronized` at the recorded head fails `new_head`
+    // and is recorded as `input_ignored` with `head_unchanged` (I21).
+    let sync = InputKind::Input(InputName::PullRequestSynchronized);
+    let found = outcome_after(at_step(IssueStep::PullRequest), sync, |i, n| {
+        Dim::Dispatch.set(1, i, n);
+        Dim::Heads.set(6 + 4 + 1, i, n);
+    });
+    assert_eq!(found, Outcome::Ignored(GuardId::NewHead.code()));
+}
