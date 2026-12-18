@@ -181,7 +181,7 @@ const TALLIES: [Tally; 3] = [Tally::Covered, Tally::NeedsValidation, Tally::Unco
 /// The effective sets of person gates of the model, computed once by the function of R60: those
 /// of every policy that R52 accepts while the constant of R65 enables only `supervised`, which
 /// waives at most the merge of the tier `small` (ADR 0029). A test keeps them equal to the
-/// function over those overrides.
+/// distinct effective sets of every pair of override lists that R65 accepts.
 pub(crate) static PERSON_GATES: LazyLock<[BTreeSet<GateClass>; 2]> = LazyLock::new(|| {
     let [none, small] = accepted_overrides();
     [
@@ -192,7 +192,7 @@ pub(crate) static PERSON_GATES: LazyLock<[BTreeSet<GateClass>; 2]> = LazyLock::n
 
 /// The lists of `waived_gates` that the profile `supervised` accepts while R65 enables only it:
 /// none, and the merge of the tier `small`.
-pub(crate) fn accepted_overrides() -> [Vec<GateOverride>; 2] {
+fn accepted_overrides() -> [Vec<GateOverride>; 2] {
     [
         Vec::new(),
         vec![GateOverride {

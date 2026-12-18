@@ -1,8 +1,9 @@
 //! The named conditions of SPEC-0002, section Named conditions: each defined once, cited by its
 //! name, never restated by a row (R55). Each is one predicate on the views of one issue and of an
 //! input, [`ConditionId::holds`] (task T15), which the guards and selectors that cite it call;
-//! each also holds the places that cite it outside the transition table. The rows that cite it are those whose [`conditions`](super::transitions::Transition)
-//! name it, and the codes that cite it are those of the guards and rules whose
+//! each also holds the places that cite it outside the transition table. The rows that cite it
+//! are those whose [`conditions`](super::transitions::Transition) name it, and the codes that
+//! cite it are those of the guards and rules whose
 //! [`condition`](super::guards::GuardId::condition) it is.
 
 use wayloop_schemas::IssueStep;

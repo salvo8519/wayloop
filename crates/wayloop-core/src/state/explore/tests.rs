@@ -9,18 +9,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{
-    AutonomyProfile, CyclePhase, EvidenceKind, GateKind, IssueState, QuestionCategory,
+    AutonomyProfile, CyclePhase, EvidenceKind, GateKind, IssueState, QuestionCategory, RiskTier,
 };
 
 use super::model::{
-    AGENT, Dim, GATES, PERSON_GATES, accepted_overrides, base_input, base_issue, condition_reads,
-    guard_reads, possible, possible_reads, randomise_unowned, rows_read, selector_reads, visit,
+    AGENT, Dim, GATES, PERSON_GATES, base_input, base_issue, condition_reads, guard_reads,
+    possible, possible_reads, randomise_unowned, rows_read, selector_reads, visit,
 };
 use crate::Code;
 use crate::state::checklist::phase_of;
 use crate::state::conditions::ConditionId;
 use crate::state::guards::GuardId;
-use crate::state::profiles::effective_set;
+use crate::state::profiles::{GateClass, effective_set};
 use crate::state::selection::{Outcome, candidates, evaluate, failing_guards, outcome, select};
 use crate::state::selectors::SelectorId;
 use crate::state::transitions::{
@@ -31,6 +31,8 @@ use crate::state::view::{
     Answer, Declared, InputView, IssueView, ItemState, ItemView, QuestionView, Tally,
 };
 use crate::test_support::SplitMix64;
+use wayloop_schemas::event::machine::GateOverride;
+use wayloop_schemas::event::values::SortedSet;
 
 /// The input of the table Inputs that stands for `on` in the model: the input itself, a
 /// `step_result` for an outcome, and for a trigger an input that produces it.
@@ -313,15 +315,70 @@ fn every_selector_and_condition_reads_only_the_facts_it_declares() {
     }
 }
 
+/// Whether R65 accepts the overrides while `ENABLED_AUTONOMY_PROFILES` lists only `supervised`:
+/// the only entry of `waived_gates` accepted is `merge` of the tier `small` (the doc comment of
+/// `GateOverride`, R52, R65), and an entry of `kept_gates` only tightens. An oracle written from
+/// the specification until the validation of R52 lands with T6a, which this test then calls.
+fn accepted_by_r65(waived: &[GateOverride]) -> bool {
+    waived.iter().all(|entry| {
+        entry.kind == GateKind::Merge
+            && entry
+                .tiers
+                .as_ref()
+                .is_some_and(|tiers| tiers.items() == [RiskTier::Small])
+    })
+}
+
 #[test]
 fn the_person_gates_of_the_model_are_those_of_every_override_that_r65_accepts() {
-    // R60, R65: while only `supervised` is enabled, its accepted overrides waive at most the
-    // merge of the tier `small`; the model holds the effective set of each.
-    let sets: Vec<_> = accepted_overrides()
-        .iter()
-        .map(|waived| effective_set(AutonomyProfile::Supervised, waived, &[]))
-        .collect();
-    assert_eq!(sets.as_slice(), PERSON_GATES.as_slice());
+    // R60, R65: the distinct effective sets of `supervised` over every pair of lists drawn from
+    // the overrides below that R65 accepts are exactly the sets the model enumerates.
+    let merge = |tiers: Vec<RiskTier>| GateOverride {
+        kind: GateKind::Merge,
+        tiers: SortedSet::new(tiers).ok(),
+        categories: None,
+    };
+    let entries = [
+        merge(vec![RiskTier::Small]),
+        merge(vec![RiskTier::Substantial]),
+        merge(vec![RiskTier::Contract, RiskTier::Small]),
+        GateOverride {
+            kind: GateKind::Question,
+            tiers: None,
+            categories: SortedSet::new(vec![QuestionCategory::RepeatedFailure]).ok(),
+        },
+        GateOverride {
+            kind: GateKind::Specification,
+            tiers: None,
+            categories: None,
+        },
+    ];
+    let pick = |bits: u32| -> Vec<GateOverride> {
+        entries
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| bits & (1 << i) != 0)
+            .map(|(_, e)| e.clone())
+            .collect()
+    };
+    let subsets = 1_u32 << entries.len();
+    let mut sets: Vec<BTreeSet<GateClass>> = Vec::new();
+    for waived_bits in 0..subsets {
+        let waived = pick(waived_bits);
+        if !accepted_by_r65(&waived) {
+            continue;
+        }
+        for kept_bits in 0..subsets {
+            let set = effective_set(AutonomyProfile::Supervised, &waived, &pick(kept_bits));
+            if !sets.contains(&set) {
+                sets.push(set);
+            }
+        }
+    }
+    sets.sort();
+    let mut model: Vec<BTreeSet<GateClass>> = PERSON_GATES.to_vec();
+    model.sort();
+    assert_eq!(sets, model);
 }
 
 /// What a case of a pair became, for the summary of the enumeration.
@@ -714,7 +771,10 @@ fn each_guard_of_each_row_has_a_positive_and_a_negative_case_that_gives_its_code
             continue;
         };
         let chosen = select(source, on, &issue, &input)[0];
-        assert!(failing_guards(chosen, source, on, &issue, &input).is_empty());
+        assert_eq!(
+            failing_guards(chosen, source, on, &issue, &input),
+            Ok(Vec::new())
+        );
         let at = GuardContext::of(on, &input, chosen.failing, None);
         for guard in r.resolved_guards(&at) {
             if !negative(r, guard) {
@@ -883,4 +943,96 @@ fn a_review_that_no_row_takes_is_ignored_with_no_effect() {
         evaluate(source, on, &issue, &input),
         Outcome::Ignored(crate::state::guards::RuleId::NoEffect.code())
     );
+}
+
+#[test]
+fn every_field_of_the_views_has_an_owner_in_the_model() {
+    // The rule of the model, checked when it compiles: a field of the views that a selector or a
+    // named condition reads is set by a fact (`Dim`), so that the enumeration varies it, or by
+    // `randomise_unowned`, so that the test of what a predicate reads changes it; a field that
+    // only a guard reads is fixed by the base views and made to fail by `falsify` or the facts
+    // of `guard_reads`. The patterns name every field: a field added to a view does not compile
+    // until it is given an owner here and in the model.
+    let issue = base_issue(Source::Issue(IssueState::Open));
+    let input = base_input(
+        InputName::PlanObserved,
+        Source::Issue(IssueState::Open),
+        &issue,
+    );
+    let IssueView {
+        state: _,                       // the source of the pair
+        checked_out: _,                 // randomise_unowned; guard no_checkout
+        dispatch_open: _,               // Dim::Dispatch
+        holds: _,                       // Dim::Holds
+        pull_request: _,                // Dim::Heads, Dim::HeadPending
+        verified_head: _,               // Dim::Heads
+        changed_paths_at: _,            // Dim::MergeFacts
+        checks: _,                      // Dim::Checks
+        pull_request_pass_completed: _, // Dim::PassCompleted
+        items: _,                       // Dim::Items
+        items_due: _,                   // randomise_unowned
+        person_gates: _,                // Dim::MergeClass
+        tier: _,                        // Dim::MergeClass
+        security_sensitive_change: _,   // Dim::MergeFacts
+        unapproved_rule_waiver: _,      // Dim::MergeFacts
+        merge_gate_passed: _,           // Dim::MergeGate
+        no_coverage_unit: _,            // Dim::Coverage
+        counters: _,                    // Dim::Turns, Attempts, Retries, AgentQuestions
+        budget_available: _,            // randomise_unowned
+        readiness: _,                   // randomise_unowned
+    } = issue;
+    let InputView {
+        input: _,                            // the input of the pair
+        external_id_recorded: _,             // Dim::ExternalId
+        head: _,                             // Dim::Heads
+        run: _,                              // Dim::Run
+        step: _,                             // Dim::Step
+        agent: _,                            // fixed: the agent of the model
+        checklist: _,                        // Dim::Refutes; declarations by falsify
+        question: _,                         // randomise_unowned, Dim::Gate
+        gate: _,                             // Dim::Gate
+        dispatch_current: _,                 // Dim::Dispatch
+        context_fresh: _,                    // randomise_unowned
+        schema_valid: _,                     // randomise_unowned
+        verification_passed: _,              // Dim::VerificationPassed
+        reports_every_check: _,              // guard only
+        checkout_names_match: _,             // guard only
+        objections_ruled: _,                 // guard only
+        cited_requirements_listed: _,        // guard only
+        vote_per_unit: _,                    // guard only
+        verdict_commit_current: _,           // guard only
+        verdict_tree_clean: _,               // guard only
+        last_lens: _,                        // Dim::Lens
+        tally: _,                            // Dim::Lens
+        session_open: _,                     // randomise_unowned
+        sender_holds_checkout: _,            // guard only
+        verifier_independent: _,             // randomise_unowned
+        lens_expected: _,                    // randomise_unowned
+        covered_by_reserve: _,               // Dim::Reserve
+        actor_is_approver: _,                // Dim::Approver
+        transition_allowed: _,               // guard only
+        sender_holds_session: _,             // guard only
+        session_holds_checkout: _,           // Dim::SessionCheckout
+        handover_carried: _,                 // Dim::Handover
+        handover_valid: _,                   // guard only
+        handover_within_budget: _,           // guard only
+        late_handover_allowed: _,            // guard only
+        lease_end_reached: _,                // Dim::LeaseEnd
+        inconsistent_with_terminal_state: _, // Dim::Inconsistent
+        closes_issue: _,                     // Dim::ClosesIssue
+        reopens_closed_pull_request: _,      // Dim::Reopens
+        by_pull_request: _,                  // Dim::ByPullRequest
+        tier_small: _,                       // Dim::TierSmall
+        status_or_lane_conflict: _,          // Dim::Conflict
+        decision_approve: _,                 // Dim::Decision
+        changes_requested: _,                // Dim::ChangesRequested
+        option_known: _,                     // Dim::OptionKnown
+        subject_valid: _,                    // Dim::Subject
+        questions_answered: _,               // Dim::Subject
+        proposal_matches: _,                 // Dim::Subject
+        change_applies: _,                   // Dim::Subject
+        configuration_changed: _,            // Dim::Subject
+        waiver_conditions_hold: _,           // Dim::Subject
+        counter_review_recorded: _,          // Dim::Subject
+    } = input;
 }

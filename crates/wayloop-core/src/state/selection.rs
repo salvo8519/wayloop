@@ -137,40 +137,47 @@ pub fn select(
 
 /// The row of the outcome of a result that I52 takes: the row the result selects when it
 /// refutes nothing, or the failing row that I12 replaces at the limits of R27 (I52, "the guards
-/// of the row of its outcome").
+/// of the row of its outcome"); none when the result selects no row without its refutations, and
+/// [`Outcome::Ambiguous`] when it selects two, a defect of the selectors.
 fn outcome_row(
     source: Source,
     on: InputKind,
     issue: &IssueView,
     input: &InputView,
-) -> Option<&'static Transition> {
+) -> Result<Option<&'static Transition>, Outcome> {
     let mut without = input.clone();
     without
         .checklist
         .answers
         .retain(|(_, answer)| *answer != Answer::Refute);
     match select(source, on, issue, &without).as_slice() {
-        [one] => Some(one.taken()),
-        [] | [_, _, ..] => None,
+        [] => Ok(None),
+        [one] => Ok(Some(one.taken())),
+        rows @ [_, _, ..] => Err(Outcome::Ambiguous(rows.iter().map(|s| s.row.id).collect())),
     }
 }
 
-/// The guards of `selected` that fail, in the order of the column Guard.
-#[must_use]
+/// The guards of `selected` that fail, in the order of the column Guard; a defect of the
+/// selectors that the row of the outcome of I52 reveals is returned as its outcome.
+///
+/// # Errors
+///
+/// [`Outcome::Ambiguous`] when the result that I52 takes selects two rows without its
+/// refutations.
 pub fn failing_guards(
     selected: Selected,
     source: Source,
     on: InputKind,
     issue: &IssueView,
     input: &InputView,
-) -> Vec<GuardId> {
+) -> Result<Vec<GuardId>, Outcome> {
     let outcome = if selected.taken().id == TransitionId::I52 {
-        outcome_row(source, on, issue, input)
+        outcome_row(source, on, issue, input)?
     } else {
         None
     };
     let at = GuardContext::of(on, input, selected.failing, outcome);
-    selected.row.failing_guards(&at, issue, input)
+    Ok(selected.row.failing_guards(&at, issue, input))
 }
 
 /// What `input`, taken as `on`, becomes for the machine in `source`.
@@ -205,7 +212,10 @@ fn guarded(
     issue: &IssueView,
     input: &InputView,
 ) -> Outcome {
-    let failing = failing_guards(selected, source, on, issue, input);
+    let failing = match failing_guards(selected, source, on, issue, input) {
+        Ok(failing) => failing,
+        Err(defect) => return defect,
+    };
     let Some(first) = failing.first() else {
         return Outcome::Row(selected.row.id);
     };
