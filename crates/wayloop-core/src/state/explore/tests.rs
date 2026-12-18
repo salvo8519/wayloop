@@ -30,7 +30,7 @@ use crate::state::transitions::{
 use crate::state::view::{
     Answer, Declared, InputView, IssueView, ItemState, ItemView, QuestionView, Tally,
 };
-use crate::test_support::SplitMix64;
+use crate::test_support::{SplitMix64, subset};
 use wayloop_schemas::event::machine::GateOverride;
 use wayloop_schemas::event::values::SortedSet;
 
@@ -353,23 +353,19 @@ fn the_person_gates_of_the_model_are_those_of_every_override_that_r65_accepts() 
             categories: None,
         },
     ];
-    let pick = |bits: u32| -> Vec<GateOverride> {
-        entries
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| bits & (1 << i) != 0)
-            .map(|(_, e)| e.clone())
-            .collect()
-    };
     let subsets = 1_u32 << entries.len();
     let mut sets: Vec<BTreeSet<GateClass>> = Vec::new();
     for waived_bits in 0..subsets {
-        let waived = pick(waived_bits);
+        let waived = subset(&entries, waived_bits);
         if !accepted_by_r65(&waived) {
             continue;
         }
         for kept_bits in 0..subsets {
-            let set = effective_set(AutonomyProfile::Supervised, &waived, &pick(kept_bits));
+            let set = effective_set(
+                AutonomyProfile::Supervised,
+                &waived,
+                &subset(&entries, kept_bits),
+            );
             if !sets.contains(&set) {
                 sets.push(set);
             }

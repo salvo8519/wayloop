@@ -20,6 +20,17 @@ impl SplitMix64 {
     }
 }
 
+/// The items of `items` whose positions are the bits set in `bits`, in order: the subset of
+/// `bits`, for the tests that enumerate every subset of a short list.
+pub(crate) fn subset<T: Clone>(items: &[T], bits: u32) -> Vec<T> {
+    items
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| bits & (1 << i) != 0)
+        .map(|(_, item)| item.clone())
+        .collect()
+}
+
 mod tests {
     use super::SplitMix64;
 

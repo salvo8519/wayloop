@@ -198,6 +198,7 @@ mod tests {
     use wayloop_schemas::state::{AutonomyProfile, GateKind, QuestionCategory, RiskTier};
 
     use super::{Decision, FLOOR, GateClass, PROFILES, classes, effective_set};
+    use crate::test_support::subset;
 
     fn merge(tiers: &[RiskTier]) -> GateOverride {
         GateOverride {
@@ -326,15 +327,11 @@ mod tests {
         for profile in AutonomyProfile::ALL {
             for waived_bits in 0..subsets {
                 for kept_bits in 0..subsets {
-                    let pick = |bits: u32| -> Vec<GateOverride> {
-                        entries
-                            .iter()
-                            .enumerate()
-                            .filter(|(i, _)| bits & (1 << i) != 0)
-                            .map(|(_, e)| e.clone())
-                            .collect()
-                    };
-                    let set = effective_set(profile, &pick(waived_bits), &pick(kept_bits));
+                    let set = effective_set(
+                        profile,
+                        &subset(&entries, waived_bits),
+                        &subset(&entries, kept_bits),
+                    );
                     for class in FLOOR {
                         assert!(set.contains(class), "{class:?} under {profile}");
                     }
