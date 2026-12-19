@@ -207,6 +207,7 @@ request of each task (plan rule 8; #471).
   - Shared with SPEC-0004 T2 (plan of SPEC-0004, D7): the table of the defaults and minimums of
     the limits and budgets is one table of the core; whichever of this task and SPEC-0004 T2
     lands first defines it, and the other imports it, never writing its own.
+  - Moved to T6b (#48, decided by the orchestrator on 2026-12-19): the lenses that R8 and R11 require by tier for `lens_not_expected`, and the verification reserve of a dispatch of `review` (R29, AC79), with the review rows.
   - Size: M. Maintainer (crates).
 
 - [ ] **T6b Decide the steps, their results and their retries**
@@ -216,6 +217,7 @@ request of each task (plan rule 8; #471).
   - Tests first: one test per AC of T6b; the cases of AC1 for its rows; the conformance test for its rows.
   - Verification: TDD, property test (conformance to the model).
   - Depends on: T6a.
+  - Also, moved from T6a (#48, decided by the orchestrator on 2026-12-19): the lenses that R8 and R11 require by tier, read by `lens_not_expected` (I3), and the verification reserve of a dispatch of `review` (R29, AC79).
   - Size: M. Maintainer (crates).
 
 - [ ] **T7a Decide the pull request and its checks**

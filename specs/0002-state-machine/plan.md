@@ -213,8 +213,11 @@ pub fn apply(state: State, event: &Event) -> State;
 pub fn due_events(state: &State, now: Timestamp) -> Vec<Event>;
 pub fn next_steps(state: &State, integrity: Integrity, free_workers: u32, verifiers: &[Verifier])
     -> NextSteps; // verifiers: the identities the runtime can dispatch (SPEC-0002 R86)
-pub fn genesis(configuration: &Configuration, ledger_id: LedgerId, at: Timestamp)
-    -> Result<Vec<Event>, ErrorReport>; // ledger_created, limits_set, policy_set (S2)
+pub fn genesis(configuration: &Configuration, ledger_id: LedgerId, at: &Timestamp,
+    enabled: &[AutonomyProfile]) -> Result<Genesis, Box<ErrorReport>>;
+// Genesis { events: ledger_created, limits_set, policy_set (S2), defaults_applied }; `enabled` is
+// ENABLED_AUTONOMY_PROFILES at the entry point (R65); the error boxed, as every report of the core
+// (#48, decided by the orchestrator on 2026-12-19)
 
 pub enum Integrity { Valid, Broken, Regressed, Unsupported } // Unsupported: #441, decided by the maintainer on 2026-12-06, review of #442
 
@@ -628,8 +631,8 @@ Acceptance criteria per task:
 | T15 | AC1 (selector clause, and a positive and a negative case of each guard, for every row of the slice, on the model) | |
 | T16 | AC86 (E3 to E5, with items (a) and (b) of its environment, under every configuration of plan rule 10), AC92 (E6), AC116 (E9, and E4 and E5 with I52 and I54), and E1, E2 of plan rule 10 | |
 | T5 | AC56, AC57, AC2 (`apply`) | AC16 (state part) |
-| T6a | AC1 (rows I0 to I4), AC18, AC22, AC31 (first half), AC40, AC44, AC45 (first two clauses), AC47 (causes), AC52, AC53, AC58, AC62, AC63, AC64 (except the clause of `branch_type` `fix`), AC79, AC87, AC93, AC103, AC108 (its `wayloop init` clause), AC111 | AC14 (revision rule) |
-| T6b | AC1 (rows I5 to I14, I27 to I29, I38, I46, I48, I50), AC5, AC6, AC7, AC23, AC25, AC26, AC27, AC28, AC29, AC31 (second half, by a fixture `limits_set`), AC32 (second half and the clause of S8, by a fixture `limits_set`), AC51, AC59, AC60, AC67, AC78 (except the clause of the answer), AC80, AC98, AC99, AC101, AC102, AC104, AC108 (its `checks_incomplete` clause), AC110 (its result clauses), AC113, AC114, AC118, and AC1 for I52 | AC9, AC16, AC43 (refusal), AC59, AC72, AC73 (order of the events), AC74 (rulings) |
+| T6a | AC1 (rows I0 to I4), AC18, AC22, AC31 (first half), AC40, AC44, AC45 (first two clauses), AC47 (causes), AC52, AC53, AC58, AC62, AC63, AC64 (except the clause of `branch_type` `fix`), AC87, AC93, AC103, AC108 (its `wayloop init` clause), AC111 | AC14 (revision rule) |
+| T6b | AC1 (rows I5 to I14, I27 to I29, I38, I46, I48, I50), AC79 (moved from T6a, #48, decided by the orchestrator on 2026-12-19), AC5, AC6, AC7, AC23, AC25, AC26, AC27, AC28, AC29, AC31 (second half, by a fixture `limits_set`), AC32 (second half and the clause of S8, by a fixture `limits_set`), AC51, AC59, AC60, AC67, AC78 (except the clause of the answer), AC80, AC98, AC99, AC101, AC102, AC104, AC108 (its `checks_incomplete` clause), AC110 (its result clauses), AC113, AC114, AC118, and AC1 for I52 | AC9, AC16, AC43 (refusal), AC59, AC72, AC73 (order of the events), AC74 (rulings) |
 | T7a | AC1 (rows I15 to I17, I20 to I23, I39, I41 to I44, I47, I49, I51, I53, I54), AC35, AC38, AC65, AC66, AC68 (except its last clause), AC74, AC75, AC100, AC108 (its merge gate clause), AC109, AC115, AC121 | AC27 |
 | T7b | AC1 (rows I18, I19, I24 to I26, I32 to I37, I45, G1 to G7 for merge and question gates), AC13, AC14, AC17, AC88 (its merge and question clauses, without its rule-waiver clauses), AC89, AC90 (its merge and question clauses), AC97 (its review clause), AC30, AC33, AC34, AC36, AC37, AC68 (last clause), AC69, AC70 (first and third parts), AC72, AC73, AC76, AC78 (clause of the answer, and the clause of `review_left`), AC84 (its clauses of I16 and I39, and its six clauses of 2026-11-28 on `result_head_mismatch`, the rejected push, the check run while `verified_head` is not in `heads`, the force-push back with `seen_checks`, and `head_unchanged` at the recorded head, rest on T5, T6b and T7a; its clauses of final check 6 on a stale check run kept in `seen_checks` also rest on T7a) (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability), AC85, AC119 (the answers and the release of `wait`; its clauses of a later head rest on T7a), AC120, AC122 (its release clauses and its resumption clauses of R91), AC123 | |
 | T7c | AC1 (rows I30, I31, S1 to S6), AC71, AC81, AC110 (its hand-over clause), AC124 | AC44, AC45, AC47 (without the quarantine) |
