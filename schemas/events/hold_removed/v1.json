@@ -76,7 +76,7 @@
         },
         "issue_state": {
           "$ref": "#/$defs/IssueState",
-          "description": "The state of the issue after the input that removed the hold, the target of the removal applied (R31)."
+          "description": "The final state of the issue after the whole input that removed the hold, every row, chained row and move of that input applied (the move of R49 and the shared move of I39 included): the same for every `hold_removed` of one input, and equal to `resumed_at` of the `issue_unblocked` that follows the last (R31)."
         },
         "reason": {
           "$ref": "#/$defs/HoldReason",

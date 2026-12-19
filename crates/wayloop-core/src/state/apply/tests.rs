@@ -1234,3 +1234,56 @@ fn a_resolved_question_gate_leaves_its_hold_until_its_hold_removed() {
     let removed = folded(&numbered(&script));
     assert!(issue(&removed).holds.is_empty());
 }
+
+#[test]
+fn the_answer_to_the_question_of_i46_leaves_the_issue_at_pull_request() {
+    // R31 with R49 (#48, reading fixed on 2026-12-19): `issue_state` of `hold_removed` is the
+    // final state of the input, after the move of R49; the issue stays at `pull_request` and no
+    // item reopens.
+    let mut script = cycle();
+    let end = script
+        .iter()
+        .position(|(k, _, p)| *k == "step_started" && p["step"] == "review")
+        .unwrap();
+    script.truncate(end);
+    let opened = script.len() as u64;
+    script.push(("gate_opened", command(), json!({"kind": "question", "question": {"category": "needs_validation", "text": "No unit.", "options": []}})));
+    script.push((
+        "issue_blocked",
+        Value::Null,
+        json!({"reason": "question", "gate": hash(opened + 1)}),
+    ));
+    script.push(("checklist_items_defined", result(), json!({"items": [{"id": "C1", "phase": "development", "kind": "command", "check": "rust"}]})));
+    script.push(("checklist_item_checked", result(), json!({"item": "C1", "step": "build", "by": {"executor": "fake", "holder": "agent-1"}, "evidence": {"form": "head_sha", "head_sha": A}})));
+    script.push((
+        "checklist_item_confirmed",
+        result(),
+        json!({"item": "C1", "source": "engine", "head_sha": A}),
+    ));
+    script.push((
+        "question_answered",
+        observed(950),
+        json!({"gate": hash(opened + 1), "text": "Go on.", "by": "@salvo8519"}),
+    ));
+    script.push((
+        "step_completed",
+        observed(950),
+        json!({"step": "review", "outcome": "completed", "skipped": []}),
+    ));
+    script.push((
+        "hold_removed",
+        observed(950),
+        json!({"reason": "question", "gate": hash(opened + 1), "issue_state": "pull_request"}),
+    ));
+    script.push((
+        "issue_unblocked",
+        observed(950),
+        json!({"removed": "question", "resumed_at": "pull_request"}),
+    ));
+    let state = folded(&numbered(&script));
+    let i = issue(&state);
+    assert_eq!(i.state(), IssueState::Step(IssueStep::PullRequest));
+    assert!(i.holds.is_empty());
+    assert_eq!(i.items[0].state, ItemState::Confirmed);
+    state.check_invariants().unwrap();
+}

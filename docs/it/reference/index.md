@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 26a5c92d23b1
+source_hash: b36348c0bb95
 ---
 # Riferimento
 
@@ -105,7 +105,9 @@ La domanda di un gate di tipo `question` nomina, per la categoria `lane_overlap`
 (`lane`) del cui lavoro attivo i percorsi modificati si sovrappongono e i percorsi sovrapposti
 (`paths`), almeno uno; entrambi sono rifiutati per ogni altra categoria. Ogni rimozione di un
 blocco è registrata da `hold_removed`, con il motivo del blocco, il suo gate per una domanda e lo
-stato dell'issue dopo l'input; la rimozione dell'ultimo blocco è seguita da `issue_unblocked`.
+stato finale dell'issue dopo l'intero input, lo stesso per ogni rimozione di uno stesso input; la
+rimozione dell'ultimo blocco è seguita da `issue_unblocked`, che fa riprendere l'issue da quello
+stato.
 
 Una versione, una volta rilasciata, cambia solo in modo additivo: un nuovo membro facoltativo
 di input, un nuovo membro di output, un nuovo valore di `enum`. Ogni altra modifica è una nuova

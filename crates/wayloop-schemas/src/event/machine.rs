@@ -1518,8 +1518,10 @@ pub struct HoldRemoved {
     /// The question gate of a hold `question`; required for that reason, absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gate: Option<GateRef>,
-    /// The state of the issue after the input that removed the hold, the target of the removal
-    /// applied (R31).
+    /// The final state of the issue after the whole input that removed the hold, every row,
+    /// chained row and move of that input applied (the move of R49 and the shared move of I39
+    /// included): the same for every `hold_removed` of one input, and equal to `resumed_at` of
+    /// the `issue_unblocked` that follows the last (R31).
     pub issue_state: IssueState,
 }
 
