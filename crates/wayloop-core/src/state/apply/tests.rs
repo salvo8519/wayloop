@@ -1226,6 +1226,13 @@ fn a_resolved_question_gate_leaves_its_hold_until_its_hold_removed() {
     let resolved = folded(&numbered(&script));
     assert!(issue(&resolved).holds_reason(HoldReason::Question));
     resolved.check_invariants().unwrap();
+    let mut unblocked = script.clone();
+    unblocked.push((
+        "issue_unblocked",
+        observed(900),
+        json!({"resumed_at": "claim"}),
+    ));
+    assert!(issue(&folded(&numbered(&unblocked))).holds_reason(HoldReason::Question));
     script.push((
         "hold_removed",
         observed(900),
