@@ -1407,11 +1407,13 @@ HOLD_REMOVALS: dict[str, tuple[int, tuple[tuple[str, tuple[str, ...], tuple[str,
         4,
         (
             (
-                r"After an unblock: `build`, and `closed_pull_request` dropped",
+                r"After an unblock: `build` from `build` or a later state, otherwise the step the"
+                r" issue is at, restarted, as the answer `retry`,"
+                r" and `closed_pull_request` dropped",
                 ("closed_pull_request_dropped",),
-                ("build",),
+                (RETRY[1],),
             ),
-            (r"the move to `build` closes an open dispatch", ("dispatch_cancelled",), ()),
+            (r"the removal closes an open dispatch", ("dispatch_cancelled",), ()),
         ),
     ),
     "stopped_by_policy": (

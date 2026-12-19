@@ -79,11 +79,13 @@ pub const HOLDS: &[HoldRow] = &[
     HoldRow {
         reason: HoldReason::PullRequestClosed,
         person_may_remove: true,
-        // After an unblock: `build`, `closed_pull_request` dropped and an open dispatch closed
-        // (R75). The reopen (I26) and a new pull request (I15, I39) remove it in their rows.
+        // After an unblock: `build` from `build` or a later state, otherwise the step the issue
+        // is at (#48, decided by the orchestrator under the rule of #359 on 2026-12-19),
+        // `closed_pull_request` dropped and an open dispatch closed (R75). The reopen (I26) and a
+        // new pull request (I15, I39) remove it in their rows.
         removal: Removal {
             effects: &[Effect::ClosedPullRequestDropped, Effect::DispatchCancelled],
-            to: &[Target::Issue(BUILD)],
+            to: RETRY.to,
         },
     },
     HoldRow {

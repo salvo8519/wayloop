@@ -2776,3 +2776,30 @@ fn verify_skips_review_by_the_tier_of_the_changed_paths_at_the_head_it_verified(
     assert_eq!(kept.row, TransitionId::I10);
     assert_eq!(kept.state, at_step(IssueStep::Review));
 }
+
+#[test]
+fn an_unblock_of_a_closed_pull_request_never_moves_the_issue_forward() {
+    // Table Holds, `pull_request_closed` removed by an approver (#48, decided by the orchestrator
+    // under the rule of #359 on 2026-12-19): `build` from `build` or a later state, otherwise the
+    // step the issue is at, as after I52 returned it to `checklist`.
+    use wayloop_schemas::state::HoldReason;
+    let unblock = |step: IssueStep| {
+        step_after(
+            at_step(step),
+            InputKind::HoldsInput,
+            |i, n| {
+                Dim::Heads.set(6 + 4 + 1, i, n);
+                i.holds = BTreeSet::from([HoldReason::PullRequestClosed]);
+                n.hold = Some(HoldReason::PullRequestClosed);
+            },
+            |_| {},
+        )
+    };
+    let back = unblock(IssueStep::Checklist);
+    assert_eq!(back.row, TransitionId::I32);
+    assert_eq!(back.state, at_step(IssueStep::Checklist));
+    assert!(back.model.closed_pull_request.is_none());
+    assert!(back.model.holds.is_empty());
+    let later = unblock(IssueStep::Review);
+    assert_eq!(later.state, at_step(IssueStep::Build));
+}

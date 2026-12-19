@@ -201,7 +201,7 @@ input tracker_block_invalid | class observation
 hold question | person no | effects - | to -
 hold turn_limit | person no | effects turns_below_limit | to -
 hold executor_failure | person yes | effects retries_reset | to -
-hold pull_request_closed | person yes | effects closed_pull_request_dropped dispatch_cancelled | to build
+hold pull_request_closed | person yes | effects closed_pull_request_dropped dispatch_cancelled | to if:at_build_or_later/build
 hold reconciliation_required | person yes | effects - | to -
 hold stopped_by_person | person yes | effects - | to -
 hold stopped_by_policy | person yes | effects attempts_reset | to if:at_build_or_later/build
