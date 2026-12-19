@@ -252,6 +252,8 @@ def input_names(cell: str, rows: dict[str, list[str]]) -> list[str]:
 NOT_A_TARGET = re.compile(
     r"\b(?:at|from|as|before|is|of|skips|leads to) `\w+`(?:(?:,| or| and) `\w+`)*"
     r"|`\w+` step\b"
+    # I32: the move of R49, which the row records (`Record::MoveOfR49`), not a target of its own.
+    r"|`pull_request` when it was the last and `no_unit_acknowledged` is set"
 )
 
 
@@ -902,6 +904,7 @@ STATUS_CHANGE_REMOVED = (
     "if:status_change_hold",
 )
 EFFECT_CONDITIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    "I3": ((r"for a dispatch of `review`, `items_due` set", "if:review_requested"),),
     "I10": ((r"`pull_request_pass_completed` cleared when it moves", "if:review_skipped"),),
     "I13": ((r"`pull_request_pass_completed` cleared when it moves", "if:last_lens"),),
     "I31": ((r"when a dispatch was open, attempt plus one", "if:dispatch_is_open"),),

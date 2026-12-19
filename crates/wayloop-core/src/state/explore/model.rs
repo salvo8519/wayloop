@@ -405,7 +405,7 @@ fn set_heads(v: usize, issue: &mut IssueView, input: &mut InputView) {
     if extra & 2 != 0 {
         heads.insert(H3);
     }
-    let mut pull_request = opened_at(H1);
+    let mut pull_request = PullRequestView::opened_at(H1);
     pull_request.heads.extend(heads);
     pull_request.head_pending = pending;
     issue.pull_request = Some(pull_request);
@@ -452,16 +452,6 @@ pub(crate) fn checked_at(phase: CyclePhase, state: IssueState) -> Option<IssueSt
         .find(|step| {
             checks_phase(*step, phase) || (phase == CyclePhase::Review && *step == IssueStep::Build)
         })
-}
-
-/// A pull request opened at `head`: `heads` holds that head only, no head pending.
-pub(crate) fn opened_at(head: Head) -> PullRequestView {
-    PullRequestView {
-        head,
-        heads: BTreeSet::from([head]),
-        head_pending: false,
-        seen_checks: std::collections::BTreeMap::new(),
-    }
 }
 
 /// The facts a selector reads.
@@ -517,6 +507,7 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         SelectorId::RefutesItem => &[Dim::Refutes],
         SelectorId::StatusOrLaneConflict | SelectorId::StatusChangeUnapproved => &[Dim::Conflict],
         SelectorId::RequiredChecksListed => &[Dim::Checks],
+        SelectorId::ReviewRequested => &[Dim::Step],
         SelectorId::HandoverCarried => &[Dim::Handover],
         SelectorId::GuardsFail => &[
             Dim::Decision,

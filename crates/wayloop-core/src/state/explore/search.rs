@@ -11,7 +11,7 @@ use wayloop_schemas::state::{CyclePhase, EvidenceKind, HoldReason, RiskTier};
 
 use super::super::selection::{Outcome, outcome, select};
 use super::super::transitions::{Effect, InputKind, ResultInput, TransitionId, counts_a_turn};
-use super::super::view::{IssueView, ItemState, ItemView};
+use super::super::view::{IssueView, ItemState, ItemView, PullRequestView};
 use super::environment::{Action, World, actions};
 use super::model::PERSON_GATES;
 use super::properties::{Edge, Failure, e1, e2, e4, e5, excluded, on_step, stuck};
@@ -104,7 +104,7 @@ pub(crate) fn at_h1(
     let mut world = configuration.initial();
     let v = &mut world.model.view;
     v.state = wayloop_schemas::state::IssueState::Step(step);
-    v.pull_request = Some(super::model::opened_at(super::model::H1));
+    v.pull_request = Some(PullRequestView::opened_at(super::model::H1));
     v.verified_head = Some(super::model::H1);
     world.remote = Some(super::model::H1);
     change(&mut world);
@@ -553,7 +553,7 @@ mod tests {
     use wayloop_schemas::state::{HoldReason, IssueState};
 
     use super::super::super::view::ClosedPullRequest;
-    use super::super::model::{H1, H2, opened_at};
+    use super::super::model::{H1, H2};
     use super::*;
 
     /// The world of the first configuration at `step`, checked out, after `change`.
@@ -597,7 +597,7 @@ mod tests {
         let world = world_at(IssueStep::Build, |w| {
             w.model.view.holds.insert(HoldReason::PullRequestClosed);
             w.model.view.closed_pull_request = Some(ClosedPullRequest {
-                pull_request: opened_at(H1),
+                pull_request: PullRequestView::opened_at(H1),
                 checks: Vec::new(),
             });
         });

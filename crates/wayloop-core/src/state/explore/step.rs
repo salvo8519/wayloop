@@ -9,9 +9,13 @@
 //! clause (`Record::If` on the views before the row, `Record::IfReached` on the state the input
 //! has reached), the questions a row asks ([`Effect::Question`]), the table Holds with the
 //! effects of the answers ([`holds`](super::super::holds)), and the rule of R31 for
-//! `issue_unblocked` ([`unblocks`]). The step keeps no clause of its own (#358, review of the
-//! step of the effects, 2026-12-19; task T5): it interprets each kind of entry of the table the
-//! same way for every row. It is a test oracle, never shipped.
+//! `issue_unblocked` ([`unblocks`]). The rules that several rows apply are functions of the core
+//! too: the move into a state, the field `seen_checks`, R71 and the later passes, the checklist
+//! part, the derived items of `review`, the shared move of I39 and the move of R49
+//! ([`rules`](super::super::rules)), and the replacement by I12 at the limits of R27
+//! ([`Transition::fails_at_the_limits`]). The step keeps no clause and no rule of its own (#358,
+//! review of the step of the effects, 2026-12-19; task T5): it interprets each kind of entry of
+//! the table the same way for every row. It is a test oracle, never shipped.
 //!
 //! The interpretation, for every row: the checklist part of a result when the row records it;
 //! the effects of the failing row of I12 first, then those of the row, in order; its target; the
@@ -43,11 +47,12 @@ use wayloop_schemas::event::machine::{
     BranchChangesObserved, InputName, IssueUnblocked, StepCompleted,
 };
 use wayloop_schemas::event::{EventKind, Payload};
-use wayloop_schemas::state::{CyclePhase, EvidenceKind, HoldReason, IssueState, QuestionCategory};
+use wayloop_schemas::state::{EvidenceKind, HoldReason, IssueState, QuestionCategory};
 
-use super::super::checklist::{confirmation, phase_of, refuted_step};
+use super::super::checklist::refuted_step;
 use super::super::conditions::{ConditionId, after_run};
 use super::super::holds;
+use super::super::rules::Gap;
 use super::super::selection::{Outcome, Selected, outcome, select};
 use super::super::selectors::{Select, SelectorId};
 use super::super::transitions::{
@@ -55,9 +60,9 @@ use super::super::transitions::{
     unblocks,
 };
 use super::super::view::{
-    Answer, ClosedPullRequest, Head, HeldQuestion, InputView, IssueView, ItemState, ItemView,
+    Answer, ClosedPullRequest, Head, HeldQuestion, InputView, IssueView, ItemState, PullRequestView,
 };
-use super::model::{H1, checked_at, opened_at};
+use super::model::{H1, checked_at};
 
 /// The model of one issue that the step reads and changes: its view, which holds every fact of
 /// the state that a predicate, a clause of the table or an effect reads.
@@ -80,7 +85,10 @@ impl ModelIssue {
             .holds
             .contains(&HoldReason::PullRequestClosed)
             .then(|| ClosedPullRequest {
-                pull_request: view.pull_request.clone().unwrap_or_else(|| opened_at(H1)),
+                pull_request: view
+                    .pull_request
+                    .clone()
+                    .unwrap_or_else(|| PullRequestView::opened_at(H1)),
                 checks: view.checks.clone(),
             });
         if let Some(pr) = view.pull_request.as_mut() {
@@ -521,41 +529,11 @@ impl Run {
         )
     }
 
-    /// Whether the effects of `r` count an attempt for `input` as `on` in the state the issue is
-    /// in: [`Effect::AttemptPlusOne`] under the clauses that hold.
-    fn counts_attempt(&mut self, r: &Transition, on: InputKind, input: &InputView) -> bool {
-        fn walk(
-            run: &mut Run,
-            id: TransitionId,
-            effects: &[Effect],
-            on: InputKind,
-            input: &InputView,
-            view: &IssueView,
-            source: Source,
-        ) -> bool {
-            effects.iter().any(|e| {
-                if let Effect::ForInput(kind, inner) = e {
-                    *kind == on && walk(run, id, inner, on, input, view, source)
-                } else if let Effect::If(clause, inner) = e {
-                    run.clause(id, *clause, source, on, view, input, false)
-                        && walk(run, id, inner, on, input, view, source)
-                } else {
-                    *e == Effect::AttemptPlusOne
-                }
-            })
-        }
-        let view = self.model.view.clone();
-        walk(self, r.id, r.effects, on, input, &view, self.state)
-    }
-
     /// Moves the machine to `state`, the view of the issue with it.
     fn set_state(&mut self, state: Source) {
         self.state = state;
         if let Source::Issue(s) = state {
-            self.model.view.state = s;
-            if s != IssueState::Step(IssueStep::Review) {
-                self.model.view.no_unit_acknowledged = false;
-            }
+            self.model.view.enter(s);
         }
     }
 
@@ -589,11 +567,13 @@ impl Run {
                 ));
             }
         }
+        // The defect planted in I31: its expired lease closes no dispatch.
+        let mut view = self.model.view.clone();
+        if self.defect == Defect::NothingPushed && r.id == TransitionId::I31 {
+            view.dispatch_open = false;
+        }
         if let Some(i12) = row(TransitionId::I12) {
-            if r.id != TransitionId::I12
-                && self.model.view.counters.attempts_at_limit
-                && self.counts_attempt(r, on, input)
-            {
+            if r.fails_at_the_limits(self.state, on, &view, input) {
                 self.apply(i12, Some(r), on, input, by, chained);
                 return TransitionId::I12;
             }
@@ -623,7 +603,7 @@ impl Run {
         let resolved = self.target(r, &ctx);
         let unobserved = by.and(observed(input.input).map(|_| input.input));
         if applies_checklist(r) || failing.is_some_and(applies_checklist) {
-            self.checklist(input);
+            self.model.view.apply_checklist(input);
         }
         if let Some(f) = failing {
             self.contributing.push(f.id);
@@ -647,8 +627,11 @@ impl Run {
             Resolved::Later => self.holds_target.take().unwrap_or(ctx.source),
             Resolved::None => ctx.source,
         };
-        if !reopens_by_itself(r) {
-            self.later_pass(ctx.source, target);
+        if let (false, Source::Issue(before), Source::Issue(after)) =
+            (reopens_by_itself(r), ctx.source, target)
+        {
+            let gap = self.model.view.later_pass(before, after);
+            self.gap(gap);
         }
         self.set_state(target);
         let at = self.applied.len();
@@ -673,64 +656,6 @@ impl Run {
         }
     }
 
-    /// The later pass that a return starts (section Checklists, Later passes), applied by
-    /// `apply` with no event of its own: a return to `build` from a later state reopens the items
-    /// of `development` and `review`; a return to `verify` without an attempt (I39, I43) sets the
-    /// items that `verify` confirms back to `checked` and reopens those of `review`.
-    fn later_pass(&mut self, before: Source, target: Source) {
-        let returns = matches!((before, target), (Source::Issue(b), Source::Issue(t)) if t < b);
-        if !returns {
-            return;
-        }
-        if target == at(IssueStep::Build) {
-            self.reopen_items(IssueStep::Build);
-        } else if target == at(IssueStep::Verify) {
-            for item in &mut self.model.view.items {
-                let by_verify = confirmation(item.kind, item.phase)
-                    .is_some_and(|c| c.at.contains(&TransitionId::I10));
-                if item.state == ItemState::Dropped {
-                    continue;
-                }
-                if item.phase == CyclePhase::Review {
-                    item.state = ItemState::Open;
-                    item.checked_by = None;
-                } else if by_verify && item.state == ItemState::Confirmed {
-                    item.state = ItemState::Checked;
-                }
-            }
-        }
-    }
-
-    /// Reopens the items of R71 for a return to `to`: those of the phase of `to` checked at `to`
-    /// or after it, and every item of the later phases (the phases in the order of the cycle).
-    fn reopen_items(&mut self, to: IssueStep) {
-        let Some(phase) = phase_of(to) else {
-            self.problems.push(format!("{to:?}: no cycle phase"));
-            return;
-        };
-        for item in &mut self.model.view.items {
-            let by = item.checked_at;
-            // A dropped item is never reopened (R87).
-            if item.state == ItemState::Dropped {
-                continue;
-            }
-            let reopens = item.phase > phase
-                || (item.phase == phase
-                    && by.is_none_or(|by| by >= to)
-                    && item.state != ItemState::Open);
-            if reopens {
-                if by.is_none() && item.phase == phase {
-                    self.problems.push(format!(
-                        "{:?}: an item with no step that checked it",
-                        item.phase
-                    ));
-                }
-                item.state = ItemState::Open;
-                item.checked_by = None;
-            }
-        }
-    }
-
     /// The target of `r` from its column To, on the views before the row: the first
     /// [`Target::When`] whose clause holds, then a target computed as the row applies, then its
     /// one other target.
@@ -746,8 +671,6 @@ impl Run {
             let step = refuted_step(&ctx.before, ctx.input);
             return Resolved::State(step.map_or(ctx.source, at));
         }
-        // A plain target beside a computed one is reached by a record of the row: the move of
-        // R49 of I32.
         if r.to.contains(&Target::HoldsTarget) || r.to.contains(&Target::SelectedRow) {
             return Resolved::Later;
         }
@@ -780,39 +703,6 @@ impl Run {
             }
         }
         to.iter().find_map(|t| resolve(*t, self.state))
-    }
-
-    /// Applies the checklist part of a result: the items it declares, then what it does to the
-    /// items already declared; a refutation is applied by I52 ([`Effect::ItemsReopened`]).
-    fn checklist(&mut self, input: &InputView) {
-        let step = self.model.view.step();
-        for d in &input.checklist.declared {
-            self.model.view.items.push(ItemView {
-                phase: d.phase,
-                kind: d.kind,
-                state: if d.checked {
-                    ItemState::Checked
-                } else {
-                    ItemState::Open
-                },
-                checked_by: d.checked.then_some(input.agent).flatten(),
-                checked_at: step.filter(|_| d.checked),
-            });
-        }
-        for (at, answer) in &input.checklist.answers {
-            let Some(item) = self.model.view.items.get_mut(*at) else {
-                continue;
-            };
-            match answer {
-                Answer::Check => {
-                    item.state = ItemState::Checked;
-                    item.checked_by = input.agent;
-                    item.checked_at = step;
-                }
-                Answer::Confirm => item.state = ItemState::Confirmed,
-                Answer::Refute => {}
-            }
-        }
     }
 
     /// Applies `effects`, in order, each under the clauses of its row.
@@ -912,17 +802,15 @@ impl Run {
             | Effect::LeaseExtended
             | Effect::PullRequestStepCompleted => {}
             Effect::ItemsDueSet => {
-                if input.step == Some(IssueStep::Review) {
-                    v.items_due = v
-                        .items
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, i)| {
-                            i.kind == EvidenceKind::Requirement && i.state == ItemState::Checked
-                        })
-                        .map(|(at, _)| at)
-                        .collect();
-                }
+                v.items_due = v
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, i)| {
+                        i.kind == EvidenceKind::Requirement && i.state == ItemState::Checked
+                    })
+                    .map(|(at, _)| at)
+                    .collect();
             }
             // The pull request of a `pull_request_opened`, recorded with its head.
             Effect::PullRequestRecorded => {
@@ -985,33 +873,18 @@ impl Run {
             Effect::ChangedPathsRecorded => v.changed_paths_at = input.head,
             Effect::ItemsReopened => {
                 if let Some(to) = refuted_step(v, input) {
-                    self.reopen_items(to);
+                    let gap = v.reopen_items(to);
+                    self.gap(gap);
                 }
             }
             Effect::BaseResumed => {
                 v.verified_head = None;
-                self.reopen_items(IssueStep::Build);
+                let gap = v.reopen_items(IssueStep::Build);
+                self.gap(gap);
             }
             Effect::BaseMovedCleared => v.base_moved = false,
             Effect::AwaitedLaneCleared => v.awaited_lane = false,
-            Effect::ReviewItemsConfirmed(kind) => {
-                if let Some(item) = v
-                    .items
-                    .iter_mut()
-                    .find(|i| i.phase == CyclePhase::Review && i.kind == kind)
-                {
-                    item.state = ItemState::Confirmed;
-                } else {
-                    // Checked by the work of `build` (critic finding 17).
-                    v.items.push(ItemView {
-                        phase: CyclePhase::Review,
-                        kind,
-                        state: ItemState::Confirmed,
-                        checked_by: None,
-                        checked_at: Some(IssueStep::Build),
-                    });
-                }
-            }
+            Effect::ReviewItemsConfirmed(kind) => v.confirm_review_items(kind),
             Effect::AttemptsReset => v.counters.attempts_at_limit = false,
             Effect::RetriesReset => v.counters.retries_at_limit = false,
             Effect::TurnsBelowLimit => v.counters.turns_at_limit = false,
@@ -1085,33 +958,19 @@ impl Run {
         self.holds_target = target;
     }
 
-    /// Records `head` as the head of the pull request, as the field `seen_checks` says: `checks`
-    /// kept in `seen_checks` at the head it replaces, then `checks` the entry at `head`, or empty,
-    /// with the runs of `pending_checks` at `head` applied over it. A pull request not recorded
-    /// is recorded at `head`; the recorded head appends nothing.
+    /// Records the head the input names as the head of the pull request (the field
+    /// `seen_checks`), when it names one.
     fn record_head(&mut self, head: Option<Head>) {
-        let Some(head) = head else {
-            return;
-        };
-        let n = self.model.view.checks.len();
-        let v = &mut self.model.view;
-        let pr = match v.pull_request.as_mut() {
-            Some(pr) if pr.head == head => return,
-            Some(pr) => {
-                let replaced = std::mem::take(&mut v.checks);
-                pr.seen_checks.insert(pr.head, replaced);
-                pr.head = head;
-                pr.heads.insert(head);
-                pr
-            }
-            None => v.pull_request.insert(opened_at(head)),
-        };
-        let kept = pr
-            .seen_checks
-            .remove(&head)
-            .unwrap_or_else(|| vec![None; n]);
-        let runs = v.pending_checks.remove(&head).unwrap_or_default();
-        v.checks = after_run(&kept, &runs).collect();
+        if let Some(head) = head {
+            self.model.view.record_head(head);
+        }
+    }
+
+    /// Reports a gap of a rule of the core as a problem of the step.
+    fn gap(&mut self, gap: Result<(), Gap>) {
+        if let Err(gap) = gap {
+            self.problems.push(format!("{gap:?}"));
+        }
     }
 
     /// Walks the entries `records` of `r`, recording each that applies and applying each row it
@@ -1164,7 +1023,8 @@ impl Run {
                 Record::SelectedRow => self.selected_row(r, ctx),
                 Record::MovedHeadRow => self.moved_head(r.id, input),
                 Record::MoveOfR49 => {
-                    if self.no_unit_move() {
+                    if self.model.view.move_of_r49() {
+                        self.state = Source::Issue(self.model.view.state);
                         if let Some(entry) = self.applied.get_mut(pass.at) {
                             entry.after = self.state;
                         }
@@ -1241,13 +1101,9 @@ impl Run {
         }
     }
 
-    /// Whether the condition of the shared move of I39 holds in the state reached.
+    /// Whether the shared move of I39 applies to the issue in the state reached.
     fn shared_move_applies(&self) -> bool {
-        let v = &self.model.view;
-        self.state == at(IssueStep::PullRequest)
-            && !v.dispatch_open
-            && v.pull_request.as_ref().is_some_and(|pr| !pr.head_pending)
-            && ConditionId::MovedAfterVerify.holds(v, &InputView::new(InputName::PlanObserved))
+        matches!(self.state, Source::Issue(_)) && self.model.view.shared_move_due()
     }
 
     /// The row of `rows` that the checks recorded at the recorded head select in the state the
@@ -1333,19 +1189,6 @@ impl Run {
             pr.head_pending = false;
         }
     }
-
-    /// The move of R49 while `no_unit_acknowledged` is set: at `review` with no hold left, the
-    /// issue moves to `pull_request`; returns whether it did.
-    fn no_unit_move(&mut self) -> bool {
-        let moves = self.model.view.no_unit_acknowledged
-            && self.state == at(IssueStep::Review)
-            && self.model.view.holds.is_empty();
-        if moves {
-            self.model.view.pull_request_pass_completed = false;
-            self.set_state(at(IssueStep::PullRequest));
-        }
-        moves
-    }
 }
 
 /// The state a simple target gives from `same`; none for a target computed as the row applies
@@ -1363,8 +1206,12 @@ const fn resolve(target: Target, same: Source) -> Option<Source> {
 /// The states the column To of `r` allows from `before`: a step from `reanalysis` to `before`
 /// for the step of a refuted item (I52), `before` or `build` for the target of the table Holds
 /// (I32), and the targets of I43, I48 and I50 for the row that I53 selects.
-fn allowed(r: &Transition, before: Source) -> Vec<Source> {
+fn allowed(r: &'static Transition, before: Source) -> Vec<Source> {
     let mut out = Vec::new();
+    // The move of R49 that a row records reaches `pull_request` (I26, I32; table Holds).
+    if flatten(r.records).contains(&&Record::MoveOfR49) {
+        out.push(at(IssueStep::PullRequest));
+    }
     for target in r.to {
         match *target {
             Target::RefutedStep => {

@@ -140,6 +140,20 @@ pub struct PullRequestView {
     pub seen_checks: BTreeMap<Head, Conclusions>,
 }
 
+impl PullRequestView {
+    /// A pull request opened at `head`: `heads` holds that head only, no head pending, no
+    /// conclusion seen at another head.
+    #[must_use]
+    pub fn opened_at(head: Head) -> Self {
+        Self {
+            head,
+            heads: BTreeSet::from([head]),
+            head_pending: false,
+            seen_checks: BTreeMap::new(),
+        }
+    }
+}
+
 /// The pull request that I25 cleared, kept in `closed_pull_request` so that I26 restores it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ClosedPullRequest {

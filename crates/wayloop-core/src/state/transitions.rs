@@ -408,7 +408,8 @@ pub enum Target {
     When(Select, IssueState),
     /// The step that checked the earliest refuted item (I52).
     RefutedStep,
-    /// The target of the table Holds, computed at the removal (I32).
+    /// The target of the table Holds, computed at the removal (I32), after the effects of the
+    /// row.
     HoldsTarget,
     /// The state of the row that the observation selects without the selector of this row
     /// (I53).
@@ -583,7 +584,8 @@ pub enum Record {
     /// them: the row of the checks of I26 "at `pull_request` with no dispatch", after the row of
     /// a moved head and the move of R49.
     IfReached(Select, &'static [Record]),
-    /// The move of R49 at the removal of the last hold (table Holds, I26, I32): while
+    /// The move of R49 at the removal of the last hold (table Holds, I26, I32), which reaches
+    /// `pull_request` whatever the target of the row: while
     /// `no_unit_acknowledged` is set and the issue is at `review` with no hold left,
     /// `step_completed` of `review`, the issue to `pull_request` and
     /// `pull_request_pass_completed` cleared.
@@ -652,6 +654,51 @@ impl Transition {
             .iter()
             .map(|guard| Guard::Check(*guard))
             .chain(self.guards.iter().copied())
+    }
+
+    /// Whether the effects of the row count an attempt for `input` taken as `on` in `source`:
+    /// [`Effect::AttemptPlusOne`], at its top or under the clauses and inputs that hold.
+    #[must_use]
+    pub fn counts_attempt(
+        &self,
+        source: Source,
+        on: InputKind,
+        issue: &IssueView,
+        input: &InputView,
+    ) -> bool {
+        fn walk(
+            effects: &[Effect],
+            source: Source,
+            on: InputKind,
+            issue: &IssueView,
+            input: &InputView,
+        ) -> bool {
+            effects.iter().any(|e| {
+                if let Effect::ForInput(kind, inner) = e {
+                    *kind == on && walk(inner, source, on, issue, input)
+                } else if let Effect::If(clause, inner) = e {
+                    clause.holds(source, on, issue, input) && walk(inner, source, on, issue, input)
+                } else {
+                    *e == Effect::AttemptPlusOne
+                }
+            })
+        }
+        walk(self.effects, source, on, issue, input)
+    }
+
+    /// R27, I12: whether the row, taken for `input` as `on` in `source`, is decided by I12 with
+    /// itself as the failing row: it counts an attempt and the limits of R27 are reached.
+    #[must_use]
+    pub fn fails_at_the_limits(
+        &self,
+        source: Source,
+        on: InputKind,
+        issue: &IssueView,
+        input: &InputView,
+    ) -> bool {
+        self.id != TransitionId::I12
+            && issue.counters.attempts_at_limit
+            && self.counts_attempt(source, on, issue, input)
     }
 
     /// Whether the row takes `on`: its column Input names it, or names any observation and
@@ -1201,7 +1248,13 @@ pub const TRANSITIONS: &[Transition] = &[
             Guard::Check(G::PathsAtVerifiedHead),
             Guard::Check(G::StepBudgetAvailable),
         ],
-        effects: &[Effect::DispatchOpened, Effect::ItemsDueSet],
+        effects: &[
+            Effect::DispatchOpened,
+            Effect::If(
+                Select::Is(SelectorId::ReviewRequested),
+                &[Effect::ItemsDueSet],
+            ),
+        ],
         records: &[ev!(StepStarted)],
         ..ROW
     },
@@ -1786,7 +1839,9 @@ pub const TRANSITIONS: &[Transition] = &[
         input: &[InputKind::HoldsInput],
         selectors: &[Select::Is(Sel::Held)],
         guards: &[Guard::HoldsTable],
-        to: &[Target::HoldsTarget, to(IssueStep::PullRequest)],
+        // `pull_request` is reached by the move of R49 that the row records
+        // ([`Record::MoveOfR49`]), never as the target of the row.
+        to: &[Target::HoldsTarget],
         effects: &[
             Effect::NamedHoldRemoved,
             Effect::If(REBUILDS, &[Effect::AttemptPlusOne]),

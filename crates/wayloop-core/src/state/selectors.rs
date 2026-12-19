@@ -210,6 +210,8 @@ wayloop_schemas::closed_enum! {
         /// The paths of the observation overlap another active lane, and the class of the
         /// question `lane_overlap` is waived (R85, G7, I53).
         LaneOverlapWaived = "lane_overlap_waived",
+        /// The command requests a dispatch of `review`, which sets its `items_due` (R70, I3).
+        ReviewRequested = "review_requested",
     }
 }
 
@@ -289,7 +291,8 @@ impl SelectorId {
             | Self::StatusChangeApproved
             | Self::StatusChangeUnapproved
             | Self::LaneOverlapAsked
-            | Self::LaneOverlapWaived => &[],
+            | Self::LaneOverlapWaived
+            | Self::ReviewRequested => &[],
         }
     }
 }
@@ -440,6 +443,7 @@ impl SelectorId {
             Self::StatusChangeUnapproved => input.status_change_unapproved,
             Self::LaneOverlapAsked => input.lane_overlap && !lane_overlap_waived(issue),
             Self::LaneOverlapWaived => input.lane_overlap && lane_overlap_waived(issue),
+            Self::ReviewRequested => input.step == Some(IssueStep::Review),
         }
     }
 }

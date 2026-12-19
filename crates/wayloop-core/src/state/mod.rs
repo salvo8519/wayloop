@@ -19,6 +19,8 @@
 //!   Checklists, and the predicates of R68 to R72 and R87.
 //! - [`holds`]: the table Holds, with the effects and the target of each removal and of each
 //!   answer, and the holds a person may remove.
+//! - [`rules`]: the rules of the state of one issue that several rows apply (the move into a
+//!   state, the field `seen_checks`, R71, the later passes, the checklist part, R49).
 //! - [`profiles`]: the table Profiles of section Autonomy profiles, from which the effective set
 //!   of person gates of R60 is read.
 //! - [`view`]: the views of an issue and of an input, on which every guard, selector and named
@@ -47,6 +49,7 @@ mod explore;
 pub mod guards;
 pub mod holds;
 pub mod profiles;
+pub mod rules;
 pub mod selection;
 pub mod selectors;
 pub mod transitions;
