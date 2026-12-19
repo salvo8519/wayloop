@@ -138,14 +138,15 @@
       "type": "object"
     },
     "FailureSource": {
-      "description": "What ended an attempt, `source` (SPEC-0002 R26). It serialises as its identifier.\n\n- `verification`: The deterministic checks of `verify` failed.\n- `pull_request_checks`: A required check of the pull request failed.\n- `review`: `review` found uncovered units.\n- `merge_rejected`: The merge was rejected.\n- `checklist`: An item of the checklist was refuted and the issue returned to `build` (R71; #376).\n- `lane_overlap`: The changed paths overlap another active lane and the question `lane_overlap` was resolved by `rebuild` (R85; #376).",
+      "description": "What ended an attempt, `source` (SPEC-0002 R26). It serialises as its identifier.\n\n- `verification`: The deterministic checks of `verify` failed.\n- `pull_request_checks`: A required check of the pull request failed.\n- `review`: `review` found uncovered units.\n- `merge_rejected`: The merge was rejected.\n- `checklist`: An item of the checklist was refuted and the issue returned to `build` (R71; #376).\n- `lane_overlap`: The changed paths overlap another active lane and the question `lane_overlap` was resolved by `rebuild` (R85; #376).\n- `lease_expired`: The lease of the session ended while a dispatch of the issue was open (I31; #359, decided by the maintainer on 2026-12-19).",
       "enum": [
         "verification",
         "pull_request_checks",
         "review",
         "merge_rejected",
         "checklist",
-        "lane_overlap"
+        "lane_overlap",
+        "lease_expired"
       ],
       "type": "string"
     }

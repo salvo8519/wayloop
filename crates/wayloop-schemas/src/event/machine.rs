@@ -1354,6 +1354,9 @@ crate::contract_enum! {
         /// The changed paths overlap another active lane and the question `lane_overlap` was
         /// resolved by `rebuild` (R85; #376).
         LaneOverlap = "lane_overlap",
+        /// The lease of the session ended while a dispatch of the issue was open (I31; #359,
+        /// decided by the maintainer on 2026-12-19).
+        LeaseExpired = "lease_expired",
     }
 }
 
@@ -1365,7 +1368,11 @@ impl FailureSource {
     pub const fn fails_items(self) -> bool {
         match self {
             Self::Verification | Self::PullRequestChecks => true,
-            Self::Review | Self::MergeRejected | Self::Checklist | Self::LaneOverlap => false,
+            Self::Review
+            | Self::MergeRejected
+            | Self::Checklist
+            | Self::LaneOverlap
+            | Self::LeaseExpired => false,
         }
     }
 }
