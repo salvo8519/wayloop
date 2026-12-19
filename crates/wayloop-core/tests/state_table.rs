@@ -436,9 +436,12 @@ fn implications(
     let records = |kind: EventKind| all.contains(&&Record::Event(kind));
     let has = |effect: Effect| effects.contains(&effect);
     let holds = effects.iter().any(|e| matches!(e, Effect::Hold(_)));
+    // A row that applies the row an observation selects (I53) removes the holds that row
+    // removes (I43, I48, I50).
     let removes = effects
         .iter()
-        .any(|e| matches!(e, Effect::HoldRemoved(_) | Effect::NamedHoldRemoved));
+        .any(|e| matches!(e, Effect::HoldRemoved(_) | Effect::NamedHoldRemoved))
+        || all.contains(&&Record::SelectedRow);
     [
         (
             "checkout_acquired: checked out",

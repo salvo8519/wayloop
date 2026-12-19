@@ -211,14 +211,13 @@ impl Dim {
     pub(crate) const fn size(self) -> usize {
         match self {
             Self::Items => 3,
-            Self::Holds => 4,
             // No pull request: `verified_head` absent or H1, the input at no head, H1 or H2;
             // a pull request at H1: four sets of heads, four verified heads, four input heads.
             Self::Heads => 2 * 3 + 4 * 4 * 4,
             // No required check, or two with an unordered pair of conclusions.
             Self::Checks => 1 + PAIRS.len(),
             Self::Run => CONCLUSIONS.len() * CONCLUSIONS.len(),
-            Self::MergeClass | Self::Conflict => 4,
+            Self::Holds | Self::MergeClass | Self::Conflict => 4,
             Self::MergeFacts => 2 * 2 * 3,
             Self::Lens => 2 * TALLIES.len(),
             Self::Gate => GATES.len(),
