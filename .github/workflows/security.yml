@@ -1,10 +1,9 @@
 name: Security
 
 # Free for public repositories: CodeQL code scanning, dependency review on pull requests and
-# the OpenSSF Scorecard of the project's supply-chain practices.
+# the OpenSSF Scorecard of the project's supply-chain practices. On main they run once a week,
+# not on every merge; on a pull request CodeQL runs only when the change needs it (#473).
 on:
-  push:
-    branches: [main]
   pull_request:
   schedule:
     - cron: "41 4 * * 3"   # Wednesday 04:41 UTC
@@ -12,6 +11,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   codeql:
@@ -28,11 +31,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - id: changes
+        uses: ./.github/actions/changes
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        if: steps.changes.outputs.code == 'true'
         with:
           languages: ${{ matrix.language }}
           build-mode: none
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        if: steps.changes.outputs.code == 'true'
         with: { category: "/language:${{ matrix.language }}" }
 
   dependency-review:

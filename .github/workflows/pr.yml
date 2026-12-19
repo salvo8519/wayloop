@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# A newer event of the same pull request cancels the run it supersedes.
+concurrency:
+  group: pr-hygiene-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   conventions:
     name: Title, branch and linked issue

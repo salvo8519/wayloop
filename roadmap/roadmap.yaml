@@ -105,6 +105,7 @@ milestones:
           - { issue: 456, title: "serde is at a version that is not yanked", status: done }
           - { issue: 458, title: "Roadmap edit never reverts a title from a stale checkout", status: done }
           - { issue: 471, title: "Mutation testing runs at release time only", status: done }
+          - { issue: 473, title: "CI runs only the checks a change needs", status: done }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]

@@ -212,3 +212,9 @@ opens its own issue labelled `maintenance`.
   parallel slices (`maintenance.yml`, `workflow_dispatch`; the `release` skill). While the main
   functions of the product are still being built, a check whose cost grows with the code is
   paid once per release, not on every change.
+- 2026-12-19, decided by the maintainer (#473): checks run only when a change needs them. The
+  heavy Rust steps, the minimum supported Rust version and CodeQL run on a pull request only
+  when it changes more than documentation and process files (one composite action decides it;
+  when in doubt they run); CodeQL and the scorecard run on `main` once a week, not on every
+  merge; a new push to a pull request cancels the runs it supersedes. Checks must stay useful,
+  affordable for the runners and maintainable by one person.

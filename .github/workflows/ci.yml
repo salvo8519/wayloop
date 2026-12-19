@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run it supersedes; runs on main are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   checks:
     name: House style, translations and Rust
@@ -18,6 +23,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0  # the docs impact and schema snapshot checks compare with the base
+      # The heavy Rust steps run only when the change needs them (#473); the toolchain stays,
+      # since the process tests build the command line.
+      - id: changes
+        uses: ./.github/actions/changes
       - uses: ./.github/actions/rust-toolchain
         with:
           components: rustfmt, clippy, llvm-tools-preview
@@ -83,6 +92,7 @@ jobs:
       # Released means on main: a pull request, stacked or not, compares with origin/main; a push
       # compares with the commit before it, or origin/main when there is none.
       - name: Schema snapshots generated from the types, history kept (ADR 0030 G5, G6)
+        if: steps.changes.outputs.code == 'true'
         env:
           BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
@@ -97,34 +107,44 @@ jobs:
       - name: Pure crates perform no I/O (ADR 0001, ADR 0006)
         run: uv run python scripts/check_core_io.py
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy
+        if: steps.changes.outputs.code == 'true'
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Rust lints of each library without its test features (justfile)
+        if: steps.changes.outputs.code == 'true'
         run: uv run just lib-lints
       # The Rust tests run once, instrumented: cargo-llvm-cov 0.9.1, pinned like the other tools.
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         id: llvm-cov-install
+        if: steps.changes.outputs.code == 'true'
         continue-on-error: true
         timeout-minutes: 5
         with:
           tool: cargo-llvm-cov@0.9.1
           fallback: none
       - name: Build cargo-llvm-cov from crates.io (download failed)
-        if: steps.llvm-cov-install.outcome == 'failure'
+        if: steps.changes.outputs.code == 'true' && steps.llvm-cov-install.outcome == 'failure'
         run: cargo install --locked cargo-llvm-cov@0.9.1
       - name: Rust tests with line coverage (cargo-llvm-cov)
+        if: steps.changes.outputs.code == 'true'
         run: cargo llvm-cov --workspace --no-report
       - name: Explorer of the state machine, full enumerations in release mode (justfile)
+        if: steps.changes.outputs.code == 'true'
         timeout-minutes: 10
         run: uv run just explore
       - name: Rust documentation tests (not instrumented on stable)
+        if: steps.changes.outputs.code == 'true'
         run: cargo test --workspace --doc
       - name: Rust API documentation, broken links refused (justfile)
+        if: steps.changes.outputs.code == 'true'
         run: uv run just rustdoc
       # The debug build of the command line interface is the one the process tests made above;
       # the statuses are compared with origin/main (fetch-depth 0).
       - name: Artifacts of this repository valid (wayloop validate, justfile)
+        if: steps.changes.outputs.code == 'true'
         run: uv run just validate
       - name: Rust line coverage in the summary
+        if: steps.changes.outputs.code == 'true'
         run: |
           {
             echo '### Line coverage of the Rust crates'
@@ -133,6 +153,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Line coverage of the pure crates at or above their floor (justfile)
+        if: steps.changes.outputs.code == 'true'
         run: uv run just coverage-floor
 
   workflows:
@@ -193,14 +214,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - id: changes
+        uses: ./.github/actions/changes
       # rust-version of [workspace.package] in Cargo.toml; independent of rust-toolchain.toml.
       - name: Minimum supported Rust version from Cargo.toml
+        if: steps.changes.outputs.code == 'true'
         id: msrv
         run: python3 -c 'import tomllib; print("version=" + tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])' >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - if: steps.changes.outputs.code == 'true'
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - name: Build every crate with the minimum supported version
+        if: steps.changes.outputs.code == 'true'
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
         run: cargo check --workspace --all-targets --locked
