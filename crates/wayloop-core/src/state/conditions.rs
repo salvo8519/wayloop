@@ -113,8 +113,8 @@ impl ConditionId {
 }
 
 /// The conclusion of each required check in `checks` after the input: a check run at the
-/// recorded head is applied over `checks`, a check it does not report and a `cancelled`
-/// conclusion leaving the entry unchanged (R38); any other input leaves `checks` as it is.
+/// recorded head is applied over `checks` ([`after_run`]); any other input leaves `checks` as it
+/// is.
 fn checks_after<'a>(
     issue: &'a IssueView,
     input: &'a InputView,
@@ -122,15 +122,56 @@ fn checks_after<'a>(
     let applies = issue
         .recorded_head()
         .is_some_and(|head| input.is_check_run_at(head));
-    issue.checks.iter().enumerate().map(move |(i, held)| {
-        let run = if applies {
-            input.run.get(i).copied().flatten()
-        } else {
-            None
-        };
-        match run {
+    let run: &[Option<CheckConclusion>] = if applies { &input.run } else { &[] };
+    after_run(&issue.checks, run)
+}
+
+/// The conclusions of `held`, one per required check, after a run that reports `run`: a check
+/// the run does not report and a `cancelled` conclusion leave the entry unchanged (R38). The one
+/// rule of a run over the conclusions of a head, which the guards, the selectors and the model of
+/// `apply` read.
+pub(crate) fn after_run<'a>(
+    held: &'a [Option<CheckConclusion>],
+    run: &'a [Option<CheckConclusion>],
+) -> impl Iterator<Item = Option<CheckConclusion>> + 'a {
+    held.iter()
+        .enumerate()
+        .map(move |(i, held)| match run.get(i).copied().flatten() {
             Some(CheckConclusion::Cancelled) | None => *held,
             Some(conclusion) => Some(conclusion),
-        }
-    })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use wayloop_schemas::event::kinds::CheckConclusion as K;
+
+    use super::after_run;
+
+    #[test]
+    fn a_run_replaces_only_the_conclusions_it_reports() {
+        // R38: a check the run does not report and a `cancelled` conclusion keep the entry;
+        // `failure` and `timed_out` replace it, as `success` does; an entry of the run beyond the
+        // checks held is ignored, since the policy lists the checks.
+        let held = [Some(K::Success), Some(K::Failure), None, Some(K::Success)];
+        let run = [
+            None,
+            Some(K::Cancelled),
+            Some(K::TimedOut),
+            Some(K::Failure),
+            Some(K::Success),
+        ];
+        let after: Vec<Option<K>> = after_run(&held, &run).collect();
+        assert_eq!(
+            after,
+            [
+                Some(K::Success),
+                Some(K::Failure),
+                Some(K::TimedOut),
+                Some(K::Failure)
+            ]
+        );
+        let none: Vec<Option<K>> = after_run(&held, &[]).collect();
+        assert_eq!(none, held);
+    }
 }

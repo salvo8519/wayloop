@@ -22,6 +22,7 @@ use wayloop_schemas::state::{
     RiskTier,
 };
 
+use super::super::checklist::checks_phase;
 use super::super::conditions::ConditionId;
 use super::super::guards::GuardId;
 use super::super::profiles::{GateClass, effective_set};
@@ -84,7 +85,8 @@ wayloop_schemas::closed_enum! {
     pub(crate) enum Dim {
         /// A dispatch open, and a result citing it.
         Dispatch = "dispatch",
-        /// The holds: none, `question`, `pull_request_closed`.
+        /// The holds: none, `question`, `pull_request_closed` or `reconciliation_required`; an
+        /// input of the table Holds names it.
         Holds = "holds",
         /// The pull request, its heads, `verified_head` and the head of the input.
         Heads = "heads",
@@ -114,7 +116,8 @@ wayloop_schemas::closed_enum! {
         /// The facts of R66 and R25 on the merge: a security-sensitive path, a rule waiver, and
         /// the head of the changed paths.
         MergeFacts = "merge_facts",
-        /// The checklist: every item confirmed, or one checked and not confirmed.
+        /// The checklist: every item confirmed, one checked and not confirmed, or no item, as
+        /// before the first result that declares one.
         Items = "items",
         /// The merge gate approved or waived.
         MergeGate = "merge_gate",
@@ -140,9 +143,9 @@ wayloop_schemas::closed_enum! {
         ByPullRequest = "by_pull_request",
         /// The tier with the observed paths is `small`.
         TierSmall = "tier_small",
-        /// The result refutes an item.
+        /// The result refutes no item, the first, or the second.
         Refutes = "refutes",
-        /// A status change or a lane overlap (R79, R85).
+        /// An unapproved status change (R79), a lane overlap (R85), neither or both.
         Conflict = "conflict",
         /// The input carries a hand-over.
         Handover = "handover",
@@ -207,14 +210,14 @@ impl Dim {
     /// The number of values of the fact.
     pub(crate) const fn size(self) -> usize {
         match self {
-            Self::Holds => 3,
+            Self::Items | Self::Refutes => 3,
             // No pull request: `verified_head` absent or H1, the input at no head, H1 or H2;
             // a pull request at H1: four sets of heads, four verified heads, four input heads.
             Self::Heads => 2 * 3 + 4 * 4 * 4,
             // No required check, or two with an unordered pair of conclusions.
             Self::Checks => 1 + PAIRS.len(),
             Self::Run => CONCLUSIONS.len() * CONCLUSIONS.len(),
-            Self::MergeClass => 4,
+            Self::Holds | Self::MergeClass | Self::Conflict => 4,
             Self::MergeFacts => 2 * 2 * 3,
             Self::Lens => 2 * TALLIES.len(),
             Self::Gate => GATES.len(),
@@ -226,7 +229,6 @@ impl Dim {
             | Self::Retries
             | Self::AgentQuestions
             | Self::Coverage
-            | Self::Items
             | Self::MergeGate
             | Self::Step
             | Self::ExternalId
@@ -238,8 +240,6 @@ impl Dim {
             | Self::Reserve
             | Self::ByPullRequest
             | Self::TierSmall
-            | Self::Refutes
-            | Self::Conflict
             | Self::Handover
             | Self::Decision
             | Self::ChangesRequested
@@ -263,11 +263,14 @@ impl Dim {
                 input.dispatch_current = on;
             }
             Self::Holds => {
-                issue.holds = match v {
-                    1 => BTreeSet::from([HoldReason::Question]),
-                    2 => BTreeSet::from([HoldReason::PullRequestClosed]),
-                    _ => BTreeSet::new(),
+                // An input of the table Holds names the hold the issue has.
+                input.hold = match v {
+                    1 => Some(HoldReason::Question),
+                    2 => Some(HoldReason::PullRequestClosed),
+                    3 => Some(HoldReason::ReconciliationRequired),
+                    _ => None,
                 };
+                issue.holds = input.hold.into_iter().collect();
             }
             Self::Heads => set_heads(v, issue, input),
             Self::HeadPending => {
@@ -306,7 +309,7 @@ impl Dim {
                 issue.unapproved_rule_waiver = (v / 3) % 2 == 1;
                 issue.changed_paths_at = [None, Some(H1), Some(H2)][v % 3];
             }
-            Self::Items => issue.items = items(on),
+            Self::Items => issue.items = if v == 2 { Vec::new() } else { items(on) },
             Self::MergeGate => issue.merge_gate_passed = on,
             Self::Step => {
                 input.step = if on {
@@ -333,13 +336,18 @@ impl Dim {
             Self::ByPullRequest => input.by_pull_request = on,
             Self::TierSmall => input.tier_small = on,
             Self::Refutes => {
-                input.checklist.answers = if on {
-                    vec![(0, Answer::Refute)]
-                } else {
-                    Vec::new()
+                // None, the first item (of `analysis_and_planning`) or the second (of
+                // `development`, checked at `build`).
+                input.checklist.answers = match v {
+                    1 => vec![(0, Answer::Refute)],
+                    2 => vec![(1, Answer::Refute)],
+                    _ => Vec::new(),
                 };
             }
-            Self::Conflict => input.status_or_lane_conflict = on,
+            Self::Conflict => {
+                input.status_change_unapproved = v & 1 == 1;
+                input.lane_overlap = v & 2 == 2;
+            }
             Self::Handover => input.handover_carried = on,
             Self::Decision => input.decision_approve = on,
             Self::ChangesRequested => input.changes_requested = on,
@@ -384,7 +392,7 @@ fn set_heads(v: usize, issue: &mut IssueView, input: &mut InputView) {
         return;
     }
     let v = v - 6;
-    let mut heads = BTreeSet::from([H1]);
+    let mut heads = BTreeSet::new();
     let extra = v / 16;
     if extra & 1 != 0 {
         heads.insert(H2);
@@ -392,11 +400,10 @@ fn set_heads(v: usize, issue: &mut IssueView, input: &mut InputView) {
     if extra & 2 != 0 {
         heads.insert(H3);
     }
-    issue.pull_request = Some(PullRequestView {
-        head: H1,
-        heads,
-        head_pending: pending,
-    });
+    let mut pull_request = opened_at(H1);
+    pull_request.heads.extend(heads);
+    pull_request.head_pending = pending;
+    issue.pull_request = Some(pull_request);
     issue.verified_head = HEADS[(v / 4) % 4];
     input.head = HEADS[v % 4];
 }
@@ -422,6 +429,32 @@ fn items(one_unconfirmed: bool) -> Vec<ItemView> {
         }
     }
     items
+}
+
+/// The step whose result checked an item of `phase` of an issue at `state` in the model: the
+/// latest step at or before `state` that checks the phase (table Cycle phases, column Items
+/// checked by), every step for a terminal state, and for the derived items of `review` the step
+/// `build`, whose work I13 checks them by (critic finding 17); none when no step at or before
+/// `state` checks the phase, a state that R71 makes unreachable, since a refutation reopens
+/// every item of the later phases.
+pub(crate) fn checked_at(phase: CyclePhase, state: IssueState) -> Option<IssueStep> {
+    IssueStep::ALL
+        .iter()
+        .rev()
+        .copied()
+        .filter(|step| IssueState::Step(*step) <= state)
+        .find(|step| {
+            checks_phase(*step, phase) || (phase == CyclePhase::Review && *step == IssueStep::Build)
+        })
+}
+
+/// A pull request opened at `head`: `heads` holds that head only, no head pending.
+pub(crate) fn opened_at(head: Head) -> PullRequestView {
+    PullRequestView {
+        head,
+        heads: BTreeSet::from([head]),
+        head_pending: false,
+    }
 }
 
 /// The facts a selector reads.
@@ -612,23 +645,35 @@ pub(crate) const fn guard_reads(guard: GuardId) -> &'static [Dim] {
 /// allow (plan rule 10, Environment; section Invariants): every observation of a pull request or
 /// of a branch, and every `verification_result`, names a head; a dispatch is open only in a
 /// state from `claim` to `pull_request` (invariant 2); an issue at `done` or `superseded` has no
-/// hold (invariant 4); an issue at `pull_request` or `merge` has `verified_head`, since every row
-/// that enters them comes from `verify` (I10, which sets it), `review` (I13, I48) or `merge`
-/// (I22), and only the rows that leave them for `verify` or an earlier step clear it (I39, I43,
-/// I52); at `merge` a recorded pull request is at `verified_head`, since I16 and I17 enter
+/// hold (invariant 4); an issue at `review`, `pull_request` or `merge` has `verified_head`, since
+/// every row that enters them comes from `verify` (I10, which sets it), `review` (I13, I48) or
+/// `merge` (I22), and only the rows that leave them for `verify` or an earlier step clear it
+/// (I39, I43, I52; `review` added by #358 on 2026-12-19, found by the step of the effects); at `merge` a recorded pull request is at `verified_head`, since I16 and I17 enter
 /// `merge` only under `at_verified_head` and every new head leaves it (I22, I39); an `answer`
 /// concerns a question gate (table Inputs: "person, question gate, text"); and a
 /// `session_end_requested` without a hand-over concerns no issue, since a session that holds a
 /// checkout ends only with a hand-over (S3), so the issue machine sees only the one of I30; and an
 /// `approval` that approves concerns its gate (G2), the issue machine taking only the rejection of
-/// I19.
+/// I19; at `pull_request` with a dispatch open the pull request has not moved after `verify`,
+/// since with a dispatch open a head is recorded only at `verified_head` (I15, I21), any other
+/// head leaves for `verify` (I39) and I26 restores a pull request as it was at its close; and an
+/// item checked or confirmed was checked by a step at or before the current state,
+/// since a refutation reopens every item of the later phases (R71).
 pub(crate) fn possible(source: Source, issue: &IssueView, input: &InputView) -> bool {
     let names_a_head = names_a_head(input.input);
     let dispatch_allowed =
         matches!(issue.state, IssueState::Step(step) if step != IssueStep::Merge);
     let at = |step| issue.state == IssueState::Step(step);
     let verified_kept =
-        !(at(IssueStep::PullRequest) || at(IssueStep::Merge)) || issue.verified_head.is_some();
+        !(at(IssueStep::Review) || at(IssueStep::PullRequest) || at(IssueStep::Merge))
+            || issue.verified_head.is_some();
+    let items_in_order = issue
+        .items
+        .iter()
+        .all(|item| item.state == ItemState::Open || checked_at(item.phase, issue.state).is_some());
+    let moved_while_dispatched = at(IssueStep::PullRequest)
+        && issue.dispatch_open
+        && ConditionId::MovedAfterVerify.holds(issue, input);
     let merge_at_verified = !at(IssueStep::Merge)
         || issue.pull_request.is_none()
         || issue.recorded_head() == issue.verified_head;
@@ -637,6 +682,8 @@ pub(crate) fn possible(source: Source, issue: &IssueView, input: &InputView) -> 
         && (!issue.state.is_terminal() || issue.holds.is_empty())
         && verified_kept
         && merge_at_verified
+        && !moved_while_dispatched
+        && items_in_order
         && (input.input != InputName::Answer
             || input.gate.is_none_or(|g| g.kind() == GateKind::Question))
         && !(matches!(source, Source::Issue(_))
@@ -662,16 +709,18 @@ pub(crate) const fn names_a_head(input: InputName) -> bool {
 
 /// The facts that [`possible`] reads for an input of `name` in `source`, which the enumeration
 /// of a pair varies with those of its selection: the heads, for an input that names one and at
-/// `pull_request` and `merge`; the gate, for an `answer`; the hand-over and the decision, for the
-/// end of a session and an approval seen by an issue; the state of a review, so that
+/// `review`, `pull_request` and `merge`, which keep `verified_head`; the gate, for an `answer`;
+/// the hand-over and the decision, for the end of a session and an approval seen by an issue; the state of a review, so that
 /// `changes_requested` is enumerated in every state, `merge` aside included.
 pub(crate) fn possible_reads(source: Source, name: InputName) -> Vec<Dim> {
     let mut dims = Vec::new();
-    let at_the_pull_request = matches!(
+    let keeps_verified = matches!(
         source,
-        Source::Issue(IssueState::Step(IssueStep::PullRequest | IssueStep::Merge))
+        Source::Issue(IssueState::Step(
+            IssueStep::Review | IssueStep::PullRequest | IssueStep::Merge
+        ))
     );
-    if names_a_head(name) || at_the_pull_request {
+    if names_a_head(name) || keeps_verified {
         dims.push(Dim::Heads);
     }
     if name == InputName::Answer {

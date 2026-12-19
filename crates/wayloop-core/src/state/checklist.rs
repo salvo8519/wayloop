@@ -141,7 +141,7 @@ pub fn phase_of(step: IssueStep) -> Option<CyclePhase> {
 
 /// Whether the result of `step` checks the items of `phase` (table Cycle phases, column Items
 /// checked by).
-fn checks_phase(step: IssueStep, phase: CyclePhase) -> bool {
+pub(crate) fn checks_phase(step: IssueStep, phase: CyclePhase) -> bool {
     CYCLE_PHASES.iter().any(|row| {
         row.phase == phase
             && match row.checked_by {
@@ -295,6 +295,19 @@ pub fn review_skip_allowed(issue: &IssueView) -> bool {
         .items
         .iter()
         .any(|item| item.state == ItemState::Checked && item.kind == EvidenceKind::Requirement)
+}
+
+/// Whether the derived items of `review` of `kind` are defined: the checklist holds an item of the
+/// phase `review` of that kind. The one condition of I13 (`requirement`), I16 and I17
+/// (`command`), which define the items of their kind at the first such row only and later check
+/// and confirm them again (section Checklists, Later passes; #358, decided by the maintainer on
+/// 2026-12-18, once per kind on 2026-12-19).
+#[must_use]
+pub fn review_items_defined(issue: &IssueView, kind: EvidenceKind) -> bool {
+    issue
+        .items
+        .iter()
+        .any(|item| item.phase == CyclePhase::Review && item.kind == kind)
 }
 
 #[cfg(test)]

@@ -1553,6 +1553,7 @@ pub const TRANSITIONS: &[Transition] = &[
         records: &[
             ev!(ApprovalRecorded),
             ev!(StepCompleted),
+            Record::Chain(T::I39),
             ev!(IssueUnblocked),
         ],
         ..ROW
@@ -1744,8 +1745,9 @@ pub const TRANSITIONS: &[Transition] = &[
         effects: &[
             Effect::DispatchCancelled,
             Effect::VerifiedHeadCleared,
-            // Applied while the question of I46 is pending, with its `gate_withdrawn`
-            // (`review_left`): the predicate is checked by `apply` (T15).
+            // Applied only while the question of I46 is pending, with its `gate_withdrawn`
+            // (`review_left`), as the column Recorded of the row says ("when the question of I46
+            // is pending"); a clause the table does not hold yet, moved into it by T5.
             Effect::HoldRemoved(HoldReason::Question),
             Effect::ForInput(
                 InputKind::Input(In::BranchChangesObserved),
@@ -1837,8 +1839,9 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::ChangedPathsRecorded,
             Effect::PullRequestPassCleared,
             Effect::HoldRemoved(HoldReason::ReconciliationRequired),
-            // Applied while the question of I46 is pending, with its `gate_withdrawn`
-            // (`review_left`): the predicate is checked by `apply` (T15).
+            // Applied only while the question of I46 is pending, with its `gate_withdrawn`
+            // (`review_left`), as the column Recorded of the row says ("when the question of I46
+            // is pending"); a clause the table does not hold yet, moved into it by T5.
             Effect::HoldRemoved(HoldReason::Question),
         ],
         records: &[
@@ -1941,11 +1944,11 @@ pub const TRANSITIONS: &[Transition] = &[
             ev!(BranchChangesObserved),
             Record::SelectedRow,
             ev!(ReconciliationRequired),
-            ev!(IssueBlocked),
             ev!(GateOpened),
             ev!(IssueBlocked),
             ev!(GateWaived),
             Record::ResolutionEvents,
+            ev!(IssueUnblocked),
         ],
         before: Before::Rows(&[T::I43, T::I48, T::I50]),
         ..ROW
