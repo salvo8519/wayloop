@@ -2426,9 +2426,11 @@ fn an_expired_lease_of_a_dispatch_counts_a_failed_attempt() {
         recorded(&idle),
         ["checkout_released", "artifact_status_changed"]
     );
+    // At the limits in a step before `build`, I12 keeps the issue at its step (#359, decided by
+    // the maintainer on 2026-12-19).
     let limits = lease(1, true);
     assert_eq!(limits.row, TransitionId::I12);
-    assert_eq!(limits.state, at_step(IssueStep::Build));
+    assert_eq!(limits.state, at_step(IssueStep::Claim));
     assert_eq!(
         recorded(&limits),
         [

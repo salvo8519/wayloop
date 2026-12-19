@@ -1142,7 +1142,7 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[Select::Is(Sel::AttemptLimitsReached)],
         guards: &[Guard::OfFailingRow],
         conditions: &[C::VerifiedHeadUnpublished, C::RequiredCheckFailed],
-        to: &[to(IssueStep::Build)],
+        to: &[to(IssueStep::Build), Target::Same],
         effects: &[Effect::Hold(HoldReason::Question)],
         records: &[
             Record::FailingRowThrough(<AttemptFailed as Payload>::KIND),

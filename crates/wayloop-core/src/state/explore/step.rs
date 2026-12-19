@@ -861,6 +861,14 @@ impl Run {
             step(input.last_lens, IssueStep::PullRequest, IssueStep::Review)
         } else if id == TransitionId::I15 && same == at(IssueStep::Merge) {
             at(IssueStep::PullRequest)
+        } else if id == TransitionId::I12 {
+            // A step before `build` keeps the issue at its step (#359, decided by the maintainer
+            // on 2026-12-19).
+            if from_build(same) {
+                at(IssueStep::Build)
+            } else {
+                same
+            }
         } else if id == TransitionId::I52 {
             self.refuted_step(input).map_or(same, at)
         } else if matches!(
