@@ -439,6 +439,9 @@ task applies them, and the review checks them.
         an answer, an unblock, a stop, a change of status) does not count: E5 counts only the
         cycles driven by the engine, the agents and the external actors, the CI and the tracker
         (#359, decided by the maintainer on 2026-12-19).
+      - The model of the gate machine for E6, the two sessions with S1 to S6 and invariant 6,
+        and invariants 5 and 8 are explored by T16b, which T7b and T7c (gates, sessions and
+        leases) wait for; T6a and T6b, which use neither, wait for T16 only (#359, decided by the maintainer on 2026-12-19).
       - E3 to E5 hold under each configuration above (AC86, #372); E3 concerns `gate_waived` of
         kind `merge` only (#372 B8, decided by the maintainer on 2026-11-28).
       - E6 (AC92): no `gate_waived` of a gate class of the floor (SPEC-0002 R61), and no

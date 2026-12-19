@@ -145,9 +145,11 @@ coverage-floor floor=pure_coverage_floor:
         cargo llvm-cov report --package "$crate" --summary-only --ignore-filename-regex '{{coverage_ignore}}' --fail-under-lines {{floor}} >/dev/null || { echo "Line coverage of $crate is below the floor of {{floor}} percent: add the missing tests." >&2; exit 1; }
     done
 
-# The full enumerations of the explorer of the state machine (SPEC-0002 plan rule 10, task T15),
-# ignored in a debug build: every pair of source state and input kind over every model state, and
-# a positive and a negative case of each guard. Release mode, within the time budget of the rule.
+# The full enumerations of the explorer of the state machine (SPEC-0002 plan rule 10, tasks T15
+# and T16), ignored in a debug build: every pair of source state and input kind over every model
+# state, a positive and a negative case of each guard, and the search under every configuration:
+# breadth first to depth 10 and 2,000 walks of 400 inputs from fixed seeds (`state/explore/search.rs`).
+# Release mode, within the CI step of 10 minutes.
 explore:
     cargo test --release -p wayloop-core --lib state::explore -- --include-ignored
 
