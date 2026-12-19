@@ -73,15 +73,15 @@
 //!     ([`PERSON_REMOVES`], the column "A person may remove it" of the table Holds, kept equal to
 //!     it by `tests/process/test_state_table.py`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::checklist::{
     ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemsDefined,
 };
 use wayloop_schemas::event::kinds::{
-    CheckConclusion, CheckoutReleased, PullRequestChecksCompleted, PullRequestOpened,
-    PullRequestReviewSubmitted, PullRequestSynchronized,
+    CheckoutReleased, PullRequestChecksCompleted, PullRequestOpened, PullRequestReviewSubmitted,
+    PullRequestSynchronized,
 };
 use wayloop_schemas::event::machine::{
     ApprovalRecorded, AttemptFailed, BranchChangesObserved, GateOpened, GateWaived, GateWithdrawn,
@@ -100,12 +100,10 @@ use super::super::transitions::{
     Before, Effect, InputKind, Record, Source, Target, Transition, TransitionId, row,
 };
 use super::super::view::{
-    Answer, AnswerOption, Head, InputView, IssueView, ItemState, ItemView, PullRequestView,
+    Answer, AnswerOption, ClosedPullRequest, Head, HeldQuestion, InputView, IssueView, ItemState,
+    ItemView,
 };
 use super::model::{H1, checked_at, opened_at};
-
-/// The conclusions of the required checks at one head, one per check of the recorded policy.
-type Conclusions = Vec<Option<CheckConclusion>>;
 
 /// The events that a row records only under a clause the table does not hold yet (module
 /// documentation): the completeness check of [`check`] does not require them. `issue_unblocked`
@@ -149,93 +147,47 @@ pub(crate) const CONDITIONAL: &[(TransitionId, EventKind)] = &[
     (TransitionId::I53, <GateWaived as Payload>::KIND),
 ];
 
-/// A pull request cleared by I25 and kept in `closed_pull_request`, with what I26 restores.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Closed {
-    /// The pull request with its head, `heads` and `head_pending`.
-    pub(crate) pull_request: PullRequestView,
-    /// `checks` at its head.
-    pub(crate) checks: Conclusions,
-    /// `seen_checks`, a member of the pull request.
-    pub(crate) seen_checks: BTreeMap<Head, Conclusions>,
-}
-
-/// The model of one issue that the step reads and changes: its view, and the fields of the state
-/// that no predicate reads and that an effect or a later row of the same input does.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "a model is a set of facts, each one boolean read by one clause of the table"
-)]
+/// The model of one issue that the step reads and changes: its view, which holds every fact of
+/// the state that a predicate, a clause of the table or an effect reads.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ModelIssue {
     /// What the predicates read.
     pub(crate) view: IssueView,
-    /// `seen_checks` of the recorded pull request.
-    pub(crate) seen_checks: BTreeMap<Head, Conclusions>,
-    /// `pending_checks` (I47).
-    pub(crate) pending_checks: BTreeMap<Head, Conclusions>,
-    /// `closed_pull_request` (I25, I26).
-    pub(crate) closed: Option<Closed>,
-    /// `base_moved` (R91, I2).
-    pub(crate) base_moved: bool,
-    /// The tier skips `counter_review` (R25, I6).
-    pub(crate) counter_review_skipped: bool,
-    /// The question of I46 is pending: the hold `question` of the issue is the one I46 entered.
-    pub(crate) no_unit_question_pending: bool,
-    /// `no_unit_acknowledged` (R49).
-    pub(crate) no_unit_acknowledged: bool,
-    /// The hold `reconciliation_required` has the code `status_change_unapproved` (R79).
-    pub(crate) status_change_hold: bool,
-    /// The categories of the questions held, in order and each once, the question of I46 apart:
-    /// the hold `question` is held while one remains or the question of I46 is pending (a hold
-    /// is keyed by its gate).
-    pub(crate) questions: Vec<QuestionCategory>,
-    /// `awaited_lane` is set (R85, the answer `wait`).
-    pub(crate) awaited_lane: bool,
-    /// For each item of the checklist, the step whose result checked it (R71, I52); none for a
-    /// state that [`possible`](super::model::possible) leaves out.
-    pub(crate) item_steps: Vec<Option<IssueStep>>,
 }
 
 impl ModelIssue {
     /// The model of `view`, every other field at its initial value; a hold `pull_request_closed`
     /// keeps the recorded pull request, or one at the head `H1`, in `closed_pull_request`
     /// (invariant 9).
-    pub(crate) fn from_view(view: IssueView) -> Self {
-        let held_question = view.holds.contains(&HoldReason::Question);
-        let item_steps = view
-            .items
-            .iter()
-            .map(|i| checked_at(i.phase, view.state))
-            .collect();
-        let closed = view
+    pub(crate) fn from_view(mut view: IssueView) -> Self {
+        let state = view.state;
+        for item in &mut view.items {
+            item.checked_at = checked_at(item.phase, state);
+        }
+        view.closed_pull_request = view
             .holds
             .contains(&HoldReason::PullRequestClosed)
-            .then(|| Closed {
+            .then(|| ClosedPullRequest {
                 pull_request: view.pull_request.clone().unwrap_or_else(|| opened_at(H1)),
                 checks: view.checks.clone(),
-                seen_checks: BTreeMap::new(),
             });
-        Self {
-            view,
-            seen_checks: BTreeMap::new(),
-            pending_checks: BTreeMap::new(),
-            closed,
-            base_moved: false,
-            counter_review_skipped: false,
-            no_unit_question_pending: false,
-            no_unit_acknowledged: false,
-            status_change_hold: false,
-            // A question held in a view: one of the category `decision`, unless the question of
-            // I46 is set pending after.
-            questions: if held_question {
-                vec![QuestionCategory::Decision]
-            } else {
-                Vec::new()
-            },
-            awaited_lane: false,
-            item_steps,
+        if let Some(pr) = view.pull_request.as_mut() {
+            pr.seen_checks.clear();
         }
+        view.pending_checks.clear();
+        // A question held in a view: one of the category `decision`, unless the question of
+        // I46 is set pending after.
+        view.questions = if view.holds.contains(&HoldReason::Question) {
+            BTreeSet::from([HeldQuestion::Of(QuestionCategory::Decision)])
+        } else {
+            BTreeSet::new()
+        };
+        view.base_moved = false;
+        view.counter_review_skipped = false;
+        view.no_unit_acknowledged = false;
+        view.status_change_hold = false;
+        view.awaited_lane = false;
+        Self { view }
     }
 
     /// Sets each fact of the model that the views do not hold as `on` says, as far as the state
@@ -243,23 +195,25 @@ impl ModelIssue {
     /// `no_unit_acknowledged` only at `review` and not while that question is pending, the code
     /// `status_change_unapproved` only on a hold `reconciliation_required`.
     pub(crate) fn set_extras(&mut self, on: impl Fn(Extra) -> bool) {
-        let at_review = self.view.state == IssueState::Step(IssueStep::Review);
-        let held = |reason| self.view.holds.contains(&reason);
-        self.no_unit_question_pending =
-            on(Extra::NoUnitQuestionPending) && at_review && held(HoldReason::Question);
-        self.no_unit_acknowledged =
-            on(Extra::NoUnitAcknowledged) && at_review && !self.no_unit_question_pending;
-        if self.no_unit_question_pending {
-            self.questions.clear();
+        let v = &mut self.view;
+        let at_review = v.state == IssueState::Step(IssueStep::Review);
+        let pending = on(Extra::NoUnitQuestionPending)
+            && at_review
+            && v.holds.contains(&HoldReason::Question);
+        if pending {
+            v.questions = BTreeSet::from([HeldQuestion::NoCoverageUnit]);
+        } else {
+            v.questions.remove(&HeldQuestion::NoCoverageUnit);
         }
-        self.status_change_hold =
-            on(Extra::StatusChangeHold) && held(HoldReason::ReconciliationRequired);
-        if self.no_unit_question_pending || self.no_unit_acknowledged {
-            self.view.no_coverage_unit = true;
+        v.no_unit_acknowledged = on(Extra::NoUnitAcknowledged) && at_review && !pending;
+        v.status_change_hold =
+            on(Extra::StatusChangeHold) && v.holds.contains(&HoldReason::ReconciliationRequired);
+        if pending || v.no_unit_acknowledged {
+            v.no_coverage_unit = true;
         }
-        self.view.checked_out |= on(Extra::CheckedOut);
-        self.base_moved = on(Extra::BaseMoved);
-        self.counter_review_skipped = on(Extra::CounterReviewSkipped);
+        v.checked_out |= on(Extra::CheckedOut);
+        v.base_moved = on(Extra::BaseMoved);
+        v.counter_review_skipped = on(Extra::CounterReviewSkipped);
     }
 }
 
@@ -618,7 +572,7 @@ impl Run {
             checked_out: v.checked_out,
             merge_gate_pending,
             gates_pending: merge_gate_pending || v.holds.contains(&HoldReason::Question),
-            no_unit_question_pending: self.model.no_unit_question_pending,
+            no_unit_question_pending: v.no_unit_question_pending(),
             dispatch_open: v.dispatch_open,
             review_requirements: review_items_defined(v, EvidenceKind::Requirement),
             review_commands: review_items_defined(v, EvidenceKind::Command),
@@ -631,7 +585,7 @@ impl Run {
         if let Source::Issue(s) = state {
             self.model.view.state = s;
             if s != IssueState::Step(IssueStep::Review) {
-                self.model.no_unit_acknowledged = false;
+                self.model.view.no_unit_acknowledged = false;
             }
         }
     }
@@ -649,7 +603,14 @@ impl Run {
         let i12 = row(TransitionId::I12);
         if selected.row.id == TransitionId::I52 {
             let unnamed = input.checklist.answers.iter().any(|(at, a)| {
-                *a == Answer::Refute && self.model.item_steps.get(*at).copied().flatten().is_none()
+                *a == Answer::Refute
+                    && self
+                        .model
+                        .view
+                        .items
+                        .get(*at)
+                        .and_then(|i| i.checked_at)
+                        .is_none()
             });
             if unnamed {
                 self.problems
@@ -661,14 +622,10 @@ impl Run {
                 // At the limits of R27, I12 with I32 as its failing row (#359, decided by the
                 // maintainer on 2026-12-19): the question answered, the question
                 // `repeated_failure` held.
-                if let Some(at) = self
-                    .model
+                self.model
+                    .view
                     .questions
-                    .iter()
-                    .position(|q| *q == QuestionCategory::LaneOverlap)
-                {
-                    self.model.questions.remove(at);
-                }
+                    .remove(&HeldQuestion::Of(QuestionCategory::LaneOverlap));
                 self.apply(i12, Some(selected.row), on, input, by, by.is_some());
                 return TransitionId::I12;
             }
@@ -789,8 +746,8 @@ impl Run {
                 kind,
                 state: ItemState::Confirmed,
                 checked_by: None,
+                checked_at: Some(IssueStep::Build),
             });
-            self.model.item_steps.push(Some(IssueStep::Build));
         }
     }
 
@@ -830,8 +787,8 @@ impl Run {
             self.problems.push(format!("{to:?}: no cycle phase"));
             return;
         };
-        let items = self.model.view.items.iter_mut();
-        for (item, by) in items.zip(&self.model.item_steps) {
+        for item in &mut self.model.view.items {
+            let by = item.checked_at;
             // A dropped item is never reopened (R87).
             if item.state == ItemState::Dropped {
                 continue;
@@ -861,7 +818,7 @@ impl Run {
             .answers
             .iter()
             .filter(|(_, answer)| *answer == Answer::Refute)
-            .filter_map(|(at, _)| self.model.item_steps.get(*at).copied().flatten())
+            .filter_map(|(at, _)| self.model.view.items.get(*at).and_then(|i| i.checked_at))
             .min()
     }
 
@@ -873,16 +830,16 @@ impl Run {
         let step = |taken: bool, yes: IssueStep, no: IssueStep| at(if taken { yes } else { no });
         if id == TransitionId::I2 {
             let v = &self.model.view;
-            let released = v.pull_request.is_none() && self.model.closed.is_none();
+            let released = v.pull_request.is_none() && v.closed_pull_request.is_none();
             let built = from_build(same);
-            if released && self.model.base_moved && built {
+            if released && v.base_moved && built {
                 at(IssueStep::Build)
             } else {
                 same
             }
         } else if id == TransitionId::I6 {
             step(
-                self.model.counter_review_skipped,
+                self.model.view.counter_review_skipped,
                 IssueStep::Checklist,
                 IssueStep::CounterReview,
             )
@@ -950,21 +907,18 @@ impl Run {
                     ItemState::Open
                 },
                 checked_by: d.checked.then_some(input.agent).flatten(),
+                checked_at: step.filter(|_| d.checked),
             });
-            self.model.item_steps.push(step.filter(|_| d.checked));
         }
         for (at, answer) in &input.checklist.answers {
-            let (Some(item), Some(by)) = (
-                self.model.view.items.get_mut(*at),
-                self.model.item_steps.get_mut(*at),
-            ) else {
+            let Some(item) = self.model.view.items.get_mut(*at) else {
                 continue;
             };
             match answer {
                 Answer::Check => {
                     item.state = ItemState::Checked;
                     item.checked_by = input.agent;
-                    *by = step;
+                    item.checked_at = step;
                 }
                 Answer::Confirm => item.state = ItemState::Confirmed,
                 Answer::Refute => {}
@@ -983,15 +937,13 @@ impl Run {
     /// one category adds nothing that a predicate or a property reads and would keep the model
     /// states from closing.
     fn hold_question(&mut self, category: QuestionCategory) {
-        if let Err(at) = self.model.questions.binary_search(&category) {
-            self.model.questions.insert(at, category);
-        }
+        self.model.view.questions.insert(HeldQuestion::Of(category));
     }
 
     /// Removes the hold `question` once no question is held: neither a question of
     /// [`ModelIssue::questions`] nor the question of I46.
     fn release_question(&mut self) {
-        if self.model.questions.is_empty() && !self.model.no_unit_question_pending {
+        if self.model.view.questions.is_empty() {
             self.remove_hold(HoldReason::Question);
         }
     }
@@ -1027,7 +979,10 @@ impl Run {
                 v.holds.insert(reason);
                 if reason == HoldReason::Question {
                     if id == TransitionId::I46 {
-                        self.model.no_unit_question_pending = true;
+                        self.model
+                            .view
+                            .questions
+                            .insert(HeldQuestion::NoCoverageUnit);
                     } else if let Some(category) = question_of(id, input) {
                         self.hold_question(category);
                     } else {
@@ -1039,13 +994,16 @@ impl Run {
             Effect::HoldRemoved(HoldReason::Question) => {
                 // I43 and I48 withdraw the question of I46 only, while it is pending.
                 if withdraws_no_unit_question(id, pre) {
-                    self.model.no_unit_question_pending = false;
+                    self.model
+                        .view
+                        .questions
+                        .remove(&HeldQuestion::NoCoverageUnit);
                     self.release_question();
                 }
             }
             Effect::HoldRemoved(HoldReason::ReconciliationRequired) => {
-                if self.model.status_change_hold {
-                    self.model.status_change_hold = false;
+                if self.model.view.status_change_hold {
+                    self.model.view.status_change_hold = false;
                     self.remove_hold(HoldReason::ReconciliationRequired);
                 }
             }
@@ -1057,9 +1015,8 @@ impl Run {
             }
             Effect::HoldsCleared => {
                 v.holds.clear();
-                self.model.questions.clear();
-                self.model.no_unit_question_pending = false;
-                self.model.status_change_hold = false;
+                v.questions.clear();
+                v.status_change_hold = false;
             }
             // The counters stand where they are against their limits: the step reports the
             // effects it applied, and the search decides whether a limit is reached.
@@ -1091,7 +1048,6 @@ impl Run {
             Effect::PullRequestRecorded => {
                 if on == InputKind::Input(InputName::PullRequestOpened) {
                     v.pull_request = None;
-                    self.model.seen_checks.clear();
                 }
             }
             Effect::HeadRecorded => {
@@ -1123,12 +1079,14 @@ impl Run {
                     (input.head, input.input)
                 {
                     let kept = if effect == Effect::PendingChecksKept {
-                        &mut self.model.pending_checks
+                        Some(&mut v.pending_checks)
                     } else {
-                        &mut self.model.seen_checks
+                        v.pull_request.as_mut().map(|pr| &mut pr.seen_checks)
                     };
-                    let held = kept.remove(&head).unwrap_or_else(|| vec![None; n]);
-                    kept.insert(head, after_run(&held, &input.run).collect());
+                    if let Some(kept) = kept {
+                        let held = kept.remove(&head).unwrap_or_else(|| vec![None; n]);
+                        kept.insert(head, after_run(&held, &input.run).collect());
+                    }
                 }
             }
             Effect::VerifiedHeadSet => v.verified_head = input.head,
@@ -1142,21 +1100,19 @@ impl Run {
             }
             Effect::PullRequestClosedKept => {
                 if let Some(pull_request) = v.pull_request.take() {
-                    self.model.closed = Some(Closed {
+                    v.closed_pull_request = Some(ClosedPullRequest {
                         pull_request,
                         checks: std::mem::replace(&mut v.checks, vec![None; n]),
-                        seen_checks: std::mem::take(&mut self.model.seen_checks),
                     });
                 }
             }
             Effect::ClosedPullRequestRestored => {
-                if let Some(closed) = self.model.closed.take() {
+                if let Some(closed) = v.closed_pull_request.take() {
                     v.pull_request = Some(closed.pull_request);
                     v.checks = closed.checks;
-                    self.model.seen_checks = closed.seen_checks;
                 }
             }
-            Effect::ClosedPullRequestDropped => self.model.closed = None,
+            Effect::ClosedPullRequestDropped => v.closed_pull_request = None,
             Effect::PullRequestPassCompleted => v.pull_request_pass_completed = true,
             Effect::PullRequestPassCleared => {
                 // Cleared when the row moves the issue to `pull_request` (I10, I13, I48).
@@ -1172,12 +1128,12 @@ impl Run {
             }
             Effect::BaseResumed => {
                 // The resumption of R91, as for a return to `build`, when I2 targets it.
-                let released = v.pull_request.is_none() && self.model.closed.is_none();
-                if released && self.model.base_moved && from_build(pre.source) {
+                let released = v.pull_request.is_none() && v.closed_pull_request.is_none();
+                if released && v.base_moved && from_build(pre.source) {
                     v.verified_head = None;
                     self.reopen_items(IssueStep::Build);
                 }
-                self.model.base_moved = false;
+                self.model.view.base_moved = false;
             }
             Effect::ForInput(kind, effects) => {
                 if kind == on {
@@ -1206,25 +1162,23 @@ impl Run {
         };
         let n = self.model.view.checks.len();
         let v = &mut self.model.view;
-        match v.pull_request.as_mut() {
+        let pr = match v.pull_request.as_mut() {
             Some(pr) if pr.head == head => return,
             Some(pr) => {
                 let replaced = std::mem::take(&mut v.checks);
-                self.model.seen_checks.insert(pr.head, replaced);
+                pr.seen_checks.insert(pr.head, replaced);
                 pr.head = head;
                 pr.heads.insert(head);
+                pr
             }
-            None => {
-                v.pull_request = Some(opened_at(head));
-            }
-        }
-        let kept = self
-            .model
+            None => v.pull_request.insert(opened_at(head)),
+        };
+        let kept = pr
             .seen_checks
             .remove(&head)
             .unwrap_or_else(|| vec![None; n]);
-        let runs = self.model.pending_checks.remove(&head).unwrap_or_default();
-        self.model.view.checks = after_run(&kept, &runs).collect();
+        let runs = v.pending_checks.remove(&head).unwrap_or_default();
+        v.checks = after_run(&kept, &runs).collect();
     }
 
     /// Walks the entries `records` of `r`, recording each that applies and applying each row it
@@ -1513,7 +1467,7 @@ impl Run {
                 .view
                 .holds
                 .insert(HoldReason::ReconciliationRequired);
-            self.model.status_change_hold = true;
+            self.model.view.status_change_hold = true;
         }
         if input.lane_overlap && !self.waived_overlap(input) {
             self.model.view.holds.insert(HoldReason::Question);
@@ -1613,7 +1567,7 @@ impl Run {
     /// The move of R49 while `no_unit_acknowledged` is set: at `review` with no hold left, the
     /// issue moves to `pull_request`; returns whether it did.
     fn no_unit_move(&mut self) -> bool {
-        let moves = self.model.no_unit_acknowledged
+        let moves = self.model.view.no_unit_acknowledged
             && self.state == at(IssueStep::Review)
             && self.model.view.holds.is_empty();
         if moves {
@@ -1635,7 +1589,7 @@ impl Run {
             HoldReason::PullRequestClosed => {
                 self.remove_hold(reason);
                 if self.defect != Defect::KeepsClosedPullRequest {
-                    self.model.closed = None;
+                    self.model.view.closed_pull_request = None;
                 }
                 self.model.view.dispatch_open = false;
                 Some(at(IssueStep::Build))
@@ -1645,7 +1599,7 @@ impl Run {
                 Some(self.retry())
             }
             HoldReason::ReconciliationRequired => {
-                *approval = std::mem::take(&mut self.model.status_change_hold);
+                *approval = std::mem::take(&mut self.model.view.status_change_hold);
                 self.remove_hold(reason);
                 None
             }
@@ -1682,23 +1636,24 @@ impl Run {
     /// effect of its option (table Holds), then the hold once no question remains.
     fn answer(&mut self, input: &InputView) -> Option<Source> {
         let category = input.question.map(|q| q.category);
-        if self.model.no_unit_question_pending
+        if self.model.view.no_unit_question_pending()
             && category == Some(QuestionCategory::NeedsValidation)
         {
             // The question of I46: `no_unit_acknowledged`, no target (R49).
-            self.model.no_unit_question_pending = false;
-            self.model.no_unit_acknowledged = true;
+            self.model
+                .view
+                .questions
+                .remove(&HeldQuestion::NoCoverageUnit);
+            self.model.view.no_unit_acknowledged = true;
             self.release_question();
             return None;
         }
-        let Some(at_question) =
-            category.and_then(|c| self.model.questions.iter().position(|q| *q == c))
-        else {
+        let held = category.is_some_and(|c| self.model.view.questions.remove(&HeldQuestion::Of(c)));
+        if !held {
             self.problems
                 .push(format!("I32: an answer to {category:?}, which is not held"));
             return None;
-        };
-        self.model.questions.remove(at_question);
+        }
         let target = match (category, input.option) {
             (Some(QuestionCategory::RepeatedFailure), Some(AnswerOption::Retry)) => {
                 Some(self.retry())
@@ -1713,7 +1668,7 @@ impl Run {
                 Some(at(IssueStep::Build))
             }
             (Some(QuestionCategory::LaneOverlap), Some(AnswerOption::Wait)) => {
-                self.model.awaited_lane = true;
+                self.model.view.awaited_lane = true;
                 None
             }
             (Some(QuestionCategory::NeedsValidation), _) => {

@@ -26,7 +26,9 @@ use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 
 use super::super::checklist::{checks_phase, confirmation};
 use super::super::transitions::{InputClass, InputKind, ResultOutcome, Source, TransitionId};
-use super::super::view::{Agent, Answer, AnswerOption, Head, InputView, ItemState, Tally};
+use super::super::view::{
+    Agent, Answer, AnswerOption, Head, HeldQuestion, InputView, ItemState, Tally,
+};
 use super::model::{AGENT, base_input};
 use super::step::{Defect, ModelIssue, PERSON_REMOVES};
 
@@ -127,14 +129,17 @@ impl World {
         if let Some(pr) = &v.pull_request {
             heads.extend(pr.heads.iter().copied());
         }
-        if let Some(closed) = &self.model.closed {
+        if let Some(closed) = &v.closed_pull_request {
             heads.extend(closed.pull_request.heads.iter().copied());
+            heads.extend(closed.pull_request.seen_checks.keys().copied());
         }
         heads.extend(v.verified_head);
         heads.extend(v.changed_paths_at);
         heads.extend(self.remote);
-        heads.extend(self.model.seen_checks.keys().copied());
-        heads.extend(self.model.pending_checks.keys().copied());
+        if let Some(pr) = &v.pull_request {
+            heads.extend(pr.seen_checks.keys().copied());
+        }
+        heads.extend(v.pending_checks.keys().copied());
         heads
     }
 
@@ -217,7 +222,10 @@ fn people(world: &World, out: &mut Vec<Action>) {
         out.push(Action::ApproveMerge);
         out.push(plain(world, InputName::Approval));
     }
-    for category in &world.model.questions {
+    for category in v.questions.iter().filter_map(|q| match q {
+        HeldQuestion::Of(category) => Some(category),
+        HeldQuestion::NoCoverageUnit => None,
+    }) {
         // Every option of every question with options: G4 refuses those outside its options.
         if AnswerOption::of(*category, v).is_empty() {
             out.push(answer(world, *category, None));
@@ -227,7 +235,7 @@ fn people(world: &World, out: &mut Vec<Action>) {
             }
         }
     }
-    if world.model.no_unit_question_pending {
+    if v.no_unit_question_pending() {
         out.push(answer(world, QuestionCategory::NeedsValidation, None));
     }
     for hold in &v.holds {
@@ -402,7 +410,7 @@ fn tracker(world: &World, defect: Defect, out: &mut Vec<Action>) {
     // The branch of the issue exists from its first checkout (I1); before it nothing is pushed.
     let branch = v.state != IssueState::Open;
     if let Some(head) = world.remote.filter(|_| branch) {
-        if v.pull_request.is_none() && world.model.closed.is_none() {
+        if v.pull_request.is_none() && v.closed_pull_request.is_none() {
             for closes in [true, false] {
                 let mut opened = input(world, InputName::PullRequestOpened);
                 opened.head = Some(head);
@@ -410,7 +418,7 @@ fn tracker(world: &World, defect: Defect, out: &mut Vec<Action>) {
                 out.push(observed(opened));
             }
         }
-        if (v.pull_request.is_some() || world.model.closed.is_some())
+        if (v.pull_request.is_some() || v.closed_pull_request.is_some())
             && world.reported[0] != Some(head)
         {
             let mut sync = input(world, InputName::PullRequestSynchronized);
@@ -451,7 +459,7 @@ fn tracker(world: &World, defect: Defect, out: &mut Vec<Action>) {
         out.push(observed(merged));
         out.push(plain(world, InputName::PullRequestClosed));
     }
-    if let Some(closed) = &world.model.closed {
+    if let Some(closed) = &v.closed_pull_request {
         let mut reopened = input(world, InputName::PullRequestReopened);
         reopened.head = world.remote.or(Some(closed.pull_request.head));
         reopened.reopens_closed_pull_request = true;

@@ -72,13 +72,13 @@ pub(crate) fn e2(world: &World) -> Vec<Failure> {
             "invariant 1: a checkout or a dispatch at merge or after",
         ));
     }
-    if terminal && (!v.holds.is_empty() || !m.questions.is_empty()) {
+    if terminal && (!v.holds.is_empty() || !v.questions.is_empty()) {
         out.push(failure(
             "E2",
             "invariant 4: a hold or a pending gate after the end",
         ));
     }
-    if m.closed.is_some() != v.holds.contains(&HoldReason::PullRequestClosed) {
+    if v.closed_pull_request.is_some() != v.holds.contains(&HoldReason::PullRequestClosed) {
         out.push(failure(
             "E2",
             "invariant 9: closed_pull_request without its hold, or the hold without it",
@@ -92,7 +92,7 @@ pub(crate) fn e2(world: &World) -> Vec<Failure> {
             ));
         }
     }
-    let questions = !m.questions.is_empty() || m.no_unit_question_pending;
+    let questions = !v.questions.is_empty();
     if questions != v.holds.contains(&HoldReason::Question) {
         out.push(failure("E2", "the hold question without a question held"));
     }

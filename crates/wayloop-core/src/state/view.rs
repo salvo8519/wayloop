@@ -10,7 +10,7 @@
 //! computed by the projection once and read here as a boolean (plan, Signatures); the projection
 //! of the state comes with T5 and that of an input with T6a.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::kinds::CheckConclusion;
@@ -115,7 +115,14 @@ pub struct ItemView {
     /// The agent that checked it, while it is checked or confirmed; absent for an item that the
     /// engine checked.
     pub checked_by: Option<Agent>,
+    /// The step whose result last checked it, which a refutation returns the issue to (R71,
+    /// I52); kept when the item is reopened, and absent for an item never checked.
+    pub checked_at: Option<IssueStep>,
 }
+
+/// The conclusions of the required checks at one head: for each required check of the recorded
+/// policy, in its order, its conclusion, absent when no run reported it.
+pub type Conclusions = Vec<Option<CheckConclusion>>;
 
 /// The pull request of an issue.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -127,6 +134,32 @@ pub struct PullRequestView {
     pub heads: BTreeSet<Head>,
     /// `head_pending`: a failed required check asks for a new head (I20, Q23).
     pub head_pending: bool,
+    /// `seen_checks`: for each head of `heads` other than the recorded head, the conclusions that
+    /// `checks` held when it was last the recorded head, with the runs at it applied since (I23;
+    /// section Machines and state, final check 5).
+    pub seen_checks: BTreeMap<Head, Conclusions>,
+}
+
+/// The pull request that I25 cleared, kept in `closed_pull_request` so that I26 restores it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ClosedPullRequest {
+    /// The pull request with its head, `heads`, `head_pending` and `seen_checks`.
+    pub pull_request: PullRequestView,
+    /// `checks` at its head.
+    pub checks: Conclusions,
+}
+
+/// A question that holds an issue with the hold `question`: the hold is keyed by the gate of its
+/// question, so an issue holds the hold while one question remains (section Machines and state,
+/// field `holds`). A question is named by its category; the question of I46 apart, since a move
+/// out of `review` withdraws it (I43, I48) and its answer sets `no_unit_acknowledged` (R49).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HeldQuestion {
+    /// A question of the category, raised by an agent (I27) or opened by the engine (I12, I37,
+    /// I38, I53).
+    Of(QuestionCategory),
+    /// The question of I46, that the task has no coverage unit.
+    NoCoverageUnit,
 }
 
 /// The facts of readiness (R19) that the plan and the lanes give, each a comparison of the
@@ -211,7 +244,12 @@ pub struct IssueView {
     /// For each required check of the recorded policy, in its order, its conclusion in `checks`
     /// at the recorded head, absent when no run reported it; empty when the policy lists no
     /// required check.
-    pub checks: Vec<Option<CheckConclusion>>,
+    pub checks: Conclusions,
+    /// `pending_checks`: for each head of the pull request not yet observed, the conclusions of
+    /// the runs recorded at it (I47).
+    pub pending_checks: BTreeMap<Head, Conclusions>,
+    /// `closed_pull_request` (I25, I26; invariant 9).
+    pub closed_pull_request: Option<ClosedPullRequest>,
     /// `pull_request_pass_completed`.
     pub pull_request_pass_completed: bool,
     /// The checklist, in the order of the identifiers of its items.
@@ -233,6 +271,20 @@ pub struct IssueView {
     pub merge_gate_passed: bool,
     /// The task has no coverage unit (I46).
     pub no_coverage_unit: bool,
+    /// The questions that hold the issue, each once: the hold `question` is held exactly while
+    /// one remains.
+    pub questions: BTreeSet<HeldQuestion>,
+    /// `no_unit_acknowledged`: an approver answered the question of I46 (R49).
+    pub no_unit_acknowledged: bool,
+    /// The hold `reconciliation_required` has the code `status_change_unapproved` (R79).
+    pub status_change_hold: bool,
+    /// `base_moved`: the default branch moved in the lane of the issue since its release without
+    /// a pull request (R91).
+    pub base_moved: bool,
+    /// `awaited_lane` is set (R85, the answer `wait`).
+    pub awaited_lane: bool,
+    /// The tier of the issue skips `counter_review` (R25, I6).
+    pub counter_review_skipped: bool,
     /// The counters against their limits.
     pub counters: Counters,
     /// No budget scope of the issue is exhausted (R29, R74).
@@ -255,6 +307,8 @@ impl Default for IssueView {
             verified_head: None,
             changed_paths_at: None,
             checks: Vec::new(),
+            pending_checks: BTreeMap::new(),
+            closed_pull_request: None,
             pull_request_pass_completed: false,
             items: Vec::new(),
             items_due: BTreeSet::new(),
@@ -268,6 +322,12 @@ impl Default for IssueView {
             unapproved_rule_waiver: false,
             merge_gate_passed: false,
             no_coverage_unit: false,
+            questions: BTreeSet::new(),
+            no_unit_acknowledged: false,
+            status_change_hold: false,
+            base_moved: false,
+            awaited_lane: false,
+            counter_review_skipped: false,
             counters: Counters::default(),
             budget_available: true,
             readiness: Readiness::READY,
@@ -288,6 +348,12 @@ impl IssueView {
         self.pull_request
             .as_ref()
             .is_some_and(|pr| pr.heads.contains(&head))
+    }
+
+    /// Whether the question of I46 holds the issue.
+    #[must_use]
+    pub fn no_unit_question_pending(&self) -> bool {
+        self.questions.contains(&HeldQuestion::NoCoverageUnit)
     }
 
     /// The step of the current state, when it is a step.

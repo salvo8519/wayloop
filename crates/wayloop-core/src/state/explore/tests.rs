@@ -29,7 +29,7 @@ use crate::state::transitions::{
     Source, TRANSITIONS, Transition, TransitionId,
 };
 use crate::state::view::{
-    Answer, Declared, InputView, IssueView, ItemState, ItemView, QuestionView, Tally,
+    Answer, Declared, HeldQuestion, InputView, IssueView, ItemState, ItemView, QuestionView, Tally,
 };
 use crate::test_support::{SplitMix64, subset};
 use wayloop_schemas::event::EventKind;
@@ -559,6 +559,7 @@ fn falsify(guard: GuardId, issue: &mut IssueView, input: &mut InputView) -> bool
                 kind: EvidenceKind::Requirement,
                 state: ItemState::Checked,
                 checked_by: Some(super::model::OTHER_AGENT),
+                checked_at: None,
             });
             issue.items_due.insert(issue.items.len() - 1);
         }
@@ -567,6 +568,7 @@ fn falsify(guard: GuardId, issue: &mut IssueView, input: &mut InputView) -> bool
             kind: EvidenceKind::Test,
             state: ItemState::Open,
             checked_by: None,
+            checked_at: None,
         }),
         GuardId::RefutationAdmitted => {
             for (at, answer) in &input.checklist.answers {
@@ -978,6 +980,14 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         unapproved_rule_waiver: _,      // Dim::MergeFacts
         merge_gate_passed: _,           // Dim::MergeGate
         no_coverage_unit: _,            // Dim::Coverage
+        pending_checks: _,              // the model step (I47)
+        closed_pull_request: _,         // the model step (I25), from Dim::Holds
+        questions: _,                   // the model step, from Dim::Holds; Extra
+        no_unit_acknowledged: _,        // Extra
+        status_change_hold: _,          // Extra
+        base_moved: _,                  // Extra
+        awaited_lane: _,                // the model step (the answer wait)
+        counter_review_skipped: _,      // Extra
         counters: _,                    // Dim::Turns, Attempts, Retries, AgentQuestions
         budget_available: _,            // randomise_unowned
         readiness: _,                   // randomise_unowned
@@ -1392,7 +1402,7 @@ fn a_claim_after_the_base_moved_resumes_at_build() {
                 Dim::Heads.set(3, i, n);
                 Dim::Items.set(0, i, n);
             },
-            |m| m.base_moved = moved,
+            |m| m.view.base_moved = moved,
         )
     };
     let found = resumed(true);
@@ -1404,7 +1414,7 @@ fn a_claim_after_the_base_moved_resumes_at_build() {
     );
     assert!(found.model.view.verified_head.is_none());
     assert!(found.model.view.checked_out);
-    assert!(!found.model.base_moved);
+    assert!(!found.model.view.base_moved);
     assert_eq!(
         item_states(&found),
         [ItemState::Confirmed, ItemState::Open, ItemState::Open]
@@ -1475,7 +1485,7 @@ fn a_reopened_pull_request_is_restored_and_its_checks_decide() {
             "issue_unblocked",
         ]
     );
-    assert!(found.model.view.holds.is_empty() && found.model.closed.is_none());
+    assert!(found.model.view.holds.is_empty() && found.model.view.closed_pull_request.is_none());
     assert_eq!(found.model.view.recorded_head(), Some(super::model::H1));
 }
 
@@ -1495,8 +1505,7 @@ fn the_answer_to_the_question_of_i46_moves_the_issue_to_pull_request() {
             answer_the(QuestionCategory::NeedsValidation, n);
         },
         |m| {
-            m.no_unit_question_pending = true;
-            m.questions.clear();
+            pending_question(m, true);
         },
     );
     assert_eq!(found.row, TransitionId::I32);
@@ -1526,8 +1535,7 @@ fn small_changes_at_verified_head_skip_review_and_move_with_the_head() {
                 }
             },
             |m| {
-                m.no_unit_question_pending = pending;
-                m.questions.clear();
+                pending_question(m, pending);
             },
         )
     };
@@ -1594,7 +1602,7 @@ fn a_closed_pull_request_withdraws_only_a_pending_merge_gate() {
         let v = &found.model.view;
         assert!(v.pull_request.is_none() && !v.checked_out);
         assert!(v.holds.contains(&HoldReason::PullRequestClosed));
-        assert!(found.model.closed.is_some());
+        assert!(found.model.view.closed_pull_request.is_some());
     }
 }
 
@@ -1677,7 +1685,12 @@ fn an_observation_at_a_stale_head_is_ignored_and_a_run_kept() {
         let mut expected: Vec<&str> = first.into_iter().collect();
         expected.push("input_ignored");
         assert_eq!(recorded(&found), expected);
-        let kept = found.model.seen_checks.get(&super::model::H2);
+        let kept = found
+            .model
+            .view
+            .pull_request
+            .as_ref()
+            .and_then(|pr| pr.seen_checks.get(&super::model::H2));
         assert_eq!(kept.is_some(), on == run);
     }
 }
@@ -1942,7 +1955,7 @@ fn a_waived_overlap_after_the_last_hold_removed_records_issue_unblocked_last() {
             i.person_gates
                 .remove(&GateClass::Question(QuestionCategory::LaneOverlap));
         },
-        |m| m.status_change_hold = true,
+        |m| m.view.status_change_hold = true,
     );
     assert_eq!(found.row, TransitionId::I53);
     assert_eq!(
@@ -1968,8 +1981,7 @@ fn the_move_of_r49_after_an_answer_is_followed_by_the_shared_move_of_i39() {
             answer_the(QuestionCategory::NeedsValidation, n);
         },
         |m| {
-            m.no_unit_question_pending = true;
-            m.questions.clear();
+            pending_question(m, true);
         },
     );
     assert_eq!(found.row, TransitionId::I32);
@@ -2052,7 +2064,7 @@ fn an_input_of_the_table_holds_removes_the_hold_it_names() {
         found.model.view.holds,
         BTreeSet::from([HoldReason::Question])
     );
-    assert!(found.model.closed.is_none());
+    assert!(found.model.view.closed_pull_request.is_none());
 }
 
 #[test]
@@ -2071,8 +2083,7 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
                 }
             },
             |m| {
-                m.no_unit_question_pending = pending;
-                m.questions.clear();
+                pending_question(m, pending);
             },
         );
         assert_eq!(found.row, TransitionId::I43);
@@ -2143,9 +2154,13 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
                         let question = Some(wayloop_schemas::state::HoldReason::Question);
                         if on == InputKind::HoldsInput && input.hold == question {
                             let category = model
+                                .view
                                 .questions
-                                .first()
-                                .copied()
+                                .iter()
+                                .find_map(|q| match q {
+                                    HeldQuestion::Of(c) => Some(*c),
+                                    HeldQuestion::NoCoverageUnit => None,
+                                })
                                 .unwrap_or(QuestionCategory::NeedsValidation);
                             answer_the(category, &mut input);
                         }
@@ -2210,6 +2225,15 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
     assert!(steps > 100_000, "{steps}");
 }
 
+/// Sets the question of I46 pending in `model`, as the only question held, or none.
+fn pending_question(model: &mut super::step::ModelIssue, pending: bool) {
+    model.view.questions = if pending {
+        BTreeSet::from([HeldQuestion::NoCoverageUnit])
+    } else {
+        BTreeSet::new()
+    };
+}
+
 /// Makes `input` an answer to the question of `category`.
 fn answer_the(category: QuestionCategory, input: &mut InputView) {
     input.input = InputName::Answer;
@@ -2238,7 +2262,7 @@ fn answered(
             answer_the(category, n);
             change(i, n);
         },
-        |m| m.questions = vec![category],
+        |m| m.view.questions = BTreeSet::from([HeldQuestion::Of(category)]),
     )
 }
 
@@ -2438,8 +2462,8 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
         BTreeSet::from([HoldReason::Question])
     );
     assert_eq!(
-        at_limits.model.questions,
-        [QuestionCategory::RepeatedFailure]
+        at_limits.model.view.questions,
+        BTreeSet::from([HeldQuestion::Of(QuestionCategory::RepeatedFailure)])
     );
     let problems = super::step::check(&at_limits);
     assert!(problems.is_empty(), "{problems:?}");
@@ -2466,7 +2490,7 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
         },
     );
     assert_eq!(wait.state, at_step(IssueStep::Build));
-    assert!(wait.model.awaited_lane);
+    assert!(wait.model.view.awaited_lane);
 }
 
 #[test]
@@ -2503,7 +2527,7 @@ fn an_unblock_that_names_no_hold_removes_every_hold_a_person_may_remove() {
             ]);
             n.hold = None;
         },
-        |m| m.questions = vec![QuestionCategory::Decision],
+        |m| m.view.questions = BTreeSet::from([HeldQuestion::Of(QuestionCategory::Decision)]),
     );
     assert_eq!(found.row, TransitionId::I32);
     assert_eq!(found.state, at_step(IssueStep::Build));
@@ -2511,7 +2535,7 @@ fn an_unblock_that_names_no_hold_removes_every_hold_a_person_may_remove() {
         found.model.view.holds,
         BTreeSet::from([HoldReason::Question])
     );
-    assert!(found.model.closed.is_none());
+    assert!(found.model.view.closed_pull_request.is_none());
     assert!(found.problems.is_empty(), "{:?}", found.problems);
 }
 
@@ -2566,7 +2590,10 @@ fn an_expired_lease_of_a_dispatch_counts_a_failed_attempt() {
         ]
     );
     assert!(limits.model.view.holds.contains(&HoldReason::Question));
-    assert_eq!(limits.model.questions, [QuestionCategory::RepeatedFailure]);
+    assert_eq!(
+        limits.model.view.questions,
+        BTreeSet::from([HeldQuestion::Of(QuestionCategory::RepeatedFailure)])
+    );
     let problems = super::step::check(&limits);
     assert!(problems.is_empty(), "{problems:?}");
 }

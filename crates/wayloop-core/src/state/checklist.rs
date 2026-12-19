@@ -331,6 +331,7 @@ mod tests {
             kind,
             state,
             checked_by: (state != ItemState::Open).then_some(AUTHOR),
+            checked_at: None,
         }
     }
 

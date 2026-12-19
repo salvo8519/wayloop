@@ -67,6 +67,7 @@ impl Configuration {
             kind,
             state: ItemState::Open,
             checked_by: None,
+            checked_at: None,
         };
         let view = IssueView {
             person_gates: PERSON_GATES[self.gates].clone(),
@@ -551,8 +552,8 @@ mod tests {
     use wayloop_schemas::IssueStep;
     use wayloop_schemas::state::{HoldReason, IssueState};
 
+    use super::super::super::view::ClosedPullRequest;
     use super::super::model::{H1, H2, opened_at};
-    use super::super::step::Closed;
     use super::*;
 
     /// The world of the first configuration at `step`, checked out, after `change`.
@@ -560,7 +561,9 @@ mod tests {
         let mut world = Configuration::all()[0].initial();
         world.model.view.state = IssueState::Step(step);
         world.model.view.checked_out = true;
-        world.model.item_steps = vec![None; world.model.view.items.len()];
+        for item in &mut world.model.view.items {
+            item.checked_at = None;
+        }
         change(&mut world);
         world
     }
@@ -593,10 +596,9 @@ mod tests {
     fn e2_fails_on_an_unblock_that_keeps_the_closed_pull_request() {
         let world = world_at(IssueStep::Build, |w| {
             w.model.view.holds.insert(HoldReason::PullRequestClosed);
-            w.model.closed = Some(Closed {
+            w.model.view.closed_pull_request = Some(ClosedPullRequest {
                 pull_request: opened_at(H1),
                 checks: Vec::new(),
-                seen_checks: BTreeMap::new(),
             });
         });
         assert!(!failed(&explore(world.clone(), 1, Defect::None)).contains("E2"));
@@ -612,7 +614,6 @@ mod tests {
             w.model.view.verified_head = Some(H2);
             w.remote = None;
             w.model.view.items.clear();
-            w.model.item_steps.clear();
         });
         assert!(!failed(&explore(world.clone(), 1, Defect::None)).contains("E3"));
         let planted = explore(world, 1, Defect::MergeAtAnyHead);
@@ -644,7 +645,6 @@ mod tests {
             w.model.view.checked_out = false;
             w.model.view.verified_head = Some(H1);
             w.model.view.items.clear();
-            w.model.item_steps.clear();
         });
         let planted = explore(world.clone(), 10, Defect::NothingPushed);
         assert!(
@@ -666,7 +666,6 @@ mod tests {
             w.model.view.checked_out = true;
             w.model.view.changed_paths_at = Some(H1);
             w.model.view.items.clear();
-            w.model.item_steps.clear();
         });
         let through_two = |report: &Report| {
             report

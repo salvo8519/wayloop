@@ -422,6 +422,7 @@ fn items(one_unconfirmed: bool) -> Vec<ItemView> {
         kind,
         state: ItemState::Confirmed,
         checked_by: Some(OTHER_AGENT),
+        checked_at: None,
     };
     let mut items = vec![
         item(CyclePhase::AnalysisAndPlanning, EvidenceKind::Requirement),
@@ -459,6 +460,7 @@ pub(crate) fn opened_at(head: Head) -> PullRequestView {
         head,
         heads: BTreeSet::from([head]),
         head_pending: false,
+        seen_checks: std::collections::BTreeMap::new(),
     }
 }
 

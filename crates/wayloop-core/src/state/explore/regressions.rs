@@ -49,7 +49,6 @@ mod tests {
         let configuration = Configuration::all().into_iter().find(|c| c.checks).unwrap();
         at_h1(configuration, IssueStep::PullRequest, |w| {
             w.model.view.items.clear();
-            w.model.item_steps.clear();
             change(w);
         })
     }
