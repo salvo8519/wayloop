@@ -12,9 +12,7 @@
 //! row, as the selection is (#358, review of the step of the effects, 2026-12-19; task T5).
 
 use wayloop_schemas::IssueStep;
-use wayloop_schemas::state::{
-    EvidenceKind, GateKind, HoldReason, IssueState, QuestionCategory, RiskTier,
-};
+use wayloop_schemas::state::{EvidenceKind, GateKind, HoldReason, IssueState, QuestionCategory};
 
 use super::checklist;
 use super::conditions::{self, ConditionId};
@@ -150,9 +148,9 @@ wayloop_schemas::closed_enum! {
         ResumesFromBase = "resumes_from_base",
         /// The tier of the issue skips `counter_review` (R25, I6).
         CounterReviewSkipped = "counter_review_skipped",
-        /// `verify` moves the issue to `pull_request`: the tier at the head it verified skips
-        /// `review` (R25), the changed paths are recorded at that head, and R72 allows the skip
-        /// (I10).
+        /// `verify` moves the issue to `pull_request`: the changed paths are recorded at the head
+        /// it verified, the tier computed with them skips `review`, by the policy or as `small`
+        /// (R25, R11), and R72 allows the skip (I10).
         ReviewSkipped = "review_skipped",
         /// The issue is at `merge` (I15, I20, I26).
         AtMerge = "at_merge",
@@ -399,8 +397,10 @@ impl SelectorId {
                     && at_build_or_later(issue)
             }
             Self::CounterReviewSkipped => issue.counter_review_skipped,
+            // R25: the tier at the head that `verify` passed, from the changed paths recorded
+            // there, skips `review`, by the policy or as `small`, and R72 allows it.
             Self::ReviewSkipped => {
-                issue.tier == RiskTier::Small
+                issue.review_skipped_by_tier
                     && Head::same(issue.changed_paths_at, input.head)
                     && checklist::review_skip_allowed(issue)
             }

@@ -974,6 +974,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         items_due: _,                   // randomise_unowned
         person_gates: _,                // Dim::MergeClass
         tier: _,                        // Dim::MergeClass
+        review_skipped_by_tier: _,      // Dim::MergeClass
         security_sensitive_change: _,   // Dim::MergeFacts
         unapproved_rule_waiver: _,      // Dim::MergeFacts
         merge_gate_passed: _,           // Dim::MergeGate
@@ -2757,4 +2758,35 @@ fn a_refutation_of_an_item_checked_at_review_keeps_the_verified_head() {
     assert_eq!(found.state, at_step(IssueStep::Review));
     assert!(found.model.view.verified_head.is_some());
     assert!(found.counted.is_empty());
+}
+
+#[test]
+fn verify_skips_review_by_the_tier_of_the_changed_paths_at_the_head_it_verified() {
+    // R25 and I10: the skip of `review` reads the tier at the head that `verify` passed, from
+    // the changed paths recorded there, and not the tier at the recorded head, which the merge
+    // waiver reads; a tier the policy lets skip `review` skips it as `small` does.
+    let verification = InputKind::Input(InputName::VerificationResult);
+    let verified = |at_paths: RiskTier, at_recorded: RiskTier| {
+        step_after(
+            at_step(IssueStep::Verify),
+            verification,
+            |i, n| {
+                Dim::Dispatch.set(1, i, n);
+                Dim::VerificationPassed.set(1, i, n);
+                // No pull request, the result at H1, the changed paths at H1.
+                Dim::Heads.set(1, i, n);
+                i.changed_paths_at = n.head;
+                i.items.clear();
+                i.tier = at_recorded;
+                i.review_skipped_by_tier = at_paths == RiskTier::Small;
+            },
+            |_| {},
+        )
+    };
+    let skipped = verified(RiskTier::Small, RiskTier::Substantial);
+    assert_eq!(skipped.row, TransitionId::I10);
+    assert_eq!(skipped.state, at_step(IssueStep::PullRequest));
+    let kept = verified(RiskTier::Substantial, RiskTier::Small);
+    assert_eq!(kept.row, TransitionId::I10);
+    assert_eq!(kept.state, at_step(IssueStep::Review));
 }

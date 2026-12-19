@@ -72,6 +72,7 @@ impl Configuration {
         let view = IssueView {
             person_gates: PERSON_GATES[self.gates].clone(),
             tier: self.tier,
+            review_skipped_by_tier: self.tier == RiskTier::Small,
             checks: if self.checks {
                 vec![None, None]
             } else {

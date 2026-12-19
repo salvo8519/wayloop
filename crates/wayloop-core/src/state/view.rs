@@ -273,8 +273,12 @@ pub struct IssueView {
     /// The effective set of person gates of the recorded policy (R60), computed once by
     /// [`effective_set`](super::profiles::effective_set).
     pub person_gates: BTreeSet<GateClass>,
-    /// The tier computed at the recorded head (R25).
+    /// The tier computed at the recorded head (R25), which the merge waiver reads.
     pub tier: RiskTier,
+    /// The tier computed with the changed paths, at the head they are recorded at, skips `review`:
+    /// it is `small` (R11), or the recorded policy skips `review` for it (R25). With the changed
+    /// paths at `verified_head`, it is the tier of R25 for the skip of `review`.
+    pub review_skipped_by_tier: bool,
     /// A changed path at the recorded head matches a security-sensitive path of the recorded
     /// policy (R66).
     pub security_sensitive_change: bool,
@@ -332,6 +336,7 @@ impl Default for IssueView {
                 &[],
             ),
             tier: RiskTier::Substantial,
+            review_skipped_by_tier: false,
             security_sensitive_change: false,
             unapproved_rule_waiver: false,
             merge_gate_passed: false,

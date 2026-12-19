@@ -308,6 +308,9 @@ impl Dim {
                 } else {
                     RiskTier::Substantial
                 };
+                // The changed paths of the model are of the tier of the issue, and the policy
+                // skips `review` for no tier: only `small` skips it (R11).
+                issue.review_skipped_by_tier = issue.tier == RiskTier::Small;
             }
             Self::MergeFacts => {
                 issue.security_sensitive_change = v / 6 == 1;
