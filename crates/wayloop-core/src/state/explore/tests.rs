@@ -1043,9 +1043,19 @@ fn outcome_after(
     on: InputKind,
     change: impl FnOnce(&mut IssueView, &mut InputView),
 ) -> Outcome {
+    let (issue, input) = views_after(source, on, change);
+    evaluate(source, on, &issue, &input)
+}
+
+/// The base views of the pair `(source, on)` after `change`.
+fn views_after(
+    source: Source,
+    on: InputKind,
+    change: impl FnOnce(&mut IssueView, &mut InputView),
+) -> (IssueView, InputView) {
     let (mut issue, mut input) = base(source, on);
     change(&mut issue, &mut input);
-    evaluate(source, on, &issue, &input)
+    (issue, input)
 }
 
 /// The issue state of a step, as a source.
@@ -1162,8 +1172,7 @@ fn step_after(
     change: impl FnOnce(&mut IssueView, &mut InputView),
     extra: impl FnOnce(&mut super::step::ModelIssue),
 ) -> super::step::Step {
-    let (mut issue, mut input) = base(source, on);
-    change(&mut issue, &mut input);
+    let (issue, input) = views_after(source, on, change);
     let mut model = super::step::ModelIssue::from_view(issue);
     extra(&mut model);
     super::step::step(source, on, &model, &input).expect("a row applies")
@@ -1791,6 +1800,34 @@ fn a_return_to_build_or_to_verify_starts_a_later_pass() {
         item_states(&left),
         [ItemState::Confirmed, ItemState::Checked, ItemState::Open]
     );
+}
+
+#[test]
+fn an_input_of_the_table_holds_removes_the_hold_it_names() {
+    // I32 (#358, review of the step of the effects, 2026-12-19): with a question and a closed
+    // pull request held, an `unblock_requested` naming `pull_request_closed` removes that hold
+    // only, with its target `build` and `closed_pull_request` dropped; the question remains,
+    // so nothing is unblocked.
+    use wayloop_schemas::state::HoldReason;
+    let found = step_after(
+        at_step(IssueStep::Review),
+        InputKind::HoldsInput,
+        |i, n| {
+            Dim::Heads.set(6 + 4 + 1, i, n);
+            i.pull_request = None;
+            i.holds = BTreeSet::from([HoldReason::Question, HoldReason::PullRequestClosed]);
+            n.hold = Some(HoldReason::PullRequestClosed);
+        },
+        |_| {},
+    );
+    assert_eq!(found.row, TransitionId::I32);
+    assert_eq!(found.state, at_step(IssueStep::Build));
+    assert_eq!(recorded(&found), Vec::<&str>::new());
+    assert_eq!(
+        found.model.view.holds,
+        BTreeSet::from([HoldReason::Question])
+    );
+    assert!(found.model.closed.is_none());
 }
 
 #[test]

@@ -509,6 +509,15 @@ impl Run {
         by: Option<TransitionId>,
     ) -> TransitionId {
         let i12 = row(TransitionId::I12);
+        if selected.row.id == TransitionId::I52 {
+            let unnamed = input.checklist.answers.iter().any(|(at, a)| {
+                *a == Answer::Refute && self.model.item_steps.get(*at).copied().flatten().is_none()
+            });
+            if unnamed {
+                self.problems
+                    .push("I52: a refuted item with no step that checked it".to_owned());
+            }
+        }
         if let (TransitionId::I52, Some(i12)) = (selected.row.id, i12) {
             let to_build = self.refuted_step(input) == Some(IssueStep::Build);
             if to_build && self.model.view.counters.attempts_at_limit {
@@ -1393,30 +1402,48 @@ impl Run {
         moves
     }
 
-    /// I32: the hold the input names removed, the first of the issue in the model, with the
-    /// target of the table Holds from the state at that moment; at the last hold, the move of
-    /// R49 while `no_unit_acknowledged` is set; `issue_unblocked` when no hold remains.
+    /// I32: the hold the input names removed, with the target of the table Holds from the state
+    /// at that moment; at the last hold, the move of R49 while `no_unit_acknowledged` is set,
+    /// then the shared move of I39; `issue_unblocked` when no hold remains.
     fn holds_removed(&mut self, r: &'static Transition, pass: &Pass<'_>, at_entry: usize) {
-        let Some(reason) = self.model.view.holds.iter().next().copied() else {
+        let Some(reason) = pass
+            .input
+            .hold
+            .filter(|r| self.model.view.holds.contains(r))
+        else {
+            // An `unblock_requested` that names no hold removes every hold a person may remove
+            // (R31); the model does not hold that list yet (task T16).
+            self.problems
+                .push("I32: the input names no hold of the issue".to_owned());
             return;
         };
         self.remove_hold(reason);
         let mut approval = false;
-        let target = if reason == HoldReason::PullRequestClosed {
-            self.model.closed = None;
-            self.model.view.dispatch_open = false;
-            at(IssueStep::Build)
-        } else if reason == HoldReason::StoppedByPolicy {
-            at(IssueStep::Build)
-        } else {
-            if reason == HoldReason::Question && self.model.no_unit_question_pending {
-                self.model.no_unit_question_pending = false;
-                self.model.no_unit_acknowledged = true;
+        // The target of the table Holds, from the state at this moment; the answers to the
+        // questions `repeated_failure`, `lane_overlap` and `needs_validation` of I38 are not
+        // modelled yet (task T16): their question is removed with no target.
+        let target = match reason {
+            HoldReason::PullRequestClosed => {
+                self.model.closed = None;
+                self.model.view.dispatch_open = false;
+                at(IssueStep::Build)
             }
-            if reason == HoldReason::ReconciliationRequired {
+            HoldReason::StoppedByPolicy => at(IssueStep::Build),
+            HoldReason::Question => {
+                if self.model.no_unit_question_pending {
+                    self.model.no_unit_question_pending = false;
+                    self.model.no_unit_acknowledged = true;
+                }
+                self.state
+            }
+            HoldReason::ReconciliationRequired => {
                 approval = std::mem::take(&mut self.model.status_change_hold);
+                self.state
             }
-            self.state
+            HoldReason::TurnLimit
+            | HoldReason::ExecutorFailure
+            | HoldReason::StoppedByPerson
+            | HoldReason::AwaitingValidBlock => self.state,
         };
         self.set_state(target);
         for record in r.records {

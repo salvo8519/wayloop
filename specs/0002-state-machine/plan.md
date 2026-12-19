@@ -363,7 +363,11 @@ task applies them, and the review checks them.
       a refutation reopens the items of the step it returns to checked there or later and every
       item of the later phases (R71), so that no return moves an issue forward (#358, review of
       the step of the effects, 2026-12-19; the model also holds the empty checklist, that of an
-      issue before its first result, so that the rows before `build` keep their cases). The
+      issue before its first result, so that the rows before `build` keep their cases); and at
+      `pull_request` with a dispatch open the pull request has not moved after `verify`, since
+      with a dispatch open a head is recorded only at `verified_head` (I15, I21), any other head
+      leaves for `verify` (I39) and I26 restores a pull request as it was at its close (#358,
+      decisions of 2026-12-18 applied on 2026-12-19). The
       same narrowing leaves out the inputs that the table Inputs and the other machines rule out
       (an observation of a pull request without its head, an `answer` to a gate that is no
       question, the end of a session without a hand-over and an approval that approves, which
