@@ -159,7 +159,7 @@ impl Ledger {
 
 /// The plan of AC22: a task citing SPEC-0003 and SPEC-0001, with its story, epic and milestone,
 /// every one `approved`, and the task 13 of the same lane.
-fn items() -> Value {
+pub(crate) fn items() -> Value {
     json!([
         {"id": "M1", "status": "approved", "type": "milestone"},
         {"area": "core", "id": "EPIC-0001", "milestone": "M1", "status": "approved", "type": "epic"},
@@ -182,7 +182,7 @@ const UNITS: &[(&str, &str)] = &[
 ];
 
 /// The configuration with the areas of the plan, `limits` given.
-fn configuration(limits: &[(LimitKey, u64)]) -> super::super::config::Configuration {
+pub(crate) fn configuration(limits: &[(LimitKey, u64)]) -> super::super::config::Configuration {
     let mut c = valid();
     c.policy.areas = vec![
         serde_json::from_value(json!({"name": "core", "paths": ["src/"], "tier": "substantial"}))
@@ -198,7 +198,15 @@ pub(crate) fn ready() -> Ledger {
 }
 
 fn ready_with(items: &Value, limits: &[(LimitKey, u64)]) -> Ledger {
-    let mut ledger = Ledger::with(&configuration(limits));
+    ledger_of(&configuration(limits), items)
+}
+
+/// The ledger of `configuration` with the plan `items` and the session A open.
+pub(crate) fn ledger_of(
+    configuration: &super::super::config::Configuration,
+    items: &Value,
+) -> Ledger {
+    let mut ledger = Ledger::with(configuration);
     ledger.planned(items, UNITS);
     ledger.session(SESSION_A, "agent-1", "claude");
     ledger

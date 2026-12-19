@@ -466,3 +466,310 @@ fn the_genesis_conforms_to_the_initial_world_of_the_explorer() {
     assert_eq!(found.budget_available, initial.budget_available);
     assert_eq!(found.no_coverage_unit, initial.no_coverage_unit);
 }
+
+/// The facts of an issue that the rows built so far read or change, on which the realised state
+/// and the explored world are compared (plan rule 10, Conformance).
+fn facts(v: &IssueView) -> impl PartialEq + std::fmt::Debug {
+    (
+        (v.state, v.checked_out, v.dispatch_open, v.holds.clone()),
+        (
+            v.pull_request.is_some(),
+            v.closed_pull_request.is_some(),
+            v.verified_head,
+            v.changed_paths_at,
+        ),
+        (v.items.clone(), v.items_due.clone(), v.counters),
+        (v.base_moved, v.awaited_lane, v.no_coverage_unit),
+        (v.readiness, v.budget_available, v.person_gates.clone()),
+    )
+}
+
+/// The ledger of `configuration` of plan rule 10 at `open`: its policy (the effective set, the
+/// tier of the area, the required checks) recorded by `genesis`, the plan and the session A.
+fn base(configuration: &super::search::Configuration) -> Ledger {
+    use super::super::decide::tests::{configuration as with_limits, items, ledger_of};
+    let mut c = with_limits(&[]);
+    if configuration.gates == 0 {
+        c.policy.waived_gates = Some(Vec::new());
+    }
+    if let Some(area) = c.policy.areas.first_mut() {
+        area.tier = configuration.tier;
+    }
+    if configuration.checks {
+        c.policy.required_checks = vec![
+            wayloop_schemas::value::ToolName::new("docs"),
+            wayloop_schemas::value::ToolName::new("rust"),
+        ];
+    }
+    ledger_of(&c, &items())
+}
+
+/// The state of `base` with the issue in the facts of `world` that the built rows read, set
+/// field by field; the plan, the policy and the sessions of `base` unchanged.
+fn realise_world(base: &Ledger, world: &World) -> Ledger {
+    use super::super::model::{ChangedPaths, Checkout, Checks, Dispatch, Hold, MergeGate};
+    use super::super::rules::Cycle;
+    let v = &world.model;
+    let mut ledger = Ledger {
+        state: base.state.clone(),
+        commands: base.commands,
+        events: Vec::new(),
+    };
+    let required = ledger.state.required_checks();
+    let checks = |conclusions: &[Option<wayloop_schemas::event::kinds::CheckConclusion>]| {
+        required
+            .iter()
+            .zip(conclusions)
+            .filter_map(|(name, c)| c.map(|c| (name.clone(), c)))
+            .collect::<Checks>()
+    };
+    let Some(limits) = ledger.state.settings.as_ref().map(|s| s.limits.clone()) else {
+        return ledger;
+    };
+    let Some(issue) = ledger.state.issues.get_mut(&number(ISSUE)) else {
+        return ledger;
+    };
+    issue.enter(v.state);
+    if v.checked_out {
+        issue.stage.set_checkout(Some(Checkout {
+            holder: ActorId::new("agent-1"),
+            session: Some(wayloop_schemas::value::SessionId::new(SESSION_A)),
+            executor: wayloop_schemas::value::ExecutorName::new("claude"),
+            branch: wayloop_schemas::value::ToolName::new("feat/12-record-a-time-entry"),
+            worktree: wayloop_schemas::value::ToolName::new("wayloop-12"),
+        }));
+    }
+    if let (true, Some(step)) = (v.dispatch_open, v.step()) {
+        let hash = wayloop_schemas::hash::Sha256::from_digest(&[7; 32]);
+        issue.stage.set_dispatch(Dispatch {
+            at: wayloop_schemas::hash::DispatchRef::new(hash),
+            step,
+            lens: None,
+            session: Some(wayloop_schemas::value::SessionId::new(SESSION_A)),
+        });
+    }
+    for reason in &v.holds {
+        issue.holds.insert((*reason, None), Hold { code: None });
+    }
+    issue.turns = if v.counters.turns_at_limit {
+        limits.turns_per_issue.get().get()
+    } else {
+        0
+    };
+    issue.attempt = if v.counters.attempts_at_limit {
+        limits.attempts.get().get()
+    } else {
+        1
+    };
+    issue.retries = if v.counters.retries_at_limit {
+        limits.executor_retries.get()
+    } else {
+        0
+    };
+    issue.agent_questions = if v.counters.agent_questions_at_limit {
+        limits.questions_per_issue.get()
+    } else {
+        0
+    };
+    issue.base_moved = v.base_moved;
+    issue.awaited_lane = v
+        .awaited_lane
+        .then(|| wayloop_schemas::value::ToolName::new("core"));
+    realise_heads(issue, v, &checks);
+    issue.verified_head = v.verified_head;
+    issue.changed_paths = v.changed_paths_at.map(|head| ChangedPaths {
+        head,
+        paths: BTreeSet::from([wayloop_schemas::value::ProjectPath::new("src/lib.rs")]),
+    });
+    issue.checks = checks(&v.checks);
+    issue.items = v.items.clone();
+    issue.item_checks = vec![None; v.items.len()];
+    issue.items_due = v.items_due.clone();
+    issue.pull_request_pass_completed = v.pull_request_pass_completed;
+    if v.merge_gate_passed {
+        issue.merge_gate = MergeGate::Passed;
+    }
+    if v.no_coverage_unit {
+        ledger.state.plan.units.clear();
+    }
+    ledger
+}
+
+/// The pull request of the world, recorded or kept, and every head the world names, met by the
+/// issue in the order of their indices.
+fn realise_heads(
+    issue: &mut super::super::model::Issue,
+    v: &IssueView,
+    checks: &dyn Fn(
+        &[Option<wayloop_schemas::event::kinds::CheckConclusion>],
+    ) -> super::super::model::Checks,
+) {
+    use super::super::model::{ClosedPullRequest, PullRequest};
+    let mut heads: BTreeSet<super::super::view::Head> = BTreeSet::new();
+    heads.extend(v.verified_head);
+    heads.extend(v.changed_paths_at);
+    let pull_request = |pr: &super::super::view::PullRequestView| PullRequest {
+        number: serde_json::from_value(serde_json::json!(31)).unwrap_or_else(|_| unreachable_pr()),
+        head: pr.head,
+        heads: pr.heads.iter().copied().collect(),
+        head_pending: pr.head_pending,
+        seen_checks: std::collections::BTreeMap::new(),
+    };
+    if let Some(pr) = &v.pull_request {
+        heads.extend(pr.heads.iter().copied());
+        issue.pull_request = Some(pull_request(pr));
+    }
+    if let Some(closed) = &v.closed_pull_request {
+        heads.extend(closed.pull_request.heads.iter().copied());
+        issue.closed_pull_request = Some(ClosedPullRequest {
+            pull_request: pull_request(&closed.pull_request),
+            checks: checks(&closed.checks),
+        });
+    }
+    let last = heads.iter().map(|h| h.0).max().unwrap_or(0);
+    for n in 0..=last {
+        let sha = wayloop_schemas::hash::CommitSha::parse(&format!("{n:040x}"));
+        if let Some(sha) = sha {
+            let _head = issue.head_of(&sha);
+        }
+    }
+}
+
+/// A pull request number of the tests that does not read is a defect of the test.
+fn unreachable_pr() -> wayloop_schemas::value::PullRequestNumber {
+    panic!("31 is a pull request number")
+}
+
+/// What the conformance on the explored worlds found.
+#[derive(Debug, Default)]
+struct Breadth {
+    /// The distinct worlds of the search, every configuration.
+    worlds: usize,
+    /// The worlds whose realised state projects to the facts of the world.
+    realised: usize,
+    /// The worlds that the state of the engine cannot hold, by the first fact that differs.
+    unrealisable: std::collections::BTreeMap<String, usize>,
+    /// The inputs compared, and the rows among them.
+    report: Report,
+    /// The configurations of genesis compared.
+    geneses: usize,
+    /// The claims of a task without a coverage unit, which R73 refuses and the model accepts.
+    claims_not_compared: usize,
+}
+
+/// The conformance on the worlds of the breadth-first search of the explorer, to `depth`, under
+/// every configuration of plan rule 10: each world is realised as a state of the engine, and every
+/// action of its environment whose row is built, or that a command the table refuses, is checked.
+fn breadth(depth: u32) -> Breadth {
+    let mut out = Breadth::default();
+    for configuration in super::search::Configuration::all() {
+        let base = base(&configuration);
+        out.geneses += 1;
+        let initial = configuration.initial();
+        let mut seen: BTreeSet<World> = BTreeSet::from([initial.clone()]);
+        let mut frontier = vec![initial];
+        for level in 0..=depth {
+            let mut next = Vec::new();
+            for world in frontier {
+                out.worlds += 1;
+                let all = actions(&world, Defect::None);
+                if level < depth {
+                    for action in &all {
+                        for s in super::search::successors(&world, action, Defect::None) {
+                            if seen.insert(s.world.clone()) {
+                                next.push(s.world);
+                            }
+                        }
+                    }
+                }
+                check_world(&base, &world, &all, &mut out);
+            }
+            frontier = next;
+        }
+    }
+    out
+}
+
+/// The checks of one world: realised, then every action whose outcome the built rows decide.
+fn check_world(base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) {
+    let mut ledger = realise_world(base, world);
+    let Some(found) = ledger.state.view(number(ISSUE)) else {
+        return;
+    };
+    // A task without a coverage unit is not ready under R73, while the model keeps the readiness
+    // of the plan apart from it: such a world is compared without its readiness, and its claims,
+    // which readiness decides, are not compared (counted in `claims_not_compared`).
+    let masked = |v: &IssueView| {
+        let mut v = v.clone();
+        if world.model.no_coverage_unit {
+            v.readiness = world.model.readiness;
+        }
+        v
+    };
+    if facts(&masked(&found)) != facts(&world.model) {
+        let key = format!("{:?}", first_difference(&found, &world.model));
+        *out.unrealisable.entry(key).or_default() += 1;
+        return;
+    }
+    out.realised += 1;
+    let path = [format!("{:?}", world.model.state)];
+    for action in all {
+        let Some(input) = realise(&mut ledger, SESSION_A, action) else {
+            continue;
+        };
+        if world.model.no_coverage_unit && input.name == InputName::ClaimRequested {
+            out.claims_not_compared += 1;
+            continue;
+        }
+        let _reached = check(decide, &ledger, &input, action, &mut out.report, &path);
+    }
+}
+
+/// The name of the first fact of the compared facts in which `a` and `b` differ.
+fn first_difference(a: &IssueView, b: &IssueView) -> &'static str {
+    if a.readiness != b.readiness || a.no_coverage_unit != b.no_coverage_unit {
+        "readiness"
+    } else if a.person_gates != b.person_gates {
+        "person_gates"
+    } else if a.counters != b.counters {
+        "counters"
+    } else if a.items != b.items || a.items_due != b.items_due {
+        "items"
+    } else {
+        "cycle"
+    }
+}
+
+/// The depth of the breadth-first search of the conformance, bounded so that the test stays within
+/// about a minute in a release build (`uv run just explore`).
+const BREADTH_DEPTH: u32 = 8;
+
+#[test]
+#[ignore = "the search of every configuration runs in a release build: uv run just explore"]
+fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
+    let found = breadth(BREADTH_DEPTH);
+    assert_eq!(found.report.failures, Vec::<String>::new());
+    let built: BTreeSet<TransitionId> = BUILT.iter().copied().collect();
+    assert_eq!(found.report.rows, built, "every built row is taken");
+    assert_eq!(
+        (
+            found.geneses,
+            found.worlds,
+            found.realised,
+            found.report.checked,
+            found.report.refusals,
+            found.claims_not_compared,
+            format!("{:?}", found.unrealisable),
+        ),
+        // Measured on 2026-12-20: 34.5 seconds in a release build at depth 8, 74.6 at depth 9.
+        (
+            32,
+            145_184,
+            145_184,
+            1_435_120,
+            200_832,
+            70_240,
+            "{}".to_owned()
+        ),
+    );
+}
