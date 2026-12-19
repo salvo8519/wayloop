@@ -195,7 +195,7 @@ runs again in the same pull request. Each adds, for its rows, the conformance te
 `state/transitions.rs` and `state/guards.rs` is checked before a release, not before the pull
 request of each task (plan rule 8; #471).
 
-- [ ] **T6a Decide claims and step requests from the explored table, and the genesis**
+- [x] **T6a Decide claims and step requests from the explored table, and the genesis**
   - Covers (also, #372): R52 with the codes of the floor, of the overrides and of the order of merge tiers, one error per entry, floor first; R53 with the defaults of the autonomy and of `limits.waived_roadmap_changes`; R65, the constant `ENABLED_AUTONOMY_PROFILES` listing only `supervised`; the function of R52 and `genesis` take the set of enabled profiles as a parameter, and the constant is passed only at the entry point, so that the tests cover both sets without changing the constant (#372, decided by the maintainer on 2026-11-29, review of #375, item 8); R45 for the tightening keys that would give a refused policy (review of #375, item 1), outside the slice with the configuration gate; `DEFAULT_SECURITY_SENSITIVE_PATHS` (review of #375, Q-B, decided by the maintainer on 2026-11-29); SPEC-0002 AC52, AC53, AC87, AC93.
   - Covers (also, #376): R73 (the entry checklist in readiness, `entry_checklist_incomplete`, and the area in `not_in_lane`), R78 and R52, R53 (`verify_checks_empty` in `genesis`, and the defaults of the new limits), R81 (the guard of I3 for `counter_review`, against every agent of `reanalysis`); SPEC-0002 AC103, AC108 (its `wayloop init` clause), AC111.
   - Covers: SPEC-0002 R1, R3, R4, R6 (level 1 on `issue_state` only, B2), R18 to R20, R41, R43 (claim), R44, R52, R53, R54 and R55 (`decide` reads the table of T14 and the predicates of T15 through the projection of step 0 of the order inside `decide`), the function `genesis` (S2), rows I0 to I4 (I2 with the claim at `merge` refused by readiness, N3), section Names of a checkout (`feat` while the task has no `branch_type`, Q16 and B10; worktree from `project_name` of the first `policy_set` and the code `project_name_invalid`, Q21 and N4), section Revisions; the acceptance criteria of T6a in `plan.md`. Issue: new issue (D1), part of #48.
@@ -208,6 +208,7 @@ request of each task (plan rule 8; #471).
     the limits and budgets is one table of the core; whichever of this task and SPEC-0004 T2
     lands first defines it, and the other imports it, never writing its own.
   - Moved to T6b (#48, decided by the orchestrator on 2026-12-19): the lenses that R8 and R11 require by tier for `lens_not_expected`, and the verification reserve of a dispatch of `review` (R29, AC79), with the review rows.
+  - Done on the branch of #48 (T6a), 2026-12-20: the conformance test runs on the worlds of the breadth-first search of the explorer under the 32 configurations, to depth 8 (145,184 worlds, 1,435,120 inputs compared, 34.5 seconds in a release build); the claims of a task without a coverage unit, which R73 refuses and the model accepts, are counted apart. The work exceeded size M.
   - Size: M. Maintainer (crates).
 
 - [ ] **T6b Decide the steps, their results and their retries**
