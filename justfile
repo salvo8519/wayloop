@@ -2,6 +2,10 @@
 
 # Floor of line coverage for the pure crates (wayloop-core, wayloop-schemas), in percent (docs/en/project/conventions.md, Code quality).
 pure_coverage_floor := "95"
+# Test-only code is not measured: the explorer of the state machine (`state/explore`, compiled for
+# tests only) runs in full only in release mode (`just explore`), and coverage holds the code that
+# ships to the floor, not the tests (#358).
+coverage_ignore := '/state/explore/'
 # The pure crates: no I/O, all decision logic and contract types (AGENTS.md, Repository map).
 pure_crates := "wayloop-core wayloop-schemas"
 # The Python of the process: scripts, their tests and the Claude Code hooks.
@@ -122,9 +126,13 @@ rustdoc:
 # the floor of the pure crates, and the process scripts (pytest-cov). `just coverage 100` tries a floor.
 coverage floor=pure_coverage_floor:
     cargo llvm-cov --workspace --no-report
-    cargo llvm-cov report --summary-only
+    just coverage-summary
     just coverage-floor {{floor}}
     python -m pytest tests/process --cov=scripts --cov-report=term
+
+# The line coverage of the last instrumented run, test-only code excluded.
+coverage-summary:
+    cargo llvm-cov report --summary-only --ignore-filename-regex '{{coverage_ignore}}'
 
 # Fails when the line coverage of a pure crate, measured by the last instrumented run, is below the
 # floor; each crate is held to the floor on its own, so one cannot hide the gaps of the other. The
@@ -133,8 +141,8 @@ coverage-floor floor=pure_coverage_floor:
     #!/usr/bin/env bash
     set -euo pipefail
     for crate in {{pure_crates}}; do
-        cargo llvm-cov report --package "$crate" --summary-only >/dev/null
-        cargo llvm-cov report --package "$crate" --summary-only --fail-under-lines {{floor}} >/dev/null || { echo "Line coverage of $crate is below the floor of {{floor}} percent: add the missing tests." >&2; exit 1; }
+        cargo llvm-cov report --package "$crate" --summary-only --ignore-filename-regex '{{coverage_ignore}}' >/dev/null
+        cargo llvm-cov report --package "$crate" --summary-only --ignore-filename-regex '{{coverage_ignore}}' --fail-under-lines {{floor}} >/dev/null || { echo "Line coverage of $crate is below the floor of {{floor}} percent: add the missing tests." >&2; exit 1; }
     done
 
 # The full enumerations of the explorer of the state machine (SPEC-0002 plan rule 10, task T15),

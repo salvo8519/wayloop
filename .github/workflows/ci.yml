@@ -149,7 +149,7 @@ jobs:
           {
             echo '### Line coverage of the Rust crates'
             echo '```'
-            cargo llvm-cov report --summary-only
+            uv run just coverage-summary
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Line coverage of the pure crates at or above their floor (justfile)
