@@ -62,7 +62,7 @@ milestones:
           - { issue: 191, title: "Plan the process and system skills, agents and hooks", status: done }
           - { issue: 220, title: "Plan one contract on every channel with translation adapters and a channel reconciler", status: done }
           - { issue: 242, title: "Plan the execution modes, loop continuation, batches and composed agents", status: done }
-          - { issue: 455, title: "The showcase image lives at a fixed, documented path", status: open }
+          - { issue: 455, title: "The showcase image lives at a fixed, documented path", status: done }
       - title: "Process parity with the project template"
         issue: 136
         labels: ["area:infra"]
