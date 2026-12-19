@@ -119,7 +119,7 @@ within the time budget of plan rule 10.
   - Depends on: T2b, T2c and T2d (the types above). Parallel with T4; not with T3, since both add a module to `crates/wayloop-core/src/lib.rs` (lanes of disjoint paths).
   - Size: M. Maintainer (crates).
 
-- [ ] **T15 Evaluate the table on a model of one issue: views, selectors, guards and the model step**
+- [x] **T15 Evaluate the table on a model of one issue: views, selectors, guards and the model step**
   - Covers (also, #372): the pure function of the effective set of person gates (R60) with the floor (R61), one predicate, read by the selectors of G7, I16 and I17 on the model; SPEC-0002 AC87.
   - Covers (also, #376): the model of the checklist of plan rule 10 (E9: three abstract items and the identities of the tier) and the predicates of R68 to R72, R78 (no required check in the floor), R79, R83 to R85 and R87 on the views.
   - Covers: SPEC-0002 R54 (`decide` takes the row, evaluates its guards and applies its effects, here on the model), R55, R6 (the two levels of guards and their order), R18 (pairs absent from the table), plan rules 4 and 10 (Model); SPEC-0002 AC1, its selector clause and a positive and a negative case of each guard, for every row of the slice, on the model. Issue: new issue (D1), part of #48.
