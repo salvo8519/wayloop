@@ -168,6 +168,11 @@ pub(crate) struct Edge {
     /// A person produced its action: an approval, an answer, an unblock, a stop or a change of
     /// status.
     pub(crate) person: bool,
+    /// Its action is an observation that the tracker or the CI delivers (a webhook), not one of
+    /// what a person does.
+    pub(crate) delivered: bool,
+    /// Its action is a result of the open dispatch.
+    pub(crate) result: bool,
     /// The position of its action among the actions of the state it leaves.
     pub(crate) action: usize,
 }
@@ -176,8 +181,21 @@ pub(crate) struct Edge {
 /// than I24, I34 and I36, reaches another `issue_state` or a state without one of their holds.
 /// A state that reaches one not expanded (the depth of the search) is not judged.
 pub(crate) fn e4(states: &[World], expanded: &[bool], edges: &[Edge]) -> Vec<usize> {
+    stuck(states, expanded, edges, |_| true)
+}
+
+/// E4 when an interruption takes some actions away: the states with no way out by the
+/// actions `kept` leaves, which a person, a lease expiry or a reconciliation must provide.
+/// Without the deliveries of the tracker and the CI, a lost webhook; without the results, the
+/// engine restarted in the middle of a step (#359, decided by the maintainer on 2026-12-19).
+pub(crate) fn stuck(
+    states: &[World],
+    expanded: &[bool],
+    edges: &[Edge],
+    kept: impl Fn(&Edge) -> bool,
+) -> Vec<usize> {
     let mut next: Vec<Vec<usize>> = vec![Vec::new(); states.len()];
-    for e in edges.iter().filter(|e| !e.excluded) {
+    for e in edges.iter().filter(|e| !e.excluded && kept(e)) {
         next[e.from].push(e.to);
     }
     let parts = components(&next);

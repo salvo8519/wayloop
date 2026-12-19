@@ -25,7 +25,7 @@ use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 
 use super::super::checklist::{checks_phase, confirmation};
-use super::super::transitions::{InputKind, ResultOutcome, Source, TransitionId};
+use super::super::transitions::{InputClass, InputKind, ResultOutcome, Source, TransitionId};
 use super::super::view::{Agent, Answer, AnswerOption, Head, InputView, ItemState, Tally};
 use super::model::{AGENT, base_input};
 use super::step::{Defect, ModelIssue, PERSON_REMOVES};
@@ -94,6 +94,26 @@ impl Action {
     }
 }
 
+impl Action {
+    /// Whether the action is an observation that the tracker or the CI delivers, a webhook, as
+    /// opposed to what a person does on the tracker.
+    pub(crate) fn delivered(&self) -> bool {
+        match self {
+            Self::Input(on, input) => {
+                on.class() == Some(InputClass::Observation)
+                    && !self.by_person()
+                    && input.input != InputName::UnblockRequested
+            }
+            Self::Push(_) | Self::ApproveMerge => false,
+        }
+    }
+
+    /// Whether the action is a result of the open dispatch.
+    pub(crate) fn is_result(&self) -> bool {
+        matches!(self, Self::Input(on, _) if on.class() == Some(InputClass::Result))
+    }
+}
+
 impl World {
     /// The state of the issue as a source of the table.
     pub(crate) fn source(&self) -> Source {
@@ -152,9 +172,12 @@ impl World {
     }
 }
 
-/// The input of `name` in `world`, every fact a guard reads holding, as [`base_input`] builds it.
+/// The input of `name` in `world`, every fact a guard reads holding, as [`base_input`] builds it,
+/// except that the sender holds the checkout only while the issue is checked out.
 fn input(world: &World, name: InputName) -> InputView {
-    base_input(name, world.source(), &world.model.view)
+    let mut input = base_input(name, world.source(), &world.model.view);
+    input.sender_holds_checkout = world.model.view.checked_out;
+    input
 }
 
 /// The kind and the input of `name`, taken as an input of its own name.

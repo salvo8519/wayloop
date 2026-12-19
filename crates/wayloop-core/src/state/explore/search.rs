@@ -14,7 +14,7 @@ use super::super::transitions::{InputKind, ResultInput, TransitionId, counts_a_t
 use super::super::view::{IssueView, ItemState, ItemView};
 use super::environment::{Action, World, actions};
 use super::model::PERSON_GATES;
-use super::properties::{Edge, Failure, e1, e2, e4, e5, excluded, on_step};
+use super::properties::{Edge, Failure, e1, e2, e4, e5, excluded, on_step, stuck};
 use super::step::{Defect, ModelIssue, step_planted};
 use crate::test_support::SplitMix64;
 
@@ -354,20 +354,30 @@ pub(crate) fn explore(initial: World, depth: u32, defect: Defect) -> Report {
                         && states[to].model.view.dispatch_open,
                     action: position,
                     person: action.by_person(),
+                    delivered: action.delivered(),
+                    result: action.is_result(),
                 });
             }
         }
         at += 1;
     }
-    for stuck in e4(&states, &expanded, &edges) {
-        let f = Failure {
-            property: "E4",
-            what: format!("stuck at {:?}", states[stuck].model.view.state),
-        };
-        report
-            .failures
-            .entry(f)
-            .or_insert_with(|| sequence(&parent, stuck));
+    let lost: Vec<usize> = stuck(&states, &expanded, &edges, |e| !e.delivered);
+    let restarted: Vec<usize> = stuck(&states, &expanded, &edges, |e| !e.result);
+    for (property, found) in [
+        ("E4", e4(&states, &expanded, &edges)),
+        ("E4 lost webhook", lost),
+        ("E4 restart", restarted),
+    ] {
+        for at in found {
+            let f = Failure {
+                property,
+                what: format!("stuck at {:?}", states[at].model.view.state),
+            };
+            report
+                .failures
+                .entry(f)
+                .or_insert_with(|| sequence(&parent, at));
+        }
     }
     for part in e5(&states, &edges) {
         let first = part.iter().copied().min().unwrap_or(0);
@@ -414,6 +424,13 @@ pub(crate) fn walks(
                 break;
             }
             let action = &all[random.below(all.len() as u64)];
+            if let Some(f) = redelivered(&world, action, defect) {
+                report.failures.entry(f).or_insert_with(|| {
+                    let mut p = path.clone();
+                    p.push(label(action));
+                    p
+                });
+            }
             let mut next = successors(&world, action, defect);
             if next.is_empty() {
                 break;
@@ -489,6 +506,28 @@ fn cycle(
         }
     }
     Vec::new()
+}
+
+/// An observation delivered twice (a duplicated webhook) carries an `external_id` already
+/// recorded: I0 takes it and the world stays as it is (R33; #359, interruption (a)). A failure
+/// when it does not.
+fn redelivered(world: &World, action: &Action, defect: Defect) -> Option<Failure> {
+    let Action::Input(on, input) = action else {
+        return None;
+    };
+    if on.class() != Some(super::super::transitions::InputClass::Observation) {
+        return None;
+    }
+    let mut again = input.clone();
+    again.external_id_recorded = true;
+    let next = successors(world, &Action::Input(*on, again), defect);
+    let unchanged = next.len() == 1
+        && next[0].row == Some(TransitionId::I0)
+        && next[0].world.model == world.model;
+    (!unchanged).then(|| Failure {
+        property: "E1 duplicated webhook",
+        what: format!("{} delivered twice changes the issue", on.id()),
+    })
 }
 
 /// The actions from the initial state to state `at`.
