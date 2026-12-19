@@ -1139,3 +1139,69 @@ fn each_hold_removed_is_removed_by_its_event_while_other_holds_remain() {
     assert!(issue(&state).holds.is_empty());
     state.check_invariants().unwrap();
 }
+
+/// The issue held by a question `lane_overlap` on the lane `lane-b` and the path `src/b.rs`, then
+/// answered with `option`.
+fn overlap_answered(option: &str) -> State {
+    let mut script = claimed();
+    let opened = script.len() as u64;
+    script.push((
+        "gate_opened",
+        Value::Null,
+        json!({"kind": "question", "question": {"category": "lane_overlap", "text": "Overlap.",
+            "options": ["proceed", "rebuild", "wait"], "lane": "lane-b", "paths": ["src/b.rs"]}}),
+    ));
+    script.push((
+        "issue_blocked",
+        Value::Null,
+        json!({"reason": "question", "gate": hash(opened + 1)}),
+    ));
+    script.push((
+        "question_answered",
+        observed(800),
+        json!({"gate": hash(opened + 1), "text": "Go.", "option": option, "by": "@salvo8519"}),
+    ));
+    script.push((
+        "hold_removed",
+        observed(800),
+        json!({"reason": "question", "gate": hash(opened + 1), "issue_state": "claim"}),
+    ));
+    script.push((
+        "issue_unblocked",
+        observed(800),
+        json!({"removed": "question", "resumed_at": "claim"}),
+    ));
+    folded(&numbered(&script))
+}
+
+#[test]
+fn the_answers_to_a_lane_overlap_set_the_accepted_overlaps_or_the_awaited_lane() {
+    // R85 (#48, decided by the maintainer on 2026-12-19): `proceed` adds the pairs of the lane
+    // and of each path of the question to `accepted_overlaps`; `wait` sets `awaited_lane`, which
+    // the next checkout clears.
+    let proceed = overlap_answered("proceed");
+    let i = issue(&proceed);
+    assert_eq!(
+        i.accepted_overlaps.iter().collect::<Vec<_>>(),
+        [&(
+            ToolName::new("lane-b"),
+            serde_json::from_value(json!("src/b.rs")).unwrap()
+        )]
+    );
+    assert_eq!(i.awaited_lane, None);
+    let wait = overlap_answered("wait");
+    assert_eq!(issue(&wait).awaited_lane, Some(ToolName::new("lane-b")));
+    assert!(wait.view(issue_number()).unwrap().awaited_lane);
+    wait.check_invariants().unwrap();
+    let again = apply(
+        wait,
+        &event(
+            99,
+            "checkout_acquired",
+            true,
+            &command(),
+            &json!({"holder": "agent-1", "executor": "fake", "branch": "feat/12-x", "worktree": "wayloop-12"}),
+        ),
+    );
+    assert_eq!(issue(&again).awaited_lane, None);
+}

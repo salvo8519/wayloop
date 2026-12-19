@@ -523,6 +523,9 @@ pub enum Effect {
     TurnsBelowLimit,
     /// `awaited_lane` set to the lane of the question (table Holds: the answer `wait`, R85).
     AwaitedLaneSet,
+    /// The pairs of the lane and of each path of the question added to `accepted_overlaps`
+    /// (table Holds: the answer `proceed`, R85; #48, decided by the maintainer on 2026-12-19).
+    OverlapsAccepted,
     /// `no_unit_acknowledged` set (table Holds: the answer to the question of I46, R49).
     NoUnitAcknowledged,
     /// The lease of the session extended (S4).
@@ -672,6 +675,7 @@ impl Effect {
             | Self::RetriesReset
             | Self::TurnsBelowLimit
             | Self::AwaitedLaneSet
+            | Self::OverlapsAccepted
             | Self::NoUnitAcknowledged
             | Self::LeaseExtended
             | Self::ForInput(..)

@@ -745,10 +745,12 @@ impl Run {
                 self.counted.push(effect);
             }
             // No predicate and no row of one issue reads these in the model.
+            // The model holds no lane and no path: `accepted_overlaps` is a fact of the state.
             Effect::FailuresReset
             | Effect::ReviewAbandoned
             | Effect::LeaseExtended
-            | Effect::PullRequestStepCompleted => {}
+            | Effect::PullRequestStepCompleted
+            | Effect::OverlapsAccepted => {}
             Effect::ItemsDueSet => {
                 v.items_due = v
                     .items

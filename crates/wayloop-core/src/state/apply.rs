@@ -49,7 +49,7 @@ use super::conditions::ConditionId;
 use super::holds::{self, Removal};
 use super::model::{
     Caused, ChangedPaths, Checkout, ChecksWait, ClosedPullRequest, Dispatch, Gate, GateState, Hold,
-    Issue, LastEvent, MergeGate, Policy, PullRequest, Session, State,
+    Issue, LastEvent, MergeGate, Overlap, Policy, PullRequest, Session, State,
 };
 use super::rules::Cycle;
 use super::selectors::SelectorId;
@@ -257,6 +257,7 @@ impl State {
                             effects: &[Effect::DispatchCancelled],
                             to: &[],
                         },
+                        None,
                     );
                     i.holds.clear();
                     i.closed_pull_request = None;
@@ -441,6 +442,12 @@ impl State {
                 issue: event.issue,
                 question,
                 state: GateState::Pending,
+                overlap: opened.question.as_ref().and_then(|q| {
+                    Some(Overlap {
+                        lane: q.lane.clone()?,
+                        paths: q.paths.as_ref()?.items().to_vec(),
+                    })
+                }),
             },
         );
         if let Some(i) = self.issue_mut(event.issue) {
@@ -489,6 +496,10 @@ impl State {
     /// question is removed by its `hold_removed`, which records the target of the answer.
     fn question_answered(&mut self, number: Option<IssueNumber>, answered: &QuestionAnswered) {
         let question = self.question_of(&answered.gate);
+        let overlap = self
+            .gates
+            .get(&answered.gate)
+            .and_then(|g| g.overlap.clone());
         let option = answered
             .option
             .as_ref()
@@ -497,7 +508,7 @@ impl State {
             return;
         };
         if let Some(question) = question {
-            removal_effects(issue, holds::answer(question, option));
+            removal_effects(issue, holds::answer(question, option), overlap.as_ref());
         }
     }
 
@@ -533,6 +544,7 @@ impl State {
             worktree: acquired.worktree.clone(),
         }));
         issue.base_moved = false;
+        issue.awaited_lane = None;
         if resumes {
             issue.verified_head = None;
             let _gap = issue.reopen_items(IssueStep::Build);
@@ -794,7 +806,7 @@ fn position(id: ItemId) -> Option<usize> {
 /// The effects of the removal of a hold or of the answer to a question (table Holds) that change
 /// the state of the issue; their targets (`removal.to`) are recorded by `hold_removed`, and the effects on
 /// the counters against their limits are facts of other events (`limits_set`, `step_started`).
-fn removal_effects(issue: &mut Issue, removal: Removal) {
+fn removal_effects(issue: &mut Issue, removal: Removal, overlap: Option<&Overlap>) {
     for effect in removal.effects {
         match effect {
             Effect::AttemptsReset => {
@@ -816,11 +828,16 @@ fn removal_effects(issue: &mut Issue, removal: Removal) {
                 issue.holds.insert((*reason, None), Hold { code: None });
             }
             Effect::NoUnitAcknowledged => issue.no_unit_acknowledged = true,
-            // Set from the lane of the question, which the payload of `gate_opened` does not
-            // carry yet (open question of #48 on `awaited_lane` and `accepted_overlaps`).
-            Effect::AwaitedLaneSet
+            Effect::AwaitedLaneSet => issue.awaited_lane = overlap.map(|o| o.lane.clone()),
+            Effect::OverlapsAccepted => {
+                if let Some(o) = overlap {
+                    issue
+                        .accepted_overlaps
+                        .extend(o.paths.iter().map(|p| (o.lane.clone(), p.clone())));
+                }
+            }
             // The turns are counted by `step_started`; the limit is the recorded one.
-            | Effect::TurnsBelowLimit
+            Effect::TurnsBelowLimit
             | Effect::CheckedOut
             | Effect::Released
             | Effect::DispatchOpened
@@ -907,7 +924,7 @@ fn hold_removed(issue: &mut Issue, removed: &HoldRemoved) {
         .remove(&(removed.reason, removed.gate.clone()))
         .is_some();
     if held && removed.reason != HoldReason::Question {
-        removal_effects(issue, holds::removal(removed.reason));
+        removal_effects(issue, holds::removal(removed.reason), None);
     }
     move_to(issue, removed.issue_state);
 }
@@ -959,6 +976,7 @@ fn returns_from_review(issue: &mut Issue, head: super::view::Head) {
                 effects: &[Effect::DispatchCancelled],
                 to: &[],
             },
+            None,
         );
         issue.verified_head = None;
         move_to(issue, IssueState::Step(IssueStep::Verify));

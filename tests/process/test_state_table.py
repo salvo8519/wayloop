@@ -1431,9 +1431,9 @@ HOLD_REMOVALS: dict[str, tuple[int, tuple[tuple[str, tuple[str, ...], tuple[str,
 
 # The answers that change the state, read from the last column of the row `question` of the table
 # Holds, as `state_table.rs` writes `ANSWERS`: `<category>:<option>`, or `any` for every option.
-# The answer `proceed` adds to `accepted_overlaps`, which the model of one issue does not hold, and
-# the answer to `needs_validation` of I38 keeps the issue at `review`: neither changes the state
-# the views hold.
+# The answer `proceed` adds to `accepted_overlaps`, a field of the state that the model of one
+# issue does not hold (#48, decided by the maintainer on 2026-12-19); the answer to
+# `needs_validation` of I38 keeps the issue at `review` and changes nothing.
 ANSWER_PHRASES: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...] = (
     (
         r"answer `retry` sets `attempt` to 1, resets `failures` and moves the issue to `build` from"
@@ -1450,6 +1450,12 @@ ANSWER_PHRASES: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...] = 
     ),
     (r"answer `rebuild`.*?moves the issue to `build`", "lane_overlap:rebuild", (), ("build",)),
     (r"answer `wait`.*?sets `awaited_lane`", "lane_overlap:wait", ("awaited_lane_set",), ()),
+    (
+        r"answer `proceed` adds the paths and the lane of the question to `accepted_overlaps`",
+        "lane_overlap:proceed",
+        ("overlaps_accepted",),
+        (),
+    ),
     (
         r"for `needs_validation` of I46.*?the answer sets `no_unit_acknowledged`",
         "no_coverage_unit:any",

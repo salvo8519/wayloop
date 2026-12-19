@@ -749,9 +749,7 @@ mod projection {
                 .values()
                 .any(|h| h.code == Some(ReconciliationCode::StatusChangeUnapproved)),
             base_moved: issue.base_moved,
-            // Set from the lane of a question `lane_overlap` answered `wait`, which no payload
-            // of the slice carries yet (open question of #48).
-            awaited_lane: false,
+            awaited_lane: issue.awaited_lane.is_some(),
             counter_review_skipped: skips(area_tier, IssueStep::CounterReview),
             counters: counters(state, issue),
             budget_available: budget_available(state, task),
@@ -945,12 +943,27 @@ mod projection {
             .as_ref()
             .zip(task.area.as_ref())
             .is_some_and(|(p, area)| p.rules.areas.items().iter().any(|a| a.name == *area));
-        let lane_free = lanes.first().is_some_and(|lane| {
+        let free = |lane: &wayloop_schemas::event::machine::Lane| {
             lane.issues
                 .iter()
                 .filter(|other| **other != number)
                 .all(|other| !state.issues.get(other).is_some_and(occupies_lane))
+        };
+        // R85: the lane an answer `wait` awaits is free too.
+        let awaited = state
+            .issues
+            .get(&number)
+            .and_then(|i| i.awaited_lane.as_ref());
+        let awaited_free = awaited.is_none_or(|name| {
+            state
+                .plan
+                .sprint
+                .iter()
+                .flat_map(|s| s.lanes.iter())
+                .filter(|lane| lane.name == *name)
+                .all(free)
         });
+        let lane_free = lanes.first().is_some_and(|lane| free(lane)) && awaited_free;
         Readiness {
             task_approved: APPROVED.contains(&task.status),
             plan_approved: epic.is_none_or(|e| status_in(state, e, &APPROVED))

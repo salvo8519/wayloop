@@ -98,6 +98,12 @@ names, and the other members are refused: the evidence of a check names its `for
 (`head_sha`, `red_commit` or `citations`), and an approval names what it `approves` (`gate` or
 `status_change`).
 
+The question of a gate of kind `question` names, for the category `lane_overlap`, the `lane`
+whose active work the changed paths overlap and the overlapping `paths`, at least one; both are
+refused for any other category. Every removal of a hold is recorded by `hold_removed`, with the
+reason of the hold, its gate for a question, and the state of the issue after the input; the
+removal of the last hold is followed by `issue_unblocked`.
+
 A version, once released, changes only additively: a new optional input member, a new output
 member, a new `enum` value. Any other change is a new version, published beside the earlier
 one, which never changes. Clients accept members and `enum` values they do not know

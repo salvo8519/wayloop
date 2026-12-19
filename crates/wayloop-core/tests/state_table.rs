@@ -362,6 +362,7 @@ fn effect(effect: Effect) -> Vec<String> {
         Effect::RetriesReset => "retries_reset",
         Effect::TurnsBelowLimit => "turns_below_limit",
         Effect::AwaitedLaneSet => "awaited_lane_set",
+        Effect::OverlapsAccepted => "overlaps_accepted",
         Effect::NoUnitAcknowledged => "no_unit_acknowledged",
         Effect::ForInput(on, inner) => {
             let on = input(on);

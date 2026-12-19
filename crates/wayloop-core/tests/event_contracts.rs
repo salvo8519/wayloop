@@ -303,7 +303,8 @@ fn payloads() -> Vec<(&'static str, Value)> {
                 "kind": "question",
                 "question": {
                     "category": "lane_overlap", "text": "crates/b/x.rs is in lane B.",
-                    "options": ["proceed", "rebuild", "wait"]
+                    "options": ["proceed", "rebuild", "wait"],
+                    "lane": "lane-b", "paths": ["crates/b/x.rs"]
                 }
             }),
         ),
@@ -352,7 +353,8 @@ fn payloads() -> Vec<(&'static str, Value)> {
                 "kind": "question",
                 "question": {
                     "category": "lane_overlap", "text": "crates/b/x.rs is in lane B.",
-                    "options": ["proceed", "rebuild", "wait"]
+                    "options": ["proceed", "rebuild", "wait"],
+                    "lane": "lane-b", "paths": ["crates/b/x.rs"]
                 },
                 "resolution": "rebuild", "profile": "delegated", "critical": true,
                 "policy_revision": HASH, "policy_approved_by": "@example-owner"
@@ -1042,6 +1044,13 @@ fn the_members_of_the_pattern_audit_are_required_with_their_condition() {
             json!({"kind": "question", "question": {"category": "methodology_choice", "text": "Which?", "options": []}}),
             vec!["question/redo_turns"],
         ),
+        // R85 (#48, decided by the maintainer on 2026-12-19): a `lane_overlap` names its lane
+        // and its overlapping paths.
+        (
+            "gate_opened",
+            json!({"kind": "question", "question": {"category": "lane_overlap", "text": "Overlap.", "options": ["proceed", "rebuild", "wait"]}}),
+            vec!["question/lane", "question/paths"],
+        ),
         // ADR 0009 C4: a choice is a discriminant and the member it names (#393, decided by
         // the maintainer on 2026-11-30).
         (
@@ -1231,12 +1240,25 @@ fn machine_rule_cases() -> Vec<RuleCase> {
 fn gate_rule_cases() -> Vec<RuleCase> {
     let question =
         json!({"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A."]});
+    let overlap = |lane: Value, paths: Value| {
+        json!({"kind": "question", "question": {"category": "lane_overlap", "text": "Overlap.",
+            "options": ["proceed", "rebuild", "wait"], "lane": lane, "paths": paths}})
+    };
     vec![
         (
             "gate_opened",
             json!({"kind": "brief", "subject": "BRIEF-0001", "question": question}),
             true,
         ),
+        // R85 (#48, decided by the maintainer on 2026-12-19): the lane and the paths only for
+        // `lane_overlap`, and at least one path.
+        (
+            "gate_opened",
+            json!({"kind": "question", "question": {"category": "decision", "redo_turns": 3,
+                "text": "Which?", "options": ["A."], "lane": "lane-b", "paths": ["a.rs"]}}),
+            true,
+        ),
+        ("gate_opened", overlap(json!("lane-b"), json!([])), true),
         (
             "gate_opened",
             json!({"kind": "brief", "subject": "BRIEF-0001", "configuration": {"limits": {"lease_minutes": 1}}}),

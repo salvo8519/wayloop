@@ -625,9 +625,20 @@ pub struct Question {
     /// the `cost_if_wrong` of a ruling, which is a text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub redo_turns: Option<RedoTurns>,
+    /// The lane of the sprint whose active work the changed paths of the issue overlap, which
+    /// the answer `wait` awaits; required for the category `lane_overlap`, absent otherwise
+    /// (R85; #48, decided by the maintainer on 2026-12-19).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lane: Option<ToolName>,
+    /// The changed paths of the issue that overlap that lane, which the answer `proceed`
+    /// accepts, sorted by code point, each once, at least one; required for the category
+    /// `lane_overlap`, absent otherwise (R85; #48, decided by the maintainer on 2026-12-19).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paths: Option<SortedSet<ProjectPath>>,
 }
 
-/// The rules of a question: the `redo_turns` of the categories that take them.
+/// The rules of a question: the `redo_turns` of the categories that take them, the lane and the
+/// paths of a `lane_overlap`.
 fn question_rules(schema: &mut Schema) {
     let categories: Vec<&str> = QuestionCategory::ALL
         .into_iter()
@@ -635,6 +646,12 @@ fn question_rules(schema: &mut Schema) {
         .map(QuestionCategory::id)
         .collect();
     rules::require_if_in(schema, "category", &categories, &["redo_turns"]);
+    rules::require_if_equals(
+        schema,
+        "category",
+        QuestionCategory::LaneOverlap.id(),
+        &["lane", "paths"],
+    );
 }
 
 impl Question {
@@ -650,6 +667,15 @@ impl Question {
         rule(
             self.redo_turns.is_none() || self.category.takes_redo_turns(),
             "redo_turns is given only for the categories decision and methodology_choice",
+        )?;
+        let overlap = self.category == QuestionCategory::LaneOverlap;
+        rule(
+            self.lane.is_some() == overlap && self.paths.is_some() == overlap,
+            "lane and paths are given exactly for the category lane_overlap",
+        )?;
+        rule(
+            self.paths.as_ref().is_none_or(|p| !p.items().is_empty()),
+            "the paths of a lane_overlap question hold at least one path",
         )
     }
 }

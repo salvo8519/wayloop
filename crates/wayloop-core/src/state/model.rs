@@ -133,6 +133,18 @@ pub struct Gate {
     pub question: Option<HeldQuestion>,
     /// Its state.
     pub state: GateState,
+    /// The lane and the paths of a question `lane_overlap` (R85).
+    pub overlap: Option<Overlap>,
+}
+
+/// The lane and the overlapping paths that a question `lane_overlap` names (R85; #48, decided by
+/// the maintainer on 2026-12-19).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Overlap {
+    /// The lane whose active work the changed paths overlap.
+    pub lane: ToolName,
+    /// The overlapping paths.
+    pub paths: Vec<ProjectPath>,
 }
 
 /// The checkout of an issue (`checkout_acquired`).
@@ -405,6 +417,12 @@ pub struct Issue {
     pub cancelled_dispatches: BTreeMap<DispatchRef, Option<SessionId>>,
     /// `lane_yielded` (R89).
     pub lane_yielded: bool,
+    /// `accepted_overlaps`: the pairs of a lane and a path accepted by the answer `proceed`
+    /// (R85).
+    pub accepted_overlaps: BTreeSet<(ToolName, ProjectPath)>,
+    /// `awaited_lane`: the lane of a question `lane_overlap` answered `wait`, until the next
+    /// checkout of the issue (R85).
+    pub awaited_lane: Option<ToolName>,
     /// `base_moved` (R91).
     pub base_moved: bool,
     /// `checks_wait` (R38).
@@ -451,6 +469,8 @@ impl Default for Issue {
             items_due: BTreeSet::new(),
             cancelled_dispatches: BTreeMap::new(),
             lane_yielded: false,
+            accepted_overlaps: BTreeSet::new(),
+            awaited_lane: None,
             base_moved: false,
             checks_wait: None,
             agent_questions: 0,

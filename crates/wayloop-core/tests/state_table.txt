@@ -208,6 +208,7 @@ hold stopped_by_policy | person yes | effects attempts_reset | to if:at_build_or
 hold awaiting_valid_block | person yes | effects - | to -
 answer repeated_failure:retry | effects attempts_reset | to if:at_build_or_later/build
 answer repeated_failure:stop | effects hold:stopped_by_person | to -
+answer lane_overlap:proceed | effects overlaps_accepted | to -
 answer lane_overlap:rebuild | effects - | to build
 answer lane_overlap:wait | effects awaited_lane_set | to -
 answer no_coverage_unit:any | effects no_unit_acknowledged | to -

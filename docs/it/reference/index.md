@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: fa4f4ea53d32
+source_hash: 26a5c92d23b1
 ---
 # Riferimento
 
@@ -100,6 +100,12 @@ formato con nome `requirement-ref`. Una scelta tra membri è scritta come un dis
 membro che esso nomina, e gli altri membri sono rifiutati: la prova di una spunta nomina la
 sua `form` (`head_sha`, `red_commit` o `citations`), e un'approvazione nomina ciò che approva,
 `approves` (`gate` o `status_change`).
+
+La domanda di un gate di tipo `question` nomina, per la categoria `lane_overlap`, la corsia
+(`lane`) del cui lavoro attivo i percorsi modificati si sovrappongono e i percorsi sovrapposti
+(`paths`), almeno uno; entrambi sono rifiutati per ogni altra categoria. Ogni rimozione di un
+blocco è registrata da `hold_removed`, con il motivo del blocco, il suo gate per una domanda e lo
+stato dell'issue dopo l'input; la rimozione dell'ultimo blocco è seguita da `issue_unblocked`.
 
 Una versione, una volta rilasciata, cambia solo in modo additivo: un nuovo membro facoltativo
 di input, un nuovo membro di output, un nuovo valore di `enum`. Ogni altra modifica è una nuova
