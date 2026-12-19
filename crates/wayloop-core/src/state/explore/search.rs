@@ -189,9 +189,12 @@ pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<
         next.remote = input.head;
     }
     let ids: Vec<TransitionId> = step.applied.iter().map(|a| a.row.id).collect();
-    let grows = growth(world, &ids, input.step);
+    let grows = growth(world, &ids, input.step)
+        && !(defect == Defect::NothingPushed && ids == [TransitionId::I31]);
+    let lease =
+        ids.contains(&TransitionId::I31) && view.dispatch_open && defect != Defect::NothingPushed;
     let mut out = Vec::new();
-    for reached in counters(&next, &ids, input.step) {
+    for reached in counters(&next, &ids, input.step, lease) {
         let mut f = failures.clone();
         f.extend(e2(&reached));
         out.push(Successor {
@@ -218,20 +221,23 @@ fn plain(world: World, growth: bool) -> Successor {
 }
 
 /// Whether the rows `ids` grow a counter: a turn (an executor step started, I3), an attempt
-/// (I11, I14, I19, I20, I52), a retry (I28) or an agent question (I27).
-fn growth(_world: &World, ids: &[TransitionId], step: Option<wayloop_schemas::IssueStep>) -> bool {
-    ids.iter().any(|id| {
-        matches!(
-            id,
-            TransitionId::I11
-                | TransitionId::I14
-                | TransitionId::I19
-                | TransitionId::I20
-                | TransitionId::I52
-                | TransitionId::I28
-                | TransitionId::I27
-        ) || (*id == TransitionId::I3 && step.is_some_and(counts_a_turn))
-    })
+/// (I11, I14, I19, I20, I52, and I31 when the lease closes a dispatch), a retry (I28) or an
+/// agent question (I27).
+fn growth(world: &World, ids: &[TransitionId], step: Option<wayloop_schemas::IssueStep>) -> bool {
+    let lease = ids.contains(&TransitionId::I31) && world.model.view.dispatch_open;
+    lease
+        || ids.iter().any(|id| {
+            matches!(
+                id,
+                TransitionId::I11
+                    | TransitionId::I14
+                    | TransitionId::I19
+                    | TransitionId::I20
+                    | TransitionId::I52
+                    | TransitionId::I28
+                    | TransitionId::I27
+            ) || (*id == TransitionId::I3 && step.is_some_and(counts_a_turn))
+        })
 }
 
 /// The worlds after a counter of the issue grows: below its limit it may stay below or reach it.
@@ -239,6 +245,7 @@ fn counters(
     next: &World,
     ids: &[TransitionId],
     step: Option<wayloop_schemas::IssueStep>,
+    lease: bool,
 ) -> Vec<World> {
     let mut out = vec![next.clone()];
     let c = &next.model.view.counters;
@@ -253,7 +260,7 @@ fn counters(
                 | TransitionId::I52
         )
     });
-    if attempt && !c.attempts_at_limit {
+    if (attempt || lease) && !c.attempts_at_limit {
         flips.push(|w| w.model.view.counters.attempts_at_limit = true);
     }
     if ids.contains(&TransitionId::I28) && !c.retries_at_limit {
@@ -718,10 +725,8 @@ mod tests {
         assert_eq!(hits, [0, 0]);
     }
 
-    /// The counterexamples the searches above find on the table as written, each reported to
-    /// the maintainer by #359 on 2026-12-19 with its shortest sequence and its cycle: at `claim`,
-    /// the dispatch of the step opened, the lease ended (I31 cancels it and releases the issue),
-    /// the issue claimed again (I2), with no counter growing, since `claim` counts no turn and
-    /// an ended lease is no failure.
-    const AWAITING: &[(&str, &str)] = &[("E5", "a loop through {Step(Claim)}")];
+    /// The counterexamples the searches above find on the table as written, each awaiting the
+    /// maintainer: none since the decisions of 2026-12-19 (#359), the last of which counts an
+    /// expired lease of a dispatch as a failed attempt.
+    const AWAITING: &[(&str, &str)] = &[];
 }

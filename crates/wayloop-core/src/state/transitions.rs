@@ -1539,8 +1539,16 @@ pub const TRANSITIONS: &[Transition] = &[
         from: N,
         input: &[InputKind::LeaseEnded],
         selectors: &[Select::Is(Sel::LeaseEndReached)],
-        effects: &[Effect::Released, Effect::DispatchCancelled],
-        records: &[ev!(CheckoutReleased), ev!(ArtifactStatusChanged)],
+        effects: &[
+            Effect::Released,
+            Effect::DispatchCancelled,
+            Effect::AttemptPlusOne,
+        ],
+        records: &[
+            ev!(CheckoutReleased),
+            ev!(AttemptFailed),
+            ev!(ArtifactStatusChanged),
+        ],
         ..ROW
     },
     Transition {

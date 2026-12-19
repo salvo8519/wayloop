@@ -2087,12 +2087,15 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
 
 /// The facts that the enumeration of the step varies beyond those of the selection, so that a
 /// guard that the base views leave false holds in some state and every row is stepped: the
-/// checkout of the session at its end (S2, I30), the changed paths at `verified_head` for a
+/// checkout of the session at its end (S2, I30) and the dispatch an expired lease closes (I31), the changed paths at `verified_head` for a
 /// request of `review` (I3, I46), the items a result refutes (I52), and the holds that an
 /// observation of changed paths removes (I43, I48, I50 under I53).
 fn step_reads(on: InputKind) -> &'static [Dim] {
     [
-        (InputName::SessionEndRequested, &[Dim::SessionCheckout][..]),
+        (
+            InputName::SessionEndRequested,
+            &[Dim::SessionCheckout, Dim::Dispatch][..],
+        ),
         (InputName::StepRequested, &[Dim::MergeFacts, Dim::Heads]),
         (InputName::StepResult, &[Dim::Items]),
         (InputName::BranchChangesObserved, &[Dim::Holds]),
@@ -2385,4 +2388,58 @@ fn an_unblock_that_names_no_hold_removes_every_hold_a_person_may_remove() {
     );
     assert!(found.model.closed.is_none());
     assert!(found.problems.is_empty(), "{:?}", found.problems);
+}
+
+#[test]
+fn an_expired_lease_of_a_dispatch_counts_a_failed_attempt() {
+    // I31 (#359, decided by the maintainer on 2026-12-19): the end of a lease that closes a
+    // dispatch counts a failed attempt toward the limits of R27; without a dispatch it counts
+    // nothing; at the limits, I12 with I31 its failing row holds the issue with the question
+    // `repeated_failure`.
+    use wayloop_schemas::state::HoldReason;
+    let lease = |dispatch: usize, at_limits: bool| {
+        step_after(
+            at_step(IssueStep::Claim),
+            InputKind::LeaseEnded,
+            |i, n| {
+                Dim::Dispatch.set(dispatch, i, n);
+                Dim::LeaseEnd.set(1, i, n);
+                i.checked_out = true;
+                i.counters.attempts_at_limit = at_limits;
+            },
+            |_| {},
+        )
+    };
+    let counted = lease(1, false);
+    assert_eq!(counted.row, TransitionId::I31);
+    assert_eq!(
+        recorded(&counted),
+        [
+            "checkout_released",
+            "attempt_failed",
+            "artifact_status_changed"
+        ]
+    );
+    assert!(!counted.model.view.dispatch_open && !counted.model.view.checked_out);
+    let idle = lease(0, false);
+    assert_eq!(
+        recorded(&idle),
+        ["checkout_released", "artifact_status_changed"]
+    );
+    let limits = lease(1, true);
+    assert_eq!(limits.row, TransitionId::I12);
+    assert_eq!(limits.state, at_step(IssueStep::Build));
+    assert_eq!(
+        recorded(&limits),
+        [
+            "checkout_released",
+            "attempt_failed",
+            "gate_opened",
+            "issue_blocked"
+        ]
+    );
+    assert!(limits.model.view.holds.contains(&HoldReason::Question));
+    assert_eq!(limits.model.questions, [QuestionCategory::RepeatedFailure]);
+    let problems = super::step::check(&limits);
+    assert!(problems.is_empty(), "{problems:?}");
 }

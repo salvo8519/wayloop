@@ -70,8 +70,8 @@ impl Action {
     /// Whether a person produces the action: an approval, an answer, an unblock, a stop, a
     /// change of status, the approval of the merge gate; and the observations of what a person
     /// does on the tracker, which the tracker only reports: a pull request closed, reopened,
-    /// reviewed or merged, an issue closed, a tracker block edited into an invalid one (a reading
-    /// of #359, 2026-12-19, for the maintainer to confirm).
+    /// reviewed or merged, an issue closed, a tracker block edited into an invalid one (#359,
+    /// decided by the maintainer on 2026-12-19).
     pub(crate) fn by_person(&self) -> bool {
         match self {
             Self::ApproveMerge => true,

@@ -437,7 +437,12 @@ task applies them, and the review checks them.
         of a cycle is confirmed by the maintainer on 2026-11-28 (criterion: stability and
         maintainability). A cycle that needs an action of a person at every turn (an approval,
         an answer, an unblock, a stop, a change of status) does not count: E5 counts only the
-        cycles driven by the engine, the agents and the external actors, the CI and the tracker
+        cycles driven by the engine, the agents and the external actors, the CI and the tracker;
+        an observation of what a person does on the tracker (a pull request closed, reopened,
+        reviewed or merged, an issue closed, a tracker block edited) is an action of that
+        person, for E4 and E5 alike {D}; and an expired lease of a dispatch counts a failed
+        attempt toward the limits of R27 (I31), so that no loop of a dispatch and its lease
+        repeats without bound
         (#359, decided by the maintainer on 2026-12-19).
       - The model of the gate machine for E6, the two sessions with S1 to S6 and invariant 6,
         and invariants 5 and 8 are explored by T16b, which T7b and T7c (gates, sessions and

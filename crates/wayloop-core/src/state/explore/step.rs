@@ -56,10 +56,12 @@
 //! 17. I44: the row of the checks only at `verified_head` with no head pending; the move of I39
 //!     under `moved_after_verify`.
 //! 18. I46: the hold `question` it enters is the question of I46, which I43 and I48 withdraw.
-//! 19. I52: the step that checked the earliest refuted item; `verified_head` cleared only for a
+//! 19. I31: `attempt_failed`, with an attempt toward the limits of R27 and I12 at them, only
+//!     when the expired lease closes a dispatch (#359, decided by the maintainer on 2026-12-19).
+//! 20. I52: the step that checked the earliest refuted item; `verified_head` cleared only for a
 //!     step before `verify`; the items of R71 reopened; `attempt_failed` only for `build`; I12 in
 //!     its place at the limits of R27.
-//! 20. I53: the row that the observation selects without its conflict, then the holds and the
+//! 21. I53: the row that the observation selects without its conflict, then the holds and the
 //!     events of R79 and R85, each by its fact, both when both hold, `issue_blocked` once (#358,
 //!     decided by the maintainer on 2026-12-18).
 
@@ -128,6 +130,7 @@ pub(crate) const CONDITIONAL: &[(TransitionId, EventKind)] = &[
     (TransitionId::I26, <StepCompleted as Payload>::KIND),
     (TransitionId::I32, <StepCompleted as Payload>::KIND),
     (TransitionId::I32, <ApprovalRecorded as Payload>::KIND),
+    (TransitionId::I31, <AttemptFailed as Payload>::KIND),
     (TransitionId::I32, <AttemptFailed as Payload>::KIND),
     (TransitionId::I43, <GateWithdrawn as Payload>::KIND),
     (TransitionId::I48, <GateWithdrawn as Payload>::KIND),
@@ -340,8 +343,9 @@ pub(crate) enum Defect {
     /// I44 returns the issue to `verify` on the head its result names, which is no new external
     /// head, without counting anything (E5, item (c)).
     UncountedReturn,
-    /// The `pull_request` step pushes nothing and no actor pushes outside the engine, so the
-    /// issue waits for an observation of a head never pushed (E4, item (b)).
+    /// The `pull_request` step pushes nothing, no actor pushes outside the engine, and an
+    /// expired lease counts no attempt, so the issue waits for an observation of a head never
+    /// pushed with no way out (E4, item (b)).
     NothingPushed,
 }
 
@@ -508,6 +512,8 @@ struct Pre {
     gates_pending: bool,
     /// The question of I46 is pending.
     no_unit_question_pending: bool,
+    /// A dispatch of the issue is open.
+    dispatch_open: bool,
     /// The derived `requirement` items of `review` are defined ([`review_items_defined`]).
     review_requirements: bool,
     /// The derived `command` items of `review` are defined.
@@ -571,6 +577,7 @@ impl Run {
             merge_gate_pending,
             gates_pending: merge_gate_pending || v.holds.contains(&HoldReason::Question),
             no_unit_question_pending: self.model.no_unit_question_pending,
+            dispatch_open: v.dispatch_open,
             review_requirements: review_items_defined(v, EvidenceKind::Requirement),
             review_commands: review_items_defined(v, EvidenceKind::Command),
         }
@@ -629,6 +636,16 @@ impl Run {
                 self.apply(i12, Some(selected.row), on, input, by, by.is_some());
                 return TransitionId::I12;
             }
+        }
+        let lease_at_limits = self.defect != Defect::NothingPushed
+            && selected.row.id == TransitionId::I31
+            && self.model.view.dispatch_open
+            && self.model.view.counters.attempts_at_limit;
+        if let (true, Some(i12)) = (lease_at_limits, i12) {
+            // An expired lease of a dispatch at the limits of R27: I12 with I31 its failing row
+            // (#359, decided by the maintainer on 2026-12-19).
+            self.apply(i12, Some(selected.row), on, input, by, by.is_some());
+            return TransitionId::I12;
         }
         if let (TransitionId::I52, Some(i12)) = (selected.row.id, i12) {
             let to_build = self.refuted_step(input) == Some(IssueStep::Build);
@@ -1338,6 +1355,10 @@ impl Run {
             .contains(kind)
         {
             return self.state == at(IssueStep::PullRequest);
+        }
+        if *kind == <AttemptFailed as Payload>::KIND && id == TransitionId::I31 {
+            // An expired lease counts an attempt only when it closes a dispatch (#359).
+            return pre.dispatch_open && self.defect != Defect::NothingPushed;
         }
         if *kind == <AttemptFailed as Payload>::KIND && id == TransitionId::I32 {
             return rebuilds(input);
