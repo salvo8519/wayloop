@@ -2597,3 +2597,43 @@ fn an_expired_lease_of_a_dispatch_counts_a_failed_attempt() {
     let problems = super::step::check(&limits);
     assert!(problems.is_empty(), "{problems:?}");
 }
+
+#[test]
+fn an_unblock_of_a_closed_pull_request_closes_the_dispatch_with_its_items_due() {
+    // Table Holds, `pull_request_closed` removed by an approver: the move to `build` closes the
+    // open dispatch (R75), and with it `items_due`, which belongs to that dispatch (R70).
+    use wayloop_schemas::state::HoldReason;
+    let found = step_after(
+        at_step(IssueStep::Review),
+        InputKind::HoldsInput,
+        |i, n| {
+            Dim::Heads.set(6 + 4 + 1, i, n);
+            i.pull_request = None;
+            i.dispatch_open = true;
+            i.items_due = BTreeSet::from([0]);
+            i.holds = BTreeSet::from([HoldReason::PullRequestClosed]);
+            n.hold = Some(HoldReason::PullRequestClosed);
+        },
+        |_| {},
+    );
+    assert_eq!(found.row, TransitionId::I32);
+    assert_eq!(found.state, at_step(IssueStep::Build));
+    assert!(!found.model.view.dispatch_open);
+    assert!(found.model.view.items_due.is_empty());
+}
+
+#[test]
+fn a_claim_clears_the_awaited_lane() {
+    // The field `awaited_lane` is cleared by the next `checkout_acquired` of the issue (R85;
+    // section Machines and state), for the first claim (I1) and a later one (I2) alike.
+    for source in [Source::Issue(IssueState::Open), at_step(IssueStep::Build)] {
+        let found = step_after(
+            source,
+            InputKind::Input(InputName::ClaimRequested),
+            |_, _| {},
+            |m| m.view.awaited_lane = true,
+        );
+        assert!(found.model.view.checked_out);
+        assert!(!found.model.view.awaited_lane, "{source:?}");
+    }
+}

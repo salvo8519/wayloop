@@ -966,7 +966,11 @@ impl Run {
         let n = self.model.view.checks.len();
         let v = &mut self.model.view;
         match effect {
-            Effect::CheckedOut => v.checked_out = true,
+            // The next `checkout_acquired` clears `awaited_lane` (section Machines and state).
+            Effect::CheckedOut => {
+                v.checked_out = true;
+                v.awaited_lane = false;
+            }
             Effect::Released => v.checked_out = false,
             Effect::DispatchOpened => v.dispatch_open = true,
             Effect::DispatchClosed | Effect::DispatchCancelled => {
@@ -1591,7 +1595,10 @@ impl Run {
                 if self.defect != Defect::KeepsClosedPullRequest {
                     self.model.view.closed_pull_request = None;
                 }
+                // The move to `build` closes an open dispatch (table Holds, R75), and with it
+                // `items_due`, which belongs to that dispatch.
                 self.model.view.dispatch_open = false;
+                self.model.view.items_due.clear();
                 Some(at(IssueStep::Build))
             }
             HoldReason::StoppedByPolicy => {
