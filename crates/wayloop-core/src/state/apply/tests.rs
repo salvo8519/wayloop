@@ -196,6 +196,11 @@ fn every_kind() -> Vec<(&'static str, Value, Value)> {
             json!({"record": {"branch": "feat/12-x", "executor": "fake", "files_touched": [], "holder": "agent-1", "id": "HANDOVER-12-1", "issue": ISSUE, "kind": "handover", "next_step": "Go on.", "not_done": [], "open_questions": [], "recorded_at": "2027-01-15T13:42:00Z", "rulings": [], "schema_version": 1, "session": "session-5b0c7a1e-2027-01-15-01", "step": "build", "task": "TASK-0001", "tokens": 10}}),
         ),
         (
+            "hold_removed",
+            Value::Null,
+            json!({"reason": "turn_limit", "issue_state": "build"}),
+        ),
+        (
             "input_ignored",
             observed(4),
             json!({"input": "pull_request_synchronized", "code": "head_unchanged"}),
@@ -1091,5 +1096,46 @@ fn a_yielding_issue_gets_its_lane_back_once_no_issue_occupies_it() {
     ));
     let state = folded(&events);
     assert!(!state.issues[&other].lane_yielded);
+    state.check_invariants().unwrap();
+}
+
+#[test]
+fn each_hold_removed_is_removed_by_its_event_while_other_holds_remain() {
+    // R31 (#48, decided by the maintainer on 2026-12-19): the removal of one hold of two is
+    // recorded by `hold_removed`, with its effects (table Holds) and the state of the issue after
+    // the input; `issue_unblocked` follows only the last.
+    let mut script = claimed();
+    script.push((
+        "issue_blocked",
+        Value::Null,
+        json!({"reason": "executor_failure"}),
+    ));
+    script.push((
+        "issue_blocked",
+        Value::Null,
+        json!({"reason": "stopped_by_person"}),
+    ));
+    script.push((
+        "hold_removed",
+        observed(700),
+        json!({"reason": "executor_failure", "issue_state": "claim"}),
+    ));
+    let state = folded(&numbered(&script));
+    let i = issue(&state);
+    assert!(!i.holds_reason(HoldReason::ExecutorFailure));
+    assert!(i.holds_reason(HoldReason::StoppedByPerson));
+    assert_eq!(i.retries, 0);
+    script.push((
+        "hold_removed",
+        observed(701),
+        json!({"reason": "stopped_by_person", "issue_state": "claim"}),
+    ));
+    script.push((
+        "issue_unblocked",
+        observed(701),
+        json!({"removed": "stopped_by_person", "resumed_at": "claim"}),
+    ));
+    let state = folded(&numbered(&script));
+    assert!(issue(&state).holds.is_empty());
     state.check_invariants().unwrap();
 }

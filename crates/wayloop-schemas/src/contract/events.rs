@@ -20,7 +20,7 @@ use crate::event::kinds::{
 };
 use crate::event::machine::{
     ApprovalRecorded, ArtifactStatusChanged, AttemptFailed, BranchChangesObserved, BudgetExhausted,
-    BudgetRestored, GateBypassed, GateOpened, GateResolved, GateWaived, GateWithdrawn,
+    BudgetRestored, GateBypassed, GateOpened, GateResolved, GateWaived, GateWithdrawn, HoldRemoved,
     InputIgnored, IssueBlocked, IssueDone, IssueUnblocked, LimitsSet, PlanObserved, PolicySet,
     QuestionAnswered, ReconciliationRequired, StepCompleted, StepFailed, StepRetried, StepStarted,
 };
@@ -158,6 +158,7 @@ event_contracts! {
     "gate_waived" => GateWaived checked,
     "gate_withdrawn" => GateWithdrawn,
     "handover_recorded" => HandoverRecorded,
+    "hold_removed" => HoldRemoved checked,
     "input_ignored" => InputIgnored,
     "issue_blocked" => IssueBlocked checked,
     "issue_done" => IssueDone,

@@ -1485,6 +1485,7 @@ fn a_reopened_pull_request_is_restored_and_its_checks_decide() {
             "checklist_item_checked",
             "checklist_item_confirmed",
             "gate_opened",
+            "hold_removed",
             "issue_unblocked",
         ]
     );
@@ -1513,7 +1514,10 @@ fn the_answer_to_the_question_of_i46_moves_the_issue_to_pull_request() {
     );
     assert_eq!(found.row, TransitionId::I32);
     assert_eq!(found.state, at_step(IssueStep::PullRequest));
-    assert_eq!(recorded(&found), ["step_completed", "issue_unblocked"]);
+    assert_eq!(
+        recorded(&found),
+        ["step_completed", "hold_removed", "issue_unblocked"]
+    );
     assert!(found.model.holds.is_empty());
     assert!(!found.model.pull_request_pass_completed);
 }
@@ -1551,6 +1555,7 @@ fn small_changes_at_verified_head_skip_review_and_move_with_the_head() {
             "branch_changes_observed",
             "step_completed",
             "gate_withdrawn",
+            "hold_removed",
             "issue_unblocked",
         ]
     );
@@ -1813,7 +1818,8 @@ fn a_reopen_at_a_new_head_records_the_checks_of_one_row_only() {
         [
             "pull_request_reopened",
             "reconciliation_required",
-            "issue_blocked"
+            "issue_blocked",
+            "hold_removed"
         ]
     );
     assert_eq!(
@@ -1962,7 +1968,12 @@ fn a_waived_overlap_after_the_last_hold_removed_records_issue_unblocked_last() {
     assert_eq!(found.row, TransitionId::I53);
     assert_eq!(
         recorded(&found),
-        ["branch_changes_observed", "gate_waived", "issue_unblocked"]
+        [
+            "branch_changes_observed",
+            "gate_waived",
+            "hold_removed",
+            "issue_unblocked"
+        ]
     );
     assert!(found.model.holds.is_empty());
 }
@@ -1997,7 +2008,10 @@ fn the_move_of_r49_after_an_answer_is_followed_by_the_shared_move_of_i39() {
         ]
     );
     assert_eq!(found.state, at_step(IssueStep::Verify));
-    assert_eq!(recorded(&found), ["step_completed", "issue_unblocked"]);
+    assert_eq!(
+        recorded(&found),
+        ["step_completed", "hold_removed", "issue_unblocked"]
+    );
 }
 
 #[test]
@@ -2061,7 +2075,7 @@ fn an_input_of_the_table_holds_removes_the_hold_it_names() {
     );
     assert_eq!(found.row, TransitionId::I32);
     assert_eq!(found.state, at_step(IssueStep::Build));
-    assert_eq!(recorded(&found), Vec::<&str>::new());
+    assert_eq!(recorded(&found), ["hold_removed"]);
     assert_eq!(found.model.holds, BTreeSet::from([HoldReason::Question]));
     assert!(found.model.closed_pull_request.is_none());
 }
@@ -2091,6 +2105,7 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
             &[
                 "branch_changes_observed",
                 "gate_withdrawn",
+                "hold_removed",
                 "issue_unblocked",
             ]
         } else {
@@ -2307,7 +2322,7 @@ fn the_answers_to_a_repeated_failure_retry_at_build_or_stop() {
     );
     assert_eq!(retry.row, TransitionId::I32);
     assert_eq!(retry.state, at_step(IssueStep::Build));
-    assert_eq!(recorded(&retry), ["issue_unblocked"]);
+    assert_eq!(recorded(&retry), ["hold_removed", "issue_unblocked"]);
     assert!(retry.model.holds.is_empty());
     assert!(!retry.model.counters.attempts_at_limit);
     let stop = answered(
@@ -2316,7 +2331,7 @@ fn the_answers_to_a_repeated_failure_retry_at_build_or_stop() {
         Some(AnswerOption::Stop),
         |_, _| {},
     );
-    assert_eq!(recorded(&stop), Vec::<&str>::new());
+    assert_eq!(recorded(&stop), ["hold_removed"]);
     assert_eq!(
         stop.model.holds,
         BTreeSet::from([HoldReason::StoppedByPerson])
@@ -2340,7 +2355,7 @@ fn the_answer_retry_before_build_restarts_the_step_the_issue_is_at() {
     );
     assert_eq!(retry.row, TransitionId::I32);
     assert_eq!(retry.state, at_step(IssueStep::Claim));
-    assert_eq!(recorded(&retry), ["issue_unblocked"]);
+    assert_eq!(recorded(&retry), ["hold_removed", "issue_unblocked"]);
     assert!(retry.model.holds.is_empty());
     assert!(!retry.model.counters.attempts_at_limit);
     let problems = super::step::check(&retry);
@@ -2457,7 +2472,7 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
         |_, _| {},
     );
     assert_eq!(proceed.state, at_step(IssueStep::Review));
-    assert_eq!(recorded(&proceed), ["issue_unblocked"]);
+    assert_eq!(recorded(&proceed), ["hold_removed", "issue_unblocked"]);
     // `rebuild` records `attempt_failed` in I32; at the limits of R27, I12 with I32 its failing
     // row (#359, decided by the maintainer on 2026-12-19).
     let rebuild = answered(
@@ -2468,7 +2483,10 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
     );
     assert_eq!(rebuild.row, TransitionId::I32);
     assert_eq!(rebuild.state, at_step(IssueStep::Build));
-    assert_eq!(recorded(&rebuild), ["attempt_failed", "issue_unblocked"]);
+    assert_eq!(
+        recorded(&rebuild),
+        ["attempt_failed", "hold_removed", "issue_unblocked"]
+    );
     assert!(rebuild.model.holds.is_empty());
     let at_limits = answered(
         IssueStep::Review,
@@ -2531,7 +2549,7 @@ fn the_answer_to_needs_validation_of_a_tally_runs_review_again() {
         |_, _| {},
     );
     assert_eq!(found.state, at_step(IssueStep::Review));
-    assert_eq!(recorded(&found), ["issue_unblocked"]);
+    assert_eq!(recorded(&found), ["hold_removed", "issue_unblocked"]);
     assert!(found.model.holds.is_empty());
 }
 

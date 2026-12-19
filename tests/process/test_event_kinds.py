@@ -25,8 +25,9 @@ PULL_REQUEST_KINDS = (
 )
 
 
-# The marker of the count of the kinds that the contracts hold after task T2d (#393).
-AFTER_T2D = "the contracts hold 49 kinds after T2d"
+# The marker of the count of the kinds that the contracts hold after task T5 (#48), which adds
+# `hold_removed` to the 49 kinds of task T2d (#393).
+AFTER_T2D = "the contracts hold 50 kinds after T5"
 
 # The kinds that enter the contracts with the engine version that builds their requirement, each
 # with the task that adds it (SPEC-0003 R65; #393, decided by the maintainer on 2026-11-30). The
@@ -43,7 +44,8 @@ def kinds_paragraph() -> str:
 def planned_kinds() -> set[str]:
     """Every `snake_case` name in backticks of the first paragraph of the section, up to the
     count of the kinds after task T2d, with the seven pull request kinds that the paragraph names
-    by their prefix: the 44 kinds of the slice and the five that T2d adds (#376), 49 kinds."""
+    by their prefix: the 44 kinds of the slice, the five that T2d adds (#376) and `hold_removed`
+    of T5 (#48), 50 kinds."""
     paragraph = kinds_paragraph()
     assert "the seven pull request kinds" in paragraph
     assert ": 44 kinds." in paragraph
@@ -54,9 +56,9 @@ def planned_kinds() -> set[str]:
     return kinds | {f"pull_request_{kind}" for kind in PULL_REQUEST_KINDS}
 
 
-def test_the_event_contracts_are_the_49_kinds_of_the_plan() -> None:
+def test_the_event_contracts_are_the_50_kinds_of_the_plan() -> None:
     planned = planned_kinds()
-    assert len(planned) == 49
+    assert len(planned) == 50
     published = {folder.name for folder in EVENTS.iterdir() if folder.is_dir()}
     assert published == planned
 

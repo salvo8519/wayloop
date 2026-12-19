@@ -1455,15 +1455,52 @@ pub struct IssueBlocked {
 
 /// The rules of `issue_blocked`: the gate of a question.
 fn issue_blocked_rules(schema: &mut Schema) {
+    hold_rules(schema);
+}
+
+/// The rule of the schema of a hold named by its reason and its gate (`issue_blocked`,
+/// `hold_removed`): the gate is required for the reason `question`.
+fn hold_rules(schema: &mut Schema) {
     rules::require_if_equals(schema, "reason", HoldReason::Question.id(), &["gate"]);
+}
+
+/// The rule of a hold named by its reason and its gate that the schema cannot state: the gate is
+/// given only for the reason `question`.
+fn hold_gate(reason: HoldReason, gate: Option<&GateRef>) -> Result<(), &'static str> {
+    rule(
+        gate.is_none() || reason == HoldReason::Question,
+        "gate is given only when reason is question",
+    )
 }
 
 impl Rules for IssueBlocked {
     fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
-        rule(
-            self.gate.is_none() || self.reason == HoldReason::Question,
-            "gate is given only when reason is question",
-        )
+        hold_gate(self.reason, self.gate.as_ref())
+    }
+}
+
+/// `hold_removed`: one hold of the issue of the header was removed (SPEC-0002 R31, table Holds),
+/// one event per hold removed, whether other holds remain or not; the last removal is followed by
+/// `issue_unblocked` (#48, decided by the maintainer on 2026-12-19). A kind of its own rather
+/// than a member of `issue_unblocked`, which means that the last hold was removed and the issue
+/// resumes: each field keeps one meaning (ADR 0009 C3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = hold_rules)]
+pub struct HoldRemoved {
+    /// The reason of the hold removed.
+    pub reason: HoldReason,
+    /// The question gate of a hold `question`; required for that reason, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<GateRef>,
+    /// The state of the issue after the input that removed the hold, the target of the removal
+    /// applied (R31).
+    pub issue_state: IssueState,
+}
+
+impl Rules for HoldRemoved {
+    fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
+        super::of_an_issue(issue)?;
+        hold_gate(self.reason, self.gate.as_ref())
     }
 }
 

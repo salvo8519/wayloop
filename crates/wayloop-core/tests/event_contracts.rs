@@ -378,6 +378,14 @@ fn payloads() -> Vec<(&'static str, Value)> {
             json!({"pull_request": 31, "merge_commit": MERGE}),
         ),
         (
+            "hold_removed",
+            json!({"reason": "question", "gate": GATE, "issue_state": "review"}),
+        ),
+        (
+            "hold_removed",
+            json!({"reason": "executor_failure", "issue_state": "build"}),
+        ),
+        (
             "issue_unblocked",
             json!({"removed": "executor_failure", "resumed_at": "pull_request"}),
         ),
@@ -613,9 +621,11 @@ fn holds_null(value: &Value) -> bool {
 }
 
 #[test]
-fn the_registered_kinds_are_the_49_kinds_of_the_plan() {
+fn the_registered_kinds_are_the_50_kinds_of_the_plan() {
     let registered: BTreeSet<String> = EVENTS.iter().map(|c| c.name.to_owned()).collect();
-    assert_eq!(registered.len(), 49);
+    assert_eq!(registered.len(), 50);
+    // #48, decided by the maintainer on 2026-12-19: every removal of a hold is recorded.
+    assert!(registered.contains("hold_removed"));
     // SPEC-0003 R65, AC74: 0.1.0 registers `ruling_recorded` and the four checklist kinds, so
     // that no ledger needs `min_engine_version_raised` for them.
     for kind in [
@@ -920,6 +930,11 @@ fn the_conditional_members_of_the_payloads_are_required_with_their_condition() {
             vec!["handover"],
         ),
         ("issue_blocked", json!({"reason": "question"}), vec!["gate"]),
+        (
+            "hold_removed",
+            json!({"reason": "question", "issue_state": "review"}),
+            vec!["gate"],
+        ),
         (
             "gate_opened",
             json!({"kind": "question", "subject": "COUNCIL-0001"}),
@@ -1498,6 +1513,18 @@ fn step_rule_cases() -> Vec<RuleCase> {
             "issue_blocked",
             json!({"reason": "turn_limit", "gate": GATE}),
             true,
+        ),
+        // #48, decided by the maintainer on 2026-12-19: a removed hold names its gate only for a
+        // question, as the hold it removes.
+        (
+            "hold_removed",
+            json!({"reason": "turn_limit", "gate": GATE, "issue_state": "build"}),
+            true,
+        ),
+        (
+            "hold_removed",
+            json!({"reason": "turn_limit", "issue_state": "build"}),
+            false,
         ),
         (
             "artifact_status_changed",

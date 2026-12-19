@@ -75,7 +75,7 @@ constants `kind` and `schema_version` of its contract. The kinds registered are
 `checklist_item_refuted`, `checklist_items_defined`, `checkout_acquired`, `checkout_released`,
 `coverage_planned`, `coverage_verdict`, `executor_call_recorded`, `gate_bypassed`,
 `gate_opened`, `gate_resolved`, `gate_waived`, `gate_withdrawn`, `handover_recorded`,
-`input_ignored`, `issue_blocked`, `issue_done`, `issue_unblocked`, `lease_renewed`,
+`hold_removed`, `input_ignored`, `issue_blocked`, `issue_done`, `issue_unblocked`, `lease_renewed`,
 `ledger_created`, `limits_set`, `min_engine_version_raised`, `plan_observed`, `policy_set`,
 `pull_request_checks_completed`, `pull_request_closed`, `pull_request_merged`,
 `pull_request_opened`, `pull_request_reopened`, `pull_request_review_submitted`,

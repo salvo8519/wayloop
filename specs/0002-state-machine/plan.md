@@ -100,9 +100,10 @@ second counter-review B9, decided by the maintainer on 2026-11-25), `session_sta
 `reconciliation_required`, `coverage_planned` and `coverage_verdict`: 44 kinds. Task T2d (#393) adds
 `ruling_recorded` and the four checklist kinds of #376 (`checklist_items_defined`,
 `checklist_item_checked`, `checklist_item_confirmed`, `checklist_item_refuted`) before 0.1.0 is
-released, so that the contracts hold 49 kinds after T2d and no ledger needs
-`min_engine_version_raised` for them (SPEC-0003 R65; #376, decided by the maintainer on
-2026-11-29). T2d does not add `issue_base_moved` and `pull_request_checks_requested`: each enters
+released, and task T5 (#48) adds `hold_removed`, the record of every removal of a hold (SPEC-0002
+R31; decided by the maintainer on 2026-12-19), so that the contracts hold 50 kinds after T5 and
+no ledger needs `min_engine_version_raised` for them (SPEC-0003 R65; #376, decided by the
+maintainer on 2026-11-29). T2d does not add `issue_base_moved` and `pull_request_checks_requested`: each enters
 the contracts with the engine version that builds its requirement, `issue_base_moved` with
 SPEC-0002 R91 in task T7b and `pull_request_checks_requested` with the deadline of R38 in task
 T8, preceded in a ledger by `min_engine_version_raised` when the ledger was created by an engine

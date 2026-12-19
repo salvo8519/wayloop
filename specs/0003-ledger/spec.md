@@ -354,6 +354,7 @@ only with it.
 | `step_failed` | Retries of a step exhausted | SPEC-0002 | SPEC-0002 hold `executor_failure` |
 | `attempt_failed` | Failed verification or required check, with the failure note | SPEC-0002 | SPEC-0002 attempts; SPEC-0006 R8 |
 | `issue_blocked` | Hold added | SPEC-0002 | SPEC-0002 holds |
+| `hold_removed` | One hold removed (#48, decided by the maintainer on 2026-12-19) | SPEC-0002 | SPEC-0002 holds |
 | `issue_unblocked` | Last hold removed | SPEC-0002 | SPEC-0002 holds |
 | `subject_resumed` | A rejected or stopped brief taken up again by an approver (SPEC-0002 P9) | SPEC-0002 | SPEC-0002 R48 |
 | `subject_stopped` | A brief stopped by an approver (SPEC-0002 P14, R76; #376) | SPEC-0002 | SPEC-0002 R48, stop reasons |

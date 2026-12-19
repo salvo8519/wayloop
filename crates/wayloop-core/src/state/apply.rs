@@ -31,8 +31,8 @@ use wayloop_schemas::event::kinds::{
     PullRequestReopened, ReleaseReason,
 };
 use wayloop_schemas::event::machine::{
-    AttemptFailed, BranchChangesObserved, FailureSource, GateOpened, InputName, IssueBlocked,
-    IssueUnblocked, PolicySet, QuestionAnswered, StepCompleted, StepOutcome, StepStarted,
+    AttemptFailed, BranchChangesObserved, FailureSource, GateOpened, HoldRemoved, InputName,
+    IssueBlocked, PolicySet, QuestionAnswered, StepCompleted, StepOutcome, StepStarted,
     WithdrawalReason,
 };
 use wayloop_schemas::event::values::Lens;
@@ -90,7 +90,6 @@ impl State {
         match &event.payload {
             EventPayload::LimitsSet(set) => {
                 self.settings = Some(set.settings.clone());
-                self.after_limits();
             }
             EventPayload::PolicySet(set) => self.policy_set(set),
             EventPayload::PlanObserved(plan) => {
@@ -238,7 +237,17 @@ impl State {
                     issue_blocked(i, blocked);
                 }
             }
-            EventPayload::IssueUnblocked(unblocked) => self.issue_unblocked(issue, unblocked),
+            EventPayload::HoldRemoved(removed) => {
+                if let Some(i) = self.issue_mut(issue) {
+                    hold_removed(i, removed);
+                }
+            }
+            EventPayload::IssueUnblocked(unblocked) => {
+                if let Some(i) = self.issue_mut(issue) {
+                    i.holds.clear();
+                    move_to(i, unblocked.resumed_at);
+                }
+            }
             EventPayload::IssueDone(_) => {
                 if let Some(i) = self.issue_mut(issue) {
                     // I24: a dispatch open at the merge is cancelled (R75).
@@ -409,23 +418,6 @@ impl State {
         });
     }
 
-    /// The holds `turn_limit` whose issue is below the turns of a new `limits_set` removed, with
-    /// the effects of their removal (table Holds, R28).
-    fn after_limits(&mut self) {
-        let Some(limit) = self
-            .settings
-            .as_ref()
-            .map(|s| s.limits.turns_per_issue.get().get())
-        else {
-            return;
-        };
-        for issue in self.issues.values_mut() {
-            if issue.turns < limit && issue.remove_holds(HoldReason::TurnLimit) {
-                removal_effects(issue, holds::removal(HoldReason::TurnLimit));
-            }
-        }
-    }
-
     /// `gate_opened`: the gate, pending; a merge gate moves its issue to `merge` (I16); a
     /// question counts in `agent_questions` when R83 counts its category.
     fn gate_opened(&mut self, event: &Event<EventPayload>, opened: &GateOpened) {
@@ -464,7 +456,7 @@ impl State {
         }
     }
 
-    /// A gate resolved or withdrawn: its state, the hold of its question removed, and for the
+    /// A gate resolved or withdrawn: its state, and for the
     /// merge gate of an issue, passed when approved, none otherwise. A merge gate withdrawn
     /// because the head changed (`head_changed`) returns an issue at `merge` to `pull_request`
     /// (I22, I39); the rows that withdraw it for another reason keep the state or move the issue
@@ -493,8 +485,8 @@ impl State {
         }
     }
 
-    /// `question_answered`: the effects of the answer (table Holds, Answers), the hold of its
-    /// question removed; the target of the answer is recorded by `issue_unblocked`.
+    /// `question_answered`: the effects of the answer (table Holds, Answers); the hold of its
+    /// question is removed by its `hold_removed`, which records the target of the answer.
     fn question_answered(&mut self, number: Option<IssueNumber>, answered: &QuestionAnswered) {
         let question = self.question_of(&answered.gate);
         let option = answered
@@ -504,9 +496,6 @@ impl State {
         let Some(issue) = self.issue_mut(number) else {
             return;
         };
-        issue
-            .holds
-            .remove(&(HoldReason::Question, Some(answered.gate.clone())));
         if let Some(question) = question {
             removal_effects(issue, holds::answer(question, option));
         }
@@ -669,19 +658,6 @@ impl State {
         refuted_step(&view, &input)
     }
 
-    /// `issue_unblocked`: the last hold removed, with the effects of its removal (table Holds),
-    /// and the issue at the state it resumes at.
-    fn issue_unblocked(&mut self, number: Option<IssueNumber>, unblocked: &IssueUnblocked) {
-        let Some(issue) = self.issue_mut(number) else {
-            return;
-        };
-        issue.holds.clear();
-        if unblocked.removed != HoldReason::Question {
-            removal_effects(issue, holds::removal(unblocked.removed));
-        }
-        move_to(issue, unblocked.resumed_at);
-    }
-
     /// `checklist_item_checked`: the item checked by the step and the agent of the event.
     fn item_checked(&mut self, number: Option<IssueNumber>, checked: &ChecklistItemChecked) {
         let by = checked.by.as_ref().map(|a| self.agent_of(a));
@@ -816,7 +792,7 @@ fn position(id: ItemId) -> Option<usize> {
 }
 
 /// The effects of the removal of a hold or of the answer to a question (table Holds) that change
-/// the state of the issue; their targets (`removal.to`) are recorded by `issue_unblocked`, and the effects on
+/// the state of the issue; their targets (`removal.to`) are recorded by `hold_removed`, and the effects on
 /// the counters against their limits are facts of other events (`limits_set`, `step_started`).
 fn removal_effects(issue: &mut Issue, removal: Removal) {
     for effect in removal.effects {
@@ -921,6 +897,21 @@ fn issue_blocked(issue: &mut Issue, blocked: &IssueBlocked) {
         .insert((blocked.reason, blocked.gate.clone()), Hold { code });
 }
 
+/// `hold_removed` (R31, table Holds): the hold removed, while it is still held, with the effects
+/// of its removal by a person or by the input that names it; a hold already removed by the event
+/// of its own input (a new or reopened pull request, invariant 9) and a question, whose answer
+/// applied its effects, have none here. The issue is then at the state of the event.
+fn hold_removed(issue: &mut Issue, removed: &HoldRemoved) {
+    let held = issue
+        .holds
+        .remove(&(removed.reason, removed.gate.clone()))
+        .is_some();
+    if held && removed.reason != HoldReason::Question {
+        removal_effects(issue, holds::removal(removed.reason));
+    }
+    move_to(issue, removed.issue_state);
+}
+
 /// `pull_request_opened`: a new pull request recorded at its head (I15, I39), which drops a
 /// closed one and its hold; at `merge`, the issue returns to `pull_request` (I15).
 fn pull_request_opened(issue: &mut Issue, opened: &PullRequestOpened) {
@@ -1017,8 +1008,9 @@ fn pull_request_reopened(issue: &mut Issue, reopened: &PullRequestReopened) {
 }
 
 /// `branch_changes_observed`: the changed paths at their head, the parts of one observation
-/// joined; the hold of the code `status_change_unapproved` removed (I43, I48, I50); at `review`, a
-/// head other than `verified_head` returns the issue to `verify` (I43).
+/// joined; at `review`, a head other than `verified_head` returns the issue to `verify` (I43). The
+/// hold of the code `status_change_unapproved` it removes (I43, I48, I50) is removed by its
+/// `hold_removed`.
 fn branch_changes_observed(issue: &mut Issue, observed: &BranchChangesObserved) {
     let head = issue.head_of(&observed.head_sha);
     let paths = observed.paths.items().iter().cloned();
@@ -1033,9 +1025,6 @@ fn branch_changes_observed(issue: &mut Issue, observed: &BranchChangesObserved) 
             });
         }
     }
-    issue
-        .holds
-        .retain(|_, hold| hold.code != Some(ReconciliationCode::StatusChangeUnapproved));
     returns_from_review(issue, head);
 }
 
