@@ -143,6 +143,7 @@ within the time budget of plan rule 10.
 
 - [ ] **T16b Explore the gate machine, two sessions and the invariants of more than one issue**
   - Covers: plan rule 10, E6 (AC92) on the model of the gate machine (G1 to G7) beside the issue, the two sessions of the model with S1 to S6 and invariant 6, invariant 5 with two issues in one lane, and invariant 8 on the events a step records; the properties E1 to E5 hold with them, under the configurations and the budget of T16.
+  - Covers also: the property that a blocked or held issue never prevents the progress of another issue: no lane, checkout, worker or shared resource stays held by a blocked issue beyond its lease, checked on the model with two issues (#359, decided by the maintainer on 2026-12-19: the loop never stops; only an issue may stop).
   - Files: `crates/wayloop-core/src/state/explore/{environment,search,properties,regressions}.rs` and the model of the gate and of the sessions beside `step.rs`.
   - Tests first: E6 fails first on a planted defect (a waiver of the question `security_sensitive_action`), invariant 6 on a checkout of a closed session, invariant 5 on two issues that occupy one lane, invariant 8 on a step that records nothing after an event of its own.
   - Depends on: T16. A predecessor of T7b and T7c, whose rows use the gate machine and the sessions: neither starts before it; T6a and T6b, which use neither, depend on T16 only (#359, decided by the maintainer on 2026-12-19).

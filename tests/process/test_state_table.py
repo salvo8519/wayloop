@@ -871,8 +871,13 @@ GUARD_SELECTORS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         r"neither `required_checks_green` nor `required_check_failed` holds.*?or"
-        r" `verified_head_unpublished` holds",
-        ("checks_undecided_or_unpublished",),
+        r" `verified_head_unpublished` holds.*?while the `pull_request` step has not completed"
+        r" or the issue is checked out",
+        ("checks_undecided_or_step_pending",),
+    ),
+    (
+        r"the `pull_request` step has completed and the issue is not checked out",
+        ("pull_request_step_done",),
     ),
     (
         r"not at `merge`, or at `merge` while `required_check_failed` does not hold",

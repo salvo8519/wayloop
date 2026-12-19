@@ -1235,6 +1235,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::When(C::AtVerifiedHead),
             Select::Is(Sel::MergeGateKept),
             Select::Is(Sel::ItemsConfirmedOrDropped),
+            Select::Is(Sel::PullRequestStepDone),
         ],
         conditions: &[
             C::AtVerifiedHead,
@@ -1263,6 +1264,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::When(C::AtVerifiedHead),
             Select::Not(Sel::MergeGateKept),
             Select::Is(Sel::ItemsConfirmedOrDropped),
+            Select::Is(Sel::PullRequestStepDone),
         ],
         conditions: &[C::AtVerifiedHead, C::RequiredChecksGreen],
         to: &[to(IssueStep::Merge)],
@@ -1894,9 +1896,10 @@ pub const TRANSITIONS: &[Transition] = &[
         input: &[InputKind::Input(In::PullRequestChecksCompleted)],
         selectors: &[
             Select::Is(Sel::CheckRunAtThePullRequest),
-            Select::Is(Sel::ChecksUndecidedOrUnpublished),
+            Select::Is(Sel::ChecksUndecidedOrStepPending),
         ],
         conditions: &[
+            C::AtVerifiedHead,
             C::VerifiedHeadUnpublished,
             C::RequiredChecksGreen,
             C::RequiredCheckFailed,
@@ -1975,6 +1978,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::When(C::RequiredChecksGreen),
             Select::When(C::AtVerifiedHead),
             Select::Not(Sel::ItemsConfirmedOrDropped),
+            Select::Is(Sel::PullRequestStepDone),
         ],
         conditions: &[C::AtVerifiedHead, C::RequiredChecksGreen],
         effects: &[

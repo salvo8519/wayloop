@@ -88,14 +88,12 @@ mod tests {
     }
 
     #[test]
-    fn green_checks_before_the_pull_request_step_reach_merge_checked_out() {
-        // Counterexample of #359 (2026-12-19), open for the maintainer. Shortest sequence from
-        // the search: push H2, `pull_request_synchronized` at H2 (I39, back to `verify`),
-        // `claim_requested`, `step_requested`, `verification_result` at H2 (I10, `pull_request`,
-        // still checked out, no dispatch), `branch_changes_observed` at H2, then
-        // `pull_request_checks_completed` at H2, all green: I16 takes the issue to `merge`
-        // before its `pull_request` step ran, with its checkout held, against invariant 1 (no
-        // checkout at `merge`). I44 releases the checkout; I16 and I17 do not.
+    fn green_checks_before_the_pull_request_step_wait_for_that_step() {
+        // Counterexample of #359 (2026-12-19): after I10 the issue is at `pull_request`, still
+        // checked out, no dispatch; green checks at `verified_head` took it to `merge` through
+        // I16 before its `pull_request` step ran, with its checkout held, against invariant 1.
+        // The maintainer decided on 2026-12-19 that I16 and I17 open the merge gate only after
+        // that step: I51 records the conclusions and the issue waits for the step.
         use wayloop_schemas::event::kinds::CheckConclusion;
         let world = waiting(|w| w.model.view.checked_out = true);
         let mut run = super::super::model::base_input(
@@ -107,15 +105,11 @@ mod tests {
         run.run = vec![Some(CheckConclusion::Success); 2];
         let action = Action::Input(InputKind::Input(InputName::PullRequestChecksCompleted), run);
         let next = successors(&world, &action, Defect::None);
-        assert_eq!(next[0].row, Some(TransitionId::I16));
-        assert_eq!(
-            next[0].world.model.view.state,
-            IssueState::Step(IssueStep::Merge)
-        );
-        assert!(
-            e2(&next[0].world)
-                .iter()
-                .any(|f| f.what.starts_with("invariant 1"))
-        );
+        assert_eq!(next[0].row, Some(TransitionId::I51));
+        let v = &next[0].world.model.view;
+        assert_eq!(v.state, IssueState::Step(IssueStep::PullRequest));
+        assert_eq!(v.checks, vec![Some(CheckConclusion::Success); 2]);
+        let failures = e2(&next[0].world);
+        assert!(failures.is_empty(), "{failures:?}");
     }
 }

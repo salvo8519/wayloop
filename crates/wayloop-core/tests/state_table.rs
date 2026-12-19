@@ -1271,7 +1271,14 @@ fn excluded_by_definition(
                 || c.contains(&Select::Is(SelectorId::TallyNeedsValidation)))
     };
     let pairs = |x: &[Select], y: &[Select]| {
-        (x.contains(&Select::Is(SelectorId::ChecksUndecidedOrUnpublished)) && decided(y))
+        // I51 takes also green checks at `verified_head` before the `pull_request` step (#359):
+        // a decided row excludes it when it needs that step done, a failure, or a head moved
+        // after `verify`.
+        (x.contains(&Select::Is(SelectorId::ChecksUndecidedOrStepPending))
+            && decided(y)
+            && (y.contains(&Select::Is(SelectorId::PullRequestStepDone))
+                || y.contains(&Select::When(ConditionId::RequiredCheckFailed))
+                || y.contains(&Select::When(ConditionId::MovedAfterVerify))))
             || (x.contains(&Select::When(ConditionId::StaleHead))
                 && (y.contains(&Select::Is(SelectorId::ObservedAtRecordedHead))
                     || y.contains(&Select::Is(SelectorId::HeadNotInHeads))))

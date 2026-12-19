@@ -961,7 +961,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
     );
     let IssueView {
         state: _,                       // the source of the pair
-        checked_out: _,                 // randomise_unowned; guard no_checkout
+        checked_out: _,                 // Dim::CheckedOut
         dispatch_open: _,               // Dim::Dispatch
         holds: _,                       // Dim::Holds
         pull_request: _,                // Dim::Heads, Dim::HeadPending
@@ -1182,8 +1182,11 @@ fn step_after(
 }
 
 /// An issue at `pull_request` or `merge` with its pull request at H1, verified at H1, two
-/// required checks green, every item confirmed, the merge gate of the tier kept.
+/// required checks green, every item confirmed, the merge gate of the tier kept, after its
+/// `pull_request` step (I16 and I17 open the merge gate only then; #359, decided by the
+/// maintainer on 2026-12-19).
 fn green_at(issue: &mut IssueView, input: &mut InputView) {
+    issue.pull_request_pass_completed = true;
     Dim::Heads.set(6 + 4 + 1, issue, input);
     Dim::Checks.set(5, issue, input);
     Dim::Items.set(0, issue, input);
@@ -1425,6 +1428,8 @@ fn a_new_head_at_verified_head_returns_to_pull_request_and_chains_its_checks() {
             Dim::Heads.set(6 + 8 + 2, i, n);
             Dim::Checks.set(0, i, n);
             Dim::Items.set(2, i, n);
+            // After the `pull_request` step (#359).
+            i.pull_request_pass_completed = true;
         },
         |_| {},
     );
@@ -1777,6 +1782,7 @@ fn a_reopen_at_a_new_head_records_the_checks_of_one_row_only() {
             i.pull_request = None;
             i.verified_head = Some(super::model::H2);
             n.head = Some(super::model::H2);
+            i.pull_request_pass_completed = true;
         },
         |_| {},
     );

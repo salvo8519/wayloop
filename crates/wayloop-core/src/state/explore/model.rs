@@ -94,6 +94,8 @@ wayloop_schemas::closed_enum! {
         HeadPending = "head_pending",
         /// `pull_request_pass_completed`.
         PassCompleted = "pass_completed",
+        /// The issue is checked out.
+        CheckedOut = "checked_out",
         /// The required checks and their conclusions at the recorded head.
         Checks = "checks",
         /// A check run over the checks, for each required check a conclusion or none. No
@@ -224,6 +226,7 @@ impl Dim {
             Self::Dispatch
             | Self::HeadPending
             | Self::PassCompleted
+            | Self::CheckedOut
             | Self::Turns
             | Self::Attempts
             | Self::Retries
@@ -279,6 +282,7 @@ impl Dim {
                 }
             }
             Self::PassCompleted => issue.pull_request_pass_completed = on,
+            Self::CheckedOut => issue.checked_out = on,
             Self::Checks => {
                 issue.checks = match v.checked_sub(1).and_then(|p| PAIRS.get(p)) {
                     Some((a, b)) => vec![HELD[*a], HELD[*b]],
@@ -484,9 +488,11 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         | SelectorId::TallyUncovered
         | SelectorId::TallyNeedsValidation => &[Dim::Lens],
         SelectorId::CheckRunAtThePullRequest => &[Dim::Heads, Dim::Dispatch],
-        SelectorId::NoFailureAtMerge | SelectorId::ChecksUndecidedOrUnpublished => {
-            &[Dim::Heads, Dim::Checks]
+        SelectorId::NoFailureAtMerge => &[Dim::Heads, Dim::Checks],
+        SelectorId::ChecksUndecidedOrStepPending => {
+            &[Dim::Heads, Dim::Checks, Dim::PassCompleted, Dim::CheckedOut]
         }
+        SelectorId::PullRequestStepDone => &[Dim::PassCompleted, Dim::CheckedOut],
         SelectorId::MergeGateKept => &[Dim::MergeClass, Dim::MergeFacts, Dim::Checks, Dim::Heads],
         SelectorId::ItemsConfirmedOrDropped => &[Dim::Items],
         SelectorId::MergeGateApprovedOrWaived => &[Dim::MergeGate],
@@ -856,7 +862,6 @@ pub(crate) fn randomise_unowned(
         valid: flip(),
         redo_turns_at_threshold: flip(),
     });
-    issue.checked_out = flip();
     issue.budget_available = flip();
     issue.readiness = Readiness {
         task_approved: flip(),

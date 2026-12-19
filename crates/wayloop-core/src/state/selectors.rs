@@ -90,8 +90,14 @@ wayloop_schemas::closed_enum! {
         /// confirmed or dropped (R70, R87).
         ItemsConfirmedOrDropped = "items_confirmed_or_dropped",
         /// Neither `required_checks_green` nor `required_check_failed` holds, or
-        /// `verified_head_unpublished` holds (I51).
-        ChecksUndecidedOrUnpublished = "checks_undecided_or_unpublished",
+        /// `verified_head_unpublished` holds, or the checks are green at `verified_head` while the
+        /// `pull_request` step has not completed or the issue is checked out (I51; the last,
+        /// #359, decided by the maintainer on 2026-12-19).
+        ChecksUndecidedOrStepPending = "checks_undecided_or_step_pending",
+        /// The `pull_request` step has completed and the issue is not checked out: the merge gate
+        /// opens only after that step (I16, I17, I54; #359, decided by the maintainer on
+        /// 2026-12-19).
+        PullRequestStepDone = "pull_request_step_done",
         /// The merge gate is `approved` or waived (I18).
         MergeGateApprovedOrWaived = "merge_gate_approved_or_waived",
         /// The `head_sha` of the merge equals the recorded head (I18).
@@ -139,12 +145,14 @@ impl SelectorId {
     pub const fn conditions(self) -> &'static [ConditionId] {
         match self {
             Self::NoFailureAtMerge => &[ConditionId::RequiredCheckFailed],
-            Self::ChecksUndecidedOrUnpublished => &[
+            Self::ChecksUndecidedOrStepPending => &[
                 ConditionId::RequiredChecksGreen,
                 ConditionId::RequiredCheckFailed,
                 ConditionId::VerifiedHeadUnpublished,
+                ConditionId::AtVerifiedHead,
             ],
             Self::ExternalIdRecorded
+            | Self::PullRequestStepDone
             | Self::InconsistentWithTerminalState
             | Self::PullRequestRecorded
             | Self::DispatchIsOpen
@@ -242,11 +250,15 @@ impl SelectorId {
                 !(class_waived(issue, GateClass::Merge(issue.tier)) && merge_waivable(issue))
             }
             Self::ItemsConfirmedOrDropped => checklist::confirmed_or_dropped(issue),
-            Self::ChecksUndecidedOrUnpublished => {
+            Self::ChecksUndecidedOrStepPending => {
                 (!condition(ConditionId::RequiredChecksGreen)
                     && !condition(ConditionId::RequiredCheckFailed))
                     || condition(ConditionId::VerifiedHeadUnpublished)
+                    || (condition(ConditionId::RequiredChecksGreen)
+                        && condition(ConditionId::AtVerifiedHead)
+                        && !pull_request_step_done(issue))
             }
+            Self::PullRequestStepDone => pull_request_step_done(issue),
             Self::MergeGateApprovedOrWaived => issue.merge_gate_passed,
             Self::ClosedByPullRequest => input.by_pull_request,
             Self::TierSmall => input.tier_small,
@@ -349,6 +361,12 @@ pub enum Select {
     NotRow(TransitionId),
     /// The clauses apply to one input of the row only.
     ForInput(InputKind, &'static [Select]),
+}
+
+/// Whether the `pull_request` step of the issue has completed and the issue is not checked
+/// out (I44 sets `pull_request_pass_completed` and releases the checkout).
+fn pull_request_step_done(issue: &IssueView) -> bool {
+    issue.pull_request_pass_completed && !issue.checked_out
 }
 
 impl Select {
