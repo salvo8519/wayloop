@@ -33,6 +33,7 @@ use wayloop_schemas::state::{
     CyclePhase, EvidenceKind, HoldReason, IssueState, QuestionCategory, RiskTier,
 };
 
+use super::super::checklist::phase_of;
 use super::super::conditions::{ConditionId, after_run};
 use super::super::profiles::GateClass;
 use super::super::selection::{Outcome, Selected, evaluate, select};
@@ -410,6 +411,9 @@ impl Run {
         chained: bool,
     ) {
         let pre = self.before();
+        // The target is read from the state before the effects, which may clear what it reads
+        // (`base_moved` for I2).
+        let target = self.target(r, on, input, pre);
         let unobserved = by.and(observed(input.input).map(|_| input.input));
         let checklist = Record::ChecklistEvents;
         if r.records.contains(&checklist) || failing.is_some_and(|f| f.records.contains(&checklist))
@@ -421,7 +425,6 @@ impl Run {
             self.effects(f, on, input, pre);
         }
         self.effects(r, on, input, pre);
-        let target = self.target(r, on, input, pre);
         self.set_state(target);
         let at = self.applied.len();
         self.applied.push(Applied {
@@ -449,6 +452,22 @@ impl Run {
         if r.id == TransitionId::I53 {
             if let Some(entry) = self.applied.get_mut(at) {
                 entry.after = self.state;
+            }
+        }
+    }
+
+    /// Reopens the items of R71 for a return to `to`: those of the phase of `to` checked at `to`
+    /// or after it, and every item of the later phases (the phases in the order of the cycle).
+    fn reopen_items(&mut self, to: IssueStep) {
+        let Some(phase) = phase_of(to) else {
+            self.problems.push(format!("{to:?}: no cycle phase"));
+            return;
+        };
+        let items = self.model.view.items.iter_mut();
+        for (item, by) in items.zip(&self.model.item_steps) {
+            if item.phase > phase || (item.phase == phase && *by >= to) {
+                item.state = ItemState::Open;
+                item.checked_by = None;
             }
         }
     }
@@ -735,13 +754,8 @@ impl Run {
             }
             Effect::ChangedPathsRecorded => v.changed_paths_at = input.head,
             Effect::ItemsReopened => {
-                for (at, answer) in &input.checklist.answers {
-                    if *answer == Answer::Refute {
-                        if let Some(item) = v.items.get_mut(*at) {
-                            item.state = ItemState::Open;
-                            item.checked_by = None;
-                        }
-                    }
+                if let Some(to) = self.refuted_step(input) {
+                    self.reopen_items(to);
                 }
             }
             Effect::BaseResumed => {

@@ -1316,6 +1316,89 @@ fn a_refutation_that_returns_to_build_at_the_limits_takes_i12() {
             .holds
             .contains(&wayloop_schemas::state::HoldReason::Question)
     );
+    // R71: the `development` item refuted and the `review` item of the later phase reopened;
+    // the `analysis_and_planning` item, of an earlier phase, kept.
+    assert_eq!(
+        item_states(&found),
+        [ItemState::Confirmed, ItemState::Open, ItemState::Open]
+    );
+}
+
+/// The states of the items of the checklist after a step.
+fn item_states(found: &super::step::Step) -> Vec<ItemState> {
+    found.model.view.items.iter().map(|i| i.state).collect()
+}
+
+#[test]
+fn a_refutation_of_an_item_of_checklist_returns_there_and_reopens_the_later_items() {
+    // AC101: at `review`, the lens refutes C6, an `analysis_and_planning` item checked at
+    // `checklist`: the issue is at `checklist`, `verified_head` cleared, C6 and every
+    // `development` and `review` item reopened, no attempt counted, the dispatch closed.
+    let completed = InputKind::StepResult(crate::state::transitions::ResultOutcome::Completed);
+    let found = step_after(
+        at_step(IssueStep::Review),
+        completed,
+        |i, n| {
+            Dim::Dispatch.set(1, i, n);
+            Dim::Heads.set(6 + 4 + 1, i, n);
+            Dim::Items.set(0, i, n);
+            n.checklist.answers = vec![(0, Answer::Refute)];
+        },
+        |_| {},
+    );
+    assert_eq!(found.row, TransitionId::I52);
+    assert_eq!(found.state, at_step(IssueStep::Checklist));
+    assert_eq!(
+        recorded(&found),
+        [
+            "executor_call_recorded",
+            "ruling_recorded",
+            "step_completed"
+        ]
+    );
+    assert_eq!(
+        item_states(&found),
+        [ItemState::Open, ItemState::Open, ItemState::Open]
+    );
+    assert!(found.model.view.verified_head.is_none());
+    assert!(!found.model.view.dispatch_open);
+}
+
+#[test]
+fn a_claim_after_the_base_moved_resumes_at_build() {
+    // I2 and R91: an issue released without a pull request at `verify`, whose base moved, is
+    // claimed again at `build`, `verified_head` cleared and the items of `development` and
+    // `review` reopened; without the move it stays where it was.
+    let claim = InputKind::Input(InputName::ClaimRequested);
+    let resumed = |moved: bool| {
+        step_after(
+            at_step(IssueStep::Verify),
+            claim,
+            |i, n| {
+                // No pull request, `verified_head` at H1.
+                Dim::Heads.set(3, i, n);
+                Dim::Items.set(0, i, n);
+            },
+            |m| m.base_moved = moved,
+        )
+    };
+    let found = resumed(true);
+    assert_eq!(found.row, TransitionId::I2);
+    assert_eq!(found.state, at_step(IssueStep::Build));
+    assert_eq!(
+        recorded(&found),
+        ["checkout_acquired", "artifact_status_changed"]
+    );
+    assert!(found.model.view.verified_head.is_none());
+    assert!(found.model.view.checked_out);
+    assert!(!found.model.base_moved);
+    assert_eq!(
+        item_states(&found),
+        [ItemState::Confirmed, ItemState::Open, ItemState::Open]
+    );
+    let kept = resumed(false);
+    assert_eq!(kept.state, at_step(IssueStep::Verify));
+    assert!(kept.model.view.verified_head.is_some());
 }
 
 #[test]
@@ -1391,6 +1474,14 @@ fn the_step_of_every_row_gives_a_target_of_its_to_and_events_of_its_recorded() {
                         };
                         steps += 1;
                         stepped.extend(found.applied.iter().map(|a| a.row.id));
+                        // Every state the step produces is a model state (plan rule 10).
+                        if matches!(found.state, Source::Issue(_))
+                            && !possible(found.state, &found.model.view, input)
+                        {
+                            *wrong
+                                .entry(format!("{source:?} {}: not possible after", on.id()))
+                                .or_default() += 1;
+                        }
                         for problem in super::step::check(&found) {
                             *wrong
                                 .entry(format!("{source:?} {}: {problem}", on.id()))

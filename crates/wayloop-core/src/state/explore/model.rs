@@ -634,10 +634,10 @@ pub(crate) const fn guard_reads(guard: GuardId) -> &'static [Dim] {
 /// allow (plan rule 10, Environment; section Invariants): every observation of a pull request or
 /// of a branch, and every `verification_result`, names a head; a dispatch is open only in a
 /// state from `claim` to `pull_request` (invariant 2); an issue at `done` or `superseded` has no
-/// hold (invariant 4); an issue at `pull_request` or `merge` has `verified_head`, since every row
-/// that enters them comes from `verify` (I10, which sets it), `review` (I13, I48) or `merge`
-/// (I22), and only the rows that leave them for `verify` or an earlier step clear it (I39, I43,
-/// I52); at `merge` a recorded pull request is at `verified_head`, since I16 and I17 enter
+/// hold (invariant 4); an issue at `review`, `pull_request` or `merge` has `verified_head`, since
+/// every row that enters them comes from `verify` (I10, which sets it), `review` (I13, I48) or
+/// `merge` (I22), and only the rows that leave them for `verify` or an earlier step clear it
+/// (I39, I43, I52; `review` added by #358 on 2026-12-19, found by the step of the effects); at `merge` a recorded pull request is at `verified_head`, since I16 and I17 enter
 /// `merge` only under `at_verified_head` and every new head leaves it (I22, I39); an `answer`
 /// concerns a question gate (table Inputs: "person, question gate, text"); and a
 /// `session_end_requested` without a hand-over concerns no issue, since a session that holds a
@@ -651,7 +651,8 @@ pub(crate) fn possible(source: Source, issue: &IssueView, input: &InputView) -> 
         matches!(issue.state, IssueState::Step(step) if step != IssueStep::Merge);
     let at = |step| issue.state == IssueState::Step(step);
     let verified_kept =
-        !(at(IssueStep::PullRequest) || at(IssueStep::Merge)) || issue.verified_head.is_some();
+        !(at(IssueStep::Review) || at(IssueStep::PullRequest) || at(IssueStep::Merge))
+            || issue.verified_head.is_some();
     let items_in_order = issue
         .items
         .iter()
@@ -690,16 +691,18 @@ pub(crate) const fn names_a_head(input: InputName) -> bool {
 
 /// The facts that [`possible`] reads for an input of `name` in `source`, which the enumeration
 /// of a pair varies with those of its selection: the heads, for an input that names one and at
-/// `pull_request` and `merge`; the gate, for an `answer`; the hand-over and the decision, for the
-/// end of a session and an approval seen by an issue; the state of a review, so that
+/// `review`, `pull_request` and `merge`, which keep `verified_head`; the gate, for an `answer`;
+/// the hand-over and the decision, for the end of a session and an approval seen by an issue; the state of a review, so that
 /// `changes_requested` is enumerated in every state, `merge` aside included.
 pub(crate) fn possible_reads(source: Source, name: InputName) -> Vec<Dim> {
     let mut dims = Vec::new();
-    let at_the_pull_request = matches!(
+    let keeps_verified = matches!(
         source,
-        Source::Issue(IssueState::Step(IssueStep::PullRequest | IssueStep::Merge))
+        Source::Issue(IssueState::Step(
+            IssueStep::Review | IssueStep::PullRequest | IssueStep::Merge
+        ))
     );
-    if names_a_head(name) || at_the_pull_request {
+    if names_a_head(name) || keeps_verified {
         dims.push(Dim::Heads);
     }
     if name == InputName::Answer {
