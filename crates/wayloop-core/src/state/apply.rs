@@ -54,7 +54,9 @@ use super::model::{
 use super::rules::Cycle;
 use super::selectors::SelectorId;
 use super::transitions::Effect;
-use super::view::{Answer, AnswerOption, HeldQuestion, InputView, ItemState, ItemView};
+use super::view::{
+    Answer, AnswerOption, HeldQuestion, InputView, ItemState, ItemView, occupies_lane,
+};
 
 /// Applies `event` to `state` (R1): the state after the event.
 #[must_use]
@@ -710,6 +712,7 @@ impl State {
                 move_to(issue, IssueState::Step(IssueStep::Verify));
             }
         }
+        self.yielded_lanes_freed(number);
         let awaiting = self.awaiting_checks(number);
         if let Some(issue) = self.issues.get_mut(&number) {
             let head_changed = issue.recorded_head() != head_before;
@@ -720,6 +723,35 @@ impl State {
                     since: event.recorded_at.clone(),
                     deadlines: 0,
                 });
+            }
+        }
+    }
+
+    /// R89: in each lane of the sprint that lists the issue, once no issue occupies the lane,
+    /// `lane_yielded` of the first yielding issue of the lane, by issue number, is cleared. The
+    /// lanes of one issue are few and short, so the scan is bounded by them.
+    fn yielded_lanes_freed(&mut self, number: IssueNumber) {
+        let Some(sprint) = self.plan.sprint.as_ref() else {
+            return;
+        };
+        let mut freed = Vec::new();
+        for lane in sprint.lanes.iter().filter(|l| l.issues.contains(&number)) {
+            let occupied = lane
+                .issues
+                .iter()
+                .any(|n| self.issues.get(n).is_some_and(occupies_lane));
+            let first = lane
+                .issues
+                .iter()
+                .filter(|n| self.issues.get(n).is_some_and(|i| i.lane_yielded))
+                .min();
+            if let (false, Some(first)) = (occupied, first) {
+                freed.push(*first);
+            }
+        }
+        for n in freed {
+            if let Some(issue) = self.issues.get_mut(&n) {
+                issue.lane_yielded = false;
             }
         }
     }

@@ -1059,3 +1059,37 @@ fn a_dispatch_open_at_a_merge_outside_the_engine_is_cancelled() {
     assert_eq!(i.state(), IssueState::Done);
     assert_eq!(i.cancelled_dispatches.len(), 1);
 }
+
+#[test]
+fn a_yielding_issue_gets_its_lane_back_once_no_issue_occupies_it() {
+    // R89: `lane_yielded` set by the reconciliation `lane_occupied` while another issue occupies
+    // the lane, and cleared once no issue occupies it, at the event that frees the lane.
+    let lanes = json!({"items": [], "part": 1, "parts": 1, "plan_sha256": hash(67),
+        "sprint": {"id": "S01", "lanes": [{"name": "core", "paths": ["src/"], "issues": [ISSUE, 13]}]}});
+    let mut script = claimed();
+    script.push(("plan_observed", observed(600), lanes));
+    let other: IssueNumber = serde_json::from_value(json!(13)).unwrap();
+    let mut events = numbered(&script);
+    // The issue of the tests holds the lane; issue 13 records a pull request and yields.
+    let mut yielded = event(
+        events.len() as u64,
+        "reconciliation_required",
+        true,
+        &Value::Null,
+        &json!({"code": "lane_occupied"}),
+    );
+    yielded.issue = Some(other);
+    events.push(yielded);
+    let state = folded(&events);
+    assert!(state.issues[&other].lane_yielded);
+    events.push(event(
+        events.len() as u64,
+        "checkout_released",
+        true,
+        &Value::Null,
+        &json!({"holder": "agent-1", "reason": "held"}),
+    ));
+    let state = folded(&events);
+    assert!(!state.issues[&other].lane_yielded);
+    state.check_invariants().unwrap();
+}
