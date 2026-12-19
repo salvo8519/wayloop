@@ -655,6 +655,26 @@ mod tests {
     }
 
     #[test]
+    fn e9_fails_on_a_merge_gate_opened_with_an_item_open() {
+        // The pull request at H1, verified at H1, after its `pull_request` step, with an item
+        // checked and not confirmed: a green run at H1 selects I54, which keeps the issue at
+        // `pull_request`; I16 in its place opens the merge gate.
+        let world = world_at(IssueStep::PullRequest, |w| {
+            w.model.view.checked_out = false;
+            w.model.view.pull_request_pass_completed = true;
+            w.model.view.pull_request = Some(opened_at(H1));
+            w.model.view.verified_head = Some(H1);
+            w.remote = Some(H1);
+            if let Some(first) = w.model.view.items.first_mut() {
+                first.state = ItemState::Checked;
+            }
+        });
+        assert!(!failed(&explore(world.clone(), 1, Defect::None)).contains("E9"));
+        let planted = explore(world, 1, Defect::MergeWithOpenItem);
+        assert!(failed(&planted).contains("E9"), "{:?}", planted.failures);
+    }
+
+    #[test]
     #[cfg_attr(debug_assertions, ignore = "a search: uv run just explore")]
     fn e4_fails_on_a_wait_for_a_head_never_pushed() {
         // At `pull_request` with no pull request: when the step pushes nothing and no actor

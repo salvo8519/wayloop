@@ -340,6 +340,9 @@ pub(crate) enum Defect {
     KeepsClosedPullRequest,
     /// I16 selected by a green check run without its condition on `verified_head` (E3).
     MergeAtAnyHead,
+    /// I16 selected in place of I54, which holds the issue at `pull_request` while an item is
+    /// neither confirmed nor dropped (E9, invariant 11).
+    MergeWithOpenItem,
     /// I44 returns the issue to `verify` on the head its result names, which is no new external
     /// head, without counting anything (E5, item (c)).
     UncountedReturn,
@@ -372,11 +375,20 @@ pub(crate) fn step_planted(
     let Outcome::Row(mut id) = outcome(&chosen, source, on, &model.view, input) else {
         return None;
     };
-    if defect == Defect::MergeAtAnyHead
-        && matches!(id, TransitionId::I39 | TransitionId::I51)
-        && on == InputKind::Input(InputName::PullRequestChecksCompleted)
-        && ConditionId::RequiredChecksGreen.holds(&model.view, input)
-    {
+    let planted_merge = match defect {
+        Defect::MergeAtAnyHead => {
+            matches!(id, TransitionId::I39 | TransitionId::I51)
+                && on == InputKind::Input(InputName::PullRequestChecksCompleted)
+                && ConditionId::RequiredChecksGreen.holds(&model.view, input)
+        }
+        Defect::MergeWithOpenItem => id == TransitionId::I54,
+        Defect::None
+        | Defect::OverlappingSelectors
+        | Defect::KeepsClosedPullRequest
+        | Defect::UncountedReturn
+        | Defect::NothingPushed => false,
+    };
+    if planted_merge {
         chosen = row(TransitionId::I16)
             .map(|r| Selected {
                 row: r,
