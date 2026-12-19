@@ -297,6 +297,18 @@ pub fn review_skip_allowed(issue: &IssueView) -> bool {
         .any(|item| item.state == ItemState::Checked && item.kind == EvidenceKind::Requirement)
 }
 
+/// Whether the derived items of `review` are defined: the checklist holds an item of the phase
+/// `review`. The one condition of I13, I16 and I17, which define them at the first such row only
+/// and later check and confirm them again (section Checklists, Later passes; #358, decided by the
+/// maintainer on 2026-12-18).
+#[must_use]
+pub fn review_items_defined(issue: &IssueView) -> bool {
+    issue
+        .items
+        .iter()
+        .any(|item| item.phase == CyclePhase::Review)
+}
+
 #[cfg(test)]
 mod tests {
     use wayloop_schemas::IssueStep;

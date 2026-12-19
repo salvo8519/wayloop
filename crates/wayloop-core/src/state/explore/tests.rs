@@ -1020,7 +1020,8 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         reopens_closed_pull_request: _,      // Dim::Reopens
         by_pull_request: _,                  // Dim::ByPullRequest
         tier_small: _,                       // Dim::TierSmall
-        status_or_lane_conflict: _,          // Dim::Conflict
+        status_change_unapproved: _,         // Dim::Conflict
+        lane_overlap: _,                     // Dim::Conflict
         decision_approve: _,                 // Dim::Decision
         changes_requested: _,                // Dim::ChangesRequested
         option_known: _,                     // Dim::OptionKnown
@@ -1250,7 +1251,8 @@ fn the_result_of_pull_request_chains_the_checks_or_the_move_of_i39() {
         [
             "step_completed",
             "checkout_released",
-            "checklist_items_defined",
+            // The checklist holds a `review` item: checked and confirmed, not defined again
+            // (section Checklists, Later passes).
             "checklist_item_checked",
             "checklist_item_confirmed",
             "gate_opened",
@@ -1528,6 +1530,227 @@ fn small_changes_at_verified_head_skip_review_and_move_with_the_head() {
 }
 
 #[test]
+fn a_closed_pull_request_withdraws_only_a_pending_merge_gate() {
+    // I25 (#358, decided by the maintainer on 2026-12-18): the pull request cleared and kept,
+    // the hold `pull_request_closed`, the checkout released; `gate_withdrawn` only at `merge`
+    // with the merge gate pending.
+    use wayloop_schemas::state::HoldReason;
+    let closed = InputKind::Input(InputName::PullRequestClosed);
+    for (step, withdrawn) in [(IssueStep::Merge, true), (IssueStep::PullRequest, false)] {
+        let found = step_after(
+            at_step(step),
+            closed,
+            |i, n| {
+                Dim::Heads.set(6 + 4 + 1, i, n);
+                i.checked_out = true;
+            },
+            |_| {},
+        );
+        assert_eq!(found.row, TransitionId::I25);
+        assert_eq!(found.state, at_step(step));
+        let mut expected = vec!["pull_request_closed"];
+        if withdrawn {
+            expected.push("gate_withdrawn");
+        }
+        expected.extend(["checkout_released", "issue_blocked"]);
+        assert_eq!(recorded(&found), expected);
+        let v = &found.model.view;
+        assert!(v.pull_request.is_none() && !v.checked_out);
+        assert!(v.holds.contains(&HoldReason::PullRequestClosed));
+        assert!(found.model.closed.is_some());
+    }
+}
+
+#[test]
+fn a_reopen_at_a_new_head_records_the_checks_of_one_row_only() {
+    // I26 (#358, decided by the maintainer on 2026-12-18): the reopen at the head `verify`
+    // passed selects I22, which chains I54 for an item not confirmed; I26 chains no second row
+    // of the checks, so `reconciliation_required` is recorded once.
+    use wayloop_schemas::state::HoldReason;
+    let reopened = InputKind::Input(InputName::PullRequestReopened);
+    let found = step_after(
+        at_step(IssueStep::PullRequest),
+        reopened,
+        |i, n| {
+            Dim::Checks.set(0, i, n);
+            Dim::Items.set(1, i, n);
+            Dim::Holds.set(2, i, n);
+            Dim::Reopens.set(1, i, n);
+            i.pull_request = None;
+            i.verified_head = Some(super::model::H2);
+            n.head = Some(super::model::H2);
+        },
+        |_| {},
+    );
+    assert_eq!(found.row, TransitionId::I26);
+    let rows: Vec<TransitionId> = found.applied.iter().map(|a| a.row.id).collect();
+    assert_eq!(
+        rows,
+        [TransitionId::I26, TransitionId::I22, TransitionId::I54]
+    );
+    assert_eq!(found.state, at_step(IssueStep::PullRequest));
+    assert_eq!(
+        recorded(&found),
+        [
+            "pull_request_reopened",
+            "reconciliation_required",
+            "issue_blocked"
+        ]
+    );
+    assert_eq!(
+        found.model.view.holds,
+        BTreeSet::from([HoldReason::ReconciliationRequired])
+    );
+}
+
+#[test]
+fn the_derived_items_of_review_are_defined_at_the_first_row_only() {
+    // I13 at the last lens, every unit covered (section Checklists, Later passes; #358, decided
+    // by the maintainer on 2026-12-18): with no item of the phase `review` the items are
+    // defined, checked and confirmed; with one already, checked and confirmed only.
+    let completed = InputKind::StepResult(crate::state::transitions::ResultOutcome::Completed);
+    let at = |items: usize| {
+        step_after(
+            at_step(IssueStep::Review),
+            completed,
+            |i, n| {
+                Dim::Dispatch.set(1, i, n);
+                Dim::Heads.set(6 + 4 + 1, i, n);
+                Dim::Items.set(items, i, n);
+                // The last lens, the tally `covered`.
+                Dim::Lens.set(3, i, n);
+            },
+            |_| {},
+        )
+    };
+    let first = at(2);
+    assert_eq!(first.row, TransitionId::I13);
+    assert_eq!(first.state, at_step(IssueStep::PullRequest));
+    assert_eq!(
+        recorded(&first),
+        [
+            "executor_call_recorded",
+            "ruling_recorded",
+            "coverage_verdict",
+            "checklist_items_defined",
+            "checklist_item_checked",
+            "checklist_item_confirmed",
+            "step_completed",
+        ]
+    );
+    assert!(crate::state::checklist::review_items_defined(
+        &first.model.view
+    ));
+    let later = at(0);
+    assert_eq!(
+        recorded(&later),
+        [
+            "executor_call_recorded",
+            "ruling_recorded",
+            "coverage_verdict",
+            "checklist_item_checked",
+            "checklist_item_confirmed",
+            "step_completed",
+        ]
+    );
+}
+
+#[test]
+fn a_conflict_of_changed_paths_enters_the_hold_of_each_rule() {
+    // I53 (#358, decided by the maintainer on 2026-12-18): after the row the observation
+    // selects without its conflict (I50 at `build`), R79 enters `reconciliation_required`, R85
+    // the question `lane_overlap`, both when both hold, `issue_blocked` once; a waived question
+    // records `gate_waived` and enters no hold.
+    use wayloop_schemas::state::HoldReason;
+    let changes = InputKind::Input(InputName::BranchChangesObserved);
+    let case = |conflict: usize, waived: bool| {
+        step_after(
+            at_step(IssueStep::Build),
+            changes,
+            |i, n| {
+                // No pull request, the observation at H1.
+                Dim::Heads.set(1, i, n);
+                Dim::Conflict.set(conflict, i, n);
+                if waived {
+                    i.person_gates
+                        .remove(&GateClass::Question(QuestionCategory::LaneOverlap));
+                }
+            },
+            |_| {},
+        )
+    };
+    let cases: [(usize, bool, &[&str], &[HoldReason]); 4] = [
+        (
+            1,
+            false,
+            &[
+                "branch_changes_observed",
+                "reconciliation_required",
+                "issue_blocked",
+            ],
+            &[HoldReason::ReconciliationRequired],
+        ),
+        (
+            2,
+            false,
+            &["branch_changes_observed", "gate_opened", "issue_blocked"],
+            &[HoldReason::Question],
+        ),
+        (
+            3,
+            false,
+            &[
+                "branch_changes_observed",
+                "reconciliation_required",
+                "gate_opened",
+                "issue_blocked",
+            ],
+            &[HoldReason::Question, HoldReason::ReconciliationRequired],
+        ),
+        (2, true, &["branch_changes_observed", "gate_waived"], &[]),
+    ];
+    for (conflict, waived, events, holds) in cases {
+        let found = case(conflict, waived);
+        assert_eq!(found.row, TransitionId::I53, "{conflict} {waived}");
+        let rows: Vec<TransitionId> = found.applied.iter().map(|a| a.row.id).collect();
+        assert_eq!(rows, [TransitionId::I53, TransitionId::I50]);
+        assert_eq!(recorded(&found), events, "{conflict} {waived}");
+        let expected: BTreeSet<HoldReason> = holds.iter().copied().collect();
+        assert_eq!(found.model.view.holds, expected, "{conflict} {waived}");
+    }
+}
+
+#[test]
+fn the_move_of_r49_after_an_answer_is_followed_by_the_shared_move_of_i39() {
+    // I32 declares the shared move of I39 (#358, decided by the maintainer on 2026-12-18): the
+    // answer to the question of I46 moves the issue to `pull_request`; the pull request moved
+    // after `verify`, so the move of I39 takes it to `verify`, recording nothing of its own.
+    let answer = InputKind::HoldsInput;
+    let found = step_after(
+        at_step(IssueStep::Review),
+        answer,
+        |i, n| {
+            // Recorded H1, heads {H1, H2}, verified H2.
+            Dim::Heads.set(6 + 16 + 8, i, n);
+            Dim::Holds.set(1, i, n);
+        },
+        |m| m.no_unit_question_pending = true,
+    );
+    assert_eq!(found.row, TransitionId::I32);
+    let rows: Vec<(TransitionId, Option<TransitionId>)> =
+        found.applied.iter().map(|a| (a.row.id, a.by)).collect();
+    assert_eq!(
+        rows,
+        [
+            (TransitionId::I32, None),
+            (TransitionId::I39, Some(TransitionId::I32))
+        ]
+    );
+    assert_eq!(found.state, at_step(IssueStep::Verify));
+    assert_eq!(recorded(&found), ["step_completed", "issue_unblocked"]);
+}
+
+#[test]
 fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending() {
     // I43, I48: the question that the task has no coverage unit is withdrawn with `review_left`
     // and its hold removed only while it is pending.
@@ -1603,8 +1826,10 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
                         };
                         steps += 1;
                         stepped.extend(found.applied.iter().map(|a| a.row.id));
-                        // Every state the step produces is a model state (plan rule 10).
+                        // Every state the step produces is a model state (plan rule 10), from a
+                        // state that the shared move of I39 has not already left.
                         if matches!(found.state, Source::Issue(_))
+                            && !found.moved_before
                             && !possible(found.state, &found.model.view, input)
                         {
                             *wrong

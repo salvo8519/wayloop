@@ -251,7 +251,7 @@ impl SelectorId {
             Self::ClosedByPullRequest => input.by_pull_request,
             Self::TierSmall => input.tier_small,
             Self::RefutesItem => checklist::refutes_an_item(input),
-            Self::StatusOrLaneConflict => input.status_or_lane_conflict,
+            Self::StatusOrLaneConflict => input.status_change_unapproved || input.lane_overlap,
             Self::HandoverCarried => input.handover_carried,
             Self::GuardsFail => guards_fail(issue, input),
             Self::DecisionApprove => input.decision_approve,

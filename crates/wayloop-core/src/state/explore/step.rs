@@ -28,16 +28,20 @@
 //! 3. I6: `checklist` when the tier skips `counter_review` (R25).
 //! 4. I10: `pull_request` when the tier skips `review`, the changed paths are recorded at the
 //!    head it verified and R72 allows the skip.
-//! 5. I13: `pull_request` at the last lens; the checklist events of the `review` items only then.
+//! 5. I13: `pull_request` at the last lens; the checklist events of the `review` items only then,
+//!    and with I16 and I17 `checklist_items_defined` only while the checklist holds no item of the
+//!    phase `review` (`review_items_defined`; #358, decided by the maintainer on 2026-12-18).
 //! 6. I10, I13: `pull_request_pass_completed` cleared only on the move to `pull_request`.
 //! 7. I15: `pull_request` from `merge`.
 //! 8. I16, I17: the checklist events one per required check, none without one.
 //! 9. I19: `pull_request_review_submitted` when it is the input.
-//! 10. I20, I22, I24, I34, I39: `gate_withdrawn` for a pending gate (I20 at `merge`).
+//! 10. I20, I22, I24, I25, I34, I39: `gate_withdrawn` for a pending gate (I20 at `merge`; I25,
+//!     #358, decided by the maintainer on 2026-12-18).
 //! 11. I23: `pull_request_checks_completed` for a check run only.
 //! 12. I24, I25, I34, I44: `checkout_released` if checked out.
 //! 13. I26: the pull request restored, the row of a moved head, its own target, the move of R49
-//!     with its `step_completed`, then the row of the checks.
+//!     with its `step_completed`, then the row of the checks when the row of the moved head
+//!     chained none (#358, decided by the maintainer on 2026-12-18).
 //! 14. I32: the hold the input names removed, the target of the table Holds, the move of R49 with
 //!     its `step_completed`, `approval_recorded` for the code `status_change_unapproved`.
 //! 15. I43, I48: the question of I46 withdrawn, with `gate_withdrawn` and its hold, only while it
@@ -51,7 +55,8 @@
 //!     step before `verify`; the items of R71 reopened; `attempt_failed` only for `build`; I12 in
 //!     its place at the limits of R27.
 //! 20. I53: the row that the observation selects without its conflict, then the holds and the
-//!     events of R79 and R85.
+//!     events of R79 and R85, each by its fact, both when both hold, `issue_blocked` once (#358,
+//!     decided by the maintainer on 2026-12-18).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -72,7 +77,7 @@ use wayloop_schemas::state::{
     CyclePhase, EvidenceKind, HoldReason, IssueState, QuestionCategory, RiskTier,
 };
 
-use super::super::checklist::phase_of;
+use super::super::checklist::{phase_of, review_items_defined};
 use super::super::conditions::{ConditionId, after_run};
 use super::super::profiles::GateClass;
 use super::super::selection::{Outcome, Selected, evaluate, select};
@@ -104,6 +109,7 @@ const CONDITIONAL: &[(TransitionId, EventKind)] = &[
     (TransitionId::I20, <GateWithdrawn as Payload>::KIND),
     (TransitionId::I22, <GateWithdrawn as Payload>::KIND),
     (TransitionId::I24, <GateWithdrawn as Payload>::KIND),
+    (TransitionId::I25, <GateWithdrawn as Payload>::KIND),
     (TransitionId::I34, <GateWithdrawn as Payload>::KIND),
     (TransitionId::I39, <GateWithdrawn as Payload>::KIND),
     (
@@ -165,9 +171,6 @@ pub(crate) struct ModelIssue {
     pub(crate) no_unit_acknowledged: bool,
     /// The hold `reconciliation_required` has the code `status_change_unapproved` (R79).
     pub(crate) status_change_hold: bool,
-    /// The conflict of an observation that I53 takes is a lane overlap (R85); otherwise an
-    /// unapproved status change (R79).
-    pub(crate) lane_overlap: bool,
     /// `pull_request_step_completed` (I44).
     pub(crate) pull_request_step_completed: bool,
     /// For each item of the checklist, the step whose result checked it (R71, I52).
@@ -208,7 +211,6 @@ impl ModelIssue {
             no_unit_question_pending: false,
             no_unit_acknowledged: false,
             status_change_hold: false,
-            lane_overlap: false,
             pull_request_step_completed: false,
             item_steps,
         }
@@ -230,7 +232,6 @@ impl ModelIssue {
         self.base_moved = on;
         self.counter_review_skipped = on;
         self.review_skip_allowed = on;
-        self.lane_overlap = on;
     }
 }
 
@@ -279,6 +280,9 @@ pub(crate) struct Step {
     pub(crate) model: ModelIssue,
     /// What the step could not decide: a column whose clause selects no outcome or two.
     pub(crate) problems: Vec<String>,
+    /// The condition of the shared move of I39 already held before the input, a state that the
+    /// move itself makes unreachable.
+    pub(crate) moved_before: bool,
 }
 
 /// The step of `input` taken as `on` on `model` in `source`, when the input selects a row whose
@@ -304,6 +308,7 @@ pub(crate) fn step(
         problems: Vec::new(),
         removed: false,
     };
+    let moved_before = run.shared_move_applies();
     let row = run.take(selected, on, input, None);
     run.shared_move(None);
     Some(Step {
@@ -314,6 +319,7 @@ pub(crate) fn step(
         contributing: run.contributing,
         model: run.model,
         problems: run.problems,
+        moved_before,
     })
 }
 
@@ -391,6 +397,8 @@ struct Before {
     gates_pending: bool,
     /// The question of I46 is pending.
     no_unit_question_pending: bool,
+    /// The derived items of `review` are defined ([`review_items_defined`]).
+    review_items: bool,
 }
 
 /// What the walk of the column Recorded of a row reads.
@@ -438,6 +446,7 @@ impl Run {
             merge_gate_pending,
             gates_pending: merge_gate_pending || v.holds.contains(&HoldReason::Question),
             no_unit_question_pending: self.model.no_unit_question_pending,
+            review_items: review_items_defined(v),
         }
     }
 
@@ -520,6 +529,7 @@ impl Run {
             skip: if chained { observed(input.input) } else { None },
             chained,
         };
+        self.derive_review_items(r.id, target);
         if r.id == TransitionId::I26 {
             self.reopen(r, &pass, at);
         } else if r.id == TransitionId::I32 {
@@ -531,6 +541,37 @@ impl Run {
             if let Some(entry) = self.applied.get_mut(at) {
                 entry.after = self.state;
             }
+        }
+    }
+
+    /// The derived items of `review` that I13, I16 and I17 check and confirm, defined at the first
+    /// of them (section Checklists, Later passes): a `requirement` item when I13 reaches
+    /// `pull_request`, a `command` item when I16 or I17 runs under a policy with a required
+    /// check, each one item of the model for the group.
+    fn derive_review_items(&mut self, id: TransitionId, target: Source) {
+        let kind = if id == TransitionId::I13 && target == at(IssueStep::PullRequest) {
+            EvidenceKind::Requirement
+        } else if matches!(id, TransitionId::I16 | TransitionId::I17)
+            && !self.model.view.checks.is_empty()
+        {
+            EvidenceKind::Command
+        } else {
+            return;
+        };
+        let items = &mut self.model.view.items;
+        if let Some(item) = items
+            .iter_mut()
+            .find(|i| i.phase == CyclePhase::Review && i.kind == kind)
+        {
+            item.state = ItemState::Confirmed;
+        } else {
+            items.push(ItemView {
+                phase: CyclePhase::Review,
+                kind,
+                state: ItemState::Confirmed,
+                checked_by: None,
+            });
+            self.model.item_steps.push(IssueStep::Build);
         }
     }
 
@@ -906,10 +947,10 @@ impl Run {
     /// chains.
     fn walk(&mut self, r: &'static Transition, records: &'static [Record], pass: &Pass<'_>) {
         let (on, input, pre) = (pass.on, pass.input, pass.pre);
-        for (index, record) in records.iter().enumerate() {
+        for record in records {
             match record {
                 Record::Event(kind) => {
-                    if pass.skip.as_ref() != Some(kind) && self.keeps(r, index, kind, pass) {
+                    if pass.skip.as_ref() != Some(kind) && self.keeps(r, kind, pass) {
                         self.leaf(r.id, record, Some(kind.clone()));
                     }
                 }
@@ -923,7 +964,7 @@ impl Run {
                 | Record::ArtifactTransitions
                 | Record::ApprovalRow => self.leaf(r.id, record, None),
                 Record::ResolutionEvents => {
-                    if r.id != TransitionId::I53 || self.waived_overlap() {
+                    if r.id != TransitionId::I53 || self.waived_overlap(input) {
                         self.leaf(r.id, record, None);
                     }
                 }
@@ -976,9 +1017,10 @@ impl Run {
         });
     }
 
-    /// Whether the conflict of I53 is a lane overlap whose question class is waived (R85, G7).
-    fn waived_overlap(&self) -> bool {
-        self.model.lane_overlap
+    /// Whether the observation of I53 overlaps a lane and the class of its question is waived
+    /// (R85, G7).
+    fn waived_overlap(&self, input: &InputView) -> bool {
+        input.lane_overlap
             && !self
                 .model
                 .view
@@ -989,7 +1031,7 @@ impl Run {
     /// Whether the event `kind` at `index` of the column Recorded of `r` is recorded, under the
     /// clause the column writes for it; a chained row records no `issue_unblocked`, which the
     /// row of the input records last (R31).
-    fn keeps(&self, r: &Transition, index: usize, kind: &EventKind, pass: &Pass<'_>) -> bool {
+    fn keeps(&self, r: &Transition, kind: &EventKind, pass: &Pass<'_>) -> bool {
         let (on, input, pre) = (pass.on, pass.input, pass.pre);
         let v = &self.model.view;
         let id = r.id;
@@ -997,18 +1039,29 @@ impl Run {
             return !pass.chained && self.removed && v.holds.is_empty();
         }
         if id == TransitionId::I53 {
-            let waived = self.waived_overlap();
-            return match index {
-                2 | 3 => !self.model.lane_overlap,
-                4 | 5 => self.model.lane_overlap && !waived,
-                6 => waived,
-                _ => true,
+            // R79 and R85 each with its hold, both when both hold; `issue_blocked` once when the
+            // input enters a hold (#358, decided by the maintainer on 2026-12-18).
+            let waived = self.waived_overlap(input);
+            let question = input.lane_overlap && !waived;
+            return if *kind == <ReconciliationRequired as Payload>::KIND {
+                input.status_change_unapproved
+            } else if *kind == <GateOpened as Payload>::KIND {
+                question
+            } else if *kind == <IssueBlocked as Payload>::KIND {
+                input.status_change_unapproved || question
+            } else if *kind == <GateWaived as Payload>::KIND {
+                waived
+            } else {
+                true
             };
         }
         if *kind == <GateWithdrawn as Payload>::KIND {
             return if id == TransitionId::I20 {
                 pre.source == at(IssueStep::Merge)
-            } else if matches!(id, TransitionId::I22 | TransitionId::I39) {
+            } else if matches!(
+                id,
+                TransitionId::I22 | TransitionId::I25 | TransitionId::I39
+            ) {
                 pre.merge_gate_pending
             } else if matches!(id, TransitionId::I24 | TransitionId::I34) {
                 pre.gates_pending
@@ -1037,6 +1090,11 @@ impl Run {
             <ChecklistItemConfirmed as Payload>::KIND,
         ]
         .contains(kind);
+        let defines = *kind == <ChecklistItemsDefined as Payload>::KIND;
+        if defines && pre.review_items {
+            // Defined at the first row only (section Checklists, Later passes).
+            return false;
+        }
         if id == TransitionId::I16 && checklist_kind {
             return !v.checks.is_empty();
         }
@@ -1071,15 +1129,19 @@ impl Run {
     /// The shared move of I39 at once, chained by `by` (section The functions of the core): at
     /// `pull_request` with no open dispatch, `head_pending` false and `moved_after_verify`.
     fn shared_move(&mut self, by: Option<TransitionId>) {
-        let input = InputView::new(InputName::PlanObserved);
-        let v = &self.model.view;
-        let applies = self.state == at(IssueStep::PullRequest)
-            && !v.dispatch_open
-            && v.pull_request.as_ref().is_some_and(|pr| !pr.head_pending)
-            && ConditionId::MovedAfterVerify.holds(v, &input);
-        if let (true, Some(i39)) = (applies, row(TransitionId::I39)) {
+        if let (true, Some(i39)) = (self.shared_move_applies(), row(TransitionId::I39)) {
+            let input = InputView::new(InputName::PlanObserved);
             self.apply(i39, None, InputKind::Chained, &input, by, true);
         }
+    }
+
+    /// Whether the condition of the shared move of I39 holds in the state reached.
+    fn shared_move_applies(&self) -> bool {
+        let v = &self.model.view;
+        self.state == at(IssueStep::PullRequest)
+            && !v.dispatch_open
+            && v.pull_request.as_ref().is_some_and(|pr| !pr.head_pending)
+            && ConditionId::MovedAfterVerify.holds(v, &InputView::new(InputName::PlanObserved))
     }
 
     /// The row of `rows` that the checks recorded at the recorded head select in the state the
@@ -1119,7 +1181,8 @@ impl Run {
     fn selected_row(&mut self, r: &'static Transition, input: &InputView) {
         let on = InputKind::Input(InputName::BranchChangesObserved);
         let mut plain = input.clone();
-        plain.status_or_lane_conflict = false;
+        plain.status_change_unapproved = false;
+        plain.lane_overlap = false;
         let rows = [TransitionId::I43, TransitionId::I48, TransitionId::I50];
         let chosen: Vec<Selected> = select(self.state, on, &self.model.view, &plain)
             .into_iter()
@@ -1135,13 +1198,14 @@ impl Run {
                 chosen.iter().map(|s| s.row.id).collect::<Vec<_>>()
             )),
         }
-        if !self.model.lane_overlap {
+        if input.status_change_unapproved {
             self.model
                 .view
                 .holds
                 .insert(HoldReason::ReconciliationRequired);
             self.model.status_change_hold = true;
-        } else if !self.waived_overlap() {
+        }
+        if input.lane_overlap && !self.waived_overlap(input) {
             self.model.view.holds.insert(HoldReason::Question);
         }
     }
@@ -1150,10 +1214,11 @@ impl Run {
     /// state `pull_request` from `pull_request` or `merge`, the move of R49, then the row of the
     /// checks at `pull_request` with no dispatch, and `issue_unblocked` last.
     fn reopen(&mut self, r: &'static Transition, pass: &Pass<'_>, at_entry: usize) {
+        let mut chained = false;
         for record in r.records {
             match record {
                 Record::MovedHeadRow => {
-                    self.moved_head(r.id, pass.input);
+                    chained = self.moved_head(r.id, pass.input);
                     let own = if matches!(
                         self.state,
                         Source::Issue(IssueState::Step(IssueStep::PullRequest | IssueStep::Merge))
@@ -1177,8 +1242,11 @@ impl Run {
                     }
                 }
                 Record::ChainOneOf(rows) => {
+                    // Only when the row of the moved head chained none: one cause, one event
+                    // (#358, decided by the maintainer on 2026-12-18).
                     let v = &self.model.view;
-                    if self.state == at(IssueStep::PullRequest)
+                    if !chained
+                        && self.state == at(IssueStep::PullRequest)
                         && !v.dispatch_open
                         && v.pull_request.is_some()
                     {
@@ -1206,18 +1274,25 @@ impl Run {
     /// The row that a `pull_request_synchronized` at the head of the reopen selects in the state
     /// the issue is in, chained by I26 without its observed event, when `new_head` holds for
     /// that head against the restored pull request.
-    fn moved_head(&mut self, by: TransitionId, input: &InputView) {
+    /// Returns whether that row chained a row of its own.
+    fn moved_head(&mut self, by: TransitionId, input: &InputView) -> bool {
         let mut push = input.clone();
         push.input = InputName::PullRequestSynchronized;
         if !ConditionId::NewHead.holds(&self.model.view, &push) {
-            return;
+            return false;
         }
         let sync = InputKind::Input(InputName::PullRequestSynchronized);
         let chosen = select(self.state, sync, &self.model.view, &push);
         match chosen.as_slice() {
             [one] => {
                 let one = *one;
-                self.take(one, sync, &push, Some(by));
+                let from = self.applied.len();
+                let child = self.take(one, sync, &push, Some(by));
+                return self
+                    .applied
+                    .iter()
+                    .skip(from + 1)
+                    .any(|a| a.by == Some(child));
             }
             [] => {
                 self.record_head(push.head);
@@ -1230,6 +1305,7 @@ impl Run {
                 chosen.iter().map(|s| s.row.id).collect::<Vec<_>>()
             )),
         }
+        false
     }
 
     /// The move of R49 while `no_unit_acknowledged` is set: at `review` with no hold left, the
@@ -1272,6 +1348,13 @@ impl Run {
         };
         self.set_state(target);
         for record in r.records {
+            if *record == Record::Chain(TransitionId::I39) {
+                if let Some(entry) = self.applied.get_mut(at_entry) {
+                    entry.after = self.state;
+                }
+                self.shared_move(Some(r.id));
+                continue;
+            }
             let Record::Event(kind) = record else {
                 continue;
             };
@@ -1280,14 +1363,11 @@ impl Run {
             } else if *kind == <StepCompleted as Payload>::KIND {
                 self.no_unit_move()
             } else {
-                self.keeps(r, 0, kind, pass)
+                self.keeps(r, kind, pass)
             };
             if keep {
                 self.leaf(r.id, record, Some(kind.clone()));
             }
-        }
-        if let Some(entry) = self.applied.get_mut(at_entry) {
-            entry.after = self.state;
         }
     }
 }
@@ -1439,7 +1519,16 @@ pub(crate) fn check(found: &Step) -> Vec<String> {
             ));
         }
         let first = i == 0 && a.row.id == found.row;
-        let shared = a.row.id == TransitionId::I39 && a.by.is_none();
+        let shared = i > 0 && a.row.id == TransitionId::I39 && a.by.is_none();
+        if shared && !found.moved_before {
+            // A row that can leave the issue at `pull_request` with no dispatch under
+            // `moved_after_verify` declares the move in its column Recorded (I10, I13, I32, I44,
+            // I48; #358, decided by the maintainer on 2026-12-18).
+            problems.push(format!(
+                "{:?} leads to the shared move of I39 without declaring it",
+                found.row
+            ));
+        }
         let chained =
             a.by.and_then(row)
                 .is_some_and(|parent| chains(parent, a.row.id));

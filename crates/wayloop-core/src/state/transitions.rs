@@ -1553,6 +1553,7 @@ pub const TRANSITIONS: &[Transition] = &[
         records: &[
             ev!(ApprovalRecorded),
             ev!(StepCompleted),
+            Record::Chain(T::I39),
             ev!(IssueUnblocked),
         ],
         ..ROW
@@ -1745,8 +1746,8 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::DispatchCancelled,
             Effect::VerifiedHeadCleared,
             // Applied only while the question of I46 is pending, with its `gate_withdrawn`
-            // (`review_left`): a clause of the column To that the step applies, as the model
-            // step of T15 does (`state/explore/step.rs`).
+            // (`review_left`): a clause of the column Recorded that the table does not hold yet
+            // (clause 15 of `state/explore/step.rs`, moved into the table by T5).
             Effect::HoldRemoved(HoldReason::Question),
             Effect::ForInput(
                 InputKind::Input(In::BranchChangesObserved),
@@ -1839,8 +1840,8 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::PullRequestPassCleared,
             Effect::HoldRemoved(HoldReason::ReconciliationRequired),
             // Applied only while the question of I46 is pending, with its `gate_withdrawn`
-            // (`review_left`): a clause of the column To that the step applies, as the model
-            // step of T15 does (`state/explore/step.rs`).
+            // (`review_left`): a clause of the column Recorded that the table does not hold yet
+            // (clause 15 of `state/explore/step.rs`, moved into the table by T5).
             Effect::HoldRemoved(HoldReason::Question),
         ],
         records: &[
@@ -1943,7 +1944,6 @@ pub const TRANSITIONS: &[Transition] = &[
             ev!(BranchChangesObserved),
             Record::SelectedRow,
             ev!(ReconciliationRequired),
-            ev!(IssueBlocked),
             ev!(GateOpened),
             ev!(IssueBlocked),
             ev!(GateWaived),

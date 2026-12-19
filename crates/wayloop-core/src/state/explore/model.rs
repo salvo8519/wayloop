@@ -144,7 +144,7 @@ wayloop_schemas::closed_enum! {
         TierSmall = "tier_small",
         /// The result refutes an item.
         Refutes = "refutes",
-        /// A status change or a lane overlap (R79, R85).
+        /// An unapproved status change (R79), a lane overlap (R85), neither or both.
         Conflict = "conflict",
         /// The input carries a hand-over.
         Handover = "handover",
@@ -216,7 +216,7 @@ impl Dim {
             // No required check, or two with an unordered pair of conclusions.
             Self::Checks => 1 + PAIRS.len(),
             Self::Run => CONCLUSIONS.len() * CONCLUSIONS.len(),
-            Self::MergeClass => 4,
+            Self::MergeClass | Self::Conflict => 4,
             Self::MergeFacts => 2 * 2 * 3,
             Self::Lens => 2 * TALLIES.len(),
             Self::Gate => GATES.len(),
@@ -240,7 +240,6 @@ impl Dim {
             | Self::ByPullRequest
             | Self::TierSmall
             | Self::Refutes
-            | Self::Conflict
             | Self::Handover
             | Self::Decision
             | Self::ChangesRequested
@@ -340,7 +339,10 @@ impl Dim {
                     Vec::new()
                 };
             }
-            Self::Conflict => input.status_or_lane_conflict = on,
+            Self::Conflict => {
+                input.status_change_unapproved = v & 1 == 1;
+                input.lane_overlap = v & 2 == 2;
+            }
             Self::Handover => input.handover_carried = on,
             Self::Decision => input.decision_approve = on,
             Self::ChangesRequested => input.changes_requested = on,
@@ -643,7 +645,10 @@ pub(crate) const fn guard_reads(guard: GuardId) -> &'static [Dim] {
 /// `session_end_requested` without a hand-over concerns no issue, since a session that holds a
 /// checkout ends only with a hand-over (S3), so the issue machine sees only the one of I30; and an
 /// `approval` that approves concerns its gate (G2), the issue machine taking only the rejection of
-/// I19; and an item checked or confirmed was checked by a step at or before the current state,
+/// I19; at `pull_request` with a dispatch open the pull request has not moved after `verify`,
+/// since with a dispatch open a head is recorded only at `verified_head` (I15, I21), any other
+/// head leaves for `verify` (I39) and I26 restores a pull request as it was at its close; and an
+/// item checked or confirmed was checked by a step at or before the current state,
 /// since a refutation reopens every item of the later phases (R71).
 pub(crate) fn possible(source: Source, issue: &IssueView, input: &InputView) -> bool {
     let names_a_head = names_a_head(input.input);
@@ -657,6 +662,9 @@ pub(crate) fn possible(source: Source, issue: &IssueView, input: &InputView) -> 
         .items
         .iter()
         .all(|item| item.state == ItemState::Open || checked_at(item.phase, issue.state).is_some());
+    let moved_while_dispatched = at(IssueStep::PullRequest)
+        && issue.dispatch_open
+        && ConditionId::MovedAfterVerify.holds(issue, input);
     let merge_at_verified = !at(IssueStep::Merge)
         || issue.pull_request.is_none()
         || issue.recorded_head() == issue.verified_head;
@@ -665,6 +673,7 @@ pub(crate) fn possible(source: Source, issue: &IssueView, input: &InputView) -> 
         && (!issue.state.is_terminal() || issue.holds.is_empty())
         && verified_kept
         && merge_at_verified
+        && !moved_while_dispatched
         && items_in_order
         && (input.input != InputName::Answer
             || input.gate.is_none_or(|g| g.kind() == GateKind::Question))

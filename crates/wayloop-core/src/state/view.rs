@@ -401,8 +401,12 @@ pub struct InputView {
     /// The tier computed with the changed paths of the observation is `small` (I48).
     pub tier_small: bool,
     /// The status changes of the observation hold a person transition that R79 does not
-    /// allow, or its paths overlap another active lane at a pair not accepted (R85).
-    pub status_or_lane_conflict: bool,
+    /// allow (I53).
+    pub status_change_unapproved: bool,
+    /// The paths of the observation overlap another active lane at a pair of lane and path not
+    /// in `accepted_overlaps` (R85, I53). Both facts may hold, each with its hold (#358,
+    /// decided by the maintainer on 2026-12-18).
+    pub lane_overlap: bool,
     /// The approval approves its gate.
     pub decision_approve: bool,
     /// The review has the state `changes_requested`.
@@ -477,7 +481,8 @@ impl InputView {
             reopens_closed_pull_request: false,
             by_pull_request: false,
             tier_small: false,
-            status_or_lane_conflict: false,
+            status_change_unapproved: false,
+            lane_overlap: false,
             decision_approve: false,
             changes_requested: false,
             option_known: false,
