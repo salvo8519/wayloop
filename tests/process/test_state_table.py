@@ -412,6 +412,12 @@ REFUSED_RESULTS = ("refused:step_result", "refused:verification_result")
 CHECKED_OUT = "if:checked_out"
 MERGE_GATE_PENDING = "if:merge_gate_pending"
 NO_UNIT_QUESTION = "if:no_unit_question_pending"
+RELEASED_IF_CHECKED_OUT = (r"`checkout_released` if checked out", (CHECKED_OUT,))
+WITHDRAWN_FOR_THE_MERGE_GATE = (r"`gate_withdrawn` for a pending merge gate", (MERGE_GATE_PENDING,))
+WITHDRAWN_FOR_THE_QUESTION_OF_I46 = (
+    r"when the question of I46 is pending, `gate_withdrawn`",
+    (NO_UNIT_QUESTION,),
+)
 RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "I13": (
         (r"at `pull_request`, `checklist_items_defined`.*?by item identifier", ("if:last_lens",)),
@@ -443,17 +449,17 @@ RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ),
     ),
     "I20": ((r"`gate_withdrawn` at `merge`", ("if:at_merge",)),),
-    "I22": ((r"`gate_withdrawn` for a pending merge gate", (MERGE_GATE_PENDING,)),),
+    "I22": (WITHDRAWN_FOR_THE_MERGE_GATE,),
     "I23": (
         (r"For a check run, `pull_request_checks_completed`", ("pull_request_checks_completed",)),
     ),
     "I24": (
         (r"`gate_withdrawn` for pending gates", ("if:gate_pending",)),
-        (r"`checkout_released` if checked out", (CHECKED_OUT,)),
+        RELEASED_IF_CHECKED_OUT,
     ),
     "I25": (
-        (r"`gate_withdrawn` for a pending merge gate", (MERGE_GATE_PENDING,)),
-        (r"`checkout_released` if checked out", (CHECKED_OUT,)),
+        WITHDRAWN_FOR_THE_MERGE_GATE,
+        RELEASED_IF_CHECKED_OUT,
     ),
     "I26": (
         (
@@ -467,20 +473,20 @@ RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         (r"`attempt_failed` for the answer rebuild", ("if:rebuilds",)),
     ),
     "I34": (
-        (r"`checkout_released` if checked out", (CHECKED_OUT,)),
+        RELEASED_IF_CHECKED_OUT,
         (r"`gate_withdrawn` for each pending gate", ("if:gate_pending",)),
     ),
-    "I39": ((r"`gate_withdrawn` for a pending merge gate", (MERGE_GATE_PENDING,)),),
-    "I43": ((r"when the question of I46 is pending, `gate_withdrawn`", (NO_UNIT_QUESTION,)),),
+    "I39": (WITHDRAWN_FOR_THE_MERGE_GATE,),
+    "I43": (WITHDRAWN_FOR_THE_QUESTION_OF_I46,),
     "I44": (
-        (r"`checkout_released` if checked out", (CHECKED_OUT,)),
+        RELEASED_IF_CHECKED_OUT,
         (
             r"when `at_verified_head` holds and `head_pending` is false, the row",
             ("if:when:at_verified_head",),
         ),
         (r"`head_pending` is false, the row", ("if:not:head_pending",)),
     ),
-    "I48": ((r"when the question of I46 is pending, `gate_withdrawn`", (NO_UNIT_QUESTION,)),),
+    "I48": (WITHDRAWN_FOR_THE_QUESTION_OF_I46,),
     "I52": ((r"when that step is `build`, `attempt_failed`", ("if:refuted_at_build",)),),
     "I53": (
         (r"under R79, `reconciliation_required`", ("if:status_change_unapproved",)),
@@ -504,23 +510,40 @@ RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
 
 def recorded(row: str, cell: str, kinds: frozenset[str]) -> list[str]:
     """The events a row records and the rows it chains, in the order of its column Recorded,
-    each under the condition of `RECORD_CONDITIONS` it is written in."""
+    each under the conditions of `RECORD_CONDITIONS` it is written in."""
     text = unbracketed(cell)
     if text == "Nothing":
         return []
-    conditions: list[tuple[int, int, tuple[str, ...]]] = []
-    for pattern, prefixes in RECORD_CONDITIONS.get(row, ()):
-        matches = list(re.finditer(pattern, text))
-        assert matches, f"{row}: the condition of its column Recorded is not written: {pattern}"
-        conditions.extend((match.start(), match.end(), prefixes) for match in matches)
-    conditions.sort(key=lambda c: (c[0], -c[1]))
+    conditions = spans(row, "Recorded", text, RECORD_CONDITIONS.get(row, ()))
     found: list[str] = []
     for at, value in recorded_at(text, kinds):
-        names = [value]
-        for _, _, prefixes in reversed([c for c in conditions if c[0] <= at < c[1]]):
-            names = [f"{prefix}/{name}" for prefix in prefixes for name in names]
-        found.extend(names)
+        found.extend(prefixed(value, at, conditions))
     return found
+
+
+Span = tuple[int, int, tuple[str, ...]]
+
+
+def spans(
+    row: str, column: str, text: str, conditions: tuple[tuple[str, tuple[str, ...]], ...]
+) -> list[Span]:
+    """The parts of `text` that each condition of a row covers, with its prefixes, the outer part
+    first; each condition must be written in the column."""
+    found: list[Span] = []
+    for pattern, prefixes in conditions:
+        matches = list(re.finditer(pattern, text))
+        assert matches, f"{row}: the condition of its column {column} is not written: {pattern}"
+        found.extend((match.start(), match.end(), prefixes) for match in matches)
+    return sorted(found, key=lambda c: (c[0], -c[1]))
+
+
+def prefixed(value: str, at: int, conditions: list[Span]) -> list[str]:
+    """`value`, read at `at`, under the prefixes of every part that covers it, the outer first,
+    one name for each prefix of a part."""
+    names = [value]
+    for _, _, prefixes in reversed([c for c in conditions if c[0] <= at < c[1]]):
+        names = [f"{prefix}/{name}" for prefix in prefixes for name in names]
+    return names
 
 
 def recorded_at(text: str, kinds: frozenset[str]) -> list[tuple[int, str]]:
@@ -897,17 +920,17 @@ def scoped(value: str, input_name: str, inputs_of_row: list[str]) -> str:
 # clause, as `state_table.rs` writes `Effect::If`; an effect read inside the phrase carries it.
 STATUS_CHANGE_REMOVED = (
     r"a hold `reconciliation_required` with the code `status_change_unapproved` removed",
-    "if:status_change_hold",
+    ("if:status_change_hold",),
 )
-EFFECT_CONDITIONS: dict[str, tuple[tuple[str, str], ...]] = {
-    "I3": ((r"for a dispatch of `review`, `items_due` set", "if:review_requested"),),
-    "I10": ((r"`pull_request_pass_completed` cleared when it moves", "if:review_skipped"),),
-    "I13": ((r"`pull_request_pass_completed` cleared when it moves", "if:last_lens"),),
-    "I31": ((r"when a dispatch was open, attempt plus one", "if:dispatch_is_open"),),
+EFFECT_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
+    "I3": ((r"for a dispatch of `review`, `items_due` set", ("if:review_requested",)),),
+    "I10": ((r"`pull_request_pass_completed` cleared when it moves", ("if:review_skipped",)),),
+    "I13": ((r"`pull_request_pass_completed` cleared when it moves", ("if:last_lens",)),),
+    "I31": ((r"when a dispatch was open, attempt plus one", ("if:dispatch_is_open",)),),
     "I32": (
         (
             r"for the answer rebuild to a question of the category lane overlap, attempt plus one",
-            "if:rebuilds",
+            ("if:rebuilds",),
         ),
     ),
     "I43": (STATUS_CHANGE_REMOVED,),
@@ -916,13 +939,13 @@ EFFECT_CONDITIONS: dict[str, tuple[tuple[str, str], ...]] = {
     "I52": (
         (
             r"`verified_head` cleared when that step comes before `verify`",
-            "if:refuted_before_verify",
+            ("if:refuted_before_verify",),
         ),
-        (r"when that step is `build`, attempt plus one", "if:refuted_at_build"),
+        (r"when that step is `build`, attempt plus one", ("if:refuted_at_build",)),
     ),
     "I53": (
-        (r"under R79, hold `reconciliation_required`", "if:status_change_unapproved"),
-        (r"under R85, hold `question`", "if:lane_overlap_asked"),
+        (r"under R79, hold `reconciliation_required`", ("if:status_change_unapproved",)),
+        (r"under R85, hold `question`", ("if:lane_overlap_asked",)),
     ),
 }
 
@@ -947,19 +970,15 @@ def effects(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> l
         for match in FOR_INPUT.finditer(text)
         if match.group("input") in inputs_of_row
     ]
-    clauses: list[tuple[int, int, str]] = []
-    for pattern, clause in EFFECT_CONDITIONS.get(row, ()):
-        matches = list(re.finditer(pattern, text))
-        assert matches, f"{row}: the condition of its column To is not written: {pattern}"
-        clauses.extend((m.start(), m.end(), clause) for m in matches)
+    clauses = spans(row, "To", text, EFFECT_CONDITIONS.get(row, ()))
     read, rest = consume_at(text, EFFECT_PHRASES)
     found: list[str] = []
     for at, value in read:
         value = closed if value == CLOSED else value
-        within = [c for start, end, c in clauses if start <= at < end]
-        value = f"{within[0]}/{value}" if within else value
         bound = [name for start, end, name in scopes if start <= at < end]
-        found.append(f"{bound[0]}/{value}" if bound else value)
+        found.extend(
+            f"{bound[0]}/{name}" if bound else name for name in prefixed(value, at, clauses)
+        )
     left = EFFECT_WORD.search(rest)
     assert not left, f"{row}: a part of the column To that names an effect is not read: {rest!r}"
     found.extend(consume(unbracketed(cells[3]), GUARD_EFFECT_PHRASES)[0])
