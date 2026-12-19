@@ -11,8 +11,47 @@
 //! What the model does not hold is recorded as a group, never guessed: the checklist events, the
 //! artifact transitions, the events of the resolution of a gate and those of the row of an
 //! approval are leaves without an event; an event written "for each" of a list the model does not
-//! hold (a ruling, an accepted status change, a stale unit, a moved issue) is recorded once. The
-//! counters are where they stand against their limits, so an increment changes nothing.
+//! hold (a ruling, an accepted status change, a stale unit, a moved issue) is recorded once, and
+//! one written for each of a list it holds (the required checks of I16 and I17) is recorded once
+//! when the list has an entry and not at all when it is empty. The counters are where they stand
+//! against their limits, so an increment changes nothing.
+//!
+//! The clauses the table does not hold yet: each is written in the specification at its row and
+//! applied here, while the table holds the row without it (`Effect::If` and `Record::If` hold the
+//! two of I15 only). Task T5 moves them into the table, and the facts they read into the views,
+//! before `apply`. The events they make conditional are [`CONDITIONAL`].
+//!
+//! 1. R31: `issue_unblocked` only when the input removed the last hold, last, never by a chained
+//!    row (every row that lists it).
+//! 2. I2: `build`, with the resumption of R91, only for an issue released without a pull request
+//!    whose base moved, at `build` or later.
+//! 3. I6: `checklist` when the tier skips `counter_review` (R25).
+//! 4. I10: `pull_request` when the tier skips `review`, the changed paths are recorded at the
+//!    head it verified and R72 allows the skip.
+//! 5. I13: `pull_request` at the last lens; the checklist events of the `review` items only then.
+//! 6. I10, I13: `pull_request_pass_completed` cleared only on the move to `pull_request`.
+//! 7. I15: `pull_request` from `merge`.
+//! 8. I16, I17: the checklist events one per required check, none without one.
+//! 9. I19: `pull_request_review_submitted` when it is the input.
+//! 10. I20, I22, I24, I34, I39: `gate_withdrawn` for a pending gate (I20 at `merge`).
+//! 11. I23: `pull_request_checks_completed` for a check run only.
+//! 12. I24, I25, I34, I44: `checkout_released` if checked out.
+//! 13. I26: the pull request restored, the row of a moved head, its own target, the move of R49
+//!     with its `step_completed`, then the row of the checks.
+//! 14. I32: the hold the input names removed, the target of the table Holds, the move of R49 with
+//!     its `step_completed`, `approval_recorded` for the code `status_change_unapproved`.
+//! 15. I43, I48: the question of I46 withdrawn, with `gate_withdrawn` and its hold, only while it
+//!     is pending (column Recorded).
+//! 16. I43, I48, I50: the hold `reconciliation_required` removed only with the code
+//!     `status_change_unapproved` (R79).
+//! 17. I44: the row of the checks only at `verified_head` with no head pending; the move of I39
+//!     under `moved_after_verify`.
+//! 18. I46: the hold `question` it enters is the question of I46, which I43 and I48 withdraw.
+//! 19. I52: the step that checked the earliest refuted item; `verified_head` cleared only for a
+//!     step before `verify`; the items of R71 reopened; `attempt_failed` only for `build`; I12 in
+//!     its place at the limits of R27.
+//! 20. I53: the row that the observation selects without its conflict, then the holds and the
+//!     events of R79 and R85.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,8 +64,8 @@ use wayloop_schemas::event::kinds::{
     PullRequestReviewSubmitted, PullRequestSynchronized,
 };
 use wayloop_schemas::event::machine::{
-    ApprovalRecorded, AttemptFailed, BranchChangesObserved, GateWithdrawn, InputName,
-    IssueUnblocked, StepCompleted,
+    ApprovalRecorded, AttemptFailed, BranchChangesObserved, GateOpened, GateWaived, GateWithdrawn,
+    InputName, IssueBlocked, IssueUnblocked, ReconciliationRequired, StepCompleted,
 };
 use wayloop_schemas::event::{EventKind, Payload};
 use wayloop_schemas::state::{
@@ -47,6 +86,45 @@ use super::model::checked_at;
 
 /// The conclusions of the required checks at one head, one per check of the recorded policy.
 type Conclusions = Vec<Option<CheckConclusion>>;
+
+/// The events that a row records only under a clause the table does not hold yet (module
+/// documentation): the completeness check of [`check`] does not require them. `issue_unblocked`
+/// is conditional in every row (clause 1).
+const CONDITIONAL: &[(TransitionId, EventKind)] = &[
+    (TransitionId::I13, <ChecklistItemsDefined as Payload>::KIND),
+    (TransitionId::I13, <ChecklistItemChecked as Payload>::KIND),
+    (TransitionId::I13, <ChecklistItemConfirmed as Payload>::KIND),
+    (TransitionId::I16, <ChecklistItemsDefined as Payload>::KIND),
+    (TransitionId::I16, <ChecklistItemChecked as Payload>::KIND),
+    (TransitionId::I16, <ChecklistItemConfirmed as Payload>::KIND),
+    (
+        TransitionId::I19,
+        <PullRequestReviewSubmitted as Payload>::KIND,
+    ),
+    (TransitionId::I20, <GateWithdrawn as Payload>::KIND),
+    (TransitionId::I22, <GateWithdrawn as Payload>::KIND),
+    (TransitionId::I24, <GateWithdrawn as Payload>::KIND),
+    (TransitionId::I34, <GateWithdrawn as Payload>::KIND),
+    (TransitionId::I39, <GateWithdrawn as Payload>::KIND),
+    (
+        TransitionId::I23,
+        <PullRequestChecksCompleted as Payload>::KIND,
+    ),
+    (TransitionId::I24, <CheckoutReleased as Payload>::KIND),
+    (TransitionId::I25, <CheckoutReleased as Payload>::KIND),
+    (TransitionId::I34, <CheckoutReleased as Payload>::KIND),
+    (TransitionId::I44, <CheckoutReleased as Payload>::KIND),
+    (TransitionId::I26, <StepCompleted as Payload>::KIND),
+    (TransitionId::I32, <StepCompleted as Payload>::KIND),
+    (TransitionId::I32, <ApprovalRecorded as Payload>::KIND),
+    (TransitionId::I43, <GateWithdrawn as Payload>::KIND),
+    (TransitionId::I48, <GateWithdrawn as Payload>::KIND),
+    (TransitionId::I52, <AttemptFailed as Payload>::KIND),
+    (TransitionId::I53, <ReconciliationRequired as Payload>::KIND),
+    (TransitionId::I53, <IssueBlocked as Payload>::KIND),
+    (TransitionId::I53, <GateOpened as Payload>::KIND),
+    (TransitionId::I53, <GateWaived as Payload>::KIND),
+];
 
 /// A pull request cleared by I25 and kept in `closed_pull_request`, with what I26 restores.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -953,6 +1031,15 @@ impl Run {
         if *kind == <PullRequestChecksCompleted as Payload>::KIND && id == TransitionId::I23 {
             return input.input == InputName::PullRequestChecksCompleted;
         }
+        let checklist_kind = [
+            <ChecklistItemsDefined as Payload>::KIND,
+            <ChecklistItemChecked as Payload>::KIND,
+            <ChecklistItemConfirmed as Payload>::KIND,
+        ]
+        .contains(kind);
+        if id == TransitionId::I16 && checklist_kind {
+            return !v.checks.is_empty();
+        }
         if id == TransitionId::I13
             && [
                 <ChecklistItemsDefined as Payload>::KIND,
@@ -1290,6 +1377,54 @@ fn chains(parent: &Transition, child: TransitionId) -> bool {
     within(parent.records, child)
 }
 
+/// The completeness of the records of `found`: every row applied once records, in the order of
+/// its column Recorded, every event of that column that no clause makes conditional
+/// ([`CONDITIONAL`]), its observed event excepted when it is chained; and `issue_unblocked`, when
+/// recorded, is the last event of the input (R31).
+fn complete(found: &Step, problems: &mut Vec<String>) {
+    let unblocked = <IssueUnblocked as Payload>::KIND;
+    for a in &found.applied {
+        let id = a.row.id;
+        if found.applied.iter().filter(|b| b.row.id == id).count() > 1 {
+            continue;
+        }
+        let own: Vec<&Leaf> = found.records.iter().filter(|l| l.from == id).collect();
+        let skipped = a.unobserved.and_then(observed);
+        for record in a.row.records {
+            let Record::Event(kind) = record else {
+                continue;
+            };
+            let conditional = *kind == unblocked
+                || skipped.as_ref() == Some(kind)
+                || CONDITIONAL.iter().any(|(r, k)| *r == id && k == kind);
+            if !conditional && !own.iter().any(|l| l.record == record) {
+                problems.push(format!("{id:?} does not record {}", kind.id()));
+            }
+        }
+        let mut at = 0;
+        for leaf in &own {
+            match a.row.records.iter().skip(at).position(|r| r == leaf.record) {
+                Some(p) => at += p + 1,
+                None if holds_record(a.row.records, leaf.record) => {
+                    // Under a clause of the table (`Record::If`, `Record::ForInput`): ordered
+                    // with its clause, which the walk follows.
+                }
+                None => problems.push(format!("{id:?} records out of the order of its column")),
+            }
+        }
+    }
+    let events: Vec<&EventKind> = found
+        .records
+        .iter()
+        .filter_map(|l| l.event.as_ref())
+        .collect();
+    if let Some(p) = events.iter().position(|k| **k == unblocked) {
+        if p + 1 != events.len() {
+            problems.push("issue_unblocked is not the last event".to_owned());
+        }
+    }
+}
+
 /// The problems of `found`: a state outside the column To of a row, a row applied that neither
 /// the row of the input nor its chains name, an event outside the column Recorded of its row, an
 /// observed event that a chained row records, and an event of a failing row after
@@ -1312,6 +1447,7 @@ pub(crate) fn check(found: &Step) -> Vec<String> {
             problems.push(format!("{:?} applied by {:?}", a.row.id, a.by));
         }
     }
+    complete(found, &mut problems);
     for leaf in &found.records {
         let Some(r) = row(leaf.from) else {
             problems.push(format!("{:?}: no row", leaf.from));
