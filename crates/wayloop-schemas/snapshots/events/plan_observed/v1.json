@@ -188,6 +188,11 @@
           "format": "brief-or-council-id",
           "type": "string"
         },
+        "title": {
+          "description": "For a task, its title as the tracker gives it, from which the engine derives the branch of its claim (SPEC-0002, Names of a checkout; #48, decided by the maintainer on 2026-12-19); absent for the other types.",
+          "minLength": 1,
+          "type": "string"
+        },
         "type": {
           "$ref": "#/$defs/ArtifactKind",
           "description": "The type of the item."

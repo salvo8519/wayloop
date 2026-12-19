@@ -1576,6 +1576,7 @@ fn plan_item_rule_cases() -> impl Iterator<Item = RuleCase> {
         ("depends_on", json!([])),
         ("area", json!("core")),
         ("units", json!([])),
+        ("title", json!("Record a time entry")),
     ];
     typed.into_iter().map(|(member, value)| {
         let mut item = json!({"id": "BRIEF-0001", "type": "brief", "status": "draft"});
@@ -1583,6 +1584,19 @@ fn plan_item_rule_cases() -> impl Iterator<Item = RuleCase> {
         let payload = json!({"plan_sha256": HASH, "part": 1, "parts": 1, "items": [item]});
         ("plan_observed", payload, true)
     })
+}
+
+#[test]
+fn a_task_item_of_the_plan_carries_its_title() {
+    // #48, decided by the maintainer on 2026-12-19: the branch of a claim derives from the plan.
+    let item = json!({"id": "TASK-0001", "type": "task", "status": "approved", "issue": 12,
+        "title": "Record a time entry", "specification": [], "depends_on": []});
+    let payload = json!({"plan_sha256": HASH, "part": 1, "parts": 1, "items": [item]});
+    let document = event_of_no_issue("plan_observed", payload);
+    let contract = contract("plan_observed");
+    assert_eq!(errors(&contract, &document), [], "{document}");
+    let read = (contract.files[0].registered.reread)(&document);
+    assert!(read.is_ok(), "{read:?}");
 }
 
 #[test]

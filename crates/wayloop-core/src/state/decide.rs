@@ -64,7 +64,7 @@ pub const VERIFIED_STEPS: [IssueStep; 2] = [IssueStep::CounterReview, IssueStep:
 pub const DEFAULT_BRANCH_TYPE: &str = "feat";
 
 /// What a command asks of an issue: the step requested, its verifier and its lens, and for a
-/// claim the facts of the task that the plan does not carry yet.
+/// claim the `branch_type` of the task, which the plan does not carry until T13.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Request {
     /// The step a `step_requested` asks for.
@@ -73,9 +73,6 @@ pub struct Request {
     pub verifier: Option<AgentIdentity>,
     /// The lens of a dispatch of `review` (R49).
     pub lens: Option<Lens>,
-    /// The title of the task of a claim, from which the branch is derived (section Names of a
-    /// checkout). The plan does not carry the title of a task yet (open question of T6a).
-    pub title: Option<String>,
     /// The `branch_type` of the task; `feat` while the task has none (T13 adds the member).
     pub branch_type: Option<PolicyName>,
 }
@@ -595,7 +592,7 @@ fn checkout_acquired(context: &Context<'_>) -> Result<CheckoutAcquired, Box<Erro
 }
 
 /// The branch and the worktree of the first claim (section Names of a checkout): the producer of
-/// SPEC-0001 R11 for the `branch_type` of the task, `feat` while it has none, and
+/// SPEC-0001 R11 for the `branch_type` and the title of the task, `feat` while it has no type, and
 /// `<project>-<issue>` from the `project_name` of the recorded policy.
 fn derived_names(context: &Context<'_>) -> Result<(ToolName, ToolName), Box<ErrorReport>> {
     let request = &context.input.request;
@@ -603,7 +600,11 @@ fn derived_names(context: &Context<'_>) -> Result<(ToolName, ToolName), Box<Erro
         .branch_type
         .clone()
         .unwrap_or_else(|| PolicyName::new(DEFAULT_BRANCH_TYPE));
-    let title = request.title.as_deref().unwrap_or_default();
+    // The title as the plan carries it (#48, decided by the maintainer on 2026-12-19); the
+    // producer gives its fallback `work` for a task without one.
+    let title = task_of(context)
+        .and_then(|t| t.title.as_ref())
+        .map_or("", |t| t.as_str());
     let Some(branch) = branch_name(&kind, context.number, title) else {
         return Err(internal(
             "The producer of SPEC-0001 R11 gave no branch name.",

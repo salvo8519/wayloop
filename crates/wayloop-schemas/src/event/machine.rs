@@ -391,6 +391,11 @@ pub struct PlanItem {
     /// For a task, the story it serves; absent for the other types.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub story: Option<StoryId>,
+    /// For a task, its title as the tracker gives it, from which the engine derives the branch
+    /// of its claim (SPEC-0002, Names of a checkout; #48, decided by the maintainer on
+    /// 2026-12-19); absent for the other types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<Text>,
     /// For a task, the specifications and requirements it cites, as the task records them;
     /// `[]` means none; required for a task, absent for the other types.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -427,7 +432,7 @@ impl PlanItem {
     /// only, whether it is given, the types it applies to, and the rule it breaks otherwise.
     fn check(&self) -> Result<(), &'static str> {
         use ArtifactKind::{CouncilReport, Epic, Gate, Milestone, Specification, Story, Task};
-        let typed: [(bool, &[ArtifactKind], &'static str); 10] = [
+        let typed: [(bool, &[ArtifactKind], &'static str); 11] = [
             (
                 self.brief.is_some(),
                 &[CouncilReport],
@@ -457,6 +462,11 @@ impl PlanItem {
                 self.story.is_some(),
                 &[Task],
                 "story is given only for a task",
+            ),
+            (
+                self.title.is_some(),
+                &[Task],
+                "title is given only for a task",
             ),
             (
                 self.specification.is_some(),

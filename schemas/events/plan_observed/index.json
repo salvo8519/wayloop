@@ -5,7 +5,7 @@
     "1": {
       "file": "events/plan_observed/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "991b26ee78ef636bca5dbda5b85a33eab3d5a6ab3e5ba197bd0b0d7efbdf937d"
+      "sha256": "0e2b1e300f4785931c6de3dd09448cf5843117d9a8079f144af9981f1391f7a7"
     }
   }
 }

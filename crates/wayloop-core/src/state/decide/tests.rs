@@ -160,7 +160,7 @@ fn items() -> Value {
         {"id": "SPEC-0001", "status": "approved", "type": "specification"},
         {"id": "SPEC-0003", "status": "approved", "type": "specification"},
         {"area": "core", "depends_on": [], "epic": "EPIC-0001", "id": "TASK-0001", "issue": ISSUE,
-         "milestone": "M1", "story": "STORY-0001",
+         "milestone": "M1", "story": "STORY-0001", "title": "Record a time entry",
          "specification": [{"requirements": ["R1"], "spec": "SPEC-0003"}, {"requirements": ["R2"], "spec": "SPEC-0001"}],
          "status": "approved", "type": "task"},
         {"area": "core", "depends_on": [], "epic": "EPIC-0001", "id": "TASK-0002", "issue": 13,
@@ -220,11 +220,12 @@ pub(crate) fn command(
 }
 
 pub(crate) fn claim(ledger: &mut Ledger, session: &str) -> Input {
-    let request = Request {
-        title: Some("Record a time entry".to_owned()),
-        ..Request::default()
-    };
-    command(ledger, InputName::ClaimRequested, session, request)
+    command(
+        ledger,
+        InputName::ClaimRequested,
+        session,
+        Request::default(),
+    )
 }
 
 fn step(ledger: &mut Ledger, step: IssueStep, verifier: Option<(&str, &str)>) -> Input {
