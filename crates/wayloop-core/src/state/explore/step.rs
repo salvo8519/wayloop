@@ -138,7 +138,7 @@ pub(crate) const CONDITIONAL: &[(TransitionId, EventKind)] = &[
 ];
 
 /// A pull request cleared by I25 and kept in `closed_pull_request`, with what I26 restores.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Closed {
     /// The pull request with its head, `heads` and `head_pending`.
     pub(crate) pull_request: PullRequestView,
@@ -154,7 +154,7 @@ pub(crate) struct Closed {
     clippy::struct_excessive_bools,
     reason = "a model is a set of facts, each one boolean read by one clause of the table"
 )]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ModelIssue {
     /// What the predicates read.
     pub(crate) view: IssueView,
@@ -322,6 +322,27 @@ pub(crate) struct Step {
     pub(crate) holds_before: BTreeSet<HoldReason>,
 }
 
+/// A defect planted in the model step, so that a property of T16 is seen to fail on it before
+/// the search runs on the table as written (plan rule 10, Properties; tasks T16, Tests first).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Defect {
+    /// No defect: the table as written.
+    None,
+    /// I21 and I22 both selected by a push at `verified_head` while a dispatch is open, as if
+    /// I22 lacked its selector on the dispatch (E1).
+    OverlappingSelectors,
+    /// An unblock of `pull_request_closed` keeps `closed_pull_request` (E2, invariant 9).
+    KeepsClosedPullRequest,
+    /// I16 selected by a green check run without its condition on `verified_head` (E3).
+    MergeAtAnyHead,
+    /// I44 takes the head its result names, of any kind, as the new head and returns to
+    /// `verify` without counting anything (E5).
+    UncountedReturn,
+    /// The `pull_request` step pushes nothing and no actor pushes outside the engine, so the
+    /// issue waits for an observation of a head never pushed (E4, item (b)).
+    NothingPushed,
+}
+
 /// The step of `input` taken as `on` on `model` in `source`, when the input selects a row whose
 /// guards hold; none otherwise.
 pub(crate) fn step(
@@ -330,10 +351,35 @@ pub(crate) fn step(
     model: &ModelIssue,
     input: &InputView,
 ) -> Option<Step> {
-    let chosen = select(source, on, &model.view, input);
-    let Outcome::Row(id) = outcome(&chosen, source, on, &model.view, input) else {
+    step_planted(source, on, model, input, Defect::None)
+}
+
+/// [`step`] with a planted defect.
+pub(crate) fn step_planted(
+    source: Source,
+    on: InputKind,
+    model: &ModelIssue,
+    input: &InputView,
+    defect: Defect,
+) -> Option<Step> {
+    let mut chosen = select(source, on, &model.view, input);
+    let Outcome::Row(mut id) = outcome(&chosen, source, on, &model.view, input) else {
         return None;
     };
+    if defect == Defect::MergeAtAnyHead
+        && matches!(id, TransitionId::I39 | TransitionId::I51)
+        && on == InputKind::Input(InputName::PullRequestChecksCompleted)
+        && ConditionId::RequiredChecksGreen.holds(&model.view, input)
+    {
+        chosen = row(TransitionId::I16)
+            .map(|r| Selected {
+                row: r,
+                failing: None,
+            })
+            .into_iter()
+            .collect();
+        id = TransitionId::I16;
+    }
     let selected = chosen.into_iter().find(|s| s.row.id == id)?;
     let mut run = Run {
         state: source,
@@ -343,10 +389,19 @@ pub(crate) fn step(
         contributing: Vec::new(),
         problems: Vec::new(),
         removed: false,
+        defect,
     };
     let moved_before = run.shared_move_applies();
     let holds_before = model.view.holds.clone();
     let row = run.take(selected, on, input, None);
+    if defect == Defect::UncountedReturn
+        && row == TransitionId::I44
+        && !Head::same(input.head, run.model.view.verified_head)
+    {
+        run.record_head(input.head);
+        run.model.view.verified_head = None;
+        run.set_state(at(IssueStep::Verify));
+    }
     run.shared_move(None);
     Some(Step {
         row,
@@ -502,6 +557,8 @@ struct Run {
     problems: Vec<String>,
     /// A hold was removed by the input (R31: `issue_unblocked` when the last one is).
     removed: bool,
+    /// The defect planted in the step.
+    defect: Defect,
 }
 
 impl Run {
@@ -582,7 +639,10 @@ impl Run {
         let target = self.target(r, on, input, pre);
         let unobserved = by.and(observed(input.input).map(|_| input.input));
         let checklist = Record::ChecklistEvents;
-        if r.records.contains(&checklist) || failing.is_some_and(|f| f.records.contains(&checklist))
+        // I10 records `checklist_item_confirmed` for each item that a passing result confirms.
+        if r.records.contains(&checklist)
+            || r.id == TransitionId::I10
+            || failing.is_some_and(|f| f.records.contains(&checklist))
         {
             self.checklist(input);
         }
@@ -1470,7 +1530,9 @@ impl Run {
         match reason {
             HoldReason::PullRequestClosed => {
                 self.remove_hold(reason);
-                self.model.closed = None;
+                if self.defect != Defect::KeepsClosedPullRequest {
+                    self.model.closed = None;
+                }
                 self.model.view.dispatch_open = false;
                 Some(at(IssueStep::Build))
             }
@@ -1609,7 +1671,7 @@ impl Run {
 
 /// The holds that a person may remove with `unblock_requested` (table Holds, the column "A
 /// person may remove it"): every reason but `question` and `turn_limit`.
-const PERSON_REMOVES: [HoldReason; 6] = [
+pub(crate) const PERSON_REMOVES: [HoldReason; 6] = [
     HoldReason::ExecutorFailure,
     HoldReason::PullRequestClosed,
     HoldReason::ReconciliationRequired,
