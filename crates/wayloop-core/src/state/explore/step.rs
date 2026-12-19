@@ -3,7 +3,7 @@
 //! and the check that each lands in the columns To and Recorded of its row.
 //!
 //! The step reads the table as `decide` and `apply` will (T6a to T7c): the row comes from the
-//! selection of the core ([`evaluate`]); a column that names several outcomes is resolved by the
+//! selection of the core ([`select`] and [`outcome`]); a column that names several outcomes is resolved by the
 //! clause the specification writes for it, a chained row is the one that the selection gives in
 //! the state the issue has reached, and the move of I39 at once is the shared step of `apply`
 //! (section The functions of the core). It is a test oracle, never shipped.
@@ -43,7 +43,8 @@
 //!     with its `step_completed`, then the row of the checks when the row of the moved head
 //!     chained none (#358, decided by the maintainer on 2026-12-18).
 //! 14. I32: the hold the input names removed, the target of the table Holds, the move of R49 with
-//!     its `step_completed`, `approval_recorded` for the code `status_change_unapproved`.
+//!     its `step_completed`, `approval_recorded` for the code `status_change_unapproved`; then the
+//!     shared move of I39, which its row declares (#358, decided by the maintainer on 2026-12-18).
 //! 15. I43, I48: the question of I46 withdrawn, with `gate_withdrawn` and its hold, only while it
 //!     is pending (column Recorded).
 //! 16. I43, I48, I50: the hold `reconciliation_required` removed only with the code
@@ -58,7 +59,7 @@
 //!     events of R79 and R85, each by its fact, both when both hold, `issue_blocked` once (#358,
 //!     decided by the maintainer on 2026-12-18).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::checklist::{
@@ -1005,11 +1006,7 @@ impl Run {
                 pr.heads.insert(head);
             }
             None => {
-                v.pull_request = Some(PullRequestView {
-                    head,
-                    heads: BTreeSet::from([head]),
-                    head_pending: false,
-                });
+                v.pull_request = Some(opened_at(head));
             }
         }
         let kept = self
