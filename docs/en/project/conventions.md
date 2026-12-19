@@ -415,24 +415,30 @@ times are given only where measured. No script compares this table with the work
 (the Pages deploy, the Claude workflows, the reporting jobs of failure issues) are listed after
 the table.
 
+A pull request needs the checks of the code unless it changes only documentation and process
+files (`docs/`, `changes/`, `i18n/`, `.agents/`, `.claude/`, `roadmap/`, `sprints/` and the
+Markdown files at the root); the composite action `.github/actions/changes` decides it for every
+workflow, and when in doubt the checks run. A skipped step or job counts as passed, so the
+required checks hold. A new push to a pull request cancels the runs it supersedes (#473).
+
 | Check (job) | Where | Timeout | Cadence | Risk covered | How the cost grows |
 | --- | --- | --- | --- | --- | --- |
-| House style, translations and Rust | `ci.yml` `checks`, required | 20 minutes | Pull request, push to `main` | Style, stale translations, Python lint and types, process scripts, roadmap and conventions, ADR and navigation coverage, plans in public pages, documentation impact, release fragment, schema snapshots and their history, duplicated code, I/O in the pure crates, Rust format, lints, tests, API documentation, artifacts of the repository (`wayloop validate`), coverage floor | With the code (whole workspace build, tests, clippy, jscpd); about 2.5 minutes on 2026-11-30 |
+| House style, translations and Rust | `ci.yml` `checks`, required | 20 minutes | Pull request, push to `main`; the heavy Rust steps only when the change needs them (#473) | Style, stale translations, Python lint and types, process scripts, roadmap and conventions, ADR and navigation coverage, plans in public pages, documentation impact, release fragment, schema snapshots and their history, duplicated code, I/O in the pure crates, Rust format, lints, tests, API documentation, artifacts of the repository (`wayloop validate`), coverage floor | With the code (whole workspace build, tests, clippy, jscpd); about 2.5 minutes on 2026-11-30 |
 | Quality · workflows, pins, unused dependencies | `ci.yml` `workflows`, required | 10 minutes | Pull request, push to `main` | Unsafe workflows (zizmor), workflow syntax (actionlint), unpinned actions, unused Rust dependencies (cargo-machete) | With the workflows and the crates; not measured |
 | Dependencies · licenses, bans, advisories | `ci.yml` `deny`, required | 10 minutes | Pull request, push to `main` | Licences outside the allow-list, banned crates, known advisories (cargo-deny) | With the dependency graph; not measured |
-| Minimum supported Rust version | `ci.yml` `msrv`, not required | 15 minutes | Pull request, push to `main` | A crate that no longer builds with `rust-version` | With the code (`cargo check`); not measured |
+| Minimum supported Rust version | `ci.yml` `msrv`, not required | 15 minutes | Pull request that needs it (#473), push to `main` | A crate that no longer builds with `rust-version` | With the code (`cargo check`); not measured |
 | Build both sites (strict) | `docs.yml` `build`, required | 10 minutes | Pull request, push to `main` | Broken documentation build; stale translations (the same `i18n.py check` as the main gate, the first item of the next review) | With the pages; not measured |
 | Title, branch and linked issue | `pr.yml` `conventions`, required | 5 minutes | Pull request events | Names and links outside the conventions | Constant |
 | Area labels | `pr.yml` `labels`, required | 5 minutes | Pull request events | Missing `area:*` labels, which decide parallel work | Constant |
-| CodeQL (python, actions, rust) | `security.yml` `codeql`, not required | 20 minutes | Pull request, push to `main`, Wednesday | Vulnerable code patterns | With the code; Rust about 4 minutes on 2026-11-30, the longest pull request job and the closest to the budget |
+| CodeQL (python, actions, rust) | `security.yml` `codeql`, not required | 20 minutes | Pull request that needs it (#473), Wednesday | Vulnerable code patterns | With the code; Rust about 4 minutes on 2026-11-30, the longest pull request job and the closest to the budget |
 | Dependency review | `security.yml` `dependency-review`, required | 10 minutes | Pull request | A new dependency with an advisory of moderate severity or above, or a licence outside the allow-list | With the dependency change |
-| OpenSSF Scorecard | `security.yml` `scorecard` | 10 minutes | Push to `main`, Wednesday | Supply-chain practices of the repository | Constant |
+| OpenSSF Scorecard | `security.yml` `scorecard` | 10 minutes | Wednesday | Supply-chain practices of the repository | Constant |
 | Tests with the newest compatible dependencies | `maintenance.yml` `latest-deps` | 20 minutes | Monday | Breakage by upstream releases before they reach the lock files | With the code |
 | Build, tests and lints with the newest stable Rust | `maintenance.yml` `latest-toolchain` | 20 minutes | Monday | New lints and breakage of the next toolchain bump | With the code |
 | Security advisories | `maintenance.yml` `audit` | 10 minutes | Monday | New advisories on the locked Rust and Python dependencies | With the dependencies |
 | Links in documentation | `maintenance.yml` `links` | 10 minutes | Monday | Broken internal and external links | With the pages and their links |
 | Required checks match the ruleset | `maintenance.yml` `required-checks` | 5 minutes | Monday | Drift between `.github/required-checks.txt` and the ruleset of `main` | Constant |
-| Mutation testing of the pure crates (slice k) | `maintenance.yml` `mutant-slices` and `mutants` | 5 minutes to plan, 45 minutes per slice | Monday, 4 new of 48 slices by the weeks since a fixed Monday, plus the slices that failed before | Logic of the core that no test notices, over the whole set in 12 weeks | Fixed per week (about 20 minutes of wall time) plus the failed slices; near the timeout, the number of slices rises (C2) |
+| Mutation testing of the pure crates (slice k) | `maintenance.yml` `mutant-slices` and `mutants` | 5 minutes to plan, 45 minutes per slice | On demand before a release, every slice in parallel (#471) | Logic of the core that no test notices, over the whole set in 12 weeks | Fixed per week (about 20 minutes of wall time) plus the failed slices; near the timeout, the number of slices rises (C2) |
 | Roadmap and GitHub agree | `roadmap.yml` `drift` | 5 minutes | Daily, issue closed or reopened, push of the roadmap file | Drift between the roadmap file and the tracker | With the number of planned issues |
 | `just check` | Local | Not applicable | When the agent chooses; CI runs the same checks | Every check of the main gate that runs without GitHub | With the code |
 | Targeted recipes: `just style`, `i18n`, `python`, `process`, `rust`, `schemas`, `validate`, `dup`, `mutants --in-diff <file>` | Local | Not applicable | Before a pull request, those of what the change touches (C5) | The part of the main gate that the change can break | With the change, except `rust`, `validate` and `dup`, which grow with the code |

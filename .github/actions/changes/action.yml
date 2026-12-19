@@ -1,0 +1,29 @@
+# Whether a change needs the checks of the code (#473): `code` is `true` unless every changed file
+# is documentation or a process file. Outside a pull request, and whenever the base cannot be
+# compared, the answer is `true`: when in doubt, the checks run. The one source of this rule for
+# every workflow. Needs a checkout with the history of the base (fetch-depth 0).
+name: Changes that need the checks of the code
+description: Sets the output `code` to `true` when a change touches more than documentation and process files.
+outputs:
+  code:
+    description: "`true` when the checks of the code must run."
+    value: ${{ steps.classify.outputs.code }}
+runs:
+  using: composite
+  steps:
+    - id: classify
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        BASE_REF: ${{ github.base_ref }}
+      run: |
+        code=true
+        if [ "$EVENT" = "pull_request" ] && files=$(git diff --name-only "origin/$BASE_REF...HEAD" 2>/dev/null); then
+          # Documentation and process files: they never change what the code does.
+          rest=$(printf '%s\n' "$files" | grep . \
+            | grep -v -E '^(docs/|changes/|i18n/|\.agents/|\.claude/|roadmap/|sprints/)' \
+            | grep -v -E '^[^/]+\.md$' || true)
+          if [ -n "$files" ] && [ -z "$rest" ]; then code=false; fi
+        fi
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        echo "Checks of the code: $code" >> "$GITHUB_STEP_SUMMARY"
