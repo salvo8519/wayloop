@@ -147,7 +147,9 @@ explore:
 # target/mutants/mutants.out/missed.txt. Built with the profile `mutants` of Cargo.toml and run
 # with `--include-ignored`, so that the full enumerations of the explorer, ignored in a debug
 # build, also catch mutants.
-# Arguments pass to cargo-mutants: `--in-diff <file>` on a pull request, `--shard k/n` weekly.
+# Arguments pass to cargo-mutants: `--in-diff <file>` for the lines of one change, `--shard k/n`
+# for one slice of the run before a release (#471). Mutants run on every core of the machine
+# (`--jobs`), each in its own build directory.
 # Every mutant runs the tests of every pure crate: the contract cases of wayloop-schemas live in
 # wayloop-core/tests, and by default cargo-mutants runs only the tests of the mutated package.
 # The baseline that sets the test timeout runs only the mutated package (about 2 seconds for
@@ -156,7 +158,7 @@ explore:
 [positional-arguments]
 mutants *args:
     mkdir -p target/mutants
-    cargo mutants $(printf -- '--package %s ' {{pure_crates}}) $(printf -- '--test-package %s ' {{pure_crates}}) --profile mutants --no-shuffle --minimum-test-timeout 60 --output target/mutants "$@" -- -- --include-ignored
+    cargo mutants $(printf -- '--package %s ' {{pure_crates}}) $(printf -- '--test-package %s ' {{pure_crates}}) --profile mutants --no-shuffle --minimum-test-timeout 60 --jobs {{num_cpus()}} --output target/mutants "$@" -- -- --include-ignored
 
 # Format everything.
 fmt:
