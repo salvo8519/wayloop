@@ -504,6 +504,9 @@ pub enum Effect {
     BaseResumed,
     /// `base_moved` cleared (I2).
     BaseMovedCleared,
+    /// `awaited_lane` cleared by the `checkout_acquired` of a claim (I1, I2; section Machines and
+    /// state, field `awaited_lane`).
+    AwaitedLaneCleared,
     /// The derived items of the phase `review` of the kind confirmed, defined first while the
     /// checklist holds none of that kind (section Checklists, Later passes): the `requirement`
     /// items at the last lens (I13), the `command` items when the checks are green (I16, I17).
@@ -1163,7 +1166,7 @@ pub const TRANSITIONS: &[Transition] = &[
         input: &[InputKind::Input(In::ClaimRequested)],
         guards: &[Guard::Check(G::SessionOpen), Guard::Ready],
         to: &[to(IssueStep::Claim)],
-        effects: &[Effect::CheckedOut],
+        effects: &[Effect::CheckedOut, Effect::AwaitedLaneCleared],
         records: &[ev!(CheckoutAcquired), Record::ArtifactTransitions],
         ..ROW
     },
@@ -1177,6 +1180,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::CheckedOut,
             Effect::If(RESUMES, &[Effect::BaseResumed]),
             Effect::BaseMovedCleared,
+            Effect::AwaitedLaneCleared,
         ],
         records: &[ev!(CheckoutAcquired), ev!(ArtifactStatusChanged)],
         ..ROW

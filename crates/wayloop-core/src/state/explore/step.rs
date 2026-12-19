@@ -864,11 +864,7 @@ impl Run {
         let n = self.model.view.checks.len();
         let v = &mut self.model.view;
         match effect {
-            // The next `checkout_acquired` clears `awaited_lane` (section Machines and state).
-            Effect::CheckedOut => {
-                v.checked_out = true;
-                v.awaited_lane = false;
-            }
+            Effect::CheckedOut => v.checked_out = true,
             Effect::Released => v.checked_out = false,
             Effect::DispatchOpened => v.dispatch_open = true,
             Effect::DispatchClosed | Effect::DispatchCancelled => {
@@ -997,6 +993,7 @@ impl Run {
                 self.reopen_items(IssueStep::Build);
             }
             Effect::BaseMovedCleared => v.base_moved = false,
+            Effect::AwaitedLaneCleared => v.awaited_lane = false,
             Effect::ReviewItemsConfirmed(kind) => {
                 if let Some(item) = v
                     .items

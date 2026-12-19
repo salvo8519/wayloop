@@ -759,7 +759,7 @@ EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         r"the resumption of R91: .*?with no event of its own; `base_moved` and `awaited_lane`"
         r" cleared",
-        ("if:resumes_from_base/base_resumed", "base_moved_cleared"),
+        ("if:resumes_from_base/base_resumed", "base_moved_cleared", "awaited_lane_cleared"),
     ),
     (
         r"`closed_pull_request` restored as `pull_request` with its head, `heads`, `checks`,"
@@ -928,6 +928,12 @@ EFFECT_CONDITIONS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
+# The definition of the field `awaited_lane` (section Machines and state), which I1 and I2 apply.
+AWAITED_LANE_CLEARED = re.compile(
+    r"\| `awaited_lane` \|[^|]*cleared by the next `checkout_acquired` of the issue"
+)
+
+
 def effects(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> list[str]:
     """The effects of a row, sorted: the phrases of its column To, every part of which that
     names a change of the state must be read, each bound to its input after "for a `<input>`,";
@@ -961,6 +967,11 @@ def effects(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> l
     found.extend(consume(unbracketed(cells[6]), RECORDED_EFFECT_PHRASES)[0])
     if result_row:
         found.append("dispatch_closed")
+    # The field `awaited_lane` of section Machines and state is "cleared by the next
+    # `checkout_acquired` of the issue": every row that records it clears it (I1, I2).
+    if re.search(r"`checkout_acquired`", unbracketed(cells[6])):
+        assert AWAITED_LANE_CLEARED.search(" ".join(SPEC.split())), "the field awaited_lane"
+        found.append("awaited_lane_cleared")
     if CHECKS_AT_THE_RECORDED_HEAD.search(unbracketed(input_cell(row, rows))):
         found.append(scoped("checks_updated", "pull_request_checks_completed", inputs_of_row))
     return sorted(set(found))

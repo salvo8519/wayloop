@@ -390,6 +390,7 @@ fn effect(effect: Effect) -> Vec<String> {
         Effect::StatusChangeHeld => "hold:reconciliation_required",
         Effect::NoUnitQuestionWithdrawn => "hold_removed:question",
         Effect::BaseMovedCleared => "base_moved_cleared",
+        Effect::AwaitedLaneCleared => "awaited_lane_cleared",
         Effect::ReviewItemsConfirmed(kind) => {
             return vec![format!("review_items_confirmed:{}", kind.id())];
         }
