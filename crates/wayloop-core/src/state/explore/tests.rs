@@ -2735,6 +2735,12 @@ fn a_result_of_pull_request_with_a_head_pending_chains_no_row_of_the_checks() {
     assert_eq!(found.row, TransitionId::I44);
     assert_eq!(found.state, at_step(IssueStep::PullRequest));
     assert_eq!(found.applied.len(), 1);
+    // The clause of B5 is evaluated, at `verified_head`, and does not hold.
+    assert!(found.clauses.contains(&(
+        TransitionId::I44,
+        Select::Not(SelectorId::HeadPending),
+        false
+    )));
 }
 
 #[test]
