@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use wayloop_schemas::event::checklist::AgentIdentity;
-use wayloop_schemas::event::kinds::CheckoutAcquired;
+use wayloop_schemas::event::kinds::{CheckoutAcquired, CheckoutReleased, ReleaseReason};
 use wayloop_schemas::event::machine::{
     ArtifactStatusChanged, InputName, IssueBlocked, StepStarted,
 };
@@ -494,20 +494,7 @@ fn build(
     at: &Timestamp,
 ) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
     let mut drafts: Vec<serde_json::Map<String, Value>> = Vec::new();
-    for record in taken.records {
-        if let Record::Event(kind) = record {
-            drafts.extend(event_of(context, taken, kind, at)?);
-        } else if *record == Record::ArtifactTransitions {
-            // The first claim (I1) moves the plan of the task; a later claim (I2), the task only
-            // (section Artifact transitions taken by the engine).
-            drafts.extend(claim_transitions(context, taken.id == TransitionId::I1, at));
-        } else {
-            return Err(internal(&format!(
-                "The record {record:?} of the row {} is built by a later task.",
-                taken.id.id()
-            )));
-        }
-    }
+    drafts_of(context, taken, taken.records, at, &mut drafts)?;
     let mut current = context.state.clone();
     let mut out = Vec::with_capacity(drafts.len());
     for draft in drafts {
@@ -523,6 +510,40 @@ fn build(
         out.push(event);
     }
     Ok(out)
+}
+
+/// The drafts of `records`, entries of the column Recorded of `taken`, in order: an event, the
+/// artifact transitions of R43, and the records under a clause of the table when the clause holds
+/// on the views before the row.
+fn drafts_of(
+    context: &Context<'_>,
+    taken: &Transition,
+    records: &[Record],
+    at: &Timestamp,
+    drafts: &mut Vec<serde_json::Map<String, Value>>,
+) -> Result<(), Box<ErrorReport>> {
+    for record in records {
+        if let Record::Event(kind) = record {
+            drafts.extend(event_of(context, taken, kind, at)?);
+        } else if *record == Record::ArtifactTransitions {
+            drafts.extend(artifact_transitions(context, taken.id, at));
+        } else if let Record::If(clause, inner) = record {
+            if clause.holds(
+                context.source,
+                context.on,
+                &context.view,
+                &context.input_view,
+            ) {
+                drafts_of(context, taken, inner, at, drafts)?;
+            }
+        } else {
+            return Err(internal(&format!(
+                "The record {record:?} of the row {} is built by a later task.",
+                taken.id.id()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The engine as an actor.
@@ -562,6 +583,17 @@ fn event_of(
     if *kind == CheckoutAcquired::KIND {
         let acquired = checkout_acquired(context)?;
         return Ok(vec![draft(context, &input.actor, at, &acquired)]);
+    }
+    if *kind == CheckoutReleased::KIND {
+        let Some(checkout) = context.issue.stage.checkout() else {
+            return Err(internal("A release selected with no checkout."));
+        };
+        let released = CheckoutReleased {
+            holder: checkout.holder.clone(),
+            reason: ReleaseReason::Held,
+            lease_ended_at: None,
+        };
+        return Ok(vec![draft(context, &engine(), at, &released)]);
     }
     if *kind == StepStarted::KIND {
         let started = step_started(context, taken)?;
@@ -632,20 +664,48 @@ fn derived_names(context: &Context<'_>) -> Result<(ToolName, ToolName), Box<Erro
     Ok((ToolName::new(branch), ToolName::new(worktree)))
 }
 
-/// The artifact transitions of a claim (R43, section Artifact transitions taken by the engine),
-/// each `approved` to `implementing`, in the order of that section: the task, then at the first
-/// claim (`first`) its story, its cited specifications by identifier in code point order, its
-/// epic and its milestone. An artifact in another status has no transition.
-fn claim_transitions(
+/// The triggers of section Artifact transitions taken by the engine (R43) among the rows built:
+/// the row, the transition of the task, and whether the plan of the task moves with it (the
+/// first claim).
+const R43_TRIGGERS: [(TransitionId, Status, Status, bool); 3] = [
+    (
+        TransitionId::I1,
+        Status::Approved,
+        Status::Implementing,
+        true,
+    ),
+    (
+        TransitionId::I2,
+        Status::Approved,
+        Status::Implementing,
+        false,
+    ),
+    // The release of R88 at a hold, as I31 (I4).
+    (
+        TransitionId::I4,
+        Status::Implementing,
+        Status::Approved,
+        false,
+    ),
+];
+
+/// The artifact transitions that the row `row` takes (R43), in the order of that section: the
+/// task, then, at the first claim, its story, its cited specifications by identifier in code point
+/// order, its epic and its milestone. An artifact not in the status the transition leaves has no
+/// transition.
+fn artifact_transitions(
     context: &Context<'_>,
-    first: bool,
+    row: TransitionId,
     at: &Timestamp,
 ) -> Vec<serde_json::Map<String, Value>> {
+    let Some((_, from, to, with_plan)) = R43_TRIGGERS.iter().find(|t| t.0 == row) else {
+        return Vec::new();
+    };
     let Some(task) = task_of(context) else {
         return Vec::new();
     };
     let mut ids: Vec<String> = vec![task.id.as_str().to_owned()];
-    if first {
+    if *with_plan {
         ids.extend(task.story.iter().map(|s| s.as_str().to_owned()));
         let specs: BTreeSet<String> = task
             .specification
@@ -660,12 +720,12 @@ fn claim_transitions(
     let plan = &context.state.plan;
     ids.iter()
         .filter_map(|id| plan.items.get(id))
-        .filter(|item| item.status == Status::Approved)
+        .filter(|item| item.status == *from)
         .map(|item| {
             let changed = ArtifactStatusChanged {
                 artifact: ArtifactId::new(item.id.as_str()),
-                from: Status::Approved,
-                to: Status::Implementing,
+                from: *from,
+                to: *to,
                 by: None,
                 waiver: None,
             };

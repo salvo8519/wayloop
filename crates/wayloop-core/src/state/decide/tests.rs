@@ -540,8 +540,22 @@ fn ac31_at_the_limit_of_turns_a_step_request_holds_the_issue_with_turn_limit() {
     );
     assert_eq!(selected(&ledger, &input), [TransitionId::I4]);
     let events = accepted(&mut ledger, &input);
-    assert_eq!(kinds(&events), ["issue_blocked"]);
+    // With no pull request, the release of R88 and the task back to `approved` (AC31).
+    assert_eq!(
+        kinds(&events),
+        [
+            "issue_blocked",
+            "checkout_released",
+            "artifact_status_changed"
+        ]
+    );
     assert_eq!(payload(&events[0])["reason"], "turn_limit");
+    assert_eq!(payload(&events[1])["reason"], "held");
+    assert_eq!(payload(&events[2])["artifact"], "TASK-0001");
+    assert_eq!(payload(&events[2])["to"], "approved");
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert!(issue.stage.checkout().is_none());
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::CounterReview));
     let holds = &ledger.state.issues[&number(ISSUE)].holds;
     assert!(holds.keys().any(|(r, _)| *r == HoldReason::TurnLimit));
 }

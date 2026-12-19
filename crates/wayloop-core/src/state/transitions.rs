@@ -1245,6 +1245,13 @@ const REVIEW_SKIPPED: Select = Select::Is(SelectorId::ReviewSkipped);
 /// I12, the answer `retry`, the removal of `stopped_by_policy` and of `pull_request_closed`: the
 /// issue is at `build` or a later state, never moved forward (#359).
 pub(crate) const AT_BUILD_OR_LATER: Select = Select::Is(SelectorId::AtBuildOrLater);
+/// I4: the issue has no pull request, so the hold releases its checkout (R88).
+const WITHOUT_PULL_REQUEST: Select = Select::Is(SelectorId::WithoutPullRequest);
+/// I4 with no pull request: the release of R88 (a named constant for the minimum supported Rust
+/// version).
+const RELEASED_BY_R88: &[Effect] = &[Effect::Released];
+/// I4 with no pull request: `checkout_released` (`held`) and the task back to `approved` (R88).
+const RELEASE_OF_R88: &[Record] = &[ev!(CheckoutReleased), Record::ArtifactTransitions];
 /// I2: the resumption of R91 applies (`base_moved`, released without a pull request, at `build`
 /// or later).
 const RESUMES: Select = Select::Is(SelectorId::ResumesFromBase);
@@ -1408,8 +1415,16 @@ pub const TRANSITIONS: &[Transition] = &[
         input: &[InputKind::Input(In::StepRequested)],
         selectors: &[Select::Is(Sel::TurnLimitReached), Select::NotRow(T::I46)],
         guards: &[Guard::OfRow(T::I3)],
-        effects: &[Effect::Hold(HoldReason::TurnLimit)],
-        records: &[ev!(IssueBlocked)],
+        effects: &[
+            Effect::Hold(HoldReason::TurnLimit),
+            Effect::If(WITHOUT_PULL_REQUEST, RELEASED_BY_R88),
+        ],
+        // The release of R88 at the hold, with no pull request (AC31; #48, decided by the
+        // maintainer on 2026-12-19).
+        records: &[
+            ev!(IssueBlocked),
+            Record::If(WITHOUT_PULL_REQUEST, RELEASE_OF_R88),
+        ],
         ..ROW
     },
     Transition {

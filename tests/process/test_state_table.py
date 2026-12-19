@@ -470,6 +470,7 @@ RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ("if:at_pull_request_without_dispatch",),
         ),
     ),
+    "I4": ((r"with no pull request, `checkout_released`.*", ("if:without_pull_request",)),),
     "I31": ((r"when a dispatch was open, `attempt_failed`", ("if:dispatch_is_open",)),),
     "I32": (
         (r"`approval_recorded` with the `status_change`", ("if:status_change_approved",)),
@@ -879,13 +880,15 @@ EFFECT_WORD = re.compile(
 
 # The effects that the specification writes in a column other than To: the hold of an unlinked
 # pull request in the column Guard of I15, and in the column Recorded the reset of `failures` (I10),
-# the release of a checkout (`checkout_released`) and the hold removed with the withdrawal of the
-# question of I46 (I43, I48).
+# the release of a checkout (`checkout_released`, under the clause of I4) and the hold removed
+# with the withdrawal of the question of I46 (I43, I48).
 GUARD_EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"otherwise hold `reconciliation_required`", (f"{UNLINKED}/hold:reconciliation_required",)),
 )
 RECORDED_EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"the counts of the passing checks reset in `failures`", ("failures_reset",)),
+    # I4: the release of R88 at the hold, with no pull request (#48).
+    (r"with no pull request, `checkout_released`", ("if:without_pull_request/released",)),
     (r"`checkout_released`", ("released",)),
     (
         r"when the question of I46 is pending, `gate_withdrawn` for it, its hold removed",
