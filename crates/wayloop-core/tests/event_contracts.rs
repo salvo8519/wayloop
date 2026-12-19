@@ -1237,10 +1237,6 @@ fn machine_rule_cases() -> Vec<RuleCase> {
 fn gate_rule_cases() -> Vec<RuleCase> {
     let question =
         json!({"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A."]});
-    let overlap = |lane: Value, paths: Value| {
-        json!({"kind": "question", "question": {"category": "lane_overlap", "text": "Overlap.",
-            "options": ["proceed", "rebuild", "wait"], "lane": lane, "paths": paths}})
-    };
     vec![
         (
             "gate_opened",
@@ -1255,7 +1251,6 @@ fn gate_rule_cases() -> Vec<RuleCase> {
                 "text": "Which?", "options": ["A."], "lane": "lane-b", "paths": ["a.rs"]}}),
             true,
         ),
-        ("gate_opened", overlap(json!("lane-b"), json!([])), true),
         (
             "gate_opened",
             json!({"kind": "brief", "subject": "BRIEF-0001", "configuration": {"limits": {"lease_minutes": 1}}}),
@@ -1639,6 +1634,21 @@ fn a_list_of_a_payload_with_a_repeated_key_is_refused_with_duplicate() {
         let refused = read(&checks_event(checks)).unwrap_err();
         assert_eq!(refusal_reason(&refused.to_string()), Some(reason));
     }
+}
+
+#[test]
+fn a_lane_overlap_names_at_least_one_path() {
+    // R85 (#48, decided by the maintainer on 2026-12-19): the schema refuses `paths: []` with
+    // `length`, as it refuses an empty list of uncovered units.
+    let document = event(
+        "gate_opened",
+        json!({"kind": "question", "question": {"category": "lane_overlap", "text": "Overlap.",
+            "options": ["proceed", "rebuild", "wait"], "lane": "lane-b", "paths": []}}),
+    );
+    assert_eq!(
+        found(&errors(&contract("gate_opened"), &document)),
+        [("/payload/question/paths".to_owned(), Reason::Length)]
+    );
 }
 
 #[test]

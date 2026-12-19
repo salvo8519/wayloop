@@ -555,6 +555,7 @@
             "format": "project-path",
             "type": "string"
           },
+          "minItems": 1,
           "type": "array"
         },
         "recommendation": {

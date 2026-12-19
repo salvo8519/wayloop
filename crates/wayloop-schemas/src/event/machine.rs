@@ -634,6 +634,7 @@ pub struct Question {
     /// accepts, sorted by code point, each once, at least one; required for the category
     /// `lane_overlap`, absent otherwise (R85; #48, decided by the maintainer on 2026-12-19).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
     pub paths: Option<SortedSet<ProjectPath>>,
 }
 
@@ -672,10 +673,6 @@ impl Question {
         rule(
             self.lane.is_some() == overlap && self.paths.is_some() == overlap,
             "lane and paths are given exactly for the category lane_overlap",
-        )?;
-        rule(
-            self.paths.as_ref().is_none_or(|p| !p.items().is_empty()),
-            "the paths of a lane_overlap question hold at least one path",
         )
     }
 }
