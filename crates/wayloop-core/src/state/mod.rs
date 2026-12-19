@@ -27,6 +27,10 @@
 //!   condition is one predicate (task T15, plan rule 4); the projection of the state onto them
 //!   comes with T5, that of an input with T6a.
 //!
+//! - [`decide`]: the decision of an input on the state, reading the table through the
+//!   projection (task T6a: rows I0 to I4); [`config`]: the configuration of `wayloop init` and
+//!   `genesis`; [`revision`]: the subjects of commands and the staleness of their revisions.
+//!
 //! - [`selection`]: the selection of the row of an input and the evaluation of its guards in the
 //!   two levels of R6, which `decide` and the explorer call.
 //!
@@ -45,6 +49,8 @@ pub mod apply;
 pub mod checklist;
 pub mod codes;
 pub mod conditions;
+pub mod config;
+pub mod decide;
 #[cfg(test)]
 mod explore;
 pub mod guards;
@@ -52,6 +58,7 @@ pub mod holds;
 pub mod invariants;
 pub mod model;
 pub mod profiles;
+pub mod revision;
 pub mod rules;
 pub mod selection;
 pub mod selectors;

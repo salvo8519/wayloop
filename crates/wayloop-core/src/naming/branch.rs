@@ -53,13 +53,6 @@ const EXEMPT: [&str; 2] = ["dependabot/", "release/v"];
 /// (SPEC-0001 R11, AC12). `kind` is a type of the policy; the name then passes the grammar of
 /// branches, whatever the title. `None` when `issue` is beyond the range of an issue number,
 /// or when `kind` and `issue` are so long that no slug fits in [`BRANCH_MAX_CHARS`] characters.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the claim of SPEC-0002 (T6, Q16) derives the names of its branches with it"
-    )
-)]
 pub(crate) fn branch_name(kind: &PolicyName, issue: IssueNumber, title: &str) -> Option<String> {
     if !is_safe(i128::from(issue.get().get())) {
         return None;
@@ -73,7 +66,7 @@ pub(crate) fn branch_name(kind: &PolicyName, issue: IssueNumber, title: &str) ->
 
 /// The slug of `text`: at most [`SLUG_MAX_WORDS`] words of `[a-z0-9]+` joined by single
 /// hyphens, or `None` when `text` leaves no word.
-fn slug(text: &str) -> Option<String> {
+pub(crate) fn slug(text: &str) -> Option<String> {
     let ascii: String = key(text)
         .nfd()
         .filter(|c| !is_combining_mark(*c))

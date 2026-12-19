@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 7c1a5b0e51dd
+source_hash: 3c9712a9231e
 ---
 # Architettura
 
@@ -164,6 +164,28 @@ dallo stato iniziale, e nient'altro cambia lo stato (SPEC-0002 R1, R2).
 - **Un'invariante, un predicato.** Le invarianti di una sola issue sono predicati della sua
   vista. `check_invariants` li legge sulla proiezione dello stato, e l'esploratore della tabella
   delle transizioni legge gli stessi predicati su ogni stato del suo modello.
+
+### Decidere un input, e la genesi
+
+`decide` prende lo stato, un input e l'ora, e restituisce gli eventi da registrare o un rifiuto
+(SPEC-0002 R1). Non codifica alcuna transizione propria:
+
+- **Prima la classe, poi la revisione.** L'input è controllato prima rispetto alla sua classe
+  (un risultato nomina il suo dispatch, un'osservazione il suo identificativo esterno, R4), poi
+  un comando rispetto alla revisione attesa: è superata quando un evento registrato dopo di essa
+  ha nominato la stessa issue (R41).
+- **Una proiezione, una selezione.** Lo stato e l'input sono proiettati una volta sola sulle
+  loro viste; la selezione, che chiama anche l'esploratore della tabella, sceglie la riga, o il
+  rifiuto con ogni guardia non soddisfatta nell'ordine della sua colonna (R6, R55).
+- **La colonna Recorded, in ordine.** Gli eventi della riga sono costruiti nell'ordine della
+  tabella, ciascuno completato a partire dall'ultimo evento e applicato prima di costruire il
+  successivo, così che un evento possa nominare l'hash di quello precedente. Oggi sono decisi i
+  claim, i dispatch e le osservazioni duplicate (righe da I0 a I4); le altre righe seguono.
+
+`genesis` è la decisione di `wayloop init`: controlla la configurazione in un solo passaggio
+(gli approvatori, i limiti e i budget rispetto a un'unica tabella di valori predefiniti e
+minimi, il nome del progetto e le regole di policy di R52) e restituisce `ledger_created`, il
+primo `limits_set` e il primo `policy_set`, con i valori predefiniti applicati.
 
 ### Lettura degli artefatti salvati
 

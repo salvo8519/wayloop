@@ -370,6 +370,17 @@ impl State {
             hash: event.hash.clone(),
         });
         self.segment.insert(event.hash.clone(), event.seq);
+        if let Some(number) = event.issue {
+            self.issue_touched.insert(number, event.seq);
+        }
+        if super::revision::touches_project(&event.kind) {
+            self.project_touched = Some(event.seq);
+        }
+        if let Some(session) = &event.session {
+            if super::revision::touches_session(&event.kind) {
+                self.session_touched.insert(session.clone(), event.seq);
+            }
+        }
         match &event.cause {
             Some(Cause::Observation { external_id }) => {
                 self.external_ids.insert(external_id.clone());
@@ -540,6 +551,9 @@ impl State {
             branch: acquired.branch.clone(),
             worktree: acquired.worktree.clone(),
         }));
+        if issue.names.is_none() {
+            issue.names = Some((acquired.branch.clone(), acquired.worktree.clone()));
+        }
         issue.base_moved = false;
         issue.awaited_lane = None;
         if resumes {
@@ -571,6 +585,20 @@ impl State {
             return;
         };
         let verifier = started.verifier.as_ref().map(|v| self.agent_of(v));
+        // The agent of a dispatch without a verifier: its executor and the holder of its
+        // session (R49, R81).
+        let runner = started.verifier.clone().or_else(|| {
+            let holder = event
+                .session
+                .as_ref()
+                .and_then(|s| self.sessions.get(s))
+                .map(|s| s.holder.clone())?;
+            Some(wayloop_schemas::event::checklist::AgentIdentity {
+                executor: started.executor.clone()?,
+                holder,
+            })
+        });
+        let runner = runner.map(|r| self.agent_of(&r));
         let Some(issue) = self.issue_mut(event.issue) else {
             return;
         };
@@ -588,6 +616,7 @@ impl State {
         }
         issue.attempt = started.attempt.get().get();
         issue.verifiers.extend(verifier);
+        issue.ran.entry(step).or_default().extend(runner);
         issue.items_due = started
             .items_due
             .as_ref()

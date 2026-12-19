@@ -152,6 +152,27 @@ changes the state (SPEC-0002 R1, R2).
   `check_invariants` reads them on the projection of the state, and the explorer of the
   transition table reads the same predicates on every state of its model.
 
+### Deciding an input, and the genesis
+
+`decide` takes the state, one input and the time, and returns the events to record or a
+refusal (SPEC-0002 R1). It encodes no transition of its own:
+
+- **Class, then revision.** The input is checked against its class first (a result names its
+  dispatch, an observation its external identifier, R4), then a command against its expected
+  revision: it is stale when an event recorded after it named the same issue (R41).
+- **One projection, one selection.** The state and the input are projected once to their
+  views; the selection that the explorer of the table also calls chooses the row, or the refusal
+  with every failing guard in the order of its column (R6, R55).
+- **The column Recorded, in order.** The events of the row are built in the order of the table,
+  each finished from the last event and applied before the next one is built, so that an event
+  can name the hash of the one before it. Today the claims, the dispatches and the duplicate
+  observations are decided (rows I0 to I4); the other rows follow.
+
+`genesis` is the decision of `wayloop init`: it checks the configuration in one pass (the
+approvers, the limits and budgets against one table of defaults and minimums, the project name
+and the policy rules of R52) and returns `ledger_created`, the first `limits_set` and the first
+`policy_set`, with the defaults it applied.
+
 ### Reading stored artifacts
 
 Where artifacts are stored is a rule of the specification, so the core decides it; reading

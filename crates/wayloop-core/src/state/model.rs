@@ -440,6 +440,12 @@ pub struct Issue {
     pub shas: Vec<CommitSha>,
     /// The head of each commit of [`Issue::shas`], the lookup built once.
     pub head_index: BTreeMap<CommitSha, Head>,
+    /// The agents that ran a dispatch of each executor step of the issue, in every pass (R49,
+    /// R81).
+    pub ran: BTreeMap<IssueStep, BTreeSet<Agent>>,
+    /// The branch and the worktree derived at the first claim, which later claims reuse (R20;
+    /// section Names of a checkout).
+    pub names: Option<(ToolName, ToolName)>,
 }
 
 impl Default for Issue {
@@ -457,6 +463,8 @@ impl Default for Issue {
             retries: 0,
             panel_repeated: false,
             verifiers: BTreeSet::new(),
+            ran: BTreeMap::new(),
+            names: None,
             pull_request: None,
             checks: Checks::new(),
             pending_checks: BTreeMap::new(),
@@ -583,6 +591,15 @@ pub struct State {
     pub agents: Vec<AgentIdentity>,
     /// The agent of each identity of [`State::agents`], the lookup built once.
     pub agent_index: BTreeMap<AgentIdentity, Agent>,
+    /// The `seq` of the last event whose header names each issue: the subject of a command of
+    /// that issue (section Revisions).
+    pub issue_touched: BTreeMap<IssueNumber, Seq>,
+    /// The `seq` of the last event that touched the project (section Revisions, table Subjects of
+    /// commands).
+    pub project_touched: Option<Seq>,
+    /// The `seq` of the last `checkout_acquired`, `checkout_released` or `session_ended` of each
+    /// session (section Revisions).
+    pub session_touched: BTreeMap<SessionId, Seq>,
 }
 
 impl State {
