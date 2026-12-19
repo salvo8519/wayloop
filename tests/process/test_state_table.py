@@ -285,6 +285,50 @@ def targets(table: str, cell: str) -> list[str]:
     return found
 
 
+# The targets of the column To written under a clause, by row: the clause, as `state_table.rs`
+# writes `Target::When`, with the phrase of the specification that states it.
+TARGET_CONDITIONS: dict[str, tuple[str, str, str]] = {
+    "I2": (
+        r"with `base_moved` set and the issue at `build` or later, `build`",
+        "build",
+        "resumes_from_base",
+    ),
+    "I6": (r"`checklist` when the tier skips it", "checklist", "counter_review_skipped"),
+    "I10": (r"`pull_request` when the tier skips `review`", "pull_request", "review_skipped"),
+    "I12": (r"`build` from `build` or a later state", "build", "at_build_or_later"),
+    "I13": (r"otherwise `pull_request` when the tally", "pull_request", "last_lens"),
+    "I15": (r"`pull_request` from `merge`", "pull_request", "at_merge"),
+    # At `pull_request` the state stays; at `merge`, unless the row of a moved head decides it.
+    "I26": (
+        r"`pull_request` when the issue is at `pull_request` or `merge` at that moment",
+        "pull_request",
+        "all(at_merge,not:reopens_at_a_new_head)",
+    ),
+}
+
+
+def conditioned_targets(row: str, table: str, cell: str) -> list[str]:
+    """The targets of a row, each under the clause of `TARGET_CONDITIONS` it is written with."""
+    found = targets(table, cell)
+    if row not in TARGET_CONDITIONS:
+        return found
+    pattern, state, clause = TARGET_CONDITIONS[row]
+    assert re.search(pattern, unbracketed(cell)), f"{row}: the condition of its target: {pattern}"
+    return [f"if:{clause}/{t}" if t == state else t for t in found]
+
+
+def entered(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> list[str]:
+    """The holds a row enters, under any clause: each `hold:x` of its effects."""
+    return sorted(
+        {
+            m.group(1)
+            for e in effects(row, rows, inputs_of_row)
+            for m in [re.search(r"(?:^|/)hold:(\w+)$", e)]
+            if m
+        }
+    )
+
+
 def holds(cell: str) -> list[str]:
     """The holds a row enters: each `hold x` of a clause that does not remove it."""
     found: list[str] = []
@@ -363,10 +407,94 @@ REFUSED_RESULTS = ("refused:step_result", "refused:verification_result")
 # row of the checks only for a pull request that closes the issue; I28 records `result_rejected`
 # for a refused result and `step_retried` for an `executor_failure` (R23), and I29
 # `result_rejected` for a refused result only. A pattern that matches nothing fails the reader.
+#
+# Each clause that chooses what a row records is a clause of the table of the core (task T5;
+# #358, review of the step of the effects, 2026-12-19), written as `state_table.rs` prints it; a
+# record inside several parts carries the clauses of each, the outer first.
+CHECKED_OUT = "if:checked_out"
+MERGE_GATE_PENDING = "if:merge_gate_pending"
+NO_UNIT_QUESTION = "if:no_unit_question_pending"
 RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
+    "I13": (
+        (r"at `pull_request`, `checklist_items_defined`.*?by item identifier", ("if:last_lens",)),
+        (
+            r"`checklist_items_defined` while the checklist holds no `requirement` item",
+            ("if:not:review_requirements_defined",),
+        ),
+    ),
     "I15": (
         (r"when the branch or the body does not close the issue,[^;]*", (UNLINKED,)),
         (r"when they close it,.*", ("if:pull_request_closes_issue",)),
+    ),
+    # The condition of I13 for the kind `command` is in a parenthesis of the column.
+    "I16": (
+        (
+            r"`checklist_items_defined`, `checklist_item_checked` and `checklist_item_confirmed`"
+            r" of the `command` items[^,]*, one per required check",
+            ("if:required_checks_listed",),
+        ),
+        (
+            r"`checklist_items_defined`(?=, `checklist_item_checked`)",
+            ("if:not:review_commands_defined",),
+        ),
+    ),
+    "I19": (
+        (
+            r"`pull_request_review_submitted` when it is the input",
+            ("pull_request_review_submitted",),
+        ),
+    ),
+    "I20": ((r"`gate_withdrawn` at `merge`", ("if:at_merge",)),),
+    "I22": ((r"`gate_withdrawn` for a pending merge gate", (MERGE_GATE_PENDING,)),),
+    "I23": (
+        (r"For a check run, `pull_request_checks_completed`", ("pull_request_checks_completed",)),
+    ),
+    "I24": (
+        (r"`gate_withdrawn` for pending gates", ("if:gate_pending",)),
+        (r"`checkout_released` if checked out", (CHECKED_OUT,)),
+    ),
+    "I25": (
+        (r"`gate_withdrawn` for a pending merge gate", (MERGE_GATE_PENDING,)),
+        (r"`checkout_released` if checked out", (CHECKED_OUT,)),
+    ),
+    "I26": (
+        (
+            r"at `pull_request` with no dispatch, the row I12",
+            ("if:at_pull_request_without_dispatch",),
+        ),
+    ),
+    "I31": ((r"when a dispatch was open, `attempt_failed`", ("if:dispatch_is_open",)),),
+    "I32": (
+        (r"`approval_recorded` with the `status_change`", ("if:status_change_approved",)),
+        (r"`attempt_failed` for the answer rebuild", ("if:rebuilds",)),
+    ),
+    "I34": (
+        (r"`checkout_released` if checked out", (CHECKED_OUT,)),
+        (r"`gate_withdrawn` for each pending gate", ("if:gate_pending",)),
+    ),
+    "I39": ((r"`gate_withdrawn` for a pending merge gate", (MERGE_GATE_PENDING,)),),
+    "I43": ((r"when the question of I46 is pending, `gate_withdrawn`", (NO_UNIT_QUESTION,)),),
+    "I44": (
+        (r"`checkout_released` if checked out", (CHECKED_OUT,)),
+        (
+            r"when `at_verified_head` holds and `head_pending` is false, the row",
+            ("if:when:at_verified_head",),
+        ),
+        (r"`head_pending` is false, the row", ("if:not:head_pending",)),
+    ),
+    "I48": ((r"when the question of I46 is pending, `gate_withdrawn`", (NO_UNIT_QUESTION,)),),
+    "I52": ((r"when that step is `build`, `attempt_failed`", ("if:refuted_at_build",)),),
+    "I53": (
+        (r"under R79, `reconciliation_required`", ("if:status_change_unapproved",)),
+        (r"under R85, `gate_opened`", ("if:lane_overlap_asked",)),
+        (
+            r"`issue_blocked` once when the input enters a hold",
+            ("if:any(status_change_unapproved,lane_overlap_asked)",),
+        ),
+        (
+            r"when its class is waived, `gate_waived` and the events of its resolution",
+            ("if:lane_overlap_waived",),
+        ),
     ),
     "I28": (
         (r"`result_rejected` for a refused result", REFUSED_RESULTS),
@@ -387,10 +515,13 @@ def recorded(row: str, cell: str, kinds: frozenset[str]) -> list[str]:
         matches = list(re.finditer(pattern, text))
         assert matches, f"{row}: the condition of its column Recorded is not written: {pattern}"
         conditions.extend((match.start(), match.end(), prefixes) for match in matches)
+    conditions.sort(key=lambda c: (c[0], -c[1]))
     found: list[str] = []
     for at, value in recorded_at(text, kinds):
-        prefixes = next((p for start, end, p in conditions if start <= at < end), ())
-        found.extend([f"{prefix}/{value}" for prefix in prefixes] or [value])
+        names = [value]
+        for _, _, prefixes in reversed([c for c in conditions if c[0] <= at < c[1]]):
+            names = [f"{prefix}/{name}" for prefix in prefixes for name in names]
+        found.extend(names)
     return found
 
 
@@ -628,16 +759,19 @@ EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         r"the resumption of R91: .*?with no event of its own; `base_moved` and `awaited_lane`"
         r" cleared",
-        ("base_resumed",),
+        ("if:resumes_from_base/base_resumed", "base_moved_cleared"),
     ),
     (
         r"`closed_pull_request` restored as `pull_request` with its head, `heads`, `checks`,"
         r" `seen_checks` and `head_pending` as recorded at the close, and dropped",
         ("closed_pull_request_restored", "closed_pull_request_dropped"),
     ),
+    # I26: the effects of the row of a moved head (`moved_head_row`), which records the head.
+    (r"that head is then recorded as by a `pull_request_synchronized`", ()),
+    # I26: the hold of the reopen, `pull_request_closed`.
     (
-        r"that head is then recorded as by a `pull_request_synchronized`",
-        ("head_recorded", "head_pending_cleared"),
+        r"\bhold removed(?=; `pull_request` when the issue is at `pull_request` or `merge`)",
+        ("hold_removed:pull_request_closed",),
     ),
     # Notes and conditions, each with its row: they name no effect of their own.
     # I26: the events recorded, and the effects of the row of a moved head (`moved_head_row`).
@@ -731,8 +865,18 @@ RECORDED_EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"`checkout_released`", ("released",)),
     (
         r"when the question of I46 is pending, `gate_withdrawn` for it, its hold removed",
-        ("hold_removed:question",),
+        (f"{NO_UNIT_QUESTION}/hold_removed:question",),
     ),
+    (
+        r"`checklist_item_checked` and `checklist_item_confirmed` of the `requirement` items",
+        ("if:last_lens/review_items_confirmed:requirement",),
+    ),
+    (
+        r"`checklist_item_checked` and `checklist_item_confirmed` of the `command` items",
+        ("if:required_checks_listed/review_items_confirmed:command",),
+    ),
+    # I17 waives the merge gate only with a required check (R78): the condition always holds.
+    (r"the checklist events of I16", ("review_items_confirmed:command",)),
 )
 
 # R38: "THE ENGINE SHALL record the conclusion of every required check at the head it ran on": a
@@ -751,6 +895,39 @@ def scoped(value: str, input_name: str, inputs_of_row: list[str]) -> str:
     return f"{input_name}/{value}" if len(inputs_of_row) > 1 else value
 
 
+# The clauses of the column To under which a part of it applies, by row: the phrase and the
+# clause, as `state_table.rs` writes `Effect::If`; an effect read inside the phrase carries it.
+STATUS_CHANGE_REMOVED = (
+    r"a hold `reconciliation_required` with the code `status_change_unapproved` removed",
+    "if:status_change_hold",
+)
+EFFECT_CONDITIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    "I10": ((r"`pull_request_pass_completed` cleared when it moves", "if:review_skipped"),),
+    "I13": ((r"`pull_request_pass_completed` cleared when it moves", "if:last_lens"),),
+    "I31": ((r"when a dispatch was open, attempt plus one", "if:dispatch_is_open"),),
+    "I32": (
+        (
+            r"for the answer rebuild to a question of the category lane overlap, attempt plus one",
+            "if:rebuilds",
+        ),
+    ),
+    "I43": (STATUS_CHANGE_REMOVED,),
+    "I48": (STATUS_CHANGE_REMOVED,),
+    "I50": (STATUS_CHANGE_REMOVED,),
+    "I52": (
+        (
+            r"`verified_head` cleared when that step comes before `verify`",
+            "if:refuted_before_verify",
+        ),
+        (r"when that step is `build`, attempt plus one", "if:refuted_at_build"),
+    ),
+    "I53": (
+        (r"under R79, hold `reconciliation_required`", "if:status_change_unapproved"),
+        (r"under R85, hold `question`", "if:lane_overlap_asked"),
+    ),
+}
+
+
 def effects(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> list[str]:
     """The effects of a row, sorted: the phrases of its column To, every part of which that
     names a change of the state must be read, each bound to its input after "for a `<input>`,";
@@ -765,10 +942,17 @@ def effects(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> l
         for match in FOR_INPUT.finditer(text)
         if match.group("input") in inputs_of_row
     ]
+    clauses: list[tuple[int, int, str]] = []
+    for pattern, clause in EFFECT_CONDITIONS.get(row, ()):
+        matches = list(re.finditer(pattern, text))
+        assert matches, f"{row}: the condition of its column To is not written: {pattern}"
+        clauses.extend((m.start(), m.end(), clause) for m in matches)
     read, rest = consume_at(text, EFFECT_PHRASES)
     found: list[str] = []
     for at, value in read:
         value = closed if value == CLOSED else value
+        within = [c for start, end, c in clauses if start <= at < end]
+        value = f"{within[0]}/{value}" if within else value
         bound = [name for start, end, name in scopes if start <= at < end]
         found.append(f"{bound[0]}/{value}" if bound else value)
     left = EFFECT_WORD.search(rest)
@@ -1015,8 +1199,8 @@ def transition_lines(text: str = SPEC) -> list[str]:
                     "input " + " ".join(sorted(set(input_names(cells[2], rows)))),
                     "guards " + (" ".join(guards(row, rows, inputs(cells[2], rows))) or "-"),
                     "before " + before(row, rows),
-                    "to " + " ".join(sorted(set(targets(table, cells[5])))),
-                    "holds " + (" ".join(sorted(set(holds(cells[5])))) or "-"),
+                    "to " + " ".join(sorted(set(conditioned_targets(row, table, cells[5])))),
+                    "holds " + (" ".join(entered(row, rows, inputs(cells[2], rows))) or "-"),
                     "attempt " + ("yes" if "attempt plus one" in cells[5] else "no"),
                     "records " + (" ".join(recorded(row, cells[6], kinds)) or "-"),
                     "effects " + (" ".join(effects(row, rows, inputs(cells[2], rows))) or "-"),
@@ -1232,20 +1416,27 @@ def test_the_module_of_the_state_machine_denies_wildcard_matches() -> None:
     assert "#![deny(clippy::wildcard_enum_match_arm)]" in text
 
 
-def test_the_holds_a_person_may_remove_equal_the_column_of_the_table_holds() -> None:
-    # `PERSON_REMOVES` of the model step is a copy of the column "A person may remove it" of the
-    # table Holds until task T5 moves it into the table (review of #359).
-    step = (STATE.parent / "explore" / "step.rs").read_text(encoding="utf-8")
-    body = re.search(r"const PERSON_REMOVES: \[HoldReason; \d+\] = \[(.*?)\];", step, re.S)
-    assert body, "PERSON_REMOVES is not found in state/explore/step.rs"
-    copy = [
-        re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
-        for name in re.findall(r"HoldReason::(\w+)", body.group(1))
-    ]
+def ticked(cell: str) -> str:
+    """The word in backticks that is the whole cell."""
+    match = TICKED.fullmatch(cell)
+    assert match, cell
+    return match.group(1)
+
+
+def test_the_table_holds_of_the_core_equals_the_table_holds() -> None:
+    # `HOLDS` of `state/holds.rs` holds the table Holds as data (task T5; review of #359): its
+    # reasons in the order of the table, and its column "A person may remove it".
+    text = (STATE.parent / "holds.rs").read_text(encoding="utf-8")
+    body = re.search(r"pub const HOLDS: &\[HoldRow\] = &\[(.*?)\n\];", text, re.S)
+    assert body, "HOLDS is not found in state/holds.rs"
+    entries = re.findall(
+        r"reason: HoldReason::(\w+),\s*person_may_remove: (true|false),", body.group(1)
+    )
+    snake = [(re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower(), may) for name, may in entries]
     rows = tables(SPEC, "| Reason | Entered by |")
-    column = [TICKED.fullmatch(cells[0]).group(1) for cells in rows if cells[3] == "Yes"]  # type: ignore[union-attr]
-    assert column
-    assert copy == column
+    table = [(ticked(cells[0]), "true" if cells[3] == "Yes" else "false") for cells in rows]
+    assert table
+    assert snake == table
 
 
 def test_the_retired_row_i40_is_absent_from_the_tables() -> None:

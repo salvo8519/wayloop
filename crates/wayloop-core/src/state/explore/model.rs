@@ -474,10 +474,19 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         | SelectorId::ReviewAtVerifiedHead
         | SelectorId::ObservedAtRecordedHead
         | SelectorId::MergedAtRecordedHead
-        | SelectorId::HeadNotInHeads => &[Dim::Heads],
+        | SelectorId::HeadNotInHeads
+        | SelectorId::ResumesFromBase
+        | SelectorId::ReopensAtANewHead => &[Dim::Heads],
         SelectorId::DispatchIsOpen => &[Dim::Dispatch],
-        SelectorId::AtPullRequest => &[],
-        SelectorId::Held | SelectorId::HeldPullRequestClosed => &[Dim::Holds],
+        SelectorId::AtPullRequest
+        | SelectorId::CounterReviewSkipped
+        | SelectorId::AtMerge
+        | SelectorId::AtBuildOrLater
+        | SelectorId::NoUnitQuestionPending
+        | SelectorId::StatusChangeHold => &[],
+        SelectorId::Held | SelectorId::HeldPullRequestClosed | SelectorId::StatusChangeApproved => {
+            &[Dim::Holds]
+        }
         SelectorId::LeaseEndReached => &[Dim::LeaseEnd],
         SelectorId::PullRequestClosesIssue => &[Dim::ClosesIssue],
         SelectorId::ReopensClosedPullRequest => &[Dim::Reopens],
@@ -490,19 +499,24 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         | SelectorId::LastLens
         | SelectorId::TallyUncovered
         | SelectorId::TallyNeedsValidation => &[Dim::Lens],
-        SelectorId::CheckRunAtThePullRequest => &[Dim::Heads, Dim::Dispatch],
+        SelectorId::CheckRunAtThePullRequest | SelectorId::AtPullRequestWithoutDispatch => {
+            &[Dim::Heads, Dim::Dispatch]
+        }
         SelectorId::NoFailureAtMerge => &[Dim::Heads, Dim::Checks],
         SelectorId::ChecksUndecidedOrStepPending => {
             &[Dim::Heads, Dim::Checks, Dim::PassCompleted, Dim::CheckedOut]
         }
         SelectorId::PullRequestStepDone => &[Dim::PassCompleted, Dim::CheckedOut],
         SelectorId::MergeGateKept => &[Dim::MergeClass, Dim::MergeFacts, Dim::Checks, Dim::Heads],
-        SelectorId::ItemsConfirmedOrDropped => &[Dim::Items],
-        SelectorId::MergeGateApprovedOrWaived => &[Dim::MergeGate],
+        SelectorId::ItemsConfirmedOrDropped
+        | SelectorId::ReviewRequirementsDefined
+        | SelectorId::ReviewCommandsDefined => &[Dim::Items],
+        SelectorId::MergeGateApprovedOrWaived | SelectorId::MergeGatePending => &[Dim::MergeGate],
         SelectorId::ClosedByPullRequest => &[Dim::ByPullRequest],
         SelectorId::TierSmall => &[Dim::TierSmall],
         SelectorId::RefutesItem => &[Dim::Refutes],
-        SelectorId::StatusOrLaneConflict => &[Dim::Conflict],
+        SelectorId::StatusOrLaneConflict | SelectorId::StatusChangeUnapproved => &[Dim::Conflict],
+        SelectorId::RequiredChecksListed => &[Dim::Checks],
         SelectorId::HandoverCarried => &[Dim::Handover],
         SelectorId::GuardsFail => &[
             Dim::Decision,
@@ -526,6 +540,17 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         ],
         SelectorId::CounterReviewRecorded => &[Dim::Gate, Dim::Subject],
         SelectorId::MergeWaivable => &[Dim::Gate, Dim::MergeFacts, Dim::Checks, Dim::Heads],
+        // The clauses of the columns To and Recorded (task T5) below: the facts of the model
+        // that the views hold beside the dimensions (`Extra`) are fixed by the base views.
+        SelectorId::ReviewSkipped => &[Dim::MergeClass, Dim::MergeFacts, Dim::Heads, Dim::Items],
+        SelectorId::GatePending => &[Dim::MergeGate, Dim::Holds],
+        SelectorId::CheckedOut => &[Dim::CheckedOut],
+        SelectorId::HeadPending => &[Dim::Heads, Dim::HeadPending],
+        SelectorId::RefutedBeforeVerify | SelectorId::RefutedAtBuild => &[Dim::Refutes, Dim::Items],
+        SelectorId::Rebuilds => &[Dim::Option],
+        SelectorId::LaneOverlapAsked | SelectorId::LaneOverlapWaived => {
+            &[Dim::Conflict, Dim::MergeClass]
+        }
     }
 }
 
@@ -563,7 +588,7 @@ fn clause_reads(clause: Select, out: &mut BTreeSet<Dim>) {
                 }
             }
         }
-        Select::ForInput(_, clauses) => {
+        Select::ForInput(_, clauses) | Select::All(clauses) | Select::Any(clauses) => {
             for c in clauses {
                 clause_reads(*c, out);
             }

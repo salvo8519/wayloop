@@ -25,12 +25,13 @@ use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 
 use super::super::checklist::{checks_phase, confirmation};
+use super::super::holds;
 use super::super::transitions::{InputClass, InputKind, ResultOutcome, Source, TransitionId};
 use super::super::view::{
     Agent, Answer, AnswerOption, Head, HeldQuestion, InputView, ItemState, Tally,
 };
 use super::model::{AGENT, base_input};
-use super::step::{Defect, ModelIssue, PERSON_REMOVES};
+use super::step::{Defect, ModelIssue};
 
 /// The agent of a verifier, other than [`AGENT`], who may confirm and refute what another agent
 /// checked (R49, R71).
@@ -245,7 +246,10 @@ fn people(world: &World, out: &mut Vec<Action>) {
             out.push(Action::Input(InputKind::HoldsInput, unblock));
         }
     }
-    if v.holds.iter().any(|h| PERSON_REMOVES.contains(h)) {
+    if v.holds
+        .iter()
+        .any(|h| holds::row_of(*h).is_some_and(|r| r.person_may_remove))
+    {
         let mut unblock = input(world, InputName::UnblockRequested);
         unblock.hold = None;
         out.push(Action::Input(InputKind::HoldsInput, unblock));

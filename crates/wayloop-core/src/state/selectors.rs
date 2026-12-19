@@ -5,18 +5,26 @@
 //! dispatch, a hold, or the head an observation names. Each is one predicate on the views of an
 //! issue and of an input, [`SelectorId::holds`] (task T15); [`selects`] evaluates the clauses of
 //! a row.
+//!
+//! The same predicates choose what a row does where its columns To and Recorded write a clause:
+//! the target among those of its column To ([`Target::When`](super::transitions::Target::When)),
+//! an effect (`Effect::If`) and a record (`Record::If`), each evaluated on the views before the
+//! row, as the selection is (#358, review of the step of the effects, 2026-12-19; task T5).
 
 use wayloop_schemas::IssueStep;
-use wayloop_schemas::state::{GateKind, HoldReason, IssueState};
+use wayloop_schemas::state::{
+    EvidenceKind, GateKind, HoldReason, IssueState, QuestionCategory, RiskTier,
+};
 
 use super::checklist;
-use super::conditions::ConditionId;
+use super::conditions::{self, ConditionId};
+use super::holds;
 use super::profiles::{FLOOR, GateClass};
 use super::transitions::{
     EVALUATED_BY_G6, GatePhase, GuardContext, InputKind, Source, Transition, TransitionId,
     counts_a_turn, row,
 };
-use super::view::{Head, InputView, IssueView, Tally};
+use super::view::{AnswerOption, Head, InputView, IssueView, Tally};
 
 wayloop_schemas::closed_enum! {
     /// A selector: a named predicate without a code.
@@ -136,6 +144,72 @@ wayloop_schemas::closed_enum! {
         /// security-sensitive, no rule waiver that no recorded approver gave (R66), and at least
         /// one required check in the recorded policy (R78) (G7).
         MergeWaivable = "merge_waivable",
+        /// The resumption of R91 applies to a claim: `base_moved` is set, the issue is released
+        /// without a pull request, recorded or kept in `closed_pull_request`, and it is at
+        /// `build` or a later state (I2).
+        ResumesFromBase = "resumes_from_base",
+        /// The tier of the issue skips `counter_review` (R25, I6).
+        CounterReviewSkipped = "counter_review_skipped",
+        /// `verify` moves the issue to `pull_request`: the tier at the head it verified skips
+        /// `review` (R25), the changed paths are recorded at that head, and R72 allows the skip
+        /// (I10).
+        ReviewSkipped = "review_skipped",
+        /// The issue is at `merge` (I15, I20, I26).
+        AtMerge = "at_merge",
+        /// The issue is at `build` or a later state (I12, the answer `retry` and the hold
+        /// `stopped_by_policy` of the table Holds, R91).
+        AtBuildOrLater = "at_build_or_later",
+        /// The recorded policy lists at least one required check: I16 and I17 record the checklist
+        /// events of the `command` items of `review`, one per required check (R70).
+        RequiredChecksListed = "required_checks_listed",
+        /// The checklist holds a `requirement` item of the phase `review`: I13 defines the derived
+        /// items of that kind at the first row only (section Checklists, Later passes).
+        ReviewRequirementsDefined = "review_requirements_defined",
+        /// The checklist holds a `command` item of the phase `review`: I16 and I17 define the
+        /// derived items of that kind at the first row only (section Checklists, Later passes).
+        ReviewCommandsDefined = "review_commands_defined",
+        /// The merge gate is pending: the issue is at `merge` and its gate neither `approved` nor
+        /// waived (I22, I25, I39).
+        MergeGatePending = "merge_gate_pending",
+        /// A gate of the issue is pending: the merge gate, or the question of a hold `question`
+        /// (I24, I34).
+        GatePending = "gate_pending",
+        /// The issue is checked out (I24, I25, I34, I44 release it).
+        CheckedOut = "checked_out",
+        /// The `head_sha` of a `pull_request_reopened` differs from the head of the pull request
+        /// kept in `closed_pull_request`: `new_head` against the restored pull request (I26).
+        ReopensAtANewHead = "reopens_at_a_new_head",
+        /// The issue is at `pull_request`, a pull request is recorded and no dispatch is open: the
+        /// row of the checks decides it (I26).
+        AtPullRequestWithoutDispatch = "at_pull_request_without_dispatch",
+        /// `head_pending` of the recorded pull request is true (I44).
+        HeadPending = "head_pending",
+        /// The question of I46 holds the issue (I43, I48).
+        NoUnitQuestionPending = "no_unit_question_pending",
+        /// The hold `reconciliation_required` of the issue has the code
+        /// `status_change_unapproved` (R79; I32, I43, I48, I50).
+        StatusChangeHold = "status_change_hold",
+        /// The result refutes an item checked by a step before `verify` (R71, I52).
+        RefutedBeforeVerify = "refuted_before_verify",
+        /// The result refutes an item checked by `build`, which counts an attempt under R26
+        /// (I52).
+        RefutedAtBuild = "refuted_at_build",
+        /// The input answers with `rebuild`, an option that only a question `lane_overlap` offers
+        /// (G4; R85; I32).
+        Rebuilds = "rebuilds",
+        /// The input removes the hold `reconciliation_required` with the code
+        /// `status_change_unapproved`, which records the approval of the changes it names (R79;
+        /// I32).
+        StatusChangeApproved = "status_change_approved",
+        /// The status changes of the observation hold a person transition that R79 does not
+        /// allow (I53).
+        StatusChangeUnapproved = "status_change_unapproved",
+        /// The paths of the observation overlap another active lane, and the class of the
+        /// question `lane_overlap` is a person gate: the engine asks it (R85, I53).
+        LaneOverlapAsked = "lane_overlap_asked",
+        /// The paths of the observation overlap another active lane, and the class of the
+        /// question `lane_overlap` is waived (R85, G7, I53).
+        LaneOverlapWaived = "lane_overlap_waived",
     }
 }
 
@@ -192,7 +266,30 @@ impl SelectorId {
             | Self::GateClassWaived
             | Self::SubjectGuardsHold
             | Self::CounterReviewRecorded
-            | Self::MergeWaivable => &[],
+            | Self::MergeWaivable
+            | Self::ResumesFromBase
+            | Self::CounterReviewSkipped
+            | Self::ReviewSkipped
+            | Self::AtMerge
+            | Self::AtBuildOrLater
+            | Self::RequiredChecksListed
+            | Self::ReviewRequirementsDefined
+            | Self::ReviewCommandsDefined
+            | Self::MergeGatePending
+            | Self::GatePending
+            | Self::CheckedOut
+            | Self::ReopensAtANewHead
+            | Self::AtPullRequestWithoutDispatch
+            | Self::HeadPending
+            | Self::NoUnitQuestionPending
+            | Self::StatusChangeHold
+            | Self::RefutedBeforeVerify
+            | Self::RefutedAtBuild
+            | Self::Rebuilds
+            | Self::StatusChangeApproved
+            | Self::StatusChangeUnapproved
+            | Self::LaneOverlapAsked
+            | Self::LaneOverlapWaived => &[],
         }
     }
 }
@@ -201,6 +298,10 @@ impl SelectorId {
     /// Whether the selector holds for `issue` and `input` (R55, plan rule 4). A selector that
     /// reads a named condition calls it ([`SelectorId::conditions`]).
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per selector of the table, each a few lines"
+    )]
     pub fn holds(self, issue: &IssueView, input: &InputView) -> bool {
         let condition = |c: ConditionId| c.holds(issue, input);
         let observed_at_recorded = Head::same(input.head, issue.recorded_head());
@@ -288,8 +389,76 @@ impl SelectorId {
             Self::MergeWaivable => input
                 .gate
                 .is_some_and(|gate| gate.kind() != GateKind::Merge || merge_waivable(issue)),
+            Self::ResumesFromBase => {
+                issue.base_moved
+                    && issue.pull_request.is_none()
+                    && issue.closed_pull_request.is_none()
+                    && at_build_or_later(issue)
+            }
+            Self::CounterReviewSkipped => issue.counter_review_skipped,
+            Self::ReviewSkipped => {
+                issue.tier == RiskTier::Small
+                    && Head::same(issue.changed_paths_at, input.head)
+                    && checklist::review_skip_allowed(issue)
+            }
+            Self::AtMerge => issue.state == IssueState::Step(IssueStep::Merge),
+            Self::AtBuildOrLater => at_build_or_later(issue),
+            Self::RequiredChecksListed => !issue.checks.is_empty(),
+            Self::ReviewRequirementsDefined => {
+                checklist::review_items_defined(issue, EvidenceKind::Requirement)
+            }
+            Self::ReviewCommandsDefined => {
+                checklist::review_items_defined(issue, EvidenceKind::Command)
+            }
+            Self::MergeGatePending => merge_gate_pending(issue),
+            Self::GatePending => {
+                merge_gate_pending(issue) || issue.holds.contains(&HoldReason::Question)
+            }
+            Self::CheckedOut => issue.checked_out,
+            Self::ReopensAtANewHead => issue.closed_pull_request.as_ref().is_some_and(|closed| {
+                conditions::differs_from(input.head, Some(closed.pull_request.head))
+            }),
+            Self::AtPullRequestWithoutDispatch => {
+                issue.state == IssueState::Step(IssueStep::PullRequest)
+                    && issue.pull_request.is_some()
+                    && !issue.dispatch_open
+            }
+            Self::HeadPending => issue
+                .pull_request
+                .as_ref()
+                .is_some_and(|pr| pr.head_pending),
+            Self::NoUnitQuestionPending => issue.no_unit_question_pending(),
+            Self::StatusChangeHold => issue.status_change_hold,
+            Self::RefutedBeforeVerify => checklist::refuted_step(issue, input)
+                .is_some_and(|step| IssueState::Step(step) < IssueState::Step(IssueStep::Verify)),
+            Self::RefutedAtBuild => checklist::refuted_step(issue, input) == Some(IssueStep::Build),
+            Self::Rebuilds => input.option == Some(AnswerOption::Rebuild),
+            Self::StatusChangeApproved => {
+                issue.status_change_hold
+                    && holds::removed_by(issue, input).contains(&HoldReason::ReconciliationRequired)
+            }
+            Self::StatusChangeUnapproved => input.status_change_unapproved,
+            Self::LaneOverlapAsked => input.lane_overlap && !lane_overlap_waived(issue),
+            Self::LaneOverlapWaived => input.lane_overlap && lane_overlap_waived(issue),
         }
     }
+}
+
+/// Whether the issue is at `build` or a later state: the one rule of the returns to `build` that
+/// never move an issue forward (I12, the answer `retry`, R91; #359, decided by the maintainer on
+/// 2026-12-19).
+fn at_build_or_later(issue: &IssueView) -> bool {
+    issue.state >= IssueState::Step(IssueStep::Build)
+}
+
+/// Whether the merge gate of the issue is pending: at `merge`, neither `approved` nor waived.
+fn merge_gate_pending(issue: &IssueView) -> bool {
+    issue.state == IssueState::Step(IssueStep::Merge) && !issue.merge_gate_passed
+}
+
+/// Whether the class of the question `lane_overlap` is waived for the issue (R85, G7).
+fn lane_overlap_waived(issue: &IssueView) -> bool {
+    class_waived(issue, GateClass::Question(QuestionCategory::LaneOverlap))
 }
 
 /// Whether `class` is waived for the issue: outside the floor (R61) and outside the effective
@@ -361,6 +530,10 @@ pub enum Select {
     NotRow(TransitionId),
     /// The clauses apply to one input of the row only.
     ForInput(InputKind, &'static [Select]),
+    /// Every clause holds.
+    All(&'static [Select]),
+    /// At least one clause holds.
+    Any(&'static [Select]),
 }
 
 /// Whether the `pull_request` step of the issue has completed and the issue is not checked
@@ -375,7 +548,12 @@ impl Select {
     pub const fn condition(self) -> Option<ConditionId> {
         match self {
             Self::When(condition) | Self::Unless(condition) => Some(condition),
-            Self::Is(_) | Self::Not(_) | Self::NotRow(_) | Self::ForInput(..) => None,
+            Self::Is(_)
+            | Self::Not(_)
+            | Self::NotRow(_)
+            | Self::ForInput(..)
+            | Self::All(_)
+            | Self::Any(_) => None,
         }
     }
 }
@@ -405,6 +583,12 @@ impl Select {
                         .iter()
                         .all(|clause| clause.holds(source, on, issue, input))
             }
+            Self::All(clauses) => clauses
+                .iter()
+                .all(|clause| clause.holds(source, on, issue, input)),
+            Self::Any(clauses) => clauses
+                .iter()
+                .any(|clause| clause.holds(source, on, issue, input)),
         }
     }
 }

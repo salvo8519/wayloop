@@ -17,6 +17,8 @@
 //!   declares, as constants of [`Code`](crate::Code).
 //! - [`checklist`]: the map of the cycle phases and the table Evidence kinds of section
 //!   Checklists, and the predicates of R68 to R72 and R87.
+//! - [`holds`]: the table Holds, with the effects and the target of each removal and of each
+//!   answer, and the holds a person may remove.
 //! - [`profiles`]: the table Profiles of section Autonomy profiles, from which the effective set
 //!   of person gates of R60 is read.
 //! - [`view`]: the views of an issue and of an input, on which every guard, selector and named
@@ -43,6 +45,7 @@ pub mod conditions;
 #[cfg(test)]
 mod explore;
 pub mod guards;
+pub mod holds;
 pub mod profiles;
 pub mod selection;
 pub mod selectors;

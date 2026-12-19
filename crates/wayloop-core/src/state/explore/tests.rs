@@ -16,14 +16,14 @@ use super::model::{
     AGENT, Dim, GATES, PERSON_GATES, base_input, base_issue, condition_reads, guard_reads,
     possible, possible_reads, randomise_unowned, rows_read, selector_reads, visit,
 };
-use super::step::{CONDITIONAL, Extra, conditional_outcomes};
+use super::step::{Extra, row_clauses};
 use crate::Code;
 use crate::state::checklist::phase_of;
 use crate::state::conditions::ConditionId;
 use crate::state::guards::GuardId;
 use crate::state::profiles::{GateClass, effective_set};
 use crate::state::selection::{Outcome, candidates, evaluate, failing_guards, outcome, select};
-use crate::state::selectors::SelectorId;
+use crate::state::selectors::{Select, SelectorId};
 use crate::state::transitions::{
     EVALUATED_BY_G6, GatePhase, GuardContext, InputClass, InputKind, ResultInput, SessionPhase,
     Source, TRANSITIONS, Transition, TransitionId,
@@ -33,9 +33,7 @@ use crate::state::view::{
 };
 use crate::test_support::{SplitMix64, subset};
 use wayloop_schemas::event::EventKind;
-use wayloop_schemas::event::Payload;
 use wayloop_schemas::event::machine::GateOverride;
-use wayloop_schemas::event::machine::{AttemptFailed, GateWaived, GateWithdrawn, IssueBlocked};
 use wayloop_schemas::event::values::SortedSet;
 
 /// The input of the table Inputs that stands for `on` in the model: the input itself, a
@@ -1352,23 +1350,32 @@ fn item_states(found: &super::step::Step) -> Vec<ItemState> {
     found.model.view.items.iter().map(|i| i.state).collect()
 }
 
-#[test]
-fn a_refutation_of_an_item_of_checklist_returns_there_and_reopens_the_later_items() {
-    // AC101: at `review`, the lens refutes C6, an `analysis_and_planning` item checked at
-    // `checklist`: the issue is at `checklist`, `verified_head` cleared, C6 and every
-    // `development` and `review` item reopened, no attempt counted, the dispatch closed.
+/// The step of a result of a lens at `review` that refutes the item at `at`, every item of the
+/// model confirmed, after `extra`.
+fn refuted_at_review(
+    at: usize,
+    extra: impl FnOnce(&mut super::step::ModelIssue),
+) -> super::step::Step {
     let completed = InputKind::StepResult(crate::state::transitions::ResultOutcome::Completed);
-    let found = step_after(
+    step_after(
         at_step(IssueStep::Review),
         completed,
         |i, n| {
             Dim::Dispatch.set(1, i, n);
             Dim::Heads.set(6 + 4 + 1, i, n);
             Dim::Items.set(0, i, n);
-            n.checklist.answers = vec![(0, Answer::Refute)];
+            n.checklist.answers = vec![(at, Answer::Refute)];
         },
-        |_| {},
-    );
+        extra,
+    )
+}
+
+#[test]
+fn a_refutation_of_an_item_of_checklist_returns_there_and_reopens_the_later_items() {
+    // AC101: at `review`, the lens refutes C6, an `analysis_and_planning` item checked at
+    // `checklist`: the issue is at `checklist`, `verified_head` cleared, C6 and every
+    // `development` and `review` item reopened, no attempt counted, the dispatch closed.
+    let found = refuted_at_review(0, |_| {});
     assert_eq!(found.row, TransitionId::I52);
     assert_eq!(found.state, at_step(IssueStep::Checklist));
     assert_eq!(
@@ -2103,19 +2110,27 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
 }
 
 /// The facts that the enumeration of the step varies beyond those of the selection, so that a
-/// guard that the base views leave false holds in some state and every row is stepped: the
-/// checkout of the session at its end (S2, I30) and the dispatch an expired lease closes (I31), the changed paths at `verified_head` for a
-/// request of `review` (I3, I46), the items a result refutes (I52), and the holds that an
-/// observation of changed paths removes (I43, I48, I50 under I53).
+/// guard that the base views leave false holds in some state, every row is stepped and every
+/// clause of the columns To and Recorded is seen both ways: the checkout of the session at its
+/// end (S2, I30), the dispatch an expired lease closes and the limits it reaches (I31, I12), the
+/// changed paths at `verified_head` for a request of `review` (I3, I46), the items a result
+/// refutes (I52), the holds that an observation of changed paths removes (I43, I48, I50 under
+/// I53), the tier and the changed paths under which `verify` skips `review` (I10), and a pull
+/// request that does not close its issue (I15).
 fn step_reads(on: InputKind) -> &'static [Dim] {
     [
         (
             InputName::SessionEndRequested,
-            &[Dim::SessionCheckout, Dim::Dispatch][..],
+            &[Dim::SessionCheckout, Dim::Dispatch, Dim::Attempts][..],
         ),
         (InputName::StepRequested, &[Dim::MergeFacts, Dim::Heads]),
         (InputName::StepResult, &[Dim::Items]),
         (InputName::BranchChangesObserved, &[Dim::Holds]),
+        (
+            InputName::VerificationResult,
+            &[Dim::MergeClass, Dim::MergeFacts, Dim::Items],
+        ),
+        (InputName::PullRequestOpened, &[Dim::ClosesIssue]),
     ]
     .into_iter()
     .find_map(|(name, dims)| (name == name_of(on)).then_some(dims))
@@ -2135,7 +2150,11 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
     let mut wrong: BTreeMap<String, usize> = BTreeMap::new();
     let mut steps = 0_u64;
     let mut stepped: BTreeSet<TransitionId> = BTreeSet::new();
-    let mut seen = vec![[false; 2]; CONDITIONAL.len()];
+    let every: Vec<(TransitionId, Select)> = TRANSITIONS
+        .iter()
+        .flat_map(|r| row_clauses(r).into_iter().map(move |c| (r.id, c)))
+        .collect();
+    let mut seen = vec![[false; 2]; every.len()];
     for source in sources() {
         for on in alphabet(source) {
             visit_pair(
@@ -2170,8 +2189,10 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
                         };
                         steps += 1;
                         stepped.extend(found.applied.iter().map(|a| a.row.id));
-                        for (at, recorded) in conditional_outcomes(&found) {
-                            seen[at][usize::from(recorded)] = true;
+                        for (id, clause, held) in &found.clauses {
+                            if let Some(at) = every.iter().position(|k| *k == (*id, *clause)) {
+                                seen[at][usize::from(*held)] = true;
+                            }
                         }
                         // Every state the step produces is a model state (plan rule 10), from a
                         // state that the shared move of I39 has not already left.
@@ -2201,25 +2222,46 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
         .filter(|id| !stepped.contains(id))
         .collect();
     assert!(never.is_empty(), "rows never stepped: {never:?}");
-    // Each conditional event is seen recorded and seen omitted, except where no model state
-    // reaches one way: a waived lane overlap, which the one configuration that R65 enables never
-    // waives (I53, covered by its hand cases), and I22 at `merge`, which needs a new head equal to
-    // `verified_head` while at `merge` the recorded head is `verified_head` (an open question of
-    // #358, 2026-12-19).
-    // The `attempt_failed` of I32 is recorded for the answer `rebuild` to a question
-    // `lane_overlap`, which this enumeration never holds (a view holds a question `decision`):
-    // its hand cases cover it (#359).
-    let unreachable: [(TransitionId, EventKind); 4] = [
-        (TransitionId::I32, <AttemptFailed as Payload>::KIND),
-        (TransitionId::I22, <GateWithdrawn as Payload>::KIND),
-        (TransitionId::I53, <IssueBlocked as Payload>::KIND),
-        (TransitionId::I53, <GateWaived as Payload>::KIND),
+    // Each clause of the columns To and Recorded of every row is seen holding and not holding,
+    // except where no model state reaches one way: a waived lane overlap, which the one
+    // configuration that R65 enables never waives (I53, covered by its hand cases), and I22 at
+    // `merge`, which needs a new head equal to `verified_head` while at `merge` the recorded head
+    // is `verified_head` (an open question of #358, 2026-12-19). The answer `rebuild` to a
+    // question `lane_overlap` is never held by this enumeration (a view holds a question
+    // `decision`): its hand cases cover it (#359).
+    let unreachable: &[(TransitionId, Select)] = &[
+        (TransitionId::I32, Select::Is(SelectorId::Rebuilds)),
+        (TransitionId::I22, Select::Is(SelectorId::MergeGatePending)),
+        (
+            TransitionId::I53,
+            Select::Any(&[
+                Select::Is(SelectorId::StatusChangeUnapproved),
+                Select::Is(SelectorId::LaneOverlapAsked),
+            ]),
+        ),
+        (TransitionId::I53, Select::Is(SelectorId::LaneOverlapWaived)),
+        // The items of the model hold no `command` item of `review` (plan rule 10, E9): the
+        // search reaches one after a first I16, and a hand case covers it.
+        (
+            TransitionId::I16,
+            Select::Not(SelectorId::ReviewCommandsDefined),
+        ),
+        // While `head_pending` is true, `at_verified_head` does not hold at `pull_request`,
+        // since I10 refuses to verify the recorded head while it is pending (Q23): the clause
+        // of B5 is a safety net, and a hand case covers it.
+        (TransitionId::I44, Select::Not(SelectorId::HeadPending)),
+        // The enumeration refutes the first two items of the model, both checked before
+        // `verify`; a hand case refutes an item checked at `review`.
+        (
+            TransitionId::I52,
+            Select::Is(SelectorId::RefutedBeforeVerify),
+        ),
     ];
-    let one_way: Vec<String> = CONDITIONAL
+    let one_way: Vec<String> = every
         .iter()
         .zip(&seen)
-        .filter(|(entry, both)| both.contains(&false) && !unreachable.contains(entry))
-        .map(|((id, kind), both)| format!("{id:?} {} {both:?}", kind.id()))
+        .filter(|(key, both)| both.contains(&false) && !unreachable.contains(key))
+        .map(|((id, clause), both)| format!("{id:?} {clause:?} {both:?}"))
         .collect();
     assert!(one_way.is_empty(), "seen one way only: {one_way:?}");
     assert!(steps > 100_000, "{steps}");
@@ -2636,4 +2678,83 @@ fn a_claim_clears_the_awaited_lane() {
         assert!(found.model.view.checked_out);
         assert!(!found.model.view.awaited_lane, "{source:?}");
     }
+}
+
+#[test]
+fn the_derived_command_items_are_defined_by_the_first_merge_only() {
+    // I16 with a required check (section Checklists, Later passes): while a `command` item of
+    // `review` is defined, the items are checked and confirmed, not defined again.
+    let run = InputKind::Input(InputName::PullRequestChecksCompleted);
+    let found = step_after(
+        at_step(IssueStep::PullRequest),
+        run,
+        |i, n| {
+            green_at(i, n);
+            i.items.push(ItemView {
+                phase: CyclePhase::Review,
+                kind: EvidenceKind::Command,
+                state: ItemState::Checked,
+                checked_by: None,
+                checked_at: Some(IssueStep::Build),
+            });
+        },
+        |_| {},
+    );
+    assert_eq!(found.row, TransitionId::I16);
+    assert_eq!(
+        recorded(&found),
+        [
+            "pull_request_checks_completed",
+            "checklist_item_checked",
+            "checklist_item_confirmed",
+            "gate_opened"
+        ]
+    );
+    let commands = found
+        .model
+        .view
+        .items
+        .iter()
+        .filter(|i| i.phase == CyclePhase::Review && i.kind == EvidenceKind::Command)
+        .count();
+    assert_eq!(commands, 1);
+}
+
+#[test]
+fn a_result_of_pull_request_with_a_head_pending_chains_no_row_of_the_checks() {
+    // I44 (second counter-review B5): while `head_pending` is true, the result of the
+    // `pull_request` step applies no row of the checks, even at `verified_head`.
+    let completed = InputKind::StepResult(crate::state::transitions::ResultOutcome::Completed);
+    let found = step_after(
+        at_step(IssueStep::PullRequest),
+        completed,
+        |i, n| {
+            green_at(i, n);
+            i.pull_request_pass_completed = false;
+            Dim::Dispatch.set(1, i, n);
+            if let Some(pr) = i.pull_request.as_mut() {
+                pr.head_pending = true;
+            }
+        },
+        |_| {},
+    );
+    assert_eq!(found.row, TransitionId::I44);
+    assert_eq!(found.state, at_step(IssueStep::PullRequest));
+    assert_eq!(found.applied.len(), 1);
+}
+
+#[test]
+fn a_refutation_of_an_item_checked_at_review_keeps_the_verified_head() {
+    // I52: a lens refutes an item that a lens checked at `review`: the issue stays at `review`
+    // with `verified_head`, which only a return before `verify` clears, and no attempt is
+    // counted.
+    let found = refuted_at_review(2, |m| {
+        if let Some(item) = m.view.items.get_mut(2) {
+            item.checked_at = Some(IssueStep::Review);
+        }
+    });
+    assert_eq!(found.row, TransitionId::I52);
+    assert_eq!(found.state, at_step(IssueStep::Review));
+    assert!(found.model.view.verified_head.is_some());
+    assert!(found.counted.is_empty());
 }
