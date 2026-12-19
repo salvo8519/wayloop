@@ -353,17 +353,25 @@ task applies them, and the review checks them.
       selectors, guards in the order of R6, then `to` and `records` with their chained rows
       (T15). The enumeration of T15 leaves out the model states that no sequence of inputs
       reaches, each for a reason read from the table, not from an invariant of the
-      specification: an issue at `pull_request` or `merge` has `verified_head`, since every row
-      that enters them comes from `verify` (I10, which sets it), `review` (I13, I48) or `merge`
-      (I22), and only the rows that leave them for `verify` or an earlier step clear it (I39,
-      I43, I52); and at `merge` a recorded pull request is at `verified_head`, since I16 and I17
-      enter `merge` only under `at_verified_head` and every new head leaves it (I22, I39). The
+      specification: an issue at `review`, `pull_request` or `merge` has `verified_head`, since
+      every row that enters them comes from `verify` (I10, which sets it), `review` (I13, I48)
+      or `merge` (I22), and only the rows that leave them for `verify` or an earlier step clear
+      it (I39, I43, I52) (`review` added by #358 on 2026-12-19, found by the step of the
+      effects); at `merge` a recorded pull request is at `verified_head`, since I16 and I17
+      enter `merge` only under `at_verified_head` and every new head leaves it (I22, I39); and
+      an item checked or confirmed was checked by a step at or before the current state, since
+      a refutation reopens the items of the step it returns to checked there or later and every
+      item of the later phases (R71), so that no return moves an issue forward (#358, review of
+      the step of the effects, 2026-12-19; the model also holds the empty checklist, that of an
+      issue before its first result, so that the rows before `build` keep their cases). The
       same narrowing leaves out the inputs that the table Inputs and the other machines rule out
       (an observation of a pull request without its head, an `answer` to a gate that is no
       question, the end of a session without a hand-over and an approval that approves, which
       concern the session and the gate), and the states that invariants 2 and 4 forbid. T16,
       which reaches states by inputs, checks that every state it reaches is one that the
-      narrowing keeps (second review of #358, 2026-12-17).
+      narrowing keeps, the order of the items of R71 included (second review of #358,
+      2026-12-17; the items, 2026-12-19); T15 already checks it on every state that the model
+      step of one input produces.
     - **Environment.** The explorer models what the actors outside the engine can produce, and
       only that: the agent and the engine produce results of the open dispatch; the runtime
       produces the due events of an ended lease; a person (a recorded approver, or not) produces
