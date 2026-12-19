@@ -152,6 +152,14 @@ pub const ANSWERS: &[AnswerRow] = &[
     },
     AnswerRow {
         question: HeldQuestion::Of(QuestionCategory::LaneOverlap),
+        option: Some(AnswerOption::Proceed),
+        removal: Removal {
+            effects: &[Effect::OverlapsAccepted],
+            to: &[],
+        },
+    },
+    AnswerRow {
+        question: HeldQuestion::Of(QuestionCategory::LaneOverlap),
         option: Some(AnswerOption::Wait),
         removal: Removal {
             effects: &[Effect::AwaitedLaneSet],

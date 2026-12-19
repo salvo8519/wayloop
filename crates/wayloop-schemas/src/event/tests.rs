@@ -459,3 +459,72 @@ fn the_header_of_a_kind_holds_its_kind_and_its_version_as_constants() {
     assert_eq!(schema["properties"]["schema_version"]["const"], 1);
     assert_eq!(Probe::KIND, EventKind::new("probe_recorded"));
 }
+
+/// An event of the kind `kind` with `payload`, as the ledger writes it.
+fn ledger_event(kind: &str, payload: &Value) -> Value {
+    json!({
+        "seq": 3, "kind": kind, "schema_version": 1, "recorded_at": "2027-01-15T17:42:00Z",
+        "actor": {"kind": "engine", "id": "wayloop"}, "issue": 7,
+        "payload": payload, "prev_hash": ZEROS, "hash": ZEROS
+    })
+}
+
+#[test]
+fn the_closed_enum_of_the_payloads_names_every_registered_kind_once_in_its_order() {
+    // #48, decided by the maintainer on 2026-12-19: `apply` matches on one closed enum of the
+    // payloads, which the registry of the kinds generates, so that no kind is left out.
+    use crate::contract::{EVENTS, EventPayload};
+    let names: Vec<String> = EventPayload::KINDS
+        .iter()
+        .map(|k| k.id().to_owned())
+        .collect();
+    let registered: Vec<String> = EVENTS.iter().map(|c| c.name.to_owned()).collect();
+    assert_eq!(names, registered);
+}
+
+#[test]
+fn an_event_reads_into_the_variant_of_its_kind_and_writes_back_unchanged() {
+    use super::machine::IssueBlocked;
+    use crate::contract::EventPayload;
+    use crate::state::HoldReason;
+    let written = ledger_event("issue_blocked", &json!({"reason": "turn_limit"}));
+    let read = EventPayload::read(&written).unwrap();
+    assert_eq!(
+        read.payload,
+        EventPayload::IssueBlocked(IssueBlocked {
+            reason: HoldReason::TurnLimit,
+            gate: None,
+        })
+    );
+    assert_eq!(read.payload.kind(), read.kind);
+    assert_eq!(serde_json::to_value(&read).unwrap(), written);
+    let empty = ledger_event("lease_renewed", &json!({}));
+    let read = EventPayload::read(&empty).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), empty);
+}
+
+#[test]
+fn an_event_of_a_kind_not_registered_or_without_a_kind_is_not_read() {
+    use crate::contract::EventPayload;
+    assert!(EventPayload::read(&ledger_event("probe_recorded", &json!({"note": "x"}))).is_err());
+    let mut kindless = ledger_event("lease_renewed", &json!({}));
+    kindless.as_object_mut().unwrap().remove("kind");
+    assert!(EventPayload::read(&kindless).is_err());
+}
+
+#[test]
+fn an_event_read_through_the_closed_enum_keeps_the_rules_of_its_payload() {
+    // The rule of `issue_blocked`: a gate only for the reason `question`; refused with
+    // `conflict` as by the type of the kind.
+    use crate::contract::EventPayload;
+    let broken = ledger_event(
+        "issue_blocked",
+        &json!({"reason": "turn_limit", "gate": ZEROS}),
+    );
+    let refused = EventPayload::read(&broken).unwrap_err().to_string();
+    assert_eq!(
+        refusal_reason(&refused),
+        Some(Reason::Conflict),
+        "{refused}"
+    );
+}

@@ -75,7 +75,7 @@ constants `kind` and `schema_version` of its contract. The kinds registered are
 `checklist_item_refuted`, `checklist_items_defined`, `checkout_acquired`, `checkout_released`,
 `coverage_planned`, `coverage_verdict`, `executor_call_recorded`, `gate_bypassed`,
 `gate_opened`, `gate_resolved`, `gate_waived`, `gate_withdrawn`, `handover_recorded`,
-`input_ignored`, `issue_blocked`, `issue_done`, `issue_unblocked`, `lease_renewed`,
+`hold_removed`, `input_ignored`, `issue_blocked`, `issue_done`, `issue_unblocked`, `lease_renewed`,
 `ledger_created`, `limits_set`, `min_engine_version_raised`, `plan_observed`, `policy_set`,
 `pull_request_checks_completed`, `pull_request_closed`, `pull_request_merged`,
 `pull_request_opened`, `pull_request_reopened`, `pull_request_review_submitted`,
@@ -97,6 +97,14 @@ requirement `<spec>/R<k>` or an acceptance criterion `<spec>/R<k>/AC<k>`, in the
 names, and the other members are refused: the evidence of a check names its `form`
 (`head_sha`, `red_commit` or `citations`), and an approval names what it `approves` (`gate` or
 `status_change`).
+
+The question of a gate of kind `question` names, for the category `lane_overlap`, the `lane`
+whose active work the changed paths overlap and the overlapping `paths`, at least one; both are
+refused for any other category. Every removal of a hold is recorded by `hold_removed`, with the
+reason of the hold, its gate for a question, and the final state of the issue after the whole
+input, the same for every removal of one input; the removal of the last hold is followed by
+`issue_unblocked`, which resumes the issue at that state and does not repeat the reason of
+the hold.
 
 A version, once released, changes only additively: a new optional input member, a new output
 member, a new `enum` value. Any other change is a new version, published beside the earlier

@@ -34,4 +34,4 @@ steps:
       attempt: 1
       failures: {}
       holds: []
-      record: [question_answered, gate_resolved, issue_unblocked]
+      record: [question_answered, gate_resolved, hold_removed, issue_unblocked]

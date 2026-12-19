@@ -44,7 +44,7 @@ use wayloop_schemas::event::kinds::{
     PullRequestSynchronized,
 };
 use wayloop_schemas::event::machine::{
-    BranchChangesObserved, InputName, IssueUnblocked, StepCompleted,
+    BranchChangesObserved, HoldRemoved, InputName, IssueUnblocked, StepCompleted,
 };
 use wayloop_schemas::event::{EventKind, Payload};
 use wayloop_schemas::state::{EvidenceKind, HoldReason, IssueState, QuestionCategory};
@@ -52,7 +52,7 @@ use wayloop_schemas::state::{EvidenceKind, HoldReason, IssueState, QuestionCateg
 use super::super::checklist::refuted_step;
 use super::super::conditions::{ConditionId, after_run};
 use super::super::holds;
-use super::super::rules::Gap;
+use super::super::rules::{Cycle, Gap};
 use super::super::selection::{Outcome, Selected, outcome, select};
 use super::super::selectors::{Select, SelectorId};
 use super::super::transitions::{
@@ -745,10 +745,12 @@ impl Run {
                 self.counted.push(effect);
             }
             // No predicate and no row of one issue reads these in the model.
+            // The model holds no lane and no path: `accepted_overlaps` is a fact of the state.
             Effect::FailuresReset
             | Effect::ReviewAbandoned
             | Effect::LeaseExtended
-            | Effect::PullRequestStepCompleted => {}
+            | Effect::PullRequestStepCompleted
+            | Effect::OverlapsAccepted => {}
             Effect::ItemsDueSet => {
                 v.items_due = v
                     .items
@@ -935,6 +937,17 @@ impl Run {
                     if *kind == <IssueUnblocked as Payload>::KIND
                         && !unblocks(pass.chained, !self.holds_before.is_empty(), held)
                     {
+                        continue;
+                    }
+                    if *kind == <HoldRemoved as Payload>::KIND {
+                        // R31 (#48, decided by the maintainer on 2026-12-19): one event per hold
+                        // the input removed, by the row of the input, never by a row it chains.
+                        if !pass.chained {
+                            let removed = self.holds_before.difference(&self.model.holds).count();
+                            for _ in 0..removed {
+                                self.leaf(r.id, record, Some(kind.clone()));
+                            }
+                        }
                         continue;
                     }
                     self.leaf(r.id, record, Some(kind.clone()));
@@ -1223,10 +1236,12 @@ fn chains(parent: &'static Transition, child: TransitionId) -> bool {
 
 /// The completeness of the records of `found`: every row applied once records, in the order of
 /// its column Recorded, every event of that column written under no clause, its observed event
-/// excepted when it is chained and `issue_unblocked` under R31; and `issue_unblocked`, when
+/// excepted when it is chained and `hold_removed` and `issue_unblocked` under R31; and
+/// `issue_unblocked`, when
 /// recorded, is the last event of the input (R31).
 fn complete(found: &Step, problems: &mut Vec<String>) {
     let unblocked = <IssueUnblocked as Payload>::KIND;
+    let removed = <HoldRemoved as Payload>::KIND;
     for (i, a) in found.applied.iter().enumerate() {
         let id = a.row.id;
         if found.applied.iter().filter(|b| b.row.id == id).count() > 1 {
@@ -1237,7 +1252,9 @@ fn complete(found: &Step, problems: &mut Vec<String>) {
         let skipped = a.unobserved.and_then(observed);
         for record in a.row.records {
             let required = match record {
-                Record::Event(kind) => *kind != unblocked && skipped.as_ref() != Some(kind),
+                Record::Event(kind) => {
+                    *kind != unblocked && *kind != removed && skipped.as_ref() != Some(kind)
+                }
                 // The observed event of the row of the input; a chained row, the shared move of
                 // I39 included, did not receive one.
                 Record::ObservedEvent => i == 0,

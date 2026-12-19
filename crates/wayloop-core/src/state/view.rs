@@ -641,3 +641,366 @@ impl InputView {
         self.input == InputName::PullRequestChecksCompleted && Head::same(self.head, Some(head))
     }
 }
+
+/// The projection of the state of an issue to its view (plan rule 10; task T5): the facts of the
+/// cycle that the state holds in the form of the view are copied, and the facts that compare
+/// concrete values (the conclusions of the required checks, the tier, the gates, the limits, the
+/// plan and the lanes) are computed once here. The projection reads the state and changes
+/// nothing.
+impl super::model::State {
+    /// The view of the issue `number`, when the state knows it.
+    #[must_use]
+    pub fn view(&self, number: wayloop_schemas::value::IssueNumber) -> Option<IssueView> {
+        projection::view(self, number)
+    }
+}
+
+pub(super) use projection::{lane_occupied, occupies_lane};
+
+/// The computations of the projection.
+mod projection {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use wayloop_schemas::IssueStep;
+    use wayloop_schemas::event::machine::{PlanItem, PolicyRules};
+    use wayloop_schemas::state::{HoldReason, IssueState, ReconciliationCode, RiskTier};
+    use wayloop_schemas::validate::Status;
+    use wayloop_schemas::value::{IssueNumber, ToolName};
+
+    use super::super::model::{Checks, Issue, MergeGate, PullRequest, State};
+    use super::super::profiles::effective_set;
+    use super::{
+        ClosedPullRequest, Conclusions, Counters, Head, HeldQuestion, IssueView, PullRequestView,
+        Readiness,
+    };
+
+    /// The statuses of an artifact that is approved and not yet done (R19).
+    const APPROVED: [Status; 2] = [Status::Approved, Status::Implementing];
+
+    /// The view of the issue `number` of `state`.
+    pub(super) fn view(state: &State, number: IssueNumber) -> Option<IssueView> {
+        let issue = state.issues.get(&number)?;
+        let required = state.required_checks();
+        let conclusions = |checks: &Checks| conclusions(&required, checks);
+        let rules = state.policy.as_ref().map(|p| &p.rules);
+        let task = state
+            .plan
+            .tasks
+            .get(&number)
+            .and_then(|id| state.plan.items.get(id));
+        let area_tier = area_tier(rules, task);
+        let tier = changed_tier(rules, issue, area_tier);
+        let skips = |tier: RiskTier, step: IssueStep| {
+            tier == RiskTier::Small
+                || rules.is_some_and(|r| {
+                    r.skips
+                        .items()
+                        .iter()
+                        .any(|s| s.tier == tier && s.steps.contains(&step))
+                })
+        };
+        let questions: BTreeSet<HeldQuestion> = issue
+            .holds
+            .keys()
+            .filter(|(reason, _)| *reason == HoldReason::Question)
+            .filter_map(|(_, gate)| gate.as_ref().and_then(|g| state.question_of(g)))
+            .collect();
+        Some(IssueView {
+            state: issue.state(),
+            checked_out: issue.stage.checkout().is_some(),
+            dispatch_open: issue.stage.dispatch().is_some(),
+            holds: issue.holds.keys().map(|(reason, _)| *reason).collect(),
+            pull_request: issue
+                .pull_request
+                .as_ref()
+                .map(|pr| pull_request(pr, &conclusions)),
+            verified_head: issue.verified_head,
+            changed_paths_at: issue.changed_paths.as_ref().map(|c| c.head),
+            checks: conclusions(&issue.checks),
+            pending_checks: by_head(&issue.pending_checks, &conclusions),
+            closed_pull_request: issue.closed_pull_request.as_ref().map(|closed| {
+                ClosedPullRequest {
+                    pull_request: pull_request(&closed.pull_request, &conclusions),
+                    checks: conclusions(&closed.checks),
+                }
+            }),
+            pull_request_pass_completed: issue.pull_request_pass_completed,
+            items: issue.items.clone(),
+            items_due: issue.items_due.clone(),
+            person_gates: rules.map_or_else(BTreeSet::new, |r| {
+                effective_set(
+                    r.autonomy_profile,
+                    r.waived_gates.items(),
+                    r.kept_gates.items(),
+                )
+            }),
+            tier,
+            review_skipped_by_tier: issue.changed_paths.is_some() && skips(tier, IssueStep::Review),
+            security_sensitive_change: security_sensitive(rules, issue),
+            // shortcut: no event records waiver labels, revisit with SPEC-0021 R13.
+            unapproved_rule_waiver: false,
+            merge_gate_passed: issue.merge_gate == MergeGate::Passed,
+            no_coverage_unit: task.is_some_and(|t| !has_coverage_unit(state, t)),
+            questions,
+            no_unit_acknowledged: issue.no_unit_acknowledged,
+            status_change_hold: issue
+                .holds
+                .values()
+                .any(|h| h.code == Some(ReconciliationCode::StatusChangeUnapproved)),
+            base_moved: issue.base_moved,
+            awaited_lane: issue.awaited_lane.is_some(),
+            counter_review_skipped: skips(area_tier, IssueStep::CounterReview),
+            counters: counters(state, issue),
+            budget_available: budget_available(state, task),
+            readiness: readiness(state, number, task),
+        })
+    }
+
+    /// The conclusion of each required check, in the order of the policy, in `checks`.
+    fn conclusions(required: &[ToolName], checks: &Checks) -> Conclusions {
+        required
+            .iter()
+            .map(|name| checks.get(name).copied())
+            .collect()
+    }
+
+    /// The conclusions of each head of `by_head`, in the form of the view.
+    fn by_head(
+        by_head: &BTreeMap<Head, Checks>,
+        conclusions: &impl Fn(&Checks) -> Conclusions,
+    ) -> BTreeMap<Head, Conclusions> {
+        by_head
+            .iter()
+            .map(|(head, checks)| (*head, conclusions(checks)))
+            .collect()
+    }
+
+    /// The pull request in the form of the view, `heads` as a set (plan rule 10, Model).
+    fn pull_request(
+        pr: &PullRequest,
+        conclusions: &impl Fn(&Checks) -> Conclusions,
+    ) -> PullRequestView {
+        PullRequestView {
+            head: pr.head,
+            heads: pr.heads.iter().copied().collect(),
+            head_pending: pr.head_pending,
+            seen_checks: by_head(&pr.seen_checks, conclusions),
+        }
+    }
+
+    /// The tier of the area of the task in the recorded policy; the highest tier while the area
+    /// is not known, so that no gate is waived on a tier the policy does not give (the issue is
+    /// not ready meanwhile, R73).
+    fn area_tier(rules: Option<&PolicyRules>, task: Option<&PlanItem>) -> RiskTier {
+        let area = task.and_then(|t| t.area.as_ref());
+        rules
+            .zip(area)
+            .and_then(|(r, area)| r.areas.items().iter().find(|a| a.name == *area))
+            .map_or(RiskTier::Contract, |a| a.tier)
+    }
+
+    /// The tier of the issue (section Risk tier): the highest of the tier of its area and the
+    /// tiers of the changed paths at the head they are recorded at, as `path_tiers` maps them,
+    /// each pattern a prefix in M1 (section Ready work and lanes).
+    fn changed_tier(rules: Option<&PolicyRules>, issue: &Issue, area: RiskTier) -> RiskTier {
+        let (Some(rules), Some(changed)) = (rules, issue.changed_paths.as_ref()) else {
+            return area;
+        };
+        changed
+            .paths
+            .iter()
+            .flat_map(|path| {
+                rules
+                    .path_tiers
+                    .iter()
+                    .filter(|t| path.as_str().starts_with(t.pattern.as_str()))
+                    .map(|t| t.tier)
+            })
+            .fold(area, Ord::max)
+    }
+
+    /// R66: a changed path at the recorded head matches a security-sensitive path of the
+    /// recorded policy, a prefix in M1.
+    fn security_sensitive(rules: Option<&PolicyRules>, issue: &Issue) -> bool {
+        let (Some(rules), Some(changed)) = (rules, issue.changed_paths.as_ref()) else {
+            return false;
+        };
+        let at_recorded = issue.pull_request.as_ref().map(|pr| pr.head) == Some(changed.head);
+        at_recorded
+            && changed.paths.iter().any(|path| {
+                rules
+                    .security_sensitive_paths
+                    .items()
+                    .iter()
+                    .any(|prefix| path.as_str().starts_with(prefix.as_str()))
+            })
+    }
+
+    /// Whether a coverage unit of a requirement the task cites is planned (I46, R73): a planned
+    /// unit `<spec>/R<k>/AC<k>` of a cited specification, of a cited requirement when the task
+    /// names any.
+    fn has_coverage_unit(state: &State, task: &PlanItem) -> bool {
+        task.specification.iter().flatten().any(|cited| {
+            let Some(units) = state.plan.units.get(&cited.spec) else {
+                return false;
+            };
+            if cited.requirements.is_empty() {
+                return !units.is_empty();
+            }
+            cited.requirements.iter().any(|r| {
+                let prefix = format!("{}/{}/", cited.spec.as_str(), r.as_str());
+                units.iter().any(|u| u.starts_with(&prefix))
+            })
+        })
+    }
+
+    /// Where the counters of the issue stand against the recorded limits; at their limit while
+    /// no limit is recorded. `attempts_at_limit` reads the failed attempt number of R27; the
+    /// consecutive failures of a check depend on the checks an input reports, which the
+    /// projection of the input compares (T6a).
+    fn counters(state: &State, issue: &Issue) -> Counters {
+        let Some(limits) = state.settings.as_ref().map(|s| &s.limits) else {
+            return Counters {
+                turns_at_limit: true,
+                attempts_at_limit: true,
+                retries_at_limit: true,
+                agent_questions_at_limit: true,
+            };
+        };
+        Counters {
+            turns_at_limit: issue.turns >= limits.turns_per_issue.get().get(),
+            attempts_at_limit: issue.attempt >= limits.attempts.get().get(),
+            retries_at_limit: issue.retries >= limits.executor_retries.get(),
+            agent_questions_at_limit: issue.agent_questions >= limits.questions_per_issue.get(),
+        }
+    }
+
+    /// No budget scope of the issue is exhausted: its own, its sprint and its milestone (R29,
+    /// R74).
+    fn budget_available(state: &State, task: Option<&PlanItem>) -> bool {
+        let exhausted =
+            |kind: &str, id: &str| state.exhausted.contains(&(kind.to_owned(), id.to_owned()));
+        let own = task.is_some_and(|t| exhausted("issue", t.id.as_str()));
+        let sprint = state
+            .plan
+            .sprint
+            .as_ref()
+            .is_some_and(|s| exhausted("sprint", s.id.as_str()));
+        let milestone = task
+            .and_then(|t| t.milestone.as_ref())
+            .is_some_and(|m| exhausted("milestone", m.as_str()));
+        !(own || sprint || milestone)
+    }
+
+    /// Whether the artifact `id` of the plan has one of `statuses`.
+    fn status_in(state: &State, id: &str, statuses: &[Status]) -> bool {
+        state
+            .plan
+            .items
+            .get(id)
+            .is_some_and(|item| statuses.contains(&item.status))
+    }
+
+    /// The facts of readiness of the issue from the plan, the lanes of the sprint and the
+    /// recorded policy (table Readiness, R19, R73).
+    fn readiness(state: &State, number: IssueNumber, task: Option<&PlanItem>) -> Readiness {
+        let Some(task) = task else {
+            return Readiness {
+                task_approved: false,
+                plan_approved: false,
+                specifications_approved: false,
+                dependencies_done: false,
+                lane_free: false,
+                in_one_lane: false,
+                entry_checklist_complete: false,
+            };
+        };
+        let epic = task
+            .epic
+            .as_ref()
+            .map(wayloop_schemas::value::EpicId::as_str);
+        let milestone = task
+            .milestone
+            .as_ref()
+            .map(wayloop_schemas::value::MilestoneId::as_str);
+        let specifications_approved = task.specification.iter().flatten().all(|cited| {
+            status_in(
+                state,
+                cited.spec.as_str(),
+                &[Status::Approved, Status::Implementing, Status::Done],
+            )
+        });
+        let lanes: Vec<_> = state
+            .plan
+            .sprint
+            .iter()
+            .flat_map(|s| s.lanes.iter())
+            .filter(|lane| lane.issues.contains(&number))
+            .collect();
+        let area_known = state
+            .policy
+            .as_ref()
+            .zip(task.area.as_ref())
+            .is_some_and(|(p, area)| p.rules.areas.items().iter().any(|a| a.name == *area));
+        let free = |lane: &wayloop_schemas::event::machine::Lane| {
+            !lane_occupied(state, lane, Some(number))
+        };
+        // R85: the lane an answer `wait` awaits is free too.
+        let awaited = state
+            .issues
+            .get(&number)
+            .and_then(|i| i.awaited_lane.as_ref());
+        let awaited_free = awaited.is_none_or(|name| {
+            state
+                .plan
+                .sprint
+                .iter()
+                .flat_map(|s| s.lanes.iter())
+                .filter(|lane| lane.name == *name)
+                .all(free)
+        });
+        let lane_free = lanes.first().is_some_and(|lane| free(lane)) && awaited_free;
+        Readiness {
+            task_approved: APPROVED.contains(&task.status),
+            plan_approved: epic.is_none_or(|e| status_in(state, e, &APPROVED))
+                && milestone.is_none_or(|m| status_in(state, m, &APPROVED)),
+            specifications_approved,
+            dependencies_done: task
+                .depends_on
+                .iter()
+                .flatten()
+                .all(|d| status_in(state, d.as_str(), &[Status::Done])),
+            lane_free,
+            in_one_lane: lanes.len() == 1 && area_known,
+            entry_checklist_complete: specifications_approved
+                && task.depends_on.is_some()
+                && has_coverage_unit(state, task),
+        }
+    }
+
+    /// Whether an issue of `lane` other than `except` occupies it (section Ready work and lanes):
+    /// the one test of an occupied lane, which readiness and R89 read.
+    pub(in super::super) fn lane_occupied(
+        state: &State,
+        lane: &wayloop_schemas::event::machine::Lane,
+        except: Option<IssueNumber>,
+    ) -> bool {
+        lane.issues
+            .iter()
+            .filter(|other| Some(**other) != except)
+            .any(|other| state.issues.get(other).is_some_and(occupies_lane))
+    }
+
+    /// Whether `issue` occupies its lane (section Ready work and lanes): in a state from `claim`
+    /// to `merge`, while it is checked out, while a pull request of it is recorded or kept, or
+    /// once `pull_request_step_completed` is true, unless `lane_yielded` is set (R89).
+    pub(in super::super) fn occupies_lane(issue: &Issue) -> bool {
+        let active = matches!(issue.state(), IssueState::Step(_));
+        active
+            && !issue.lane_yielded
+            && (issue.stage.checkout().is_some()
+                || issue.pull_request.is_some()
+                || issue.closed_pull_request.is_some()
+                || issue.pull_request_step_completed)
+    }
+}

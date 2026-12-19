@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: e3a1410f05a6
+source_hash: 026d964bafea
 ---
 # Riferimento
 
@@ -78,7 +78,7 @@ le costanti `kind` e `schema_version` del suo contratto. I tipi registrati sono
 `checklist_item_refuted`, `checklist_items_defined`, `checkout_acquired`, `checkout_released`,
 `coverage_planned`, `coverage_verdict`, `executor_call_recorded`, `gate_bypassed`,
 `gate_opened`, `gate_resolved`, `gate_waived`, `gate_withdrawn`, `handover_recorded`,
-`input_ignored`, `issue_blocked`, `issue_done`, `issue_unblocked`, `lease_renewed`,
+`hold_removed`, `input_ignored`, `issue_blocked`, `issue_done`, `issue_unblocked`, `lease_renewed`,
 `ledger_created`, `limits_set`, `min_engine_version_raised`, `plan_observed`, `policy_set`,
 `pull_request_checks_completed`, `pull_request_closed`, `pull_request_merged`,
 `pull_request_opened`, `pull_request_reopened`, `pull_request_review_submitted`,
@@ -100,6 +100,14 @@ formato con nome `requirement-ref`. Una scelta tra membri è scritta come un dis
 membro che esso nomina, e gli altri membri sono rifiutati: la prova di una spunta nomina la
 sua `form` (`head_sha`, `red_commit` o `citations`), e un'approvazione nomina ciò che approva,
 `approves` (`gate` o `status_change`).
+
+La domanda di un gate di tipo `question` nomina, per la categoria `lane_overlap`, la corsia
+(`lane`) del cui lavoro attivo i percorsi modificati si sovrappongono e i percorsi sovrapposti
+(`paths`), almeno uno; entrambi sono rifiutati per ogni altra categoria. Ogni rimozione di un
+blocco è registrata da `hold_removed`, con il motivo del blocco, il suo gate per una domanda e lo
+stato finale dell'issue dopo l'intero input, lo stesso per ogni rimozione di uno stesso input; la
+rimozione dell'ultimo blocco è seguita da `issue_unblocked`, che fa riprendere l'issue da quello
+stato e non ripete il motivo del blocco.
 
 Una versione, una volta rilasciata, cambia solo in modo additivo: un nuovo membro facoltativo
 di input, un nuovo membro di output, un nuovo valore di `enum`. Ogni altra modifica è una nuova

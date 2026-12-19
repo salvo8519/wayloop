@@ -282,7 +282,7 @@ mod events;
 mod registry;
 
 pub use embedded::EMBEDDED;
-pub use events::{EVENT_COUNT, EVENTS};
+pub use events::{EVENT_COUNT, EVENTS, EventPayload};
 pub use registry::{
     Area, BRIEF, CHANGE, COMMANDS, COMMIT, CONTRACTS, COUNCIL_REPORT, Changed, CommandEntry,
     CommandStatus, Contract, ContractFile, EPIC, EXAMPLE_CASES, Embedded, GATE, HANDOVER,

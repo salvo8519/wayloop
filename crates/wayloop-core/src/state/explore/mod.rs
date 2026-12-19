@@ -19,7 +19,7 @@
 
 mod environment;
 
-mod model;
+pub(super) mod model;
 
 mod properties;
 

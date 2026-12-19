@@ -30,9 +30,9 @@ use wayloop_schemas::event::kinds::{
 };
 use wayloop_schemas::event::machine::{
     ApprovalRecorded, ArtifactStatusChanged, AttemptFailed, BranchChangesObserved, GateBypassed,
-    GateOpened, GateResolved, GateWaived, GateWithdrawn, InputIgnored, InputName, IssueBlocked,
-    IssueDone, IssueUnblocked, QuestionAnswered, ReconciliationRequired, StepCompleted, StepFailed,
-    StepRetried, StepStarted,
+    GateOpened, GateResolved, GateWaived, GateWithdrawn, HoldRemoved, InputIgnored, InputName,
+    IssueBlocked, IssueDone, IssueUnblocked, QuestionAnswered, ReconciliationRequired,
+    StepCompleted, StepFailed, StepRetried, StepStarted,
 };
 use wayloop_schemas::event::{EventKind, Payload};
 use wayloop_schemas::state::{EvidenceKind, GateKind, HoldReason, IssueState, QuestionCategory};
@@ -523,6 +523,9 @@ pub enum Effect {
     TurnsBelowLimit,
     /// `awaited_lane` set to the lane of the question (table Holds: the answer `wait`, R85).
     AwaitedLaneSet,
+    /// The pairs of the lane and of each path of the question added to `accepted_overlaps`
+    /// (table Holds: the answer `proceed`, R85; #48, decided by the maintainer on 2026-12-19).
+    OverlapsAccepted,
     /// `no_unit_acknowledged` set (table Holds: the answer to the question of I46, R49).
     NoUnitAcknowledged,
     /// The lease of the session extended (S4).
@@ -672,6 +675,7 @@ impl Effect {
             | Self::RetriesReset
             | Self::TurnsBelowLimit
             | Self::AwaitedLaneSet
+            | Self::OverlapsAccepted
             | Self::NoUnitAcknowledged
             | Self::LeaseExtended
             | Self::ForInput(..)
@@ -1214,14 +1218,22 @@ const LINKED: Select = Select::Is(SelectorId::PullRequestClosesIssue);
 /// `reconciliation_required`. A named constant, for the minimum supported Rust version.
 const UNLINKED_HOLD: &[Effect] = &[Effect::Hold(HoldReason::ReconciliationRequired)];
 
-/// The events I15 records when the pull request does not close its issue: the hold, and no
-/// chained row. A named constant, since nested slices of `Record` cannot be built inside the
+/// The events I15 records when the pull request does not close its issue: the hold, the hold
+/// it removed, and no chained row. A named constant, since nested slices of `Record` cannot be built inside the
 /// table on the minimum supported Rust version.
-const UNLINKED_RECORDS: &[Record] = &[ev!(ReconciliationRequired), ev!(IssueBlocked)];
+const UNLINKED_RECORDS: &[Record] = &[
+    ev!(ReconciliationRequired),
+    ev!(IssueBlocked),
+    ev!(HoldRemoved),
+];
 
 /// The events I15 records when the pull request closes its issue: the row of the checks it
-/// selects, then `issue_unblocked`.
-const LINKED_RECORDS: &[Record] = &[Record::ChainOneOf(ROW_OF_THE_CHECKS), ev!(IssueUnblocked)];
+/// selects, then `hold_removed` and `issue_unblocked`.
+const LINKED_RECORDS: &[Record] = &[
+    Record::ChainOneOf(ROW_OF_THE_CHECKS),
+    ev!(HoldRemoved),
+    ev!(IssueUnblocked),
+];
 
 // The clauses of the columns To and Recorded (#358, review of the step of the effects,
 // 2026-12-19; task T5), each named once and cited by the rows that write it. The records under
@@ -1865,6 +1877,7 @@ pub const TRANSITIONS: &[Transition] = &[
                 Select::Is(SelectorId::AtPullRequestWithoutDispatch),
                 ROW_OF_THE_REOPENED_CHECKS,
             ),
+            ev!(HoldRemoved),
             ev!(IssueUnblocked),
         ],
         ..ROW
@@ -1974,6 +1987,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Record::If(REBUILDS, FAILED),
             Record::MoveOfR49,
             Record::Chain(T::I39),
+            ev!(HoldRemoved),
             ev!(IssueUnblocked),
         ],
         ..ROW
@@ -2125,6 +2139,7 @@ pub const TRANSITIONS: &[Transition] = &[
         records: &[
             Record::ObservedEvent,
             Record::If(MERGE_GATE_PENDING, WITHDRAWN),
+            ev!(HoldRemoved),
             ev!(IssueUnblocked),
         ],
         ..ROW
@@ -2189,6 +2204,7 @@ pub const TRANSITIONS: &[Transition] = &[
         records: &[
             Record::ObservedEvent,
             Record::If(NO_UNIT_QUESTION, WITHDRAWN),
+            ev!(HoldRemoved),
             ev!(IssueUnblocked),
         ],
         ..ROW
@@ -2274,6 +2290,7 @@ pub const TRANSITIONS: &[Transition] = &[
             ev!(StepCompleted),
             Record::If(NO_UNIT_QUESTION, WITHDRAWN),
             Record::Chain(T::I39),
+            ev!(HoldRemoved),
             ev!(IssueUnblocked),
         ],
         ..ROW
@@ -2303,7 +2320,11 @@ pub const TRANSITIONS: &[Transition] = &[
                 &[Effect::HoldRemoved(HoldReason::ReconciliationRequired)],
             ),
         ],
-        records: &[ev!(BranchChangesObserved), ev!(IssueUnblocked)],
+        records: &[
+            ev!(BranchChangesObserved),
+            ev!(HoldRemoved),
+            ev!(IssueUnblocked),
+        ],
         ..ROW
     },
     Transition {
@@ -2384,6 +2405,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Record::If(OVERLAP_ASKED, OPENED),
             Record::If(ENTERS_A_HOLD, BLOCKED),
             Record::If(Select::Is(SelectorId::LaneOverlapWaived), WAIVED_OVERLAP),
+            ev!(HoldRemoved),
             ev!(IssueUnblocked),
         ],
         before: Before::Rows(&[T::I43, T::I48, T::I50]),

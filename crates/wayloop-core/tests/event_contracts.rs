@@ -303,7 +303,8 @@ fn payloads() -> Vec<(&'static str, Value)> {
                 "kind": "question",
                 "question": {
                     "category": "lane_overlap", "text": "crates/b/x.rs is in lane B.",
-                    "options": ["proceed", "rebuild", "wait"]
+                    "options": ["proceed", "rebuild", "wait"],
+                    "lane": "lane-b", "paths": ["crates/b/x.rs"]
                 }
             }),
         ),
@@ -352,7 +353,8 @@ fn payloads() -> Vec<(&'static str, Value)> {
                 "kind": "question",
                 "question": {
                     "category": "lane_overlap", "text": "crates/b/x.rs is in lane B.",
-                    "options": ["proceed", "rebuild", "wait"]
+                    "options": ["proceed", "rebuild", "wait"],
+                    "lane": "lane-b", "paths": ["crates/b/x.rs"]
                 },
                 "resolution": "rebuild", "profile": "delegated", "critical": true,
                 "policy_revision": HASH, "policy_approved_by": "@example-owner"
@@ -378,9 +380,14 @@ fn payloads() -> Vec<(&'static str, Value)> {
             json!({"pull_request": 31, "merge_commit": MERGE}),
         ),
         (
-            "issue_unblocked",
-            json!({"removed": "executor_failure", "resumed_at": "pull_request"}),
+            "hold_removed",
+            json!({"reason": "question", "gate": GATE, "issue_state": "review"}),
         ),
+        (
+            "hold_removed",
+            json!({"reason": "executor_failure", "issue_state": "build"}),
+        ),
+        ("issue_unblocked", json!({"resumed_at": "pull_request"})),
         ("lease_renewed", json!({})),
         (
             "ledger_created",
@@ -613,9 +620,11 @@ fn holds_null(value: &Value) -> bool {
 }
 
 #[test]
-fn the_registered_kinds_are_the_49_kinds_of_the_plan() {
+fn the_registered_kinds_are_the_50_kinds_of_the_plan() {
     let registered: BTreeSet<String> = EVENTS.iter().map(|c| c.name.to_owned()).collect();
-    assert_eq!(registered.len(), 49);
+    assert_eq!(registered.len(), 50);
+    // #48, decided by the maintainer on 2026-12-19: every removal of a hold is recorded.
+    assert!(registered.contains("hold_removed"));
     // SPEC-0003 R65, AC74: 0.1.0 registers `ruling_recorded` and the four checklist kinds, so
     // that no ledger needs `min_engine_version_raised` for them.
     for kind in [
@@ -921,6 +930,11 @@ fn the_conditional_members_of_the_payloads_are_required_with_their_condition() {
         ),
         ("issue_blocked", json!({"reason": "question"}), vec!["gate"]),
         (
+            "hold_removed",
+            json!({"reason": "question", "issue_state": "review"}),
+            vec!["gate"],
+        ),
+        (
             "gate_opened",
             json!({"kind": "question", "subject": "COUNCIL-0001"}),
             vec!["question"],
@@ -1026,6 +1040,13 @@ fn the_members_of_the_pattern_audit_are_required_with_their_condition() {
             "gate_opened",
             json!({"kind": "question", "question": {"category": "methodology_choice", "text": "Which?", "options": []}}),
             vec!["question/redo_turns"],
+        ),
+        // R85 (#48, decided by the maintainer on 2026-12-19): a `lane_overlap` names its lane
+        // and its overlapping paths.
+        (
+            "gate_opened",
+            json!({"kind": "question", "question": {"category": "lane_overlap", "text": "Overlap.", "options": ["proceed", "rebuild", "wait"]}}),
+            vec!["question/lane", "question/paths"],
         ),
         // ADR 0009 C4: a choice is a discriminant and the member it names (#393, decided by
         // the maintainer on 2026-11-30).
@@ -1220,6 +1241,14 @@ fn gate_rule_cases() -> Vec<RuleCase> {
         (
             "gate_opened",
             json!({"kind": "brief", "subject": "BRIEF-0001", "question": question}),
+            true,
+        ),
+        // R85 (#48, decided by the maintainer on 2026-12-19): the lane and the paths only for
+        // `lane_overlap`, and at least one path.
+        (
+            "gate_opened",
+            json!({"kind": "question", "question": {"category": "decision", "redo_turns": 3,
+                "text": "Which?", "options": ["A."], "lane": "lane-b", "paths": ["a.rs"]}}),
             true,
         ),
         (
@@ -1499,6 +1528,18 @@ fn step_rule_cases() -> Vec<RuleCase> {
             json!({"reason": "turn_limit", "gate": GATE}),
             true,
         ),
+        // #48, decided by the maintainer on 2026-12-19: a removed hold names its gate only for a
+        // question, as the hold it removes.
+        (
+            "hold_removed",
+            json!({"reason": "turn_limit", "gate": GATE, "issue_state": "build"}),
+            true,
+        ),
+        (
+            "hold_removed",
+            json!({"reason": "turn_limit", "issue_state": "build"}),
+            false,
+        ),
         (
             "artifact_status_changed",
             json!({"artifact": "TASK-0001", "from": "approved", "to": "approved"}),
@@ -1593,6 +1634,21 @@ fn a_list_of_a_payload_with_a_repeated_key_is_refused_with_duplicate() {
         let refused = read(&checks_event(checks)).unwrap_err();
         assert_eq!(refusal_reason(&refused.to_string()), Some(reason));
     }
+}
+
+#[test]
+fn a_lane_overlap_names_at_least_one_path() {
+    // R85 (#48, decided by the maintainer on 2026-12-19): the schema refuses `paths: []` with
+    // `length`, as it refuses an empty list of uncovered units.
+    let document = event(
+        "gate_opened",
+        json!({"kind": "question", "question": {"category": "lane_overlap", "text": "Overlap.",
+            "options": ["proceed", "rebuild", "wait"], "lane": "lane-b", "paths": []}}),
+    );
+    assert_eq!(
+        found(&errors(&contract("gate_opened"), &document)),
+        [("/payload/question/paths".to_owned(), Reason::Length)]
+    );
 }
 
 #[test]
@@ -2490,4 +2546,18 @@ fn the_codes_of_the_checklist_and_of_the_audit_have_their_found_shapes() {
     assert_eq!(below.found(), Some(&json!(2)));
     let limit = QUESTION_LIMIT.error("Limit.", at, Reason::Range, &Questions::new(3));
     assert_eq!(limit.found(), Some(&json!(3)));
+}
+
+#[test]
+fn issue_unblocked_does_not_repeat_the_reason_of_the_last_hold_removed() {
+    // #48, decided by the orchestrator on 2026-12-19: the reason of the last hold is in its
+    // `hold_removed`, the one source of every removal, so `issue_unblocked` has no `removed`.
+    let document = event(
+        "issue_unblocked",
+        json!({"removed": "executor_failure", "resumed_at": "build"}),
+    );
+    assert_eq!(
+        found(&errors(&contract("issue_unblocked"), &document)),
+        [("/payload/removed".to_owned(), Reason::UnknownField)]
+    );
 }

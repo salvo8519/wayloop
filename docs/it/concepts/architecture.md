@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 27e526786c41
+source_hash: 7c1a5b0e51dd
 ---
 # Architettura
 
@@ -13,7 +13,7 @@ nell'[ADR 0001](https://salvo8519.github.io/wayloop/project/adr/0001-rust-engine
 | Componente | Percorso | Cosa fa oggi |
 | --- | --- | --- |
 | Schemi | `crates/wayloop-schemas` | Libreria Rust senza I/O, sede dei tipi dei contratti che rispecchiano gli schemi JSON: il report degli errori ([sotto](#gli-errori-sono-valori)), l'envelope con i suoi codici di uscita ([sotto](#lenvelope)), il brief e l'input e i dati di `validate`, l'intestazione degli eventi del ledger con il payload di ogni tipo che il motore registra, e il risultato del passo `pull_request`, con un tipo per ogni forma di valore (identificativi, percorsi del progetto, tag di lingua, numeri da 1, commit). Ognuno deriva il proprio JSON Schema dentro il sottoinsieme del core ([sotto](#schemi-derivati-dai-tipi-dei-contratti)). |
-| Core | `crates/wayloop-core` | Libreria Rust senza I/O. Fissa il vocabolario del ciclo di un'issue: i nove passi in ordine, i loro identificativi stabili e quale passo è uno stato di approvazione. Riesporta l'errore di ogni rifiuto e l'envelope, e calcola l'hash di un input dal suo JSON canonico ([sotto](#lenvelope)). Legge gli schemi JSON dei contratti con un proprio interprete ([sotto](#linterprete-degli-schemi)). Il suo punto di ingresso esegue il comando `validate`, che controlla i brief rispetto al loro schema ([riferimento](../reference/validate.md)). |
+| Core | `crates/wayloop-core` | Libreria Rust senza I/O. Fissa il vocabolario del ciclo di un'issue: i nove passi in ordine, i loro identificativi stabili e quale passo è uno stato di approvazione. Riesporta l'errore di ogni rifiuto e l'envelope, e calcola l'hash di un input dal suo JSON canonico ([sotto](#lenvelope)). Legge gli schemi JSON dei contratti con un proprio interprete ([sotto](#linterprete-degli-schemi)). Il suo punto di ingresso esegue il comando `validate`, che controlla i brief rispetto al loro schema ([riferimento](../reference/validate.md)). Contiene come dati la tabella delle transizioni del ciclo di un'issue, e riduce gli eventi del ledger nello stato del motore con `apply` ([sotto](#lo-stato-e-apply)). |
 | Runtime | `crates/wayloop-runtime` | Libreria Rust che esegue il lavoro deciso dal core ([sotto](#core-sincrono-runtime-asincrono)). Oggi legge gli artefatti salvati di un progetto nell'input canonico di `validate` ([sotto](#lettura-degli-artefatti-salvati)). |
 | Riga di comando | `crates/wayloop-cli` | Il binario `wayloop`, solo un adattatore: legge gli argomenti, chiama il core e stampa JSON. Comandi: `version` e `steps` ([riferimento](../reference/index.md)), e `validate`, che legge gli artefatti del progetto con il runtime, oppure un input canonico in JSON, e stampa l'envelope del punto di ingresso ([riferimento](../reference/validate.md)). |
 | Generatore degli schemi | `crates/wayloop-schemagen` | Uno strumento del repository, non pubblicato: stampa gli snapshot dei contratti, che `uv run just generate` scrive in `schemas/` ([sotto](#snapshot-dei-contratti)). |
@@ -136,6 +136,34 @@ fare. Tutta la concorrenza vive nel runtime.
 
 Questo repository lavora già così, a mano: le corsie degli sprint dichiarano percorsi
 disgiunti, verificati da `scripts/sprint.py`, e ogni issue si lavora nel proprio worktree git.
+
+### Lo stato e `apply`
+
+Lo stato del motore è una proiezione del ledger. `apply` prende lo stato e un evento e
+restituisce lo stato successivo; una rilettura del ledger è una riduzione di `apply` a partire
+dallo stato iniziale, e nient'altro cambia lo stato (SPEC-0002 R1, R2).
+
+- **Ogni evento è un fatto.** `apply` distingue il payload di ogni tipo di evento che il motore
+  registra attraverso un solo enum chiuso, che `wayloop-schemas` genera dall'elenco dei tipi:
+  un tipo nuovo non compila finché `apply` non lo gestisce. Non rifiuta mai e non va mai in
+  panico, per qualunque sequenza di eventi, compreso un evento su un'issue sconosciuta (R57).
+  Non è idempotente: è il caricatore del ledger ad applicare ogni evento una sola volta.
+- **Dati secondo la fase.** Ogni issue tiene i suoi dati secondo la fase in cui si trova: un
+  checkout solo mentre è aperta o a un passo prima di `merge`, un dispatch solo a un passo di
+  questo tipo, e i suoi blocchi indicizzati per motivo e gate. Tre invarianti della specifica
+  valgono quindi per costruzione; `State::check_invariants` controlla le altre, e i test lo
+  eseguono dopo ogni evento.
+- **Una regola, una funzione.** Le regole che cambiano un'issue, come l'ingresso in uno stato o
+  le conclusioni conservate per ogni head di una pull request, sono scritte una sola volta su un
+  trait che implementano sia la vista di un'issue sia il suo stato. I predicati della tabella
+  delle transizioni leggono la vista; `apply` li valuta sulla proiezione dello stato, che copia
+  i fatti che lo stato tiene nella forma della vista (le head nominate nell'ordine in cui l'issue
+  le incontra, la checklist per numero di voce) e calcola gli altri una volta sola: le
+  conclusioni dei controlli richiesti, il livello di rischio dai percorsi modificati, i gate, i
+  limiti e il piano.
+- **Un'invariante, un predicato.** Le invarianti di una sola issue sono predicati della sua
+  vista. `check_invariants` li legge sulla proiezione dello stato, e l'esploratore della tabella
+  delle transizioni legge gli stessi predicati su ogni stato del suo modello.
 
 ### Lettura degli artefatti salvati
 

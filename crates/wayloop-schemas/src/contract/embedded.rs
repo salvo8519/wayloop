@@ -166,6 +166,10 @@ pub const EMBEDDED: &[Embedded] = &[
         text: include_str!("../../snapshots/events/handover_recorded/v1.json"),
     },
     Embedded {
+        path: "events/hold_removed/v1.json",
+        text: include_str!("../../snapshots/events/hold_removed/v1.json"),
+    },
+    Embedded {
         path: "events/input_ignored/v1.json",
         text: include_str!("../../snapshots/events/input_ignored/v1.json"),
     },

@@ -34,7 +34,7 @@ use wayloop_schemas::event::kinds::{
     PullRequestMerged, PullRequestOpened, PullRequestSynchronized, ResultRejected,
 };
 use wayloop_schemas::event::machine::{
-    AttemptFailed, InputName, IssueBlocked, IssueUnblocked, StepRetried, StepStarted,
+    AttemptFailed, HoldRemoved, InputName, IssueBlocked, IssueUnblocked, StepRetried, StepStarted,
 };
 use wayloop_schemas::event::{EventKind, Payload};
 use wayloop_schemas::state::{
@@ -362,6 +362,7 @@ fn effect(effect: Effect) -> Vec<String> {
         Effect::RetriesReset => "retries_reset",
         Effect::TurnsBelowLimit => "turns_below_limit",
         Effect::AwaitedLaneSet => "awaited_lane_set",
+        Effect::OverlapsAccepted => "overlaps_accepted",
         Effect::NoUnitAcknowledged => "no_unit_acknowledged",
         Effect::ForInput(on, inner) => {
             let on = input(on);
@@ -477,7 +478,7 @@ fn implications(
     result_row: bool,
     no_pull_request: bool,
     removes: bool,
-) -> [(&'static str, bool, bool); 15] {
+) -> [(&'static str, bool, bool); 17] {
     let records = |kind: EventKind| all.contains(&&Record::Event(kind));
     let has = |effect: Effect| effects.contains(&effect);
     let holds = effects.iter().any(|e| e.entered_hold().is_some());
@@ -511,6 +512,18 @@ fn implications(
             "issue_unblocked: a hold removed",
             records(kind::<IssueUnblocked>()),
             removes,
+        ),
+        // R31 (#48, decided by the maintainer on 2026-12-19): every removal records
+        // `hold_removed`, with `issue_unblocked` when it is the last.
+        (
+            "hold_removed: a hold removed",
+            records(kind::<HoldRemoved>()),
+            removes,
+        ),
+        (
+            "issue_unblocked: hold_removed",
+            records(kind::<IssueUnblocked>()),
+            records(kind::<HoldRemoved>()),
         ),
         (
             "attempt_failed: attempt plus one",

@@ -625,9 +625,21 @@ pub struct Question {
     /// the `cost_if_wrong` of a ruling, which is a text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub redo_turns: Option<RedoTurns>,
+    /// The lane of the sprint whose active work the changed paths of the issue overlap, which
+    /// the answer `wait` awaits; required for the category `lane_overlap`, absent otherwise
+    /// (R85; #48, decided by the maintainer on 2026-12-19).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lane: Option<ToolName>,
+    /// The changed paths of the issue that overlap that lane, which the answer `proceed`
+    /// accepts, sorted by code point, each once, at least one; required for the category
+    /// `lane_overlap`, absent otherwise (R85; #48, decided by the maintainer on 2026-12-19).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub paths: Option<SortedSet<ProjectPath>>,
 }
 
-/// The rules of a question: the `redo_turns` of the categories that take them.
+/// The rules of a question: the `redo_turns` of the categories that take them, the lane and the
+/// paths of a `lane_overlap`.
 fn question_rules(schema: &mut Schema) {
     let categories: Vec<&str> = QuestionCategory::ALL
         .into_iter()
@@ -635,6 +647,12 @@ fn question_rules(schema: &mut Schema) {
         .map(QuestionCategory::id)
         .collect();
     rules::require_if_in(schema, "category", &categories, &["redo_turns"]);
+    rules::require_if_equals(
+        schema,
+        "category",
+        QuestionCategory::LaneOverlap.id(),
+        &["lane", "paths"],
+    );
 }
 
 impl Question {
@@ -650,6 +668,11 @@ impl Question {
         rule(
             self.redo_turns.is_none() || self.category.takes_redo_turns(),
             "redo_turns is given only for the categories decision and methodology_choice",
+        )?;
+        let overlap = self.category == QuestionCategory::LaneOverlap;
+        rule(
+            self.lane.is_some() == overlap && self.paths.is_some() == overlap,
+            "lane and paths are given exactly for the category lane_overlap",
         )
     }
 }
@@ -1455,24 +1478,63 @@ pub struct IssueBlocked {
 
 /// The rules of `issue_blocked`: the gate of a question.
 fn issue_blocked_rules(schema: &mut Schema) {
+    hold_rules(schema);
+}
+
+/// The rule of the schema of a hold named by its reason and its gate (`issue_blocked`,
+/// `hold_removed`): the gate is required for the reason `question`.
+fn hold_rules(schema: &mut Schema) {
     rules::require_if_equals(schema, "reason", HoldReason::Question.id(), &["gate"]);
+}
+
+/// The rule of a hold named by its reason and its gate that the schema cannot state: the gate is
+/// given only for the reason `question`.
+fn hold_gate(reason: HoldReason, gate: Option<&GateRef>) -> Result<(), &'static str> {
+    rule(
+        gate.is_none() || reason == HoldReason::Question,
+        "gate is given only when reason is question",
+    )
 }
 
 impl Rules for IssueBlocked {
     fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
-        rule(
-            self.gate.is_none() || self.reason == HoldReason::Question,
-            "gate is given only when reason is question",
-        )
+        hold_gate(self.reason, self.gate.as_ref())
+    }
+}
+
+/// `hold_removed`: one hold of the issue of the header was removed (SPEC-0002 R31, table Holds),
+/// one event per hold removed, whether other holds remain or not; the last removal is followed by
+/// `issue_unblocked` (#48, decided by the maintainer on 2026-12-19). A kind of its own rather
+/// than a member of `issue_unblocked`, which means that the last hold was removed and the issue
+/// resumes: each field keeps one meaning (ADR 0009 C3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = hold_rules)]
+pub struct HoldRemoved {
+    /// The reason of the hold removed.
+    pub reason: HoldReason,
+    /// The question gate of a hold `question`; required for that reason, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<GateRef>,
+    /// The final state of the issue after the whole input that removed the hold, every row,
+    /// chained row and move of that input applied (the move of R49 and the shared move of I39
+    /// included): the same for every `hold_removed` of one input, and equal to `resumed_at` of
+    /// the `issue_unblocked` that follows the last (R31).
+    pub issue_state: IssueState,
+}
+
+impl Rules for HoldRemoved {
+    fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
+        super::of_an_issue(issue)?;
+        hold_gate(self.reason, self.gate.as_ref())
     }
 }
 
 /// `issue_unblocked`: the last hold of the issue of the header was removed (SPEC-0002, Holds).
+/// The reason of that hold is in the `hold_removed` before it, the one source of every removal,
+/// so this event does not repeat it (#48, decided by the orchestrator on 2026-12-19).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct IssueUnblocked {
-    /// The reason of the hold removed.
-    pub removed: HoldReason,
-    /// The state the issue resumes at.
+    /// The state the issue resumes at, the `issue_state` of the last `hold_removed` (R31).
     pub resumed_at: IssueState,
 }
 

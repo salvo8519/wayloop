@@ -9,7 +9,7 @@ write the state by hand. The rule is recorded in
 | Component | Path | What it does today |
 | --- | --- | --- |
 | Schemas | `crates/wayloop-schemas` | Rust library with no I/O, home of the contract types that mirror the JSON schemas: the error report ([below](#errors-are-values)), the envelope with its exit codes ([below](#the-envelope)), the brief and the input and data of `validate`, the header of the ledger events with the payload of each kind the engine registers, and the result of the step `pull_request`, with one type per value form (identifiers, project paths, language tags, numbers from 1, commits). Each derives its JSON Schema inside the subset of the core ([below](#schemas-derived-from-the-contract-types)). |
-| Core | `crates/wayloop-core` | Rust library with no I/O. It fixes the vocabulary of the issue cycle: the nine steps in order, their stable identifiers, and which step is an approval state. It re-exports the error of every refusal and the envelope, and computes the hash of an input from its canonical JSON ([below](#the-envelope)). It reads the JSON schemas of the contracts with its own interpreter ([below](#the-schema-interpreter)). Its entry point runs the command `validate`, which checks briefs against their schema ([reference](../reference/validate.md)). |
+| Core | `crates/wayloop-core` | Rust library with no I/O. It fixes the vocabulary of the issue cycle: the nine steps in order, their stable identifiers, and which step is an approval state. It re-exports the error of every refusal and the envelope, and computes the hash of an input from its canonical JSON ([below](#the-envelope)). It reads the JSON schemas of the contracts with its own interpreter ([below](#the-schema-interpreter)). Its entry point runs the command `validate`, which checks briefs against their schema ([reference](../reference/validate.md)). It holds the transition table of the issue cycle as data, and folds the events of the ledger into the state of the engine with `apply` ([below](#the-state-and-apply)). |
 | Runtime | `crates/wayloop-runtime` | Rust library that runs the work the core decides ([below](#synchronous-core-asynchronous-runtime)). Today it reads the stored artifacts of a project into the canonical input of `validate` ([below](#reading-stored-artifacts)). |
 | Command line | `crates/wayloop-cli` | The `wayloop` binary, an adapter only: it parses arguments, calls the core and prints JSON. Commands: `version` and `steps` ([reference](../reference/index.md)), and `validate`, which reads the artifacts of the project with the runtime, or a canonical input as JSON, and prints the envelope of the entry point ([reference](../reference/validate.md)). |
 | Schema generator | `crates/wayloop-schemagen` | A tool of the repository, not published: it prints the snapshots of the contracts, which `uv run just generate` writes under `schemas/` ([below](#snapshots-of-the-contracts)). |
@@ -125,6 +125,32 @@ do. All concurrency lives in the runtime.
 
 This repository already works this way by hand: sprint lanes declare disjoint paths, checked by
 `scripts/sprint.py`, and every issue is worked in its own git worktree.
+
+### The state and `apply`
+
+The state of the engine is a projection of the ledger. `apply` takes the state and one event and
+returns the next state; a replay is a fold of `apply` from the initial state, and nothing else
+changes the state (SPEC-0002 R1, R2).
+
+- **Every event is a fact.** `apply` matches the payload of every kind the engine registers
+  through one closed enum, which `wayloop-schemas` generates from the list of the kinds, so a
+  new kind does not compile until `apply` handles it. It never refuses and never panics, for
+  any sequence of events, an event about an unknown issue included (R57). It is not
+  idempotent: the loader of the ledger applies each event once.
+- **Data by stage.** Each issue holds its data by its stage: a checkout only while it is open
+  or at a step before `merge`, a dispatch only at such a step, and its holds keyed by reason
+  and gate. Three invariants of the specification therefore hold by construction;
+  `State::check_invariants` checks the others, and the tests run it after every event.
+- **One rule, one function.** The rules that change an issue, such as the move into a state
+  or the conclusions kept for each head of a pull request, are written once over a trait that
+  both the view of an issue and its state implement. The predicates of the transition table
+  read the view; `apply` evaluates them on the projection of the state, which copies the facts
+  the state holds in the form of the view (heads named in the order the issue meets them, the
+  checklist by item number) and computes the others once: the conclusions of the required
+  checks, the risk tier from the changed paths, the gates, the limits and the plan.
+- **One invariant, one predicate.** The invariants of one issue are predicates of its view.
+  `check_invariants` reads them on the projection of the state, and the explorer of the
+  transition table reads the same predicates on every state of its model.
 
 ### Reading stored artifacts
 

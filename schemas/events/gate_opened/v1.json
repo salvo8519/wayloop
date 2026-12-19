@@ -508,6 +508,24 @@
               "redo_turns"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "category": {
+                "const": "lane_overlap"
+              }
+            },
+            "required": [
+              "category"
+            ]
+          },
+          "then": {
+            "required": [
+              "lane",
+              "paths"
+            ]
+          }
         }
       ],
       "description": "A question that a gate of kind `question` asks.",
@@ -516,6 +534,11 @@
           "$ref": "#/$defs/QuestionCategory",
           "description": "The category of the question."
         },
+        "lane": {
+          "description": "The lane of the sprint whose active work the changed paths of the issue overlap, which the answer `wait` awaits; required for the category `lane_overlap`, absent otherwise (R85; #48, decided by the maintainer on 2026-12-19).",
+          "minLength": 1,
+          "type": "string"
+        },
         "options": {
           "description": "The possible answers, each with its cost; `[]` for a free-text answer.",
           "items": {
@@ -523,6 +546,16 @@
             "minLength": 1,
             "type": "string"
           },
+          "type": "array"
+        },
+        "paths": {
+          "description": "The changed paths of the issue that overlap that lane, which the answer `proceed` accepts, sorted by code point, each once, at least one; required for the category `lane_overlap`, absent otherwise (R85; #48, decided by the maintainer on 2026-12-19).",
+          "items": {
+            "description": "Path of a repository file relative to the root of the project, in one spelling: segments joined by `/`, none empty, `.` or `..`; no leading `/`, no `\\` and no drive letter, so that it never leaves the project.",
+            "format": "project-path",
+            "type": "string"
+          },
+          "minItems": 1,
           "type": "array"
         },
         "recommendation": {
