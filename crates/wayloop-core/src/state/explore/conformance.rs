@@ -73,6 +73,7 @@ fn seeds() -> Vec<Seed> {
     let first = claim(&mut released, SESSION_A);
     for event in decide(&released.state, &first, &at()).unwrap_or_default() {
         released.state = apply(released.state.clone(), &event);
+        released.events.push(event);
     }
     release(&mut released);
     released.session(SESSION_B, "agent-2", "codex");
@@ -332,9 +333,12 @@ fn check(
                     &format!("{id:?}: the projection after apply differs from the model step"),
                 );
             }
+            let mut events_after = ledger.events.clone();
+            events_after.extend(events);
             Some(Ledger {
                 state,
                 commands: ledger.commands,
+                events: events_after,
             })
         }
         Outcome::Refused(codes)

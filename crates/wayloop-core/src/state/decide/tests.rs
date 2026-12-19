@@ -54,6 +54,8 @@ fn agent(holder: &str) -> Actor {
 pub(crate) struct Ledger {
     pub(crate) state: State,
     pub(crate) commands: u64,
+    /// Every event of the ledger, in order.
+    pub(crate) events: Vec<Event<EventPayload>>,
 }
 
 impl Ledger {
@@ -62,7 +64,11 @@ impl Ledger {
         let id = serde_json::from_value(json!("5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54")).unwrap();
         let g = genesis(configuration, id, &at(), ENABLED_AUTONOMY_PROFILES).unwrap();
         let state = g.events.iter().fold(State::default(), apply);
-        Self { state, commands: 0 }
+        Self {
+            state,
+            commands: 0,
+            events: g.events,
+        }
     }
 
     /// Appends an event of `kind` with `payload`, about `issue`, in `session`, caused by `cause`.
@@ -94,6 +100,7 @@ impl Ledger {
             .pop()
             .unwrap();
         self.state = apply(self.state.clone(), &event);
+        self.events.push(event.clone());
         event
     }
 
@@ -256,6 +263,7 @@ fn accepted(ledger: &mut Ledger, input: &Input) -> Vec<Event<EventPayload>> {
     let events = decide(&ledger.state, input, &at()).unwrap_or_else(|e| panic!("{e:?}"));
     for event in &events {
         ledger.state = apply(ledger.state.clone(), event);
+        ledger.events.push(event.clone());
     }
     events
 }
@@ -478,6 +486,21 @@ fn ac1_i3_a_dispatch_of_the_current_step_records_step_started() {
     assert_eq!(errors[0]["found"], json!(events[0].hash));
 }
 
+/// The result of the dispatch `started` of `session`, recorded as `kind`: `step_completed` of its
+/// step, or `step_retried` after a timeout.
+fn answer(ledger: &mut Ledger, session: &str, started: &Event<EventPayload>, kind: &str) {
+    let step = payload(started)["step"].clone();
+    let dispatch = Cause::Result {
+        dispatch: DispatchRef::new(started.hash.clone()),
+    };
+    let result = if kind == "step_completed" {
+        json!({"step": step, "outcome": "completed", "skipped": []})
+    } else {
+        json!({"step": step, "error": "timeout", "retries": 1})
+    };
+    ledger.push(kind, Some(ISSUE), Some(session), Some(&dispatch), &result);
+}
+
 /// The ledger with the issue at `counter_review`, its `reanalysis` dispatched in the session A
 /// of the agent `(claude, agent-1)` and completed.
 pub(crate) fn at_counter_review(limits: &[(LimitKey, u64)]) -> Ledger {
@@ -487,16 +510,7 @@ pub(crate) fn at_counter_review(limits: &[(LimitKey, u64)]) -> Ledger {
     for s in [IssueStep::Claim, IssueStep::Reanalysis] {
         let input = step(&mut ledger, s, None);
         let started = accepted(&mut ledger, &input);
-        let dispatch = Cause::Result {
-            dispatch: DispatchRef::new(started[0].hash.clone()),
-        };
-        ledger.push(
-            "step_completed",
-            Some(ISSUE),
-            Some(SESSION_A),
-            Some(&dispatch),
-            &json!({"step": s.id(), "outcome": "completed", "skipped": []}),
-        );
+        answer(&mut ledger, SESSION_A, &started[0], "step_completed");
     }
     assert_eq!(
         issue_state(&ledger),
@@ -798,4 +812,94 @@ fn ac103_each_missing_member_of_the_entry_checklist_is_named_alone() {
     }
     let errors = readiness_refusal(|i| i[5]["area"] = json!("docs"));
     assert_eq!(codes(&errors), ["not_in_lane"]);
+}
+
+#[test]
+fn ac40_a_project_command_is_stale_after_a_gate_opened_on_another_issue() {
+    let mut ledger = ready();
+    let mut input = command(
+        &mut ledger,
+        InputName::RunStartRequested,
+        SESSION_A,
+        Request::default(),
+    );
+    input.issue = None;
+    let before = refused(&ledger, &input);
+    assert!(before.iter().all(|(code, _)| code != "revision_stale"));
+    ledger.push(
+        "gate_opened",
+        Some(13),
+        None,
+        None,
+        &json!({"kind": "merge"}),
+    );
+    assert_eq!(
+        refused(&ledger, &input),
+        [("revision_stale".into(), "/expected_revision".into())]
+    );
+}
+
+#[test]
+fn ac111_every_agent_that_ran_reanalysis_in_any_pass_is_refused_for_counter_review() {
+    // The first pass of `reanalysis` by (claude, agent-1) ends in a retry and a release; the
+    // second, after a claim of the session B, runs on (codex, agent-2).
+    let mut ledger = ready();
+    let first = claim(&mut ledger, SESSION_A);
+    accepted(&mut ledger, &first);
+    for (s, kind) in [
+        (IssueStep::Claim, "step_completed"),
+        (IssueStep::Reanalysis, "step_retried"),
+    ] {
+        let input = step(&mut ledger, s, None);
+        let started = accepted(&mut ledger, &input);
+        answer(&mut ledger, SESSION_A, &started[0], kind);
+    }
+    release(&mut ledger);
+    ledger.session(SESSION_B, "agent-2", "codex");
+    let again = claim(&mut ledger, SESSION_B);
+    accepted(&mut ledger, &again);
+    let request = Request {
+        step: Some(IssueStep::Reanalysis),
+        ..Request::default()
+    };
+    let input = command(&mut ledger, InputName::StepRequested, SESSION_B, request);
+    let started = accepted(&mut ledger, &input);
+    answer(&mut ledger, SESSION_B, &started[0], "step_completed");
+    for (executor, holder) in [("claude", "agent-1"), ("codex", "agent-2")] {
+        let input = command(
+            &mut ledger,
+            InputName::StepRequested,
+            SESSION_B,
+            Request {
+                step: Some(IssueStep::CounterReview),
+                verifier: Some(AgentIdentity {
+                    executor: wayloop_schemas::value::ExecutorName::new(executor),
+                    holder: ActorId::new(holder),
+                }),
+                ..Request::default()
+            },
+        );
+        let codes: Vec<String> = refused(&ledger, &input).into_iter().map(|e| e.0).collect();
+        assert_eq!(codes, ["verifier_not_independent"], "{holder}");
+    }
+}
+
+#[test]
+fn ac93_a_replay_keeps_the_recorded_policy_whatever_the_enabled_profiles() {
+    // The fold of `apply` reads no constant of R65: a ledger recorded under `supervised` with the
+    // merge of the tier `small` waived replays to that policy, and nothing records a new one.
+    let ledger = ready();
+    let Some(policy) = ledger.state.policy.as_ref() else {
+        panic!("genesis records a policy");
+    };
+    assert_eq!(
+        policy.rules.autonomy_profile,
+        wayloop_schemas::state::AutonomyProfile::Supervised
+    );
+    assert_eq!(
+        serde_json::to_value(&policy.rules.waived_gates).unwrap(),
+        json!([{"kind": "merge", "tiers": ["small"]}])
+    );
+    let replayed = ledger.events.iter().fold(State::default(), apply);
+    assert_eq!(replayed.policy, ledger.state.policy);
 }
