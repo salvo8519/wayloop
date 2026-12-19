@@ -203,3 +203,12 @@ opens its own issue labelled `maintenance`.
 - The living inventory of the checks moves to the conventions page, with the risk and the growth
   of each, and the duplicated translation check of the Docs workflow is the first item of its
   review.
+
+## Amendments
+
+- 2026-12-19, decided by the maintainer (#471): mutation testing runs at release time only.
+  Pull requests run no mutation testing, no task waits for a mutation floor, and the weekly
+  maintenance run no longer tests mutants: the whole set runs on demand before a release, in
+  parallel slices (`maintenance.yml`, `workflow_dispatch`; the `release` skill). While the main
+  functions of the product are still being built, a check whose cost grows with the code is
+  paid once per release, not on every change.

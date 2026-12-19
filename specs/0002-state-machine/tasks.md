@@ -125,7 +125,7 @@ within the time budget of plan rule 10.
   - Covers: SPEC-0002 R54 (`decide` takes the row, evaluates its guards and applies its effects, here on the model), R55, R6 (the two levels of guards and their order), R18 (pairs absent from the table), plan rules 4 and 10 (Model); SPEC-0002 AC1, its selector clause and a positive and a negative case of each guard, for every row of the slice, on the model. Issue: new issue (D1), part of #48.
   - Files: `crates/wayloop-core/src/state/view.rs` (`IssueView`, `InputView`), `crates/wayloop-core/src/state/{conditions,guards,selectors}.rs` (the predicates, on the views; each of the eight named conditions one predicate, which the guards and selectors that cite it call), `crates/wayloop-core/src/state/explore/{mod,model,step}.rs` (compiled for tests only: the model of one issue with two sessions and the configurations of plan rule 10, the model step).
   - Tests first: while `verified_head` is set and a pull request is recorded, exactly one of `at_verified_head`, `moved_after_verify` and `verified_head_unpublished` holds, and with a required check `required_checks_green` and `required_check_failed` never hold together (section Named conditions), over every model state; for every pair of source state and input kind of the slice, every model state and input of that pair select exactly one row, one refusal or one recorded rejection; each guard has a positive case and a negative case that gives its code, the level-1 checks stopping at the first failure and the others reported in one pass in the order of the Guard column; the model step of each row gives the To and the Recorded of its row, chained rows included (I39 at once, the row of the checks after I15, I22, I26 and I44, which records its events except its own observed event) (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability).
-  - Verification: property test (exhaustive enumeration of the pairs on the model), TDD; `just mutants` meets the floor of D3 on `state/transitions.rs` and `state/guards.rs`.
+  - Verification: property test (exhaustive enumeration of the pairs on the model), TDD. The floor of D3 is checked before a release, not for this task (#471).
   - Depends on: T14.
   - Size: M. If the review finds it larger, it splits by the row groups of T6a to T7c. Maintainer (crates).
 
@@ -177,9 +177,9 @@ under D1 (second counter-review S10). They build on the explored table of step 1
 table of T14 and the views, selectors and guards of T15, and they do not change a row, a selector
 or a guard except to apply an amendment of the specification, after which the explorer of T16
 runs again in the same pull request. Each adds, for its rows, the conformance test of plan rule
-10 in `crates/wayloop-core/src/state/explore/conformance.rs`. Before the pull request of each,
-`just mutants` meets the floor of D3 on `state/transitions.rs` and `state/guards.rs` (plan rule
-8).
+10 in `crates/wayloop-core/src/state/explore/conformance.rs`. The floor of D3 on
+`state/transitions.rs` and `state/guards.rs` is checked before a release, not before the pull
+request of each task (plan rule 8; #471).
 
 - [ ] **T6a Decide claims and step requests from the explored table, and the genesis**
   - Covers (also, #372): R52 with the codes of the floor, of the overrides and of the order of merge tiers, one error per entry, floor first; R53 with the defaults of the autonomy and of `limits.waived_roadmap_changes`; R65, the constant `ENABLED_AUTONOMY_PROFILES` listing only `supervised`; the function of R52 and `genesis` take the set of enabled profiles as a parameter, and the constant is passed only at the entry point, so that the tests cover both sets without changing the constant (#372, decided by the maintainer on 2026-11-29, review of #375, item 8); R45 for the tightening keys that would give a refused policy (review of #375, item 1), outside the slice with the configuration gate; `DEFAULT_SECURITY_SENSITIVE_PATHS` (review of #375, Q-B, decided by the maintainer on 2026-11-29); SPEC-0002 AC52, AC53, AC87, AC93.

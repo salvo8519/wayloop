@@ -45,6 +45,11 @@ the tag `v<X.Y.Z>`.
 6. **Documentation.** `uv run python scripts/i18n.py check` and `uv run just docs`; every
    specification shipped in the milestone has its acceptance criteria verified (its tasks
    closed by pull requests that cite them).
+   **Mutation testing.** It runs at release time only (#471): start the maintenance workflow by
+   hand (`gh workflow run maintenance.yml`) and wait for its mutation slices; every surviving
+   mutant is fixed with a test, or listed as equivalent with its reason, before the release.
+   The floor of SPEC-0002 plan D3 on `state/transitions.rs` and `state/guards.rs` is checked
+   here.
 7. **Readiness verdict.** Show the checklist. Any fail stops here: name the fix, and hand a
    red run to the `fix-ci` skill.
 8. **Branch and version.** `git switch -c release/v<X.Y.Z> origin/main` (the `release/v*`

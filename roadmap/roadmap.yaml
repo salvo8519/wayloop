@@ -104,6 +104,7 @@ milestones:
           - { issue: 450, title: "serde_json is free of the advisories of December 2026", status: done }
           - { issue: 456, title: "serde is at a version that is not yanked", status: done }
           - { issue: 458, title: "Roadmap edit never reverts a title from a stale checkout", status: done }
+          - { issue: 471, title: "Mutation testing runs at release time only", status: done }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
