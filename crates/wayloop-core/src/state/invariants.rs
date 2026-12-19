@@ -7,10 +7,12 @@
 //! the ledger, and the forms of the state that the view does not keep (the order of `heads`, the
 //! counts), are checked on the state.
 //!
-//! Invariants 2 and 3 hold by construction of the state ([`Stage`](super::model::Stage) holds a
-//! dispatch only at a step, and the holds are keyed by `(reason, gate)`); a stage built by hand
-//! at `merge` with a checkout or a dispatch still breaks invariant 1 or 2, which the predicate of
-//! the view reports.
+//! Invariants 1, 2 and 3 hold by construction of the state, as the page on the architecture
+//! says: [`Stage`](super::model::Stage) holds a checkout only while the issue is open or at a
+//! step before `merge`, a dispatch only at such a step, and the holds are keyed by
+//! `(reason, gate)`; `apply` moves an issue only through [`Stage::moved_to`](super::model::Stage::moved_to),
+//! which never builds a step at `merge`. A stage built by hand at `merge` with a checkout or a
+//! dispatch still breaks invariant 1 or 2, which the predicate of the view reports.
 
 use std::collections::BTreeMap;
 

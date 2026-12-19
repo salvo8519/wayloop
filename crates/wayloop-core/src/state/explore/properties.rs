@@ -72,7 +72,7 @@ pub(crate) fn e2(world: &World) -> Vec<Failure> {
             } else {
                 "E2"
             };
-            failure(property, format!("{invariant:?}"))
+            failure(property, invariant.id())
         })
         .collect();
     let neutral = InputView::new(InputName::IssueClosed);

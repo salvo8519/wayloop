@@ -55,7 +55,7 @@ use super::rules::Cycle;
 use super::selectors::SelectorId;
 use super::transitions::Effect;
 use super::view::{
-    Answer, AnswerOption, HeldQuestion, InputView, ItemState, ItemView, occupies_lane,
+    Answer, AnswerOption, HeldQuestion, InputView, ItemState, ItemView, lane_occupied,
 };
 
 /// Applies `event` to `state` (R1): the state after the event.
@@ -399,8 +399,8 @@ impl State {
     /// issue.
     fn policy_set(&mut self, set: &PolicySet) {
         let listed = |rules: &wayloop_schemas::event::machine::PolicyRules, check| {
-            rules.verify_checks.items().contains(check)
-                || rules.required_checks.items().contains(check)
+            rules.verify_checks.items().binary_search(check).is_ok()
+                || rules.required_checks.items().binary_search(check).is_ok()
         };
         if let Some(before) = self.policy.as_ref() {
             for issue in self.issues.values_mut() {
@@ -714,17 +714,15 @@ impl State {
 
     /// R89: in each lane of the sprint that lists the issue, once no issue occupies the lane,
     /// `lane_yielded` of the first yielding issue of the lane, by issue number, is cleared. The
-    /// lanes of one issue are few and short, so the scan is bounded by them.
+    /// scan reads every lane of the sprint once to find those that list the issue, then the
+    /// issues of those lanes: linear in the size of the sprint, for each event of an issue.
     fn yielded_lanes_freed(&mut self, number: IssueNumber) {
         let Some(sprint) = self.plan.sprint.as_ref() else {
             return;
         };
         let mut freed = Vec::new();
         for lane in sprint.lanes.iter().filter(|l| l.issues.contains(&number)) {
-            let occupied = lane
-                .issues
-                .iter()
-                .any(|n| self.issues.get(n).is_some_and(occupies_lane));
+            let occupied = lane_occupied(self, lane, None);
             let first = lane
                 .issues
                 .iter()

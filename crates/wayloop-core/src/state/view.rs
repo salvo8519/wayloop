@@ -655,7 +655,7 @@ impl super::model::State {
     }
 }
 
-pub(super) use projection::occupies_lane;
+pub(super) use projection::{lane_occupied, occupies_lane};
 
 /// The computations of the projection.
 mod projection {
@@ -943,10 +943,7 @@ mod projection {
             .zip(task.area.as_ref())
             .is_some_and(|(p, area)| p.rules.areas.items().iter().any(|a| a.name == *area));
         let free = |lane: &wayloop_schemas::event::machine::Lane| {
-            lane.issues
-                .iter()
-                .filter(|other| **other != number)
-                .all(|other| !state.issues.get(other).is_some_and(occupies_lane))
+            !lane_occupied(state, lane, Some(number))
         };
         // R85: the lane an answer `wait` awaits is free too.
         let awaited = state
@@ -979,6 +976,19 @@ mod projection {
                 && task.depends_on.is_some()
                 && has_coverage_unit(state, task),
         }
+    }
+
+    /// Whether an issue of `lane` other than `except` occupies it (section Ready work and lanes):
+    /// the one test of an occupied lane, which readiness and R89 read.
+    pub(in super::super) fn lane_occupied(
+        state: &State,
+        lane: &wayloop_schemas::event::machine::Lane,
+        except: Option<IssueNumber>,
+    ) -> bool {
+        lane.issues
+            .iter()
+            .filter(|other| Some(**other) != except)
+            .any(|other| state.issues.get(other).is_some_and(occupies_lane))
     }
 
     /// Whether `issue` occupies its lane (section Ready work and lanes): in a state from `claim`
