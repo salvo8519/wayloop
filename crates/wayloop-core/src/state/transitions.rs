@@ -1948,6 +1948,7 @@ pub const TRANSITIONS: &[Transition] = &[
             ev!(IssueBlocked),
             ev!(GateWaived),
             Record::ResolutionEvents,
+            ev!(IssueUnblocked),
         ],
         before: Before::Rows(&[T::I43, T::I48, T::I50]),
         ..ROW

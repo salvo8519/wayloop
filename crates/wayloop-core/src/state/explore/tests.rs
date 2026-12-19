@@ -1732,6 +1732,33 @@ fn a_conflict_of_changed_paths_enters_the_hold_of_each_rule() {
 }
 
 #[test]
+fn a_waived_overlap_after_the_last_hold_removed_records_issue_unblocked_last() {
+    // I53 and R31: at `build`, held only with `reconciliation_required` for an unapproved status
+    // change; an observation of a waived lane overlap selects I53, which chains I50: I50 removes
+    // the hold, the waived question enters none, so `issue_unblocked` is recorded, last.
+    use wayloop_schemas::state::HoldReason;
+    let changes = InputKind::Input(InputName::BranchChangesObserved);
+    let found = step_after(
+        at_step(IssueStep::Build),
+        changes,
+        |i, n| {
+            Dim::Heads.set(1, i, n);
+            Dim::Conflict.set(2, i, n);
+            i.holds = BTreeSet::from([HoldReason::ReconciliationRequired]);
+            i.person_gates
+                .remove(&GateClass::Question(QuestionCategory::LaneOverlap));
+        },
+        |m| m.status_change_hold = true,
+    );
+    assert_eq!(found.row, TransitionId::I53);
+    assert_eq!(
+        recorded(&found),
+        ["branch_changes_observed", "gate_waived", "issue_unblocked"]
+    );
+    assert!(found.model.view.holds.is_empty());
+}
+
+#[test]
 fn the_move_of_r49_after_an_answer_is_followed_by_the_shared_move_of_i39() {
     // I32 declares the shared move of I39 (#358, decided by the maintainer on 2026-12-18): the
     // answer to the question of I46 moves the issue to `pull_request`; the pull request moved
@@ -1866,12 +1893,14 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
 /// The facts that the enumeration of the step varies beyond those of the selection, so that a
 /// guard that the base views leave false holds in some state and every row is stepped: the
 /// checkout of the session at its end (S2, I30), the changed paths at `verified_head` for a
-/// request of `review` (I3, I46), and the items a result refutes (I52).
+/// request of `review` (I3, I46), the items a result refutes (I52), and the holds that an
+/// observation of changed paths removes (I43, I48, I50 under I53).
 fn step_reads(on: InputKind) -> &'static [Dim] {
     [
         (InputName::SessionEndRequested, &[Dim::SessionCheckout][..]),
         (InputName::StepRequested, &[Dim::MergeFacts, Dim::Heads]),
         (InputName::StepResult, &[Dim::Items]),
+        (InputName::BranchChangesObserved, &[Dim::Holds]),
     ]
     .into_iter()
     .find_map(|(name, dims)| (name == name_of(on)).then_some(dims))

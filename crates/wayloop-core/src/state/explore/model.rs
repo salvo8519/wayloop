@@ -85,7 +85,8 @@ wayloop_schemas::closed_enum! {
     pub(crate) enum Dim {
         /// A dispatch open, and a result citing it.
         Dispatch = "dispatch",
-        /// The holds: none, `question`, `pull_request_closed`; an input of the table Holds names it.
+        /// The holds: none, `question`, `pull_request_closed` or `reconciliation_required`; an
+        /// input of the table Holds names it.
         Holds = "holds",
         /// The pull request, its heads, `verified_head` and the head of the input.
         Heads = "heads",
@@ -209,7 +210,8 @@ impl Dim {
     /// The number of values of the fact.
     pub(crate) const fn size(self) -> usize {
         match self {
-            Self::Holds | Self::Items => 3,
+            Self::Items => 3,
+            Self::Holds => 4,
             // No pull request: `verified_head` absent or H1, the input at no head, H1 or H2;
             // a pull request at H1: four sets of heads, four verified heads, four input heads.
             Self::Heads => 2 * 3 + 4 * 4 * 4,
@@ -267,6 +269,7 @@ impl Dim {
                 input.hold = match v {
                     1 => Some(HoldReason::Question),
                     2 => Some(HoldReason::PullRequestClosed),
+                    3 => Some(HoldReason::ReconciliationRequired),
                     _ => None,
                 };
                 issue.holds = input.hold.into_iter().collect();

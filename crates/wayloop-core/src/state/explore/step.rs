@@ -59,7 +59,7 @@
 //!     events of R79 and R85, each by its fact, both when both hold, `issue_blocked` once (#358,
 //!     decided by the maintainer on 2026-12-18).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::checklist::{
@@ -293,6 +293,8 @@ pub(crate) struct Step {
     /// The condition of the shared move of I39 already held before the input, a state that the
     /// move itself makes unreachable.
     pub(crate) moved_before: bool,
+    /// The holds of the issue before the input.
+    pub(crate) holds_before: BTreeSet<HoldReason>,
 }
 
 /// The step of `input` taken as `on` on `model` in `source`, when the input selects a row whose
@@ -318,6 +320,7 @@ pub(crate) fn step(
         removed: false,
     };
     let moved_before = run.shared_move_applies();
+    let holds_before = model.view.holds.clone();
     let row = run.take(selected, on, input, None);
     run.shared_move(None);
     Some(Step {
@@ -329,6 +332,7 @@ pub(crate) fn step(
         model: run.model,
         problems: run.problems,
         moved_before,
+        holds_before,
     })
 }
 
@@ -1585,6 +1589,17 @@ fn complete(found: &Step, problems: &mut Vec<String>) {
         .iter()
         .filter_map(|l| l.event.as_ref())
         .collect();
+    // R31, read from the holds and not from the step: an input that leaves none of the holds it
+    // found records `issue_unblocked`, last, when a row it applied lists it.
+    let lists = found.applied.iter().any(|a| {
+        flatten(a.row.records)
+            .into_iter()
+            .any(|r| *r == Record::Event(unblocked.clone()))
+    });
+    let unheld = !found.holds_before.is_empty() && found.model.view.holds.is_empty();
+    if unheld && lists && events.last().is_none_or(|k| **k != unblocked) {
+        problems.push("the last hold removed without issue_unblocked last".to_owned());
+    }
     if let Some(p) = events.iter().position(|k| **k == unblocked) {
         if p + 1 != events.len() {
             problems.push("issue_unblocked is not the last event".to_owned());
