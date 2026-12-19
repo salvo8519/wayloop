@@ -25,10 +25,14 @@ use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 
 use super::super::checklist::{checks_phase, confirmation};
+use super::super::holds;
 use super::super::transitions::{InputClass, InputKind, ResultOutcome, Source, TransitionId};
-use super::super::view::{Agent, Answer, AnswerOption, Head, InputView, ItemState, Tally};
+use super::super::view::IssueView;
+use super::super::view::{
+    Agent, Answer, AnswerOption, Head, HeldQuestion, InputView, ItemState, Tally,
+};
 use super::model::{AGENT, base_input};
-use super::step::{Defect, ModelIssue, PERSON_REMOVES};
+use super::step::Defect;
 
 /// The agent of a verifier, other than [`AGENT`], who may confirm and refute what another agent
 /// checked (R49, R71).
@@ -43,7 +47,7 @@ const HEADS: u32 = 3;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct World {
     /// The model of the issue.
-    pub(crate) model: ModelIssue,
+    pub(crate) model: IssueView,
     /// The head of the remote branch of the issue on the tracker, apart from the recorded head.
     pub(crate) remote: Option<Head>,
     /// The heads at which the CI has run the required checks.
@@ -117,24 +121,27 @@ impl Action {
 impl World {
     /// The state of the issue as a source of the table.
     pub(crate) fn source(&self) -> Source {
-        Source::Issue(self.model.view.state)
+        Source::Issue(self.model.state)
     }
 
     /// Every head the world names, recorded, verified, remote, kept or seen.
     fn named_heads(&self) -> BTreeSet<Head> {
-        let v = &self.model.view;
+        let v = &self.model;
         let mut heads: BTreeSet<Head> = BTreeSet::new();
         if let Some(pr) = &v.pull_request {
             heads.extend(pr.heads.iter().copied());
         }
-        if let Some(closed) = &self.model.closed {
+        if let Some(closed) = &v.closed_pull_request {
             heads.extend(closed.pull_request.heads.iter().copied());
+            heads.extend(closed.pull_request.seen_checks.keys().copied());
         }
         heads.extend(v.verified_head);
         heads.extend(v.changed_paths_at);
         heads.extend(self.remote);
-        heads.extend(self.model.seen_checks.keys().copied());
-        heads.extend(self.model.pending_checks.keys().copied());
+        if let Some(pr) = &v.pull_request {
+            heads.extend(pr.seen_checks.keys().copied());
+        }
+        heads.extend(v.pending_checks.keys().copied());
         heads
     }
 
@@ -150,7 +157,7 @@ impl World {
         let mut heads = self.pushed();
         heads.extend(self.fresh());
         if heads.is_empty() {
-            heads.extend(self.model.view.verified_head);
+            heads.extend(self.model.verified_head);
         }
         heads
     }
@@ -160,7 +167,7 @@ impl World {
     fn pushed(&self) -> BTreeSet<Head> {
         let mut heads: BTreeSet<Head> = BTreeSet::new();
         heads.extend(self.remote);
-        if let Some(pr) = &self.model.view.pull_request {
+        if let Some(pr) = &self.model.pull_request {
             heads.extend(pr.heads.iter().copied());
         }
         heads
@@ -170,8 +177,8 @@ impl World {
 /// The input of `name` in `world`, every fact a guard reads holding, as [`base_input`] builds it,
 /// except that the sender holds the checkout only while the issue is checked out.
 fn input(world: &World, name: InputName) -> InputView {
-    let mut input = base_input(name, world.source(), &world.model.view);
-    input.sender_holds_checkout = world.model.view.checked_out;
+    let mut input = base_input(name, world.source(), &world.model);
+    input.sender_holds_checkout = world.model.checked_out;
     input
 }
 
@@ -188,7 +195,7 @@ fn observed(input: InputView) -> Action {
 /// Every action of the modelled actors in `world`.
 pub(crate) fn actions(world: &World, defect: Defect) -> Vec<Action> {
     let mut out = Vec::new();
-    let v = &world.model.view;
+    let v = &world.model;
     if v.state.is_terminal() {
         return out;
     }
@@ -208,7 +215,7 @@ pub(crate) fn actions(world: &World, defect: Defect) -> Vec<Action> {
 /// The actions of a person: a claim, a request of the current step, the merge gate approved or
 /// rejected, the answers to the questions held, the unblocks, a stop and a change of status.
 fn people(world: &World, out: &mut Vec<Action>) {
-    let v = &world.model.view;
+    let v = &world.model;
     out.push(plain(world, InputName::ClaimRequested));
     if v.step().is_some() {
         out.push(plain(world, InputName::StepRequested));
@@ -217,7 +224,10 @@ fn people(world: &World, out: &mut Vec<Action>) {
         out.push(Action::ApproveMerge);
         out.push(plain(world, InputName::Approval));
     }
-    for category in &world.model.questions {
+    for category in v.questions.iter().filter_map(|q| match q {
+        HeldQuestion::Of(category) => Some(category),
+        HeldQuestion::NoCoverageUnit => None,
+    }) {
         // Every option of every question with options: G4 refuses those outside its options.
         if AnswerOption::of(*category, v).is_empty() {
             out.push(answer(world, *category, None));
@@ -227,7 +237,7 @@ fn people(world: &World, out: &mut Vec<Action>) {
             }
         }
     }
-    if world.model.no_unit_question_pending {
+    if v.no_unit_question_pending() {
         out.push(answer(world, QuestionCategory::NeedsValidation, None));
     }
     for hold in &v.holds {
@@ -237,7 +247,10 @@ fn people(world: &World, out: &mut Vec<Action>) {
             out.push(Action::Input(InputKind::HoldsInput, unblock));
         }
     }
-    if v.holds.iter().any(|h| PERSON_REMOVES.contains(h)) {
+    if v.holds
+        .iter()
+        .any(|h| holds::row_of(*h).is_some_and(|r| r.person_may_remove))
+    {
         let mut unblock = input(world, InputName::UnblockRequested);
         unblock.hold = None;
         out.push(Action::Input(InputKind::HoldsInput, unblock));
@@ -259,7 +272,7 @@ fn answer(world: &World, category: QuestionCategory, option: Option<AnswerOption
 
 /// The results of the open dispatch of the current step.
 fn results(world: &World, out: &mut Vec<Action>) {
-    let v = &world.model.view;
+    let v = &world.model;
     let Some(step) = v.step() else {
         return;
     };
@@ -347,7 +360,6 @@ fn completed(world: &World, step: IssueStep) -> InputView {
     result.agent = Some(AGENT);
     result.checklist.answers = world
         .model
-        .view
         .items
         .iter()
         .enumerate()
@@ -362,7 +374,6 @@ fn completed(world: &World, step: IssueStep) -> InputView {
 fn confirmations(world: &World, at: TransitionId) -> Vec<(usize, Answer)> {
     world
         .model
-        .view
         .items
         .iter()
         .enumerate()
@@ -382,7 +393,7 @@ fn refutations(world: &World, step: IssueStep, out: &mut Vec<Action>) {
     ) {
         return;
     }
-    for (at, item) in world.model.view.items.iter().enumerate() {
+    for (at, item) in world.model.items.iter().enumerate() {
         if matches!(item.state, ItemState::Checked | ItemState::Confirmed) {
             let mut result = completed(world, step);
             result.agent = Some(VERIFIER);
@@ -397,12 +408,12 @@ fn refutations(world: &World, step: IssueStep, out: &mut Vec<Action>) {
 
 /// The observations of the tracker, of pushed heads only, and the pushes outside the engine.
 fn tracker(world: &World, defect: Defect, out: &mut Vec<Action>) {
-    let v = &world.model.view;
+    let v = &world.model;
     let recorded = v.recorded_head();
     // The branch of the issue exists from its first checkout (I1); before it nothing is pushed.
     let branch = v.state != IssueState::Open;
     if let Some(head) = world.remote.filter(|_| branch) {
-        if v.pull_request.is_none() && world.model.closed.is_none() {
+        if v.pull_request.is_none() && v.closed_pull_request.is_none() {
             for closes in [true, false] {
                 let mut opened = input(world, InputName::PullRequestOpened);
                 opened.head = Some(head);
@@ -410,7 +421,7 @@ fn tracker(world: &World, defect: Defect, out: &mut Vec<Action>) {
                 out.push(observed(opened));
             }
         }
-        if (v.pull_request.is_some() || world.model.closed.is_some())
+        if (v.pull_request.is_some() || v.closed_pull_request.is_some())
             && world.reported[0] != Some(head)
         {
             let mut sync = input(world, InputName::PullRequestSynchronized);
@@ -451,7 +462,7 @@ fn tracker(world: &World, defect: Defect, out: &mut Vec<Action>) {
         out.push(observed(merged));
         out.push(plain(world, InputName::PullRequestClosed));
     }
-    if let Some(closed) = &world.model.closed {
+    if let Some(closed) = &v.closed_pull_request {
         let mut reopened = input(world, InputName::PullRequestReopened);
         reopened.head = world.remote.or(Some(closed.pull_request.head));
         reopened.reopens_closed_pull_request = true;

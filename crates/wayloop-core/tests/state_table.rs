@@ -19,13 +19,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use wayloop_core::state::checklist::{CYCLE_PHASES, CheckedBy, confirmation};
 use wayloop_core::state::conditions::ConditionId;
 use wayloop_core::state::guards::{GuardId, HOLDS_TABLE, READY, RuleId, subject_guards};
+use wayloop_core::state::holds::{ANSWERS, HOLDS, Removal};
 use wayloop_core::state::profiles::{Decision, FLOOR, GateClass, NOT_HELD, PROFILES, decision};
 use wayloop_core::state::selectors::{Select, SelectorId};
 use wayloop_core::state::transitions::{
     Before, Effect, Guard, InputClass, InputKind, LAST_PROJECT_ROW, Prefix, RETIRED, Record,
     ResultInput, ResultOutcome, Source, TRANSITIONS, Target, Transition, TransitionId,
-    class as input_class, pending, row,
+    class as input_class, effects_flat, pending, records_flat, row,
 };
+use wayloop_core::state::view::HeldQuestion;
 use wayloop_schemas::contract::EVENTS;
 use wayloop_schemas::event::kinds::{
     CheckoutAcquired, CheckoutReleased, ExecutorCallRecorded, LeaseRenewed, PullRequestClosed,
@@ -104,6 +106,9 @@ fn target(target: Target) -> String {
         Target::SelectedRow => "selected_row".to_owned(),
         Target::Session(phase) => format!("session:{phase}"),
         Target::Gate(phase) => format!("gate:{phase}"),
+        Target::When(clause, state) => {
+            format!("if:{}/{}", selector(clause).join(" "), state.id())
+        }
     }
 }
 
@@ -145,7 +150,9 @@ fn record(record: &Record) -> Vec<String> {
         }
         Record::ObservedEvent => "observed_event".to_owned(),
         Record::ArtifactTransitions => "artifact_transitions".to_owned(),
-        Record::If(clause, inner) => {
+        // The move of R49 records `step_completed` of `review` (table Holds).
+        Record::MoveOfR49 => "step_completed".to_owned(),
+        Record::If(clause, inner) | Record::IfReached(clause, inner) => {
             let clause = selector(*clause).join(" ");
             return inner
                 .iter()
@@ -165,76 +172,87 @@ fn record(record: &Record) -> Vec<String> {
     vec![name]
 }
 
-/// The clause of the selection that is assumed to hold in one case of a row: `None` for a row
+/// One case of a row: for each atomic clause of its columns To and Recorded (a selector or a
+/// named condition), whether it holds; a compound clause holds as its parts do. Empty for a row
 /// whose records and effects name no clause.
-type Case = Option<Select>;
+type Case<'a> = &'a [(Select, bool)];
 
-/// The negation of a clause of a condition of the column Recorded or To: `Is` and `Not` only.
-fn negation(clause: Select) -> Select {
+/// The atomic clause of a clause and whether the clause is its negation.
+fn atom(clause: Select) -> (Select, bool) {
     match clause {
-        Select::Is(s) => Select::Not(s),
-        Select::Not(s) => Select::Is(s),
+        Select::Is(s) => (Select::Is(s), false),
+        Select::Not(s) => (Select::Is(s), true),
+        Select::When(c) => (Select::When(c), false),
+        Select::Unless(c) => (Select::When(c), true),
+        other => panic!(
+            "a clause of a record or an effect is a selector, a condition, or All or Any of them: {other:?}"
+        ),
+    }
+}
+
+/// Whether `clause` holds in `case`.
+fn holds_in(clause: Select, case: Case<'_>) -> bool {
+    match clause {
+        Select::All(parts) => parts.iter().all(|p| holds_in(*p, case)),
+        Select::Any(parts) => parts.iter().any(|p| holds_in(*p, case)),
         other => {
-            panic!("a condition of a record or an effect is a selector or its negation: {other:?}")
+            let (atom, negated) = atom(other);
+            let held = case.iter().any(|(a, h)| *a == atom && *h);
+            held != negated
         }
     }
 }
 
-/// The clauses of the `Record::If` of `records`, at any depth.
-fn record_clauses(records: &[Record]) -> Vec<Select> {
-    records
-        .iter()
-        .flat_map(|r| match r {
-            Record::If(clause, inner) => [vec![*clause], record_clauses(inner)].concat(),
-            Record::ForInput(_, inner) => record_clauses(inner),
-            _ => vec![],
-        })
-        .collect()
-}
-
-/// The clauses of the `Effect::If` of `effects`, at any depth.
-fn effect_clauses(effects: &[Effect]) -> Vec<Select> {
-    effects
-        .iter()
-        .flat_map(|e| match e {
-            Effect::If(clause, inner) => [vec![*clause], effect_clauses(inner)].concat(),
-            Effect::ForInput(_, inner) => effect_clauses(inner),
-            _ => vec![],
-        })
-        .collect()
-}
-
-/// The cases of a row: each clause of its `Record::If` and `Effect::If`, and the negation of
-/// each, assumed to hold in turn; one case without a clause when the row names none.
-fn cases(row: &Transition) -> Vec<Case> {
-    let mut clauses: Vec<Select> = Vec::new();
-    for clause in [record_clauses(row.records), effect_clauses(row.effects)].concat() {
-        for c in [clause, negation(clause)] {
-            if !clauses.contains(&c) {
-                clauses.push(c);
+/// The atomic clauses of `clause`, added to `out` once each.
+fn atoms_of(clause: Select, out: &mut Vec<Select>) {
+    match clause {
+        Select::All(parts) | Select::Any(parts) => {
+            for p in parts {
+                atoms_of(*p, out);
+            }
+        }
+        other => {
+            let (atom, _) = atom(other);
+            if !out.contains(&atom) {
+                out.push(atom);
             }
         }
     }
-    if clauses.is_empty() {
-        return vec![None];
-    }
-    clauses.into_iter().map(Some).collect()
 }
 
-/// Where a finding is: the row, the input when one is named, and the clause of the case.
-fn at(row: &Transition, on: Option<InputKind>, case: Case) -> String {
+/// The cases of a row: every assignment of its atomic clauses; one case without a clause when
+/// the row names none.
+fn cases(row: &Transition) -> Vec<Vec<(Select, bool)>> {
+    let mut atoms: Vec<Select> = Vec::new();
+    for clause in row.clauses() {
+        atoms_of(clause, &mut atoms);
+    }
+    (0..1_u32 << atoms.len())
+        .map(|bits| {
+            atoms
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (*a, bits & (1 << i) != 0))
+                .collect()
+        })
+        .collect()
+}
+
+/// Where a finding is: the row, the input when one is named, and the clauses of the case.
+fn at(row: &Transition, on: Option<InputKind>, case: Case<'_>) -> String {
     let mut at = row.id.to_string();
     if let Some(on) = on {
         at = format!("{at} on {}", input(on));
     }
-    if let Some(clause) = case {
-        at = format!("{at} if {}", selector(clause).join(" "));
+    for (clause, held) in case {
+        let clause = selector(*clause).join(" ");
+        at = format!("{at} {}{clause}", if *held { "if " } else { "unless " });
     }
     at
 }
 
 /// Every row of the table with each of its cases.
-fn every_case() -> impl Iterator<Item = (&'static Transition, Case)> {
+fn every_case() -> impl Iterator<Item = (&'static Transition, Vec<(Select, bool)>)> {
     TRANSITIONS
         .iter()
         .flat_map(|row| cases(row).into_iter().map(move |case| (row, case)))
@@ -242,14 +260,18 @@ fn every_case() -> impl Iterator<Item = (&'static Transition, Case)> {
 
 /// The records of a row for one input in one case, in order: its records for every input and
 /// every case, those for that input and those under the clause of that case.
-fn records_at(row: &Transition, on: InputKind, case: Case) -> Vec<&'static Record> {
-    fn walk(records: &'static [Record], on: InputKind, case: Case) -> Vec<&'static Record> {
+fn records_at(row: &Transition, on: InputKind, case: Case<'_>) -> Vec<&'static Record> {
+    fn walk(records: &'static [Record], on: InputKind, case: Case<'_>) -> Vec<&'static Record> {
         records
             .iter()
             .flat_map(|r| match r {
                 Record::ForInput(input, inner) if *input == on => walk(inner, on, case),
-                Record::If(clause, inner) if Some(*clause) == case => walk(inner, on, case),
-                Record::ForInput(..) | Record::If(..) => vec![],
+                Record::If(clause, inner) | Record::IfReached(clause, inner)
+                    if holds_in(*clause, case) =>
+                {
+                    walk(inner, on, case)
+                }
+                Record::ForInput(..) | Record::If(..) | Record::IfReached(..) => vec![],
                 other => vec![other],
             })
             .collect()
@@ -328,6 +350,19 @@ fn effect(effect: Effect) -> Vec<String> {
         Effect::ReviewAbandoned => "review_abandoned",
         Effect::BaseResumed => "base_resumed",
         Effect::LeaseExtended => "lease_extended",
+        Effect::Question(_) => "hold:question",
+        Effect::StatusChangeHeld => "hold:reconciliation_required",
+        Effect::NoUnitQuestionWithdrawn => "hold_removed:question",
+        Effect::BaseMovedCleared => "base_moved_cleared",
+        Effect::AwaitedLaneCleared => "awaited_lane_cleared",
+        Effect::ReviewItemsConfirmed(kind) => {
+            return vec![format!("review_items_confirmed:{}", kind.id())];
+        }
+        Effect::AttemptsReset => "attempts_reset",
+        Effect::RetriesReset => "retries_reset",
+        Effect::TurnsBelowLimit => "turns_below_limit",
+        Effect::AwaitedLaneSet => "awaited_lane_set",
+        Effect::NoUnitAcknowledged => "no_unit_acknowledged",
         Effect::ForInput(on, inner) => {
             let on = input(on);
             return inner
@@ -363,17 +398,26 @@ fn selector(select: Select) -> Vec<String> {
             .flat_map(|clause| selector(*clause))
             .map(|clause| format!("{}/{clause}", input(on)))
             .collect(),
+        Select::All(inner) | Select::Any(inner) => {
+            let word = if matches!(select, Select::All(_)) {
+                "all"
+            } else {
+                "any"
+            };
+            let parts: Vec<String> = inner.iter().flat_map(|c| selector(*c)).collect();
+            vec![format!("{word}({})", parts.join(","))]
+        }
     }
 }
 
 /// The line of a row of the table, in the form of the copy.
 fn render(id: TransitionId) -> String {
     let row = row(id).unwrap();
-    let holds = row.effects.iter().filter_map(|effect| match effect {
-        Effect::Hold(reason) => Some(reason.id().to_owned()),
-        _ => None,
-    });
-    let attempt = row.effects.contains(&Effect::AttemptPlusOne);
+    let every = effects_flat(row.effects);
+    let holds = every
+        .iter()
+        .filter_map(|effect| effect.entered_hold().map(|reason| reason.id().to_owned()));
+    let attempt = every.contains(&Effect::AttemptPlusOne);
     [
         format!("row {id}"),
         format!("from {}", set(row.from.iter().map(|s| source(*s)))),
@@ -432,16 +476,11 @@ fn implications(
     all: &[&Record],
     result_row: bool,
     no_pull_request: bool,
+    removes: bool,
 ) -> [(&'static str, bool, bool); 15] {
     let records = |kind: EventKind| all.contains(&&Record::Event(kind));
     let has = |effect: Effect| effects.contains(&effect);
-    let holds = effects.iter().any(|e| matches!(e, Effect::Hold(_)));
-    // A row that applies the row an observation selects (I53) removes the holds that row
-    // removes (I43, I48, I50).
-    let removes = effects
-        .iter()
-        .any(|e| matches!(e, Effect::HoldRemoved(_) | Effect::NamedHoldRemoved))
-        || all.contains(&&Record::SelectedRow);
+    let holds = effects.iter().any(|e| e.entered_hold().is_some());
     [
         (
             "checkout_acquired: checked out",
@@ -532,22 +571,37 @@ fn the_events_a_row_records_imply_the_effects_that_they_report() {
     // condition.
     let mut wrong = Vec::new();
     for (row, case) in every_case() {
-        let at = at(row, None, case);
+        let at = at(row, None, &case);
         // The effects and the records of the row for any of its inputs, in this case.
         let effects: Vec<Effect> = row
             .input
             .iter()
-            .flat_map(|i| effects_at(row, *i, case))
+            .flat_map(|i| effects_at(row, *i, &case))
             .collect();
         let all: Vec<&Record> = row
             .input
             .iter()
-            .flat_map(|i| records_at(row, *i, case))
+            .flat_map(|i| records_at(row, *i, &case))
             .collect();
         let no_pull_request = row
             .selectors
             .contains(&Select::Not(SelectorId::PullRequestRecorded));
-        let rules = implications(&effects, &all, row.prefix != Prefix::None, no_pull_request);
+        // `issue_unblocked` is recorded under R31, when the input removed the last hold: the
+        // row removes a hold in some case, or applies the row an observation selects (I53),
+        // which removes the holds that row removes (I43, I48, I50).
+        let removes = effects_flat(row.effects).iter().any(|e| {
+            matches!(
+                e,
+                Effect::HoldRemoved(_) | Effect::NamedHoldRemoved | Effect::NoUnitQuestionWithdrawn
+            )
+        }) || records_flat(row.records).contains(&&Record::SelectedRow);
+        let rules = implications(
+            &effects,
+            &all,
+            row.prefix != Prefix::None,
+            no_pull_request,
+            removes,
+        );
         for (rule, when, then) in rules {
             if when && !then {
                 wrong.push(format!("{at}: {rule}"));
@@ -565,7 +619,7 @@ fn result_rejected_is_recorded_for_a_refused_result_only() {
     let mut wrong = Vec::new();
     for (row, case) in every_case() {
         for on in row.input {
-            if records_at(row, *on, case).contains(&&rejected)
+            if records_at(row, *on, &case).contains(&&rejected)
                 && !matches!(on, InputKind::Refused(_))
             {
                 wrong.push(format!("{} on {}", row.id, input(*on)));
@@ -580,12 +634,14 @@ fn result_rejected_is_recorded_for_a_refused_result_only() {
 
 /// The effects of a row for one input in one case: its effects for every input and every case,
 /// those for that input and those under the clause of that case.
-fn effects_at(row: &Transition, on: InputKind, case: Case) -> Vec<Effect> {
-    fn walk(effects: &[Effect], on: InputKind, case: Case, found: &mut Vec<Effect>) {
+fn effects_at(row: &Transition, on: InputKind, case: Case<'_>) -> Vec<Effect> {
+    fn walk(effects: &[Effect], on: InputKind, case: Case<'_>, found: &mut Vec<Effect>) {
         for effect in effects {
             match effect {
                 Effect::ForInput(input, inner) if *input == on => walk(inner, on, case, found),
-                Effect::If(clause, inner) if Some(*clause) == case => walk(inner, on, case, found),
+                Effect::If(clause, inner) if holds_in(*clause, case) => {
+                    walk(inner, on, case, found);
+                }
                 Effect::ForInput(..) | Effect::If(..) => {}
                 other => found.push(*other),
             }
@@ -640,8 +696,8 @@ fn no_row_repeats_an_effect_or_writes_one_field_twice_out_of_a_stated_order() {
             .iter()
             .flat_map(|i| cases(row).into_iter().map(move |case| (i, case)))
         {
-            let at = at(row, Some(*on), case);
-            let effects = effects_at(row, *on, case);
+            let at = at(row, Some(*on), &case);
+            let effects = effects_at(row, *on, &case);
             for (i, a) in effects.iter().enumerate() {
                 if effects.iter().skip(i + 1).any(|b| b == a) {
                     wrong.push(format!("{at}: {a:?} twice"));
@@ -669,8 +725,8 @@ fn no_row_repeats_an_effect_or_writes_one_field_twice_out_of_a_stated_order() {
             TRANSITIONS.iter().any(|row| row
                 .input
                 .iter()
-                .any(|i| effects_at(row, *i, None).contains(&pair.0)
-                    && effects_at(row, *i, None).contains(&pair.1))),
+                .any(|i| effects_at(row, *i, &[]).contains(&pair.0)
+                    && effects_at(row, *i, &[]).contains(&pair.1))),
             "{pair:?} is held by no row"
         );
     }
@@ -1236,7 +1292,7 @@ fn exclusive(a: &[Select], b: &[Select]) -> bool {
                     })
             }
             Select::Unless(c) => has(b, Select::When(c)),
-            Select::NotRow(_) | Select::ForInput(..) => false,
+            Select::NotRow(_) | Select::ForInput(..) | Select::All(_) | Select::Any(_) => false,
         };
         if excluded {
             return true;
@@ -1468,7 +1524,7 @@ fn a_result_its_step_does_not_accept_is_recorded_by_i28_or_i29_only() {
     let rejected = Record::Event(kind::<ResultRejected>());
     let retried = Record::Event(kind::<StepRetried>());
     for result in ResultInput::ALL {
-        let records = records_at(i28, InputKind::Refused(result), None);
+        let records = records_at(i28, InputKind::Refused(result), &[]);
         let first = |r: &Record| records.iter().position(|x| *x == r);
         assert!(
             first(&call) < first(&rejected) && first(&call).is_some(),
@@ -1476,14 +1532,14 @@ fn a_result_its_step_does_not_accept_is_recorded_by_i28_or_i29_only() {
         );
         assert!(!records.contains(&&retried), "{records:?}");
     }
-    let failure = records_at(i28, InputKind::Input(InputName::ExecutorFailure), None);
+    let failure = records_at(i28, InputKind::Input(InputName::ExecutorFailure), &[]);
     assert!(
         failure.contains(&&retried) && !failure.contains(&&rejected),
         "{failure:?}"
     );
     // I29 records `result_rejected` for a refused result only, never for an executor failure.
     let i29 = row(TransitionId::I29).unwrap();
-    let failure = records_at(i29, InputKind::Input(InputName::ExecutorFailure), None);
+    let failure = records_at(i29, InputKind::Input(InputName::ExecutorFailure), &[]);
     assert!(!failure.contains(&&rejected), "{failure:?}");
     // The outcomes of a `step_result` that the rows take are those of the table Inputs, as the
     // copy holds them: `completed` and `question_raised`, never `changes_requested`, which only
@@ -1584,4 +1640,42 @@ fn the_class_of_every_input_equals_the_table_inputs() {
         })
         .collect();
     assert_eq!(found, expected);
+}
+
+/// The effects and the targets of a removal of the table Holds, in the form of the copy.
+fn removal(removal: Removal) -> String {
+    format!(
+        "effects {} | to {}",
+        set(removal.effects.iter().flat_map(|e| effect(*e))),
+        set(removal.to.iter().map(|t| target(*t)))
+    )
+}
+
+#[test]
+fn the_table_holds_equals_its_table_in_the_specification() {
+    // Table Holds and table Questions: for each reason, whether a person may remove it, and the
+    // effects and the target of its removal; for each answer that changes the state, its
+    // effects and its target (task T5).
+    let mut found: BTreeMap<String, String> = BTreeMap::new();
+    for row in HOLDS {
+        let line = format!(
+            "hold {} | person {} | {}",
+            row.reason.id(),
+            if row.person_may_remove { "yes" } else { "no" },
+            removal(row.removal)
+        );
+        found.insert(key(&line), line);
+    }
+    for row in ANSWERS {
+        let question = match row.question {
+            HeldQuestion::Of(category) => category.id(),
+            HeldQuestion::NoCoverageUnit => "no_coverage_unit",
+        };
+        let option = row.option.map_or("any", |o| o.id());
+        let line = format!("answer {question}:{option} | {}", removal(row.removal));
+        found.insert(key(&line), line);
+    }
+    let mut expected = copy_of("hold");
+    expected.extend(copy_of("answer"));
+    assert_eq!(expected, found);
 }

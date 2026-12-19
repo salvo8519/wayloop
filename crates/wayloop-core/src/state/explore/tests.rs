@@ -16,26 +16,24 @@ use super::model::{
     AGENT, Dim, GATES, PERSON_GATES, base_input, base_issue, condition_reads, guard_reads,
     possible, possible_reads, randomise_unowned, rows_read, selector_reads, visit,
 };
-use super::step::{CONDITIONAL, Extra, conditional_outcomes};
+use super::step::Extra;
 use crate::Code;
 use crate::state::checklist::phase_of;
 use crate::state::conditions::ConditionId;
 use crate::state::guards::GuardId;
 use crate::state::profiles::{GateClass, effective_set};
 use crate::state::selection::{Outcome, candidates, evaluate, failing_guards, outcome, select};
-use crate::state::selectors::SelectorId;
+use crate::state::selectors::{Select, SelectorId};
 use crate::state::transitions::{
-    EVALUATED_BY_G6, GatePhase, GuardContext, InputClass, InputKind, ResultInput, SessionPhase,
-    Source, TRANSITIONS, Transition, TransitionId,
+    ENTERS_A_HOLD, EVALUATED_BY_G6, GatePhase, GuardContext, InputClass, InputKind, ResultInput,
+    SessionPhase, Source, TRANSITIONS, Transition, TransitionId,
 };
 use crate::state::view::{
-    Answer, Declared, InputView, IssueView, ItemState, ItemView, QuestionView, Tally,
+    Answer, Declared, HeldQuestion, InputView, IssueView, ItemState, ItemView, QuestionView, Tally,
 };
 use crate::test_support::{SplitMix64, subset};
 use wayloop_schemas::event::EventKind;
-use wayloop_schemas::event::Payload;
 use wayloop_schemas::event::machine::GateOverride;
-use wayloop_schemas::event::machine::{AttemptFailed, GateWaived, GateWithdrawn, IssueBlocked};
 use wayloop_schemas::event::values::SortedSet;
 
 /// The input of the table Inputs that stands for `on` in the model: the input itself, a
@@ -559,6 +557,7 @@ fn falsify(guard: GuardId, issue: &mut IssueView, input: &mut InputView) -> bool
                 kind: EvidenceKind::Requirement,
                 state: ItemState::Checked,
                 checked_by: Some(super::model::OTHER_AGENT),
+                checked_at: None,
             });
             issue.items_due.insert(issue.items.len() - 1);
         }
@@ -567,6 +566,7 @@ fn falsify(guard: GuardId, issue: &mut IssueView, input: &mut InputView) -> bool
             kind: EvidenceKind::Test,
             state: ItemState::Open,
             checked_by: None,
+            checked_at: None,
         }),
         GuardId::RefutationAdmitted => {
             for (at, answer) in &input.checklist.answers {
@@ -974,10 +974,19 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         items_due: _,                   // randomise_unowned
         person_gates: _,                // Dim::MergeClass
         tier: _,                        // Dim::MergeClass
+        review_skipped_by_tier: _,      // Dim::MergeClass
         security_sensitive_change: _,   // Dim::MergeFacts
         unapproved_rule_waiver: _,      // Dim::MergeFacts
         merge_gate_passed: _,           // Dim::MergeGate
         no_coverage_unit: _,            // Dim::Coverage
+        pending_checks: _,              // the model step (I47)
+        closed_pull_request: _,         // the model step (I25), from Dim::Holds
+        questions: _,                   // the model step, from Dim::Holds; Extra
+        no_unit_acknowledged: _,        // Extra
+        status_change_hold: _,          // Extra
+        base_moved: _,                  // Extra
+        awaited_lane: _,                // the model step (the answer wait)
+        counter_review_skipped: _,      // Extra
         counters: _,                    // Dim::Turns, Attempts, Retries, AgentQuestions
         budget_available: _,            // randomise_unowned
         readiness: _,                   // randomise_unowned
@@ -1173,10 +1182,10 @@ fn step_after(
     source: Source,
     on: InputKind,
     change: impl FnOnce(&mut IssueView, &mut InputView),
-    extra: impl FnOnce(&mut super::step::ModelIssue),
+    extra: impl FnOnce(&mut IssueView),
 ) -> super::step::Step {
     let (issue, input) = views_after(source, on, change);
-    let mut model = super::step::ModelIssue::from_view(issue);
+    let mut model = super::step::model_of(issue);
     extra(&mut model);
     super::step::step(source, on, &model, &input).expect("a row applies")
 }
@@ -1240,7 +1249,6 @@ fn a_pull_request_that_does_not_close_its_issue_is_held_and_chains_nothing() {
     assert!(
         found
             .model
-            .view
             .holds
             .contains(&wayloop_schemas::state::HoldReason::ReconciliationRequired)
     );
@@ -1290,7 +1298,7 @@ fn the_result_of_pull_request_chains_the_checks_or_the_move_of_i39() {
     );
     assert_eq!(moved.state, at_step(IssueStep::Verify));
     assert_eq!(recorded(&moved), ["step_completed"]);
-    assert!(moved.model.view.verified_head.is_none());
+    assert!(moved.model.verified_head.is_none());
 }
 
 #[test]
@@ -1325,7 +1333,6 @@ fn a_refutation_that_returns_to_build_at_the_limits_takes_i12() {
     assert!(
         found
             .model
-            .view
             .holds
             .contains(&wayloop_schemas::state::HoldReason::Question)
     );
@@ -1339,7 +1346,24 @@ fn a_refutation_that_returns_to_build_at_the_limits_takes_i12() {
 
 /// The states of the items of the checklist after a step.
 fn item_states(found: &super::step::Step) -> Vec<ItemState> {
-    found.model.view.items.iter().map(|i| i.state).collect()
+    found.model.items.iter().map(|i| i.state).collect()
+}
+
+/// The step of a result of a lens at `review` that refutes the item at `at`, every item of the
+/// model confirmed, after `extra`.
+fn refuted_at_review(at: usize, extra: impl FnOnce(&mut IssueView)) -> super::step::Step {
+    let completed = InputKind::StepResult(crate::state::transitions::ResultOutcome::Completed);
+    step_after(
+        at_step(IssueStep::Review),
+        completed,
+        |i, n| {
+            Dim::Dispatch.set(1, i, n);
+            Dim::Heads.set(6 + 4 + 1, i, n);
+            Dim::Items.set(0, i, n);
+            n.checklist.answers = vec![(at, Answer::Refute)];
+        },
+        extra,
+    )
 }
 
 #[test]
@@ -1347,18 +1371,7 @@ fn a_refutation_of_an_item_of_checklist_returns_there_and_reopens_the_later_item
     // AC101: at `review`, the lens refutes C6, an `analysis_and_planning` item checked at
     // `checklist`: the issue is at `checklist`, `verified_head` cleared, C6 and every
     // `development` and `review` item reopened, no attempt counted, the dispatch closed.
-    let completed = InputKind::StepResult(crate::state::transitions::ResultOutcome::Completed);
-    let found = step_after(
-        at_step(IssueStep::Review),
-        completed,
-        |i, n| {
-            Dim::Dispatch.set(1, i, n);
-            Dim::Heads.set(6 + 4 + 1, i, n);
-            Dim::Items.set(0, i, n);
-            n.checklist.answers = vec![(0, Answer::Refute)];
-        },
-        |_| {},
-    );
+    let found = refuted_at_review(0, |_| {});
     assert_eq!(found.row, TransitionId::I52);
     assert_eq!(found.state, at_step(IssueStep::Checklist));
     assert_eq!(
@@ -1373,8 +1386,8 @@ fn a_refutation_of_an_item_of_checklist_returns_there_and_reopens_the_later_item
         item_states(&found),
         [ItemState::Open, ItemState::Open, ItemState::Open]
     );
-    assert!(found.model.view.verified_head.is_none());
-    assert!(!found.model.view.dispatch_open);
+    assert!(found.model.verified_head.is_none());
+    assert!(!found.model.dispatch_open);
 }
 
 #[test]
@@ -1402,8 +1415,8 @@ fn a_claim_after_the_base_moved_resumes_at_build() {
         recorded(&found),
         ["checkout_acquired", "artifact_status_changed"]
     );
-    assert!(found.model.view.verified_head.is_none());
-    assert!(found.model.view.checked_out);
+    assert!(found.model.verified_head.is_none());
+    assert!(found.model.checked_out);
     assert!(!found.model.base_moved);
     assert_eq!(
         item_states(&found),
@@ -1411,7 +1424,7 @@ fn a_claim_after_the_base_moved_resumes_at_build() {
     );
     let kept = resumed(false);
     assert_eq!(kept.state, at_step(IssueStep::Verify));
-    assert!(kept.model.view.verified_head.is_some());
+    assert!(kept.model.verified_head.is_some());
 }
 
 #[test]
@@ -1439,7 +1452,7 @@ fn a_new_head_at_verified_head_returns_to_pull_request_and_chains_its_checks() {
         recorded(&found),
         ["pull_request_synchronized", "gate_opened"]
     );
-    let pr = found.model.view.pull_request.as_ref().unwrap();
+    let pr = found.model.pull_request.as_ref().unwrap();
     assert_eq!(pr.head, super::model::H2);
     assert!(pr.heads.contains(&super::model::H1) && !pr.head_pending);
 }
@@ -1475,8 +1488,8 @@ fn a_reopened_pull_request_is_restored_and_its_checks_decide() {
             "issue_unblocked",
         ]
     );
-    assert!(found.model.view.holds.is_empty() && found.model.closed.is_none());
-    assert_eq!(found.model.view.recorded_head(), Some(super::model::H1));
+    assert!(found.model.holds.is_empty() && found.model.closed_pull_request.is_none());
+    assert_eq!(found.model.recorded_head(), Some(super::model::H1));
 }
 
 #[test]
@@ -1495,15 +1508,14 @@ fn the_answer_to_the_question_of_i46_moves_the_issue_to_pull_request() {
             answer_the(QuestionCategory::NeedsValidation, n);
         },
         |m| {
-            m.no_unit_question_pending = true;
-            m.questions.clear();
+            pending_question(m, true);
         },
     );
     assert_eq!(found.row, TransitionId::I32);
     assert_eq!(found.state, at_step(IssueStep::PullRequest));
     assert_eq!(recorded(&found), ["step_completed", "issue_unblocked"]);
-    assert!(found.model.view.holds.is_empty());
-    assert!(!found.model.view.pull_request_pass_completed);
+    assert!(found.model.holds.is_empty());
+    assert!(!found.model.pull_request_pass_completed);
 }
 
 #[test]
@@ -1526,8 +1538,7 @@ fn small_changes_at_verified_head_skip_review_and_move_with_the_head() {
                 }
             },
             |m| {
-                m.no_unit_question_pending = pending;
-                m.questions.clear();
+                pending_question(m, pending);
             },
         )
     };
@@ -1543,9 +1554,9 @@ fn small_changes_at_verified_head_skip_review_and_move_with_the_head() {
             "issue_unblocked",
         ]
     );
-    assert_eq!(found.model.view.changed_paths_at, Some(super::model::H1));
-    assert!(found.model.view.holds.is_empty());
-    assert!(!found.model.view.pull_request_pass_completed);
+    assert_eq!(found.model.changed_paths_at, Some(super::model::H1));
+    assert!(found.model.holds.is_empty());
+    assert!(!found.model.pull_request_pass_completed);
     // Recorded H1, heads {H1, H2}, verified H2, the observation at H2.
     let moved = at(6 + 16 + 8 + 2, false);
     assert_eq!(moved.row, TransitionId::I48);
@@ -1554,7 +1565,7 @@ fn small_changes_at_verified_head_skip_review_and_move_with_the_head() {
         recorded(&moved),
         ["branch_changes_observed", "step_completed"]
     );
-    assert!(moved.model.view.verified_head.is_none());
+    assert!(moved.model.verified_head.is_none());
 }
 
 #[test]
@@ -1591,10 +1602,10 @@ fn a_closed_pull_request_withdraws_only_a_pending_merge_gate() {
         }
         expected.push("issue_blocked");
         assert_eq!(recorded(&found), expected);
-        let v = &found.model.view;
+        let v = &found.model;
         assert!(v.pull_request.is_none() && !v.checked_out);
         assert!(v.holds.contains(&HoldReason::PullRequestClosed));
-        assert!(found.model.closed.is_some());
+        assert!(found.model.closed_pull_request.is_some());
     }
 }
 
@@ -1649,7 +1660,7 @@ fn a_failed_required_check_withdraws_the_gate_only_at_merge() {
         }
         expected.push("attempt_failed");
         assert_eq!(recorded(&found), expected);
-        assert!(found.model.view.pull_request.as_ref().unwrap().head_pending);
+        assert!(found.model.pull_request.as_ref().unwrap().head_pending);
     }
 }
 
@@ -1677,7 +1688,11 @@ fn an_observation_at_a_stale_head_is_ignored_and_a_run_kept() {
         let mut expected: Vec<&str> = first.into_iter().collect();
         expected.push("input_ignored");
         assert_eq!(recorded(&found), expected);
-        let kept = found.model.seen_checks.get(&super::model::H2);
+        let kept = found
+            .model
+            .pull_request
+            .as_ref()
+            .and_then(|pr| pr.seen_checks.get(&super::model::H2));
         assert_eq!(kept.is_some(), on == run);
     }
 }
@@ -1711,7 +1726,7 @@ fn a_merge_without_approval_ends_the_issue_with_its_reconciliation() {
             "issue_base_moved",
         ]
     );
-    assert!(!found.model.view.checked_out && found.model.view.holds.is_empty());
+    assert!(!found.model.checked_out && found.model.holds.is_empty());
 }
 
 #[test]
@@ -1802,7 +1817,7 @@ fn a_reopen_at_a_new_head_records_the_checks_of_one_row_only() {
         ]
     );
     assert_eq!(
-        found.model.view.holds,
+        found.model.holds,
         BTreeSet::from([HoldReason::ReconciliationRequired])
     );
 }
@@ -1843,7 +1858,7 @@ fn the_derived_items_of_review_are_defined_at_the_first_row_only() {
         ]
     );
     assert!(crate::state::checklist::review_items_defined(
-        &first.model.view,
+        &first.model,
         EvidenceKind::Requirement
     ));
     let later = at(0);
@@ -1921,7 +1936,7 @@ fn a_conflict_of_changed_paths_enters_the_hold_of_each_rule() {
         assert_eq!(rows, [TransitionId::I53, TransitionId::I50]);
         assert_eq!(recorded(&found), events, "{conflict} {waived}");
         let expected: BTreeSet<HoldReason> = holds.iter().copied().collect();
-        assert_eq!(found.model.view.holds, expected, "{conflict} {waived}");
+        assert_eq!(found.model.holds, expected, "{conflict} {waived}");
     }
 }
 
@@ -1949,7 +1964,7 @@ fn a_waived_overlap_after_the_last_hold_removed_records_issue_unblocked_last() {
         recorded(&found),
         ["branch_changes_observed", "gate_waived", "issue_unblocked"]
     );
-    assert!(found.model.view.holds.is_empty());
+    assert!(found.model.holds.is_empty());
 }
 
 #[test]
@@ -1968,8 +1983,7 @@ fn the_move_of_r49_after_an_answer_is_followed_by_the_shared_move_of_i39() {
             answer_the(QuestionCategory::NeedsValidation, n);
         },
         |m| {
-            m.no_unit_question_pending = true;
-            m.questions.clear();
+            pending_question(m, true);
         },
     );
     assert_eq!(found.row, TransitionId::I32);
@@ -2048,11 +2062,8 @@ fn an_input_of_the_table_holds_removes_the_hold_it_names() {
     assert_eq!(found.row, TransitionId::I32);
     assert_eq!(found.state, at_step(IssueStep::Build));
     assert_eq!(recorded(&found), Vec::<&str>::new());
-    assert_eq!(
-        found.model.view.holds,
-        BTreeSet::from([HoldReason::Question])
-    );
-    assert!(found.model.closed.is_none());
+    assert_eq!(found.model.holds, BTreeSet::from([HoldReason::Question]));
+    assert!(found.model.closed_pull_request.is_none());
 }
 
 #[test]
@@ -2071,8 +2082,7 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
                 }
             },
             |m| {
-                m.no_unit_question_pending = pending;
-                m.questions.clear();
+                pending_question(m, pending);
             },
         );
         assert_eq!(found.row, TransitionId::I43);
@@ -2087,24 +2097,32 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
             &["branch_changes_observed"]
         };
         assert_eq!(recorded(&found), expected);
-        assert!(found.model.view.holds.is_empty());
+        assert!(found.model.holds.is_empty());
     }
 }
 
 /// The facts that the enumeration of the step varies beyond those of the selection, so that a
-/// guard that the base views leave false holds in some state and every row is stepped: the
-/// checkout of the session at its end (S2, I30) and the dispatch an expired lease closes (I31), the changed paths at `verified_head` for a
-/// request of `review` (I3, I46), the items a result refutes (I52), and the holds that an
-/// observation of changed paths removes (I43, I48, I50 under I53).
+/// guard that the base views leave false holds in some state, every row is stepped and every
+/// clause of the columns To and Recorded is seen both ways: the checkout of the session at its
+/// end (S2, I30), the dispatch an expired lease closes and the limits it reaches (I31, I12), the
+/// changed paths at `verified_head` for a request of `review` (I3, I46), the items a result
+/// refutes (I52), the holds that an observation of changed paths removes (I43, I48, I50 under
+/// I53), the tier and the changed paths under which `verify` skips `review` (I10), and a pull
+/// request that does not close its issue (I15).
 fn step_reads(on: InputKind) -> &'static [Dim] {
     [
         (
             InputName::SessionEndRequested,
-            &[Dim::SessionCheckout, Dim::Dispatch][..],
+            &[Dim::SessionCheckout, Dim::Dispatch, Dim::Attempts][..],
         ),
         (InputName::StepRequested, &[Dim::MergeFacts, Dim::Heads]),
         (InputName::StepResult, &[Dim::Items]),
         (InputName::BranchChangesObserved, &[Dim::Holds]),
+        (
+            InputName::VerificationResult,
+            &[Dim::MergeClass, Dim::MergeFacts, Dim::Items],
+        ),
+        (InputName::PullRequestOpened, &[Dim::ClosesIssue]),
     ]
     .into_iter()
     .find_map(|(name, dims)| (name == name_of(on)).then_some(dims))
@@ -2124,7 +2142,11 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
     let mut wrong: BTreeMap<String, usize> = BTreeMap::new();
     let mut steps = 0_u64;
     let mut stepped: BTreeSet<TransitionId> = BTreeSet::new();
-    let mut seen = vec![[false; 2]; CONDITIONAL.len()];
+    let every: Vec<(TransitionId, Select)> = TRANSITIONS
+        .iter()
+        .flat_map(|r| r.clauses().into_iter().map(move |c| (r.id, c)))
+        .collect();
+    let mut seen = vec![[false; 2]; every.len()];
     for source in sources() {
         for on in alphabet(source) {
             visit_pair(
@@ -2135,8 +2157,8 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
                     // The facts the views do not hold: all false, all true, and each alone.
                     let alone = Extra::ALL.into_iter().map(|e| (false, Some(e)));
                     for (all, flipped) in [(false, None), (true, None)].into_iter().chain(alone) {
-                        let mut model = super::step::ModelIssue::from_view(issue.clone());
-                        model.set_extras(|e| all || flipped == Some(e));
+                        let mut model = super::step::model_of(issue.clone());
+                        super::step::set_extras(&mut model, |e| all || flipped == Some(e));
                         // A held question is removed by an answer of its category, as the
                         // environment of T16 produces it.
                         let mut input = input.clone();
@@ -2144,8 +2166,11 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
                         if on == InputKind::HoldsInput && input.hold == question {
                             let category = model
                                 .questions
-                                .first()
-                                .copied()
+                                .iter()
+                                .find_map(|q| match q {
+                                    HeldQuestion::Of(c) => Some(*c),
+                                    HeldQuestion::NoCoverageUnit => None,
+                                })
                                 .unwrap_or(QuestionCategory::NeedsValidation);
                             answer_the(category, &mut input);
                         }
@@ -2155,14 +2180,16 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
                         };
                         steps += 1;
                         stepped.extend(found.applied.iter().map(|a| a.row.id));
-                        for (at, recorded) in conditional_outcomes(&found) {
-                            seen[at][usize::from(recorded)] = true;
+                        for (id, clause, held) in &found.clauses {
+                            if let Some(at) = every.iter().position(|k| *k == (*id, *clause)) {
+                                seen[at][usize::from(*held)] = true;
+                            }
                         }
                         // Every state the step produces is a model state (plan rule 10), from a
                         // state that the shared move of I39 has not already left.
                         if matches!(found.state, Source::Issue(_))
                             && !found.moved_before
-                            && !possible(found.state, &found.model.view, input)
+                            && !possible(found.state, &found.model, input)
                         {
                             *wrong
                                 .entry(format!("{source:?} {}: not possible after", on.id()))
@@ -2186,28 +2213,52 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
         .filter(|id| !stepped.contains(id))
         .collect();
     assert!(never.is_empty(), "rows never stepped: {never:?}");
-    // Each conditional event is seen recorded and seen omitted, except where no model state
-    // reaches one way: a waived lane overlap, which the one configuration that R65 enables never
-    // waives (I53, covered by its hand cases), and I22 at `merge`, which needs a new head equal to
-    // `verified_head` while at `merge` the recorded head is `verified_head` (an open question of
-    // #358, 2026-12-19).
-    // The `attempt_failed` of I32 is recorded for the answer `rebuild` to a question
-    // `lane_overlap`, which this enumeration never holds (a view holds a question `decision`):
-    // its hand cases cover it (#359).
-    let unreachable: [(TransitionId, EventKind); 4] = [
-        (TransitionId::I32, <AttemptFailed as Payload>::KIND),
-        (TransitionId::I22, <GateWithdrawn as Payload>::KIND),
-        (TransitionId::I53, <IssueBlocked as Payload>::KIND),
-        (TransitionId::I53, <GateWaived as Payload>::KIND),
+    // Each clause of the columns To and Recorded of every row is seen holding and not holding,
+    // except where no model state reaches one way: a waived lane overlap, which the one
+    // configuration that R65 enables never waives (I53, covered by its hand cases), and I22 at
+    // `merge`, which needs a new head equal to `verified_head` while at `merge` the recorded head
+    // is `verified_head` (an open question of #358, 2026-12-19). The answer `rebuild` to a
+    // question `lane_overlap` is never held by this enumeration (a view holds a question
+    // `decision`): its hand cases cover it (#359).
+    let unreachable: &[(TransitionId, Select)] = &[
+        (TransitionId::I32, Select::Is(SelectorId::Rebuilds)),
+        (TransitionId::I22, Select::Is(SelectorId::MergeGatePending)),
+        (TransitionId::I53, ENTERS_A_HOLD),
+        (TransitionId::I53, Select::Is(SelectorId::LaneOverlapWaived)),
+        // The items of the model hold no `command` item of `review` (plan rule 10, E9): the
+        // search reaches one after a first I16, and a hand case covers it.
+        (
+            TransitionId::I16,
+            Select::Not(SelectorId::ReviewCommandsDefined),
+        ),
+        // While `head_pending` is true, `at_verified_head` does not hold at `pull_request`,
+        // since I10 refuses to verify the recorded head while it is pending (Q23): the clause
+        // of B5 is a safety net, and a hand case covers it.
+        (TransitionId::I44, Select::Not(SelectorId::HeadPending)),
+        // The enumeration refutes the first two items of the model, both checked before
+        // `verify`; a hand case refutes an item checked at `review`.
+        (
+            TransitionId::I52,
+            Select::Is(SelectorId::RefutedBeforeVerify),
+        ),
     ];
-    let one_way: Vec<String> = CONDITIONAL
+    let one_way: Vec<String> = every
         .iter()
         .zip(&seen)
-        .filter(|(entry, both)| both.contains(&false) && !unreachable.contains(entry))
-        .map(|((id, kind), both)| format!("{id:?} {} {both:?}", kind.id()))
+        .filter(|(key, both)| both.contains(&false) && !unreachable.contains(key))
+        .map(|((id, clause), both)| format!("{id:?} {clause:?} {both:?}"))
         .collect();
     assert!(one_way.is_empty(), "seen one way only: {one_way:?}");
     assert!(steps > 100_000, "{steps}");
+}
+
+/// Sets the question of I46 pending in `model`, as the only question held, or none.
+fn pending_question(model: &mut IssueView, pending: bool) {
+    model.questions = if pending {
+        BTreeSet::from([HeldQuestion::NoCoverageUnit])
+    } else {
+        BTreeSet::new()
+    };
 }
 
 /// Makes `input` an answer to the question of `category`.
@@ -2238,7 +2289,7 @@ fn answered(
             answer_the(category, n);
             change(i, n);
         },
-        |m| m.questions = vec![category],
+        |m| m.questions = BTreeSet::from([HeldQuestion::Of(category)]),
     )
 }
 
@@ -2257,8 +2308,8 @@ fn the_answers_to_a_repeated_failure_retry_at_build_or_stop() {
     assert_eq!(retry.row, TransitionId::I32);
     assert_eq!(retry.state, at_step(IssueStep::Build));
     assert_eq!(recorded(&retry), ["issue_unblocked"]);
-    assert!(retry.model.view.holds.is_empty());
-    assert!(!retry.model.view.counters.attempts_at_limit);
+    assert!(retry.model.holds.is_empty());
+    assert!(!retry.model.counters.attempts_at_limit);
     let stop = answered(
         IssueStep::Build,
         QuestionCategory::RepeatedFailure,
@@ -2267,7 +2318,7 @@ fn the_answers_to_a_repeated_failure_retry_at_build_or_stop() {
     );
     assert_eq!(recorded(&stop), Vec::<&str>::new());
     assert_eq!(
-        stop.model.view.holds,
+        stop.model.holds,
         BTreeSet::from([HoldReason::StoppedByPerson])
     );
 }
@@ -2290,8 +2341,8 @@ fn the_answer_retry_before_build_restarts_the_step_the_issue_is_at() {
     assert_eq!(retry.row, TransitionId::I32);
     assert_eq!(retry.state, at_step(IssueStep::Claim));
     assert_eq!(recorded(&retry), ["issue_unblocked"]);
-    assert!(retry.model.view.holds.is_empty());
-    assert!(!retry.model.view.counters.attempts_at_limit);
+    assert!(retry.model.holds.is_empty());
+    assert!(!retry.model.counters.attempts_at_limit);
     let problems = super::step::check(&retry);
     assert!(problems.is_empty(), "{problems:?}");
 }
@@ -2418,7 +2469,7 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
     assert_eq!(rebuild.row, TransitionId::I32);
     assert_eq!(rebuild.state, at_step(IssueStep::Build));
     assert_eq!(recorded(&rebuild), ["attempt_failed", "issue_unblocked"]);
-    assert!(rebuild.model.view.holds.is_empty());
+    assert!(rebuild.model.holds.is_empty());
     let at_limits = answered(
         IssueStep::Review,
         overlap,
@@ -2434,12 +2485,12 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
         ["attempt_failed", "gate_opened", "issue_blocked"]
     );
     assert_eq!(
-        at_limits.model.view.holds,
+        at_limits.model.holds,
         BTreeSet::from([HoldReason::Question])
     );
     assert_eq!(
         at_limits.model.questions,
-        [QuestionCategory::RepeatedFailure]
+        BTreeSet::from([HeldQuestion::Of(QuestionCategory::RepeatedFailure)])
     );
     let problems = super::step::check(&at_limits);
     assert!(problems.is_empty(), "{problems:?}");
@@ -2481,7 +2532,7 @@ fn the_answer_to_needs_validation_of_a_tally_runs_review_again() {
     );
     assert_eq!(found.state, at_step(IssueStep::Review));
     assert_eq!(recorded(&found), ["issue_unblocked"]);
-    assert!(found.model.view.holds.is_empty());
+    assert!(found.model.holds.is_empty());
 }
 
 #[test]
@@ -2503,15 +2554,12 @@ fn an_unblock_that_names_no_hold_removes_every_hold_a_person_may_remove() {
             ]);
             n.hold = None;
         },
-        |m| m.questions = vec![QuestionCategory::Decision],
+        |m| m.questions = BTreeSet::from([HeldQuestion::Of(QuestionCategory::Decision)]),
     );
     assert_eq!(found.row, TransitionId::I32);
     assert_eq!(found.state, at_step(IssueStep::Build));
-    assert_eq!(
-        found.model.view.holds,
-        BTreeSet::from([HoldReason::Question])
-    );
-    assert!(found.model.closed.is_none());
+    assert_eq!(found.model.holds, BTreeSet::from([HoldReason::Question]));
+    assert!(found.model.closed_pull_request.is_none());
     assert!(found.problems.is_empty(), "{:?}", found.problems);
 }
 
@@ -2545,7 +2593,7 @@ fn an_expired_lease_of_a_dispatch_counts_a_failed_attempt() {
             "artifact_status_changed"
         ]
     );
-    assert!(!counted.model.view.dispatch_open && !counted.model.view.checked_out);
+    assert!(!counted.model.dispatch_open && !counted.model.checked_out);
     let idle = lease(0, false);
     assert_eq!(
         recorded(&idle),
@@ -2565,8 +2613,193 @@ fn an_expired_lease_of_a_dispatch_counts_a_failed_attempt() {
             "issue_blocked"
         ]
     );
-    assert!(limits.model.view.holds.contains(&HoldReason::Question));
-    assert_eq!(limits.model.questions, [QuestionCategory::RepeatedFailure]);
+    assert!(limits.model.holds.contains(&HoldReason::Question));
+    assert_eq!(
+        limits.model.questions,
+        BTreeSet::from([HeldQuestion::Of(QuestionCategory::RepeatedFailure)])
+    );
     let problems = super::step::check(&limits);
     assert!(problems.is_empty(), "{problems:?}");
+}
+
+#[test]
+fn an_unblock_of_a_closed_pull_request_closes_the_dispatch_with_its_items_due() {
+    // Table Holds, `pull_request_closed` removed by an approver: the move to `build` closes the
+    // open dispatch (R75), and with it `items_due`, which belongs to that dispatch (R70).
+    use wayloop_schemas::state::HoldReason;
+    let found = step_after(
+        at_step(IssueStep::Review),
+        InputKind::HoldsInput,
+        |i, n| {
+            Dim::Heads.set(6 + 4 + 1, i, n);
+            i.pull_request = None;
+            i.dispatch_open = true;
+            i.items_due = BTreeSet::from([0]);
+            i.holds = BTreeSet::from([HoldReason::PullRequestClosed]);
+            n.hold = Some(HoldReason::PullRequestClosed);
+        },
+        |_| {},
+    );
+    assert_eq!(found.row, TransitionId::I32);
+    assert_eq!(found.state, at_step(IssueStep::Build));
+    assert!(!found.model.dispatch_open);
+    assert!(found.model.items_due.is_empty());
+}
+
+#[test]
+fn a_claim_clears_the_awaited_lane() {
+    // The field `awaited_lane` is cleared by the next `checkout_acquired` of the issue (R85;
+    // section Machines and state), for the first claim (I1) and a later one (I2) alike.
+    for source in [Source::Issue(IssueState::Open), at_step(IssueStep::Build)] {
+        let found = step_after(
+            source,
+            InputKind::Input(InputName::ClaimRequested),
+            |_, _| {},
+            |m| m.awaited_lane = true,
+        );
+        assert!(found.model.checked_out);
+        assert!(!found.model.awaited_lane, "{source:?}");
+    }
+}
+
+#[test]
+fn the_derived_command_items_are_defined_by_the_first_merge_only() {
+    // I16 with a required check (section Checklists, Later passes): while a `command` item of
+    // `review` is defined, the items are checked and confirmed, not defined again.
+    let run = InputKind::Input(InputName::PullRequestChecksCompleted);
+    let found = step_after(
+        at_step(IssueStep::PullRequest),
+        run,
+        |i, n| {
+            green_at(i, n);
+            i.items.push(ItemView {
+                phase: CyclePhase::Review,
+                kind: EvidenceKind::Command,
+                state: ItemState::Checked,
+                checked_by: None,
+                checked_at: Some(IssueStep::Build),
+            });
+        },
+        |_| {},
+    );
+    assert_eq!(found.row, TransitionId::I16);
+    assert_eq!(
+        recorded(&found),
+        [
+            "pull_request_checks_completed",
+            "checklist_item_checked",
+            "checklist_item_confirmed",
+            "gate_opened"
+        ]
+    );
+    let commands = found
+        .model
+        .items
+        .iter()
+        .filter(|i| i.phase == CyclePhase::Review && i.kind == EvidenceKind::Command)
+        .count();
+    assert_eq!(commands, 1);
+}
+
+#[test]
+fn a_result_of_pull_request_with_a_head_pending_chains_no_row_of_the_checks() {
+    // I44 (second counter-review B5): while `head_pending` is true, the result of the
+    // `pull_request` step applies no row of the checks, even at `verified_head`.
+    let completed = InputKind::StepResult(crate::state::transitions::ResultOutcome::Completed);
+    let found = step_after(
+        at_step(IssueStep::PullRequest),
+        completed,
+        |i, n| {
+            green_at(i, n);
+            i.pull_request_pass_completed = false;
+            Dim::Dispatch.set(1, i, n);
+            if let Some(pr) = i.pull_request.as_mut() {
+                pr.head_pending = true;
+            }
+        },
+        |_| {},
+    );
+    assert_eq!(found.row, TransitionId::I44);
+    assert_eq!(found.state, at_step(IssueStep::PullRequest));
+    assert_eq!(found.applied.len(), 1);
+    // The clause of B5 is evaluated, at `verified_head`, and does not hold.
+    assert!(found.clauses.contains(&(
+        TransitionId::I44,
+        Select::Not(SelectorId::HeadPending),
+        false
+    )));
+}
+
+#[test]
+fn a_refutation_of_an_item_checked_at_review_keeps_the_verified_head() {
+    // I52: a lens refutes an item that a lens checked at `review`: the issue stays at `review`
+    // with `verified_head`, which only a return before `verify` clears, and no attempt is
+    // counted.
+    let found = refuted_at_review(2, |m| {
+        if let Some(item) = m.items.get_mut(2) {
+            item.checked_at = Some(IssueStep::Review);
+        }
+    });
+    assert_eq!(found.row, TransitionId::I52);
+    assert_eq!(found.state, at_step(IssueStep::Review));
+    assert!(found.model.verified_head.is_some());
+    assert_eq!(found.counted, []);
+}
+
+#[test]
+fn verify_skips_review_by_the_tier_of_the_changed_paths_at_the_head_it_verified() {
+    // R25 and I10: the skip of `review` reads the tier at the head that `verify` passed, from
+    // the changed paths recorded there, and not the tier at the recorded head, which the merge
+    // waiver reads; a tier the policy lets skip `review` skips it as `small` does.
+    let verification = InputKind::Input(InputName::VerificationResult);
+    let verified = |at_paths: RiskTier, at_recorded: RiskTier| {
+        step_after(
+            at_step(IssueStep::Verify),
+            verification,
+            |i, n| {
+                Dim::Dispatch.set(1, i, n);
+                Dim::VerificationPassed.set(1, i, n);
+                // No pull request, the result at H1, the changed paths at H1.
+                Dim::Heads.set(1, i, n);
+                i.changed_paths_at = n.head;
+                i.items.clear();
+                i.tier = at_recorded;
+                i.review_skipped_by_tier = at_paths == RiskTier::Small;
+            },
+            |_| {},
+        )
+    };
+    let skipped = verified(RiskTier::Small, RiskTier::Substantial);
+    assert_eq!(skipped.row, TransitionId::I10);
+    assert_eq!(skipped.state, at_step(IssueStep::PullRequest));
+    let kept = verified(RiskTier::Substantial, RiskTier::Small);
+    assert_eq!(kept.row, TransitionId::I10);
+    assert_eq!(kept.state, at_step(IssueStep::Review));
+}
+
+#[test]
+fn an_unblock_of_a_closed_pull_request_never_moves_the_issue_forward() {
+    // Table Holds, `pull_request_closed` removed by an approver (#48, decided by the orchestrator
+    // under the rule of #359 on 2026-12-19): `build` from `build` or a later state, otherwise the
+    // step the issue is at, as after I52 returned it to `checklist`.
+    use wayloop_schemas::state::HoldReason;
+    let unblock = |step: IssueStep| {
+        step_after(
+            at_step(step),
+            InputKind::HoldsInput,
+            |i, n| {
+                Dim::Heads.set(6 + 4 + 1, i, n);
+                i.holds = BTreeSet::from([HoldReason::PullRequestClosed]);
+                n.hold = Some(HoldReason::PullRequestClosed);
+            },
+            |_| {},
+        )
+    };
+    let back = unblock(IssueStep::Checklist);
+    assert_eq!(back.row, TransitionId::I32);
+    assert_eq!(back.state, at_step(IssueStep::Checklist));
+    assert!(back.model.closed_pull_request.is_none());
+    assert!(back.model.holds.is_empty());
+    let later = unblock(IssueStep::Review);
+    assert_eq!(later.state, at_step(IssueStep::Build));
 }

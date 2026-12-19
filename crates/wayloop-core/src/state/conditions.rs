@@ -73,7 +73,7 @@ impl ConditionId {
     pub fn holds(self, issue: &IssueView, input: &InputView) -> bool {
         let recorded = issue.recorded_head();
         match self {
-            Self::NewHead => input.head.is_some_and(|h| recorded != Some(h)),
+            Self::NewHead => differs_from(input.head, recorded),
             Self::StaleHead => input
                 .head
                 .is_some_and(|h| issue.in_heads(h) && recorded != Some(h)),
@@ -124,6 +124,14 @@ fn checks_after<'a>(
         .is_some_and(|head| input.is_check_run_at(head));
     let run: &[Option<CheckConclusion>] = if applies { &input.run } else { &[] };
     after_run(&issue.checks, run)
+}
+
+/// Whether `head` names a head and it differs from `recorded`: the comparison of `new_head`,
+/// written once, which I26 also makes against the pull request kept in `closed_pull_request`
+/// ([`SelectorId::ReopensAtANewHead`](super::selectors::SelectorId::ReopensAtANewHead)).
+#[must_use]
+pub(crate) fn differs_from(head: Option<Head>, recorded: Option<Head>) -> bool {
+    head.is_some_and(|h| recorded != Some(h))
 }
 
 /// The conclusions of `held`, one per required check, after a run that reports `run`: a check

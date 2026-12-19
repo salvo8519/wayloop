@@ -9,8 +9,12 @@
 //!
 //! The rows are the specification as written. A column that names several outcomes holds them
 //! all: `to` lists every target a row can reach and `records` every event and chained row, each
-//! as the column writes it, in order; which of them applies is decided by the predicates of task
-//! T15. The project transitions are outside the slice ([`LAST_PROJECT_ROW`]) and the retired row
+//! as the column writes it, in order. Which of them applies is held by the table too, as a clause
+//! of the selection evaluated by the predicates of task T15: a target under a clause
+//! ([`Target::When`]), an effect ([`Effect::If`]) and a record ([`Record::If`],
+//! [`Record::IfReached`]), and `issue_unblocked` under the one rule of R31 ([`unblocks`]), so
+//! that `decide`, `apply` and the model of the explorer read one table and restate no clause
+//! (#358, review of the step of the effects, 2026-12-19; task T5). The project transitions are outside the slice ([`LAST_PROJECT_ROW`]) and the retired row
 //! I40 is absent from the table ([`RETIRED`]); a retired row keeps its number, which is never
 //! reused (decided by the maintainer on 2026-11-28, final check 6).
 
@@ -31,7 +35,7 @@ use wayloop_schemas::event::machine::{
     StepRetried, StepStarted,
 };
 use wayloop_schemas::event::{EventKind, Payload};
-use wayloop_schemas::state::{GateKind, HoldReason, IssueState};
+use wayloop_schemas::state::{EvidenceKind, GateKind, HoldReason, IssueState, QuestionCategory};
 
 use super::conditions::ConditionId;
 use super::guards::{GuardId, HOLDS_TABLE, READY, subject_guards};
@@ -390,16 +394,22 @@ pub enum Guard {
     Subject,
 }
 
-/// A target of a row: the state it leaves the issue, the session or the gate in.
+/// A target of a row: the state it leaves the issue, the session or the gate in. A row whose
+/// column To names several targets holds each; the first [`Target::When`] whose clause holds on
+/// the views before the row is the one taken, and otherwise its one other target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     /// The state does not change.
     Same,
     /// An `issue_state`.
     Issue(IssueState),
+    /// The `issue_state`, when the clause holds: the target that the column To writes under a
+    /// condition ("`checklist` when the tier skips it", I6).
+    When(Select, IssueState),
     /// The step that checked the earliest refuted item (I52).
     RefutedStep,
-    /// The target of the table Holds, computed at the removal (I32).
+    /// The target of the table Holds, computed at the removal (I32), after the effects of the
+    /// row.
     HoldsTarget,
     /// The state of the row that the observation selects without the selector of this row
     /// (I53).
@@ -424,10 +434,21 @@ pub enum Effect {
     DispatchClosed,
     /// The dispatch is closed by another input and kept in `cancelled_dispatches` (R75).
     DispatchCancelled,
-    /// A hold of the reason is entered.
+    /// A hold of the reason is entered; a hold `question` is entered by [`Effect::Question`],
+    /// which names its question.
     Hold(HoldReason),
-    /// The hold of the reason is removed.
+    /// The hold `question` is entered with the question of [`Asked`] (table Questions; a hold is
+    /// keyed by its gate, so each question is held apart).
+    Question(Asked),
+    /// The hold `reconciliation_required` is entered with the code `status_change_unapproved`
+    /// (R79, I53), which a later observation removes (I43, I48, I50) and whose removal by a
+    /// person records the approval of the changes (I32).
+    StatusChangeHeld,
+    /// The hold of the reason is removed, with the code of a hold `reconciliation_required`.
     HoldRemoved(HoldReason),
+    /// The question of I46 withdrawn (`review_left`), and the hold `question` removed when no
+    /// other question remains (I43, I48).
+    NoUnitQuestionWithdrawn,
     /// The hold that the input names is removed (I26, I32).
     NamedHoldRemoved,
     /// Every hold is cleared.
@@ -479,8 +500,31 @@ pub enum Effect {
     ItemsReopened,
     /// The review step abandoned and `panel_repeated` cleared (I52).
     ReviewAbandoned,
-    /// The resumption of R91 (I2).
+    /// The resumption of R91 (I2): `verified_head` cleared and the items of `development` and
+    /// `review` reopened, under the clause of the row.
     BaseResumed,
+    /// `base_moved` cleared (I2).
+    BaseMovedCleared,
+    /// `awaited_lane` cleared by the `checkout_acquired` of a claim (I1, I2; section Machines and
+    /// state, field `awaited_lane`).
+    AwaitedLaneCleared,
+    /// The derived items of the phase `review` of the kind confirmed, defined first while the
+    /// checklist holds none of that kind (section Checklists, Later passes): the `requirement`
+    /// items at the last lens (I13), the `command` items when the checks are green (I16, I17).
+    ReviewItemsConfirmed(EvidenceKind),
+    /// `attempt` set to 1 and `failures` reset (table Holds: the answer `retry`, the removal of
+    /// `stopped_by_policy`).
+    AttemptsReset,
+    /// `retries` and the repetition of the panel reset (table Holds: the removal of
+    /// `executor_failure`, R23).
+    RetriesReset,
+    /// `turns` below their limit, which the `limits_set` that removes the hold `turn_limit`
+    /// raised above them (table Holds, R28).
+    TurnsBelowLimit,
+    /// `awaited_lane` set to the lane of the question (table Holds: the answer `wait`, R85).
+    AwaitedLaneSet,
+    /// `no_unit_acknowledged` set (table Holds: the answer to the question of I46, R49).
+    NoUnitAcknowledged,
     /// The lease of the session extended (S4).
     LeaseExtended,
     /// The effects apply to one input of the row only, as its column To writes "for a
@@ -491,6 +535,17 @@ pub enum Effect {
     /// selection, which `decide` evaluates as it evaluates a selector: the hold of an unlinked
     /// pull request (I15), under the same clause as the records it goes with.
     If(Select, &'static [Effect]),
+}
+
+/// The question of a hold `question` that a row enters (table Questions).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// A question of the category, opened by the engine (I12, I37, I38, I53).
+    Category(QuestionCategory),
+    /// The question that the result raises, of the category it names (I27).
+    RaisedByTheResult,
+    /// The question of I46, that the task has no coverage unit.
+    NoCoverageUnit,
 }
 
 /// An entry of the column Recorded: an event, or the events of another row.
@@ -522,12 +577,116 @@ pub enum Record {
     /// The artifact transitions of R43.
     ArtifactTransitions,
     /// The records of the column Recorded written under a condition of the selection, which
-    /// `decide` evaluates as it evaluates a selector (I15).
+    /// `decide` evaluates as it evaluates a selector, on the views before the row (I15).
     If(Select, &'static [Record]),
+    /// The records written under a condition of the state that the input has reached where the
+    /// column Recorded names them, after the effects of the row and of the rows recorded before
+    /// them: the row of the checks of I26 "at `pull_request` with no dispatch", after the row of
+    /// a moved head and the move of R49.
+    IfReached(Select, &'static [Record]),
+    /// The move of R49 at the removal of the last hold (table Holds, I26, I32), which reaches
+    /// `pull_request` whatever the target of the row: while
+    /// `no_unit_acknowledged` is set and the issue is at `review` with no hold left,
+    /// `step_completed` of `review`, the issue to `pull_request` and
+    /// `pull_request_pass_completed` cleared.
+    MoveOfR49,
     /// The records of the column Recorded for one input of the row only, as [`Effect::ForInput`]
     /// for the effects: `result_rejected` for a refused result and `step_retried` for an
     /// `executor_failure` (I28, I29).
     ForInput(InputKind, &'static [Record]),
+}
+
+/// Every entry of `records`, those under a clause or an input included, in order: the one
+/// traversal of a column Recorded.
+#[must_use]
+pub fn records_flat(records: &'static [Record]) -> Vec<&'static Record> {
+    let mut out = Vec::new();
+    for r in records {
+        out.push(r);
+        if let Record::If(_, inner) | Record::IfReached(_, inner) | Record::ForInput(_, inner) = r {
+            out.extend(records_flat(inner));
+        }
+    }
+    out
+}
+
+/// Every effect of `effects`, those under a clause or an input included, in order: the one
+/// traversal of the effects of a column To.
+#[must_use]
+pub fn effects_flat(effects: &[Effect]) -> Vec<Effect> {
+    let mut out = Vec::new();
+    for e in effects {
+        out.push(*e);
+        if let Effect::If(_, inner) | Effect::ForInput(_, inner) = e {
+            out.extend(effects_flat(inner));
+        }
+    }
+    out
+}
+
+impl Effect {
+    /// The hold the effect enters, if it enters one.
+    #[must_use]
+    pub const fn entered_hold(self) -> Option<HoldReason> {
+        match self {
+            Self::Hold(reason) => Some(reason),
+            Self::Question(_) => Some(HoldReason::Question),
+            Self::StatusChangeHeld => Some(HoldReason::ReconciliationRequired),
+            Self::CheckedOut
+            | Self::Released
+            | Self::DispatchOpened
+            | Self::DispatchClosed
+            | Self::DispatchCancelled
+            | Self::HoldRemoved(_)
+            | Self::NoUnitQuestionWithdrawn
+            | Self::NamedHoldRemoved
+            | Self::HoldsCleared
+            | Self::AttemptPlusOne
+            | Self::RetriesPlusOne
+            | Self::AgentQuestionsPlusOne
+            | Self::ItemsDueSet
+            | Self::FailuresReset
+            | Self::HeadRecorded
+            | Self::HeadPending
+            | Self::HeadPendingCleared
+            | Self::ChecksUpdated
+            | Self::PendingChecksKept
+            | Self::SeenChecksKept
+            | Self::VerifiedHeadSet
+            | Self::VerifiedHeadCleared
+            | Self::PullRequestRecorded
+            | Self::PullRequestClosedKept
+            | Self::ClosedPullRequestRestored
+            | Self::ClosedPullRequestDropped
+            | Self::PullRequestStepCompleted
+            | Self::PullRequestPassCompleted
+            | Self::PullRequestPassCleared
+            | Self::ChangedPathsRecorded
+            | Self::ItemsReopened
+            | Self::ReviewAbandoned
+            | Self::BaseResumed
+            | Self::BaseMovedCleared
+            | Self::AwaitedLaneCleared
+            | Self::ReviewItemsConfirmed(_)
+            | Self::AttemptsReset
+            | Self::RetriesReset
+            | Self::TurnsBelowLimit
+            | Self::AwaitedLaneSet
+            | Self::NoUnitAcknowledged
+            | Self::LeaseExtended
+            | Self::ForInput(..)
+            | Self::If(..) => None,
+        }
+    }
+}
+
+/// R31: whether a row records `issue_unblocked`, which the rows that list it record last, by the
+/// row of the input and never by a row it chains, when the input removed the last hold of the
+/// issue: the issue held one before the input (`held_before`) and holds none now (`held`). The one
+/// rule of every row that lists the event, read by `decide` and by the model of the explorer.
+#[must_use]
+pub const fn unblocks(chained: bool, held_before: bool, held: bool) -> bool {
+    !chained && held_before && !held
 }
 
 /// The rows a row is evaluated before.
@@ -579,6 +738,88 @@ impl Transition {
             .iter()
             .map(|guard| Guard::Check(*guard))
             .chain(self.guards.iter().copied())
+    }
+
+    /// Every clause of the columns To and Recorded of the row, each once: those of its targets,
+    /// its effects and its records, at any depth.
+    #[must_use]
+    pub fn clauses(&self) -> Vec<Select> {
+        let targets = self.to.iter().filter_map(|t| match t {
+            Target::When(c, _) => Some(*c),
+            Target::Same
+            | Target::Issue(_)
+            | Target::RefutedStep
+            | Target::HoldsTarget
+            | Target::SelectedRow
+            | Target::Session(_)
+            | Target::Gate(_) => None,
+        });
+        let effects = effects_flat(self.effects).into_iter().filter_map(|e| {
+            if let Effect::If(c, _) = e {
+                Some(c)
+            } else {
+                None
+            }
+        });
+        let records = records_flat(self.records).into_iter().filter_map(|r| {
+            if let Record::If(c, _) | Record::IfReached(c, _) = r {
+                Some(*c)
+            } else {
+                None
+            }
+        });
+        let mut out: Vec<Select> = Vec::new();
+        for c in targets.chain(effects).chain(records) {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// Whether the effects of the row count an attempt for `input` taken as `on` in `source`:
+    /// [`Effect::AttemptPlusOne`], at its top or under the clauses and inputs that hold.
+    #[must_use]
+    pub fn counts_attempt(
+        &self,
+        source: Source,
+        on: InputKind,
+        issue: &IssueView,
+        input: &InputView,
+    ) -> bool {
+        fn walk(
+            effects: &[Effect],
+            source: Source,
+            on: InputKind,
+            issue: &IssueView,
+            input: &InputView,
+        ) -> bool {
+            effects.iter().any(|e| {
+                if let Effect::ForInput(kind, inner) = e {
+                    *kind == on && walk(inner, source, on, issue, input)
+                } else if let Effect::If(clause, inner) = e {
+                    clause.holds(source, on, issue, input) && walk(inner, source, on, issue, input)
+                } else {
+                    *e == Effect::AttemptPlusOne
+                }
+            })
+        }
+        walk(self.effects, source, on, issue, input)
+    }
+
+    /// R27, I12: whether the row, taken for `input` as `on` in `source`, is decided by I12 with
+    /// itself as the failing row: it counts an attempt and the limits of R27 are reached.
+    #[must_use]
+    pub fn fails_at_the_limits(
+        &self,
+        source: Source,
+        on: InputKind,
+        issue: &IssueView,
+        input: &InputView,
+    ) -> bool {
+        self.id != TransitionId::I12
+            && issue.counters.attempts_at_limit
+            && self.counts_attempt(source, on, issue, input)
     }
 
     /// Whether the row takes `on`: its column Input names it, or names any observation and
@@ -789,7 +1030,7 @@ pub mod pending {
 }
 
 /// An issue state of a step.
-const fn at(step: IssueStep) -> IssueState {
+pub(crate) const fn at(step: IssueStep) -> IssueState {
     IssueState::Step(step)
 }
 
@@ -982,6 +1223,108 @@ const UNLINKED_RECORDS: &[Record] = &[ev!(ReconciliationRequired), ev!(IssueBloc
 /// selects, then `issue_unblocked`.
 const LINKED_RECORDS: &[Record] = &[Record::ChainOneOf(ROW_OF_THE_CHECKS), ev!(IssueUnblocked)];
 
+// The clauses of the columns To and Recorded (#358, review of the step of the effects,
+// 2026-12-19; task T5), each named once and cited by the rows that write it. The records under
+// a clause are named constants, since nested slices of `Record` cannot be built inside the table
+// on the minimum supported Rust version.
+
+/// I10: `verify` skips `review` (R25, R72).
+const REVIEW_SKIPPED: Select = Select::Is(SelectorId::ReviewSkipped);
+/// I12, the answer `retry`, the removal of `stopped_by_policy` and of `pull_request_closed`: the
+/// issue is at `build` or a later state, never moved forward (#359).
+pub(crate) const AT_BUILD_OR_LATER: Select = Select::Is(SelectorId::AtBuildOrLater);
+/// I2: the resumption of R91 applies (`base_moved`, released without a pull request, at `build`
+/// or later).
+const RESUMES: Select = Select::Is(SelectorId::ResumesFromBase);
+/// I13: the result is of the last lens, which moves the issue to `pull_request`.
+const LAST_LENS: Select = Select::Is(SelectorId::LastLens);
+/// I16, I17: the recorded policy lists a required check.
+const CHECKS_LISTED: Select = Select::Is(SelectorId::RequiredChecksListed);
+/// I20, I15, I26: the issue is at `merge`.
+const AT_MERGE: Select = Select::Is(SelectorId::AtMerge);
+/// I22, I25, I39: the merge gate is pending.
+const MERGE_GATE_PENDING: Select = Select::Is(SelectorId::MergeGatePending);
+/// I24, I34: a gate of the issue is pending.
+const A_GATE_PENDING: Select = Select::Is(SelectorId::GatePending);
+/// I24, I25, I34, I44: the issue is checked out.
+const CHECKED_OUT: Select = Select::Is(SelectorId::CheckedOut);
+/// I43, I48: the question of I46 is pending.
+const NO_UNIT_QUESTION: Select = Select::Is(SelectorId::NoUnitQuestionPending);
+/// I43, I48, I50: the hold `reconciliation_required` has the code `status_change_unapproved`.
+const STATUS_CHANGE_HOLD: Select = Select::Is(SelectorId::StatusChangeHold);
+/// I31: the expired lease closes a dispatch.
+const DISPATCH_OPEN: Select = Select::Is(SelectorId::DispatchIsOpen);
+/// I52: the refuted item was checked by `build`.
+const REFUTED_AT_BUILD: Select = Select::Is(SelectorId::RefutedAtBuild);
+/// I32: the answer `rebuild` to a question `lane_overlap`.
+const REBUILDS: Select = Select::Is(SelectorId::Rebuilds);
+/// I53: an unapproved status change (R79).
+const STATUS_CHANGE: Select = Select::Is(SelectorId::StatusChangeUnapproved);
+/// I53: a lane overlap whose question is asked (R85).
+const OVERLAP_ASKED: Select = Select::Is(SelectorId::LaneOverlapAsked);
+
+/// The record of the items of a lens, defined once for I13 and I16 (a constant, not a nested
+/// borrow, so that the minimum supported Rust version evaluates it at compile time).
+const ITEMS_DEFINED: &[Record] = &[ev!(ChecklistItemsDefined)];
+/// I13 at the last lens: `checklist_items_defined` while no `requirement` item of `review` is
+/// defined, then the check and the confirmation of those items.
+const REVIEW_REQUIREMENTS: &[Record] = &[
+    Record::If(
+        Select::Not(SelectorId::ReviewRequirementsDefined),
+        ITEMS_DEFINED,
+    ),
+    ev!(ChecklistItemChecked),
+    ev!(ChecklistItemConfirmed),
+];
+/// I16 with a required check: `checklist_items_defined` while no `command` item of `review` is
+/// defined, then the check and the confirmation of those items.
+const REVIEW_COMMANDS: &[Record] = &[
+    Record::If(
+        Select::Not(SelectorId::ReviewCommandsDefined),
+        ITEMS_DEFINED,
+    ),
+    ev!(ChecklistItemChecked),
+    ev!(ChecklistItemConfirmed),
+];
+/// `pull_request_review_submitted`, when it is the input (I19).
+const REVIEW_SUBMITTED: &[Record] = &[ev!(PullRequestReviewSubmitted)];
+/// `pull_request_checks_completed`, for a check run (I23).
+const CHECK_RUN: &[Record] = &[ev!(PullRequestChecksCompleted)];
+/// `approval_recorded` with the status changes of the hold it removes (I32, R79).
+const APPROVED: &[Record] = &[ev!(ApprovalRecorded)];
+/// `reconciliation_required` (`status_change_unapproved`) (I53).
+const RECONCILIATION: &[Record] = &[ev!(ReconciliationRequired)];
+/// `gate_opened` (`lane_overlap`) (I53).
+const OPENED: &[Record] = &[ev!(GateOpened)];
+/// `issue_blocked`, once (I53).
+const BLOCKED: &[Record] = &[ev!(IssueBlocked)];
+/// `gate_waived` and the events of its resolution (I53, R85).
+const WAIVED_OVERLAP: &[Record] = &[ev!(GateWaived), Record::ResolutionEvents];
+/// `gate_withdrawn`, under the clause of the row that records it.
+const WITHDRAWN: &[Record] = &[ev!(GateWithdrawn)];
+/// `checkout_released`, if checked out (I24, I25, I34, I44).
+const RELEASED: &[Record] = &[ev!(CheckoutReleased)];
+/// `attempt_failed`, under the clause of the row that counts the attempt (I31, I32, I52).
+const FAILED: &[Record] = &[ev!(AttemptFailed)];
+/// I44: the row of the checks, only with no head pending.
+const CHECKS_WITHOUT_HEAD_PENDING: &[Record] = &[Record::If(
+    Select::Not(SelectorId::HeadPending),
+    &[Record::ChainOneOf(ROW_OF_THE_CHECKS)],
+)];
+/// I26: the row that the restored pull request and its checks select.
+const ROW_OF_THE_REOPENED_CHECKS: &[Record] = &[Record::ChainOneOf(&[
+    T::I12,
+    T::I16,
+    T::I17,
+    T::I20,
+    T::I39,
+    T::I51,
+    T::I54,
+])];
+/// I53, both facts: the clause of `issue_blocked`, recorded once when the input enters a hold
+/// (#358, decided by the maintainer on 2026-12-18).
+pub(crate) const ENTERS_A_HOLD: Select = Select::Any(&[STATUS_CHANGE, OVERLAP_ASKED]);
+
 /// The transition table of the slice: the rows of the tables Issue transitions, Session
 /// transitions and Gate transitions of SPEC-0002, in that order (R54).
 pub const TRANSITIONS: &[Transition] = &[
@@ -999,7 +1342,7 @@ pub const TRANSITIONS: &[Transition] = &[
         input: &[InputKind::Input(In::ClaimRequested)],
         guards: &[Guard::Check(G::SessionOpen), Guard::Ready],
         to: &[to(IssueStep::Claim)],
-        effects: &[Effect::CheckedOut],
+        effects: &[Effect::CheckedOut, Effect::AwaitedLaneCleared],
         records: &[ev!(CheckoutAcquired), Record::ArtifactTransitions],
         ..ROW
     },
@@ -1008,8 +1351,13 @@ pub const TRANSITIONS: &[Transition] = &[
         from: N_EXCEPT_OPEN,
         input: &[InputKind::Input(In::ClaimRequested)],
         guards: &[Guard::OfRow(T::I1)],
-        to: &[Target::Same, to(IssueStep::Build)],
-        effects: &[Effect::CheckedOut, Effect::BaseResumed],
+        to: &[Target::Same, Target::When(RESUMES, at(IssueStep::Build))],
+        effects: &[
+            Effect::CheckedOut,
+            Effect::If(RESUMES, &[Effect::BaseResumed]),
+            Effect::BaseMovedCleared,
+            Effect::AwaitedLaneCleared,
+        ],
         records: &[ev!(CheckoutAcquired), ev!(ArtifactStatusChanged)],
         ..ROW
     },
@@ -1029,7 +1377,13 @@ pub const TRANSITIONS: &[Transition] = &[
             Guard::Check(G::PathsAtVerifiedHead),
             Guard::Check(G::StepBudgetAvailable),
         ],
-        effects: &[Effect::DispatchOpened, Effect::ItemsDueSet],
+        effects: &[
+            Effect::DispatchOpened,
+            Effect::If(
+                Select::Is(SelectorId::ReviewRequested),
+                &[Effect::ItemsDueSet],
+            ),
+        ],
         records: &[ev!(StepStarted)],
         ..ROW
     },
@@ -1061,7 +1415,13 @@ pub const TRANSITIONS: &[Transition] = &[
             Guard::Check(G::ResultSchemaValid),
             Guard::Check(G::PhaseItemsChecked),
         ],
-        to: &[to(IssueStep::CounterReview), to(IssueStep::Checklist)],
+        to: &[
+            to(IssueStep::CounterReview),
+            Target::When(
+                Select::Is(SelectorId::CounterReviewSkipped),
+                at(IssueStep::Checklist),
+            ),
+        ],
         ..COMPLETES_AN_EXECUTOR_STEP
     },
     Transition {
@@ -1107,11 +1467,14 @@ pub const TRANSITIONS: &[Transition] = &[
             Guard::Check(G::ChecksReported),
         ],
         conditions: &[C::StaleHead, C::MovedAfterVerify],
-        to: &[to(IssueStep::PullRequest), to(IssueStep::Review)],
+        to: &[
+            Target::When(REVIEW_SKIPPED, at(IssueStep::PullRequest)),
+            to(IssueStep::Review),
+        ],
         effects: &[
             Effect::DispatchClosed,
             Effect::VerifiedHeadSet,
-            Effect::PullRequestPassCleared,
+            Effect::If(REVIEW_SKIPPED, &[Effect::PullRequestPassCleared]),
             Effect::FailuresReset,
         ],
         records: &[
@@ -1142,8 +1505,13 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[Select::Is(Sel::AttemptLimitsReached)],
         guards: &[Guard::OfFailingRow],
         conditions: &[C::VerifiedHeadUnpublished, C::RequiredCheckFailed],
-        to: &[to(IssueStep::Build), Target::Same],
-        effects: &[Effect::Hold(HoldReason::Question)],
+        to: &[
+            Target::When(AT_BUILD_OR_LATER, at(IssueStep::Build)),
+            Target::Same,
+        ],
+        effects: &[Effect::Question(Asked::Category(
+            QuestionCategory::RepeatedFailure,
+        ))],
         records: &[
             Record::FailingRowThrough(<AttemptFailed as Payload>::KIND),
             ev!(GateOpened),
@@ -1164,16 +1532,26 @@ pub const TRANSITIONS: &[Transition] = &[
             Guard::Check(G::VerdictTreeClean),
         ],
         conditions: &[C::MovedAfterVerify],
-        to: &[to(IssueStep::Review), to(IssueStep::PullRequest)],
-        effects: &[Effect::DispatchClosed, Effect::PullRequestPassCleared],
+        to: &[
+            to(IssueStep::Review),
+            Target::When(LAST_LENS, at(IssueStep::PullRequest)),
+        ],
+        effects: &[
+            Effect::DispatchClosed,
+            Effect::If(
+                LAST_LENS,
+                &[
+                    Effect::PullRequestPassCleared,
+                    Effect::ReviewItemsConfirmed(EvidenceKind::Requirement),
+                ],
+            ),
+        ],
         records: &[
             ev!(ExecutorCallRecorded),
             ev!(RulingRecorded),
             Record::ChecklistEvents,
             ev!(CoverageVerdict),
-            ev!(ChecklistItemsDefined),
-            ev!(ChecklistItemChecked),
-            ev!(ChecklistItemConfirmed),
+            Record::If(LAST_LENS, REVIEW_REQUIREMENTS),
             ev!(StepCompleted),
             Record::Chain(T::I39),
         ],
@@ -1210,7 +1588,10 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::Not(Sel::PullRequestRecorded),
             Select::Is(Sel::ObservedHeadIsVerified),
         ],
-        to: &[Target::Same, to(IssueStep::PullRequest)],
+        to: &[
+            Target::Same,
+            Target::When(AT_MERGE, at(IssueStep::PullRequest)),
+        ],
         effects: &[
             Effect::PullRequestRecorded,
             Effect::HeadRecorded,
@@ -1244,12 +1625,16 @@ pub const TRANSITIONS: &[Transition] = &[
             C::RequiredChecksGreen,
         ],
         to: &[to(IssueStep::Merge)],
-        effects: &[Effect::ChecksUpdated],
+        effects: &[
+            Effect::ChecksUpdated,
+            Effect::If(
+                CHECKS_LISTED,
+                &[Effect::ReviewItemsConfirmed(EvidenceKind::Command)],
+            ),
+        ],
         records: &[
             ev!(PullRequestChecksCompleted),
-            ev!(ChecklistItemsDefined),
-            ev!(ChecklistItemChecked),
-            ev!(ChecklistItemConfirmed),
+            Record::If(CHECKS_LISTED, REVIEW_COMMANDS),
             ev!(GateOpened),
         ],
         ..ROW
@@ -1268,7 +1653,12 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         conditions: &[C::AtVerifiedHead, C::RequiredChecksGreen],
         to: &[to(IssueStep::Merge)],
-        effects: &[Effect::ChecksUpdated],
+        // The merge gate is waived only while the policy lists a required check (R78), so the
+        // condition of the checklist events of I16 always holds here.
+        effects: &[
+            Effect::ChecksUpdated,
+            Effect::ReviewItemsConfirmed(EvidenceKind::Command),
+        ],
         records: &[
             ev!(PullRequestChecksCompleted),
             Record::ChecklistEventsOf(T::I16),
@@ -1322,7 +1712,10 @@ pub const TRANSITIONS: &[Transition] = &[
         to: &[to(IssueStep::Build)],
         effects: &[Effect::AttemptPlusOne],
         records: &[
-            ev!(PullRequestReviewSubmitted),
+            Record::ForInput(
+                InputKind::Input(In::PullRequestReviewSubmitted),
+                REVIEW_SUBMITTED,
+            ),
             ev!(ApprovalRecorded),
             ev!(GateResolved),
             ev!(AttemptFailed),
@@ -1348,7 +1741,7 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             ev!(PullRequestChecksCompleted),
-            ev!(GateWithdrawn),
+            Record::If(AT_MERGE, WITHDRAWN),
             ev!(AttemptFailed),
         ],
         ..ROW
@@ -1376,7 +1769,7 @@ pub const TRANSITIONS: &[Transition] = &[
         to: &[to(IssueStep::PullRequest)],
         records: &[
             ev!(PullRequestSynchronized),
-            ev!(GateWithdrawn),
+            Record::If(MERGE_GATE_PENDING, WITHDRAWN),
             Record::ChainOneOf(ROW_OF_THE_CHECKS),
         ],
         ..RECORDS_A_NEW_HEAD
@@ -1394,7 +1787,10 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         conditions: &[C::StaleHead],
         effects: &[Effect::SeenChecksKept],
-        records: &[ev!(PullRequestChecksCompleted), ev!(InputIgnored)],
+        records: &[
+            Record::ForInput(InputKind::Input(In::PullRequestChecksCompleted), CHECK_RUN),
+            ev!(InputIgnored),
+        ],
         ..ROW
     },
     Transition {
@@ -1413,8 +1809,8 @@ pub const TRANSITIONS: &[Transition] = &[
             ev!(PullRequestMerged),
             ev!(IssueDone),
             ev!(GateBypassed),
-            ev!(GateWithdrawn),
-            ev!(CheckoutReleased),
+            Record::If(A_GATE_PENDING, WITHDRAWN),
+            Record::If(CHECKED_OUT, RELEASED),
             ev!(ReconciliationRequired),
             ev!(ArtifactStatusChanged),
             Record::Event(pending::COVERAGE_STALE),
@@ -1434,8 +1830,8 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             ev!(PullRequestClosed),
-            ev!(GateWithdrawn),
-            ev!(CheckoutReleased),
+            Record::If(MERGE_GATE_PENDING, WITHDRAWN),
+            Record::If(CHECKED_OUT, RELEASED),
             ev!(IssueBlocked),
         ],
         ..ROW
@@ -1449,19 +1845,26 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::Is(Sel::ReopensClosedPullRequest),
         ],
         conditions: &[C::NewHead],
-        to: &[to(IssueStep::PullRequest), Target::Same],
+        to: &[
+            Target::When(
+                Select::All(&[AT_MERGE, Select::Not(SelectorId::ReopensAtANewHead)]),
+                at(IssueStep::PullRequest),
+            ),
+            Target::Same,
+        ],
         effects: &[
             Effect::ClosedPullRequestRestored,
             Effect::ClosedPullRequestDropped,
-            Effect::HeadRecorded,
-            Effect::HeadPendingCleared,
-            Effect::NamedHoldRemoved,
+            Effect::HoldRemoved(HoldReason::PullRequestClosed),
         ],
         records: &[
             ev!(PullRequestReopened),
             Record::MovedHeadRow,
-            ev!(StepCompleted),
-            Record::ChainOneOf(&[T::I12, T::I16, T::I17, T::I20, T::I39, T::I51, T::I54]),
+            Record::MoveOfR49,
+            Record::IfReached(
+                Select::Is(SelectorId::AtPullRequestWithoutDispatch),
+                ROW_OF_THE_REOPENED_CHECKS,
+            ),
             ev!(IssueUnblocked),
         ],
         ..ROW
@@ -1479,7 +1882,7 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         effects: &[
             Effect::DispatchClosed,
-            Effect::Hold(HoldReason::Question),
+            Effect::Question(Asked::RaisedByTheResult),
             Effect::AgentQuestionsPlusOne,
         ],
         records: &[
@@ -1544,11 +1947,11 @@ pub const TRANSITIONS: &[Transition] = &[
         effects: &[
             Effect::Released,
             Effect::DispatchCancelled,
-            Effect::AttemptPlusOne,
+            Effect::If(DISPATCH_OPEN, &[Effect::AttemptPlusOne]),
         ],
         records: &[
             ev!(CheckoutReleased),
-            ev!(AttemptFailed),
+            Record::If(DISPATCH_OPEN, FAILED),
             ev!(ArtifactStatusChanged),
         ],
         ..ROW
@@ -1559,12 +1962,17 @@ pub const TRANSITIONS: &[Transition] = &[
         input: &[InputKind::HoldsInput],
         selectors: &[Select::Is(Sel::Held)],
         guards: &[Guard::HoldsTable],
-        to: &[Target::HoldsTarget, to(IssueStep::PullRequest)],
-        effects: &[Effect::NamedHoldRemoved, Effect::AttemptPlusOne],
+        // `pull_request` is reached by the move of R49 that the row records
+        // ([`Record::MoveOfR49`]), never as the target of the row.
+        to: &[Target::HoldsTarget],
+        effects: &[
+            Effect::NamedHoldRemoved,
+            Effect::If(REBUILDS, &[Effect::AttemptPlusOne]),
+        ],
         records: &[
-            ev!(ApprovalRecorded),
-            ev!(AttemptFailed),
-            ev!(StepCompleted),
+            Record::If(Select::Is(SelectorId::StatusChangeApproved), APPROVED),
+            Record::If(REBUILDS, FAILED),
+            Record::MoveOfR49,
             Record::Chain(T::I39),
             ev!(IssueUnblocked),
         ],
@@ -1599,8 +2007,8 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             Record::Event(pending::ISSUE_SUPERSEDED),
-            ev!(CheckoutReleased),
-            ev!(GateWithdrawn),
+            Record::If(CHECKED_OUT, RELEASED),
+            Record::If(A_GATE_PENDING, WITHDRAWN),
         ],
         ..ROW
     },
@@ -1625,7 +2033,9 @@ pub const TRANSITIONS: &[Transition] = &[
         id: T::I37,
         from: N,
         input: &[InputKind::Input(In::TrackerBlockInvalid)],
-        effects: &[Effect::Hold(HoldReason::Question)],
+        effects: &[Effect::Question(Asked::Category(
+            QuestionCategory::InvalidTrackerBlock,
+        ))],
         records: &[ev!(GateOpened), ev!(IssueBlocked)],
         ..ROW
     },
@@ -1639,7 +2049,10 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::Is(Sel::TallyNeedsValidation),
         ],
         guards: &[Guard::OfRow(T::I13)],
-        effects: &[Effect::DispatchClosed, Effect::Hold(HoldReason::Question)],
+        effects: &[
+            Effect::DispatchClosed,
+            Effect::Question(Asked::Category(QuestionCategory::NeedsValidation)),
+        ],
         records: &[
             ev!(ExecutorCallRecorded),
             ev!(RulingRecorded),
@@ -1711,7 +2124,7 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             Record::ObservedEvent,
-            ev!(GateWithdrawn),
+            Record::If(MERGE_GATE_PENDING, WITHDRAWN),
             ev!(IssueUnblocked),
         ],
         ..ROW
@@ -1757,14 +2170,14 @@ pub const TRANSITIONS: &[Transition] = &[
         effects: &[
             Effect::DispatchCancelled,
             Effect::VerifiedHeadCleared,
-            // Applied only while the question of I46 is pending, with its `gate_withdrawn`
-            // (`review_left`), as the column Recorded of the row says ("when the question of I46
-            // is pending"); a clause the table does not hold yet, moved into it by T5.
-            Effect::HoldRemoved(HoldReason::Question),
+            Effect::If(NO_UNIT_QUESTION, &[Effect::NoUnitQuestionWithdrawn]),
             Effect::ForInput(
                 InputKind::Input(In::BranchChangesObserved),
                 &[
-                    Effect::HoldRemoved(HoldReason::ReconciliationRequired),
+                    Effect::If(
+                        STATUS_CHANGE_HOLD,
+                        &[Effect::HoldRemoved(HoldReason::ReconciliationRequired)],
+                    ),
                     Effect::ChangedPathsRecorded,
                 ],
             ),
@@ -1775,7 +2188,7 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             Record::ObservedEvent,
-            ev!(GateWithdrawn),
+            Record::If(NO_UNIT_QUESTION, WITHDRAWN),
             ev!(IssueUnblocked),
         ],
         ..ROW
@@ -1799,8 +2212,8 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             ev!(StepCompleted),
-            ev!(CheckoutReleased),
-            Record::ChainOneOf(ROW_OF_THE_CHECKS),
+            Record::If(CHECKED_OUT, RELEASED),
+            Record::If(Select::When(C::AtVerifiedHead), CHECKS_WITHOUT_HEAD_PENDING),
             Record::Chain(T::I39),
         ],
         ..ROW
@@ -1819,7 +2232,7 @@ pub const TRANSITIONS: &[Transition] = &[
         input: &[InputKind::Input(In::StepRequested)],
         selectors: &[Select::Is(Sel::NoCoverageUnit)],
         guards: &[Guard::OfRow(T::I3)],
-        effects: &[Effect::Hold(HoldReason::Question)],
+        effects: &[Effect::Question(Asked::NoCoverageUnit)],
         records: &[ev!(GateOpened), ev!(IssueBlocked)],
         before: Before::Rows(&[T::I4]),
         ..ROW
@@ -1850,16 +2263,16 @@ pub const TRANSITIONS: &[Transition] = &[
         effects: &[
             Effect::ChangedPathsRecorded,
             Effect::PullRequestPassCleared,
-            Effect::HoldRemoved(HoldReason::ReconciliationRequired),
-            // Applied only while the question of I46 is pending, with its `gate_withdrawn`
-            // (`review_left`), as the column Recorded of the row says ("when the question of I46
-            // is pending"); a clause the table does not hold yet, moved into it by T5.
-            Effect::HoldRemoved(HoldReason::Question),
+            Effect::If(
+                STATUS_CHANGE_HOLD,
+                &[Effect::HoldRemoved(HoldReason::ReconciliationRequired)],
+            ),
+            Effect::If(NO_UNIT_QUESTION, &[Effect::NoUnitQuestionWithdrawn]),
         ],
         records: &[
             ev!(BranchChangesObserved),
             ev!(StepCompleted),
-            ev!(GateWithdrawn),
+            Record::If(NO_UNIT_QUESTION, WITHDRAWN),
             Record::Chain(T::I39),
             ev!(IssueUnblocked),
         ],
@@ -1885,7 +2298,10 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[Select::NotRow(T::I43), Select::NotRow(T::I48)],
         effects: &[
             Effect::ChangedPathsRecorded,
-            Effect::HoldRemoved(HoldReason::ReconciliationRequired),
+            Effect::If(
+                STATUS_CHANGE_HOLD,
+                &[Effect::HoldRemoved(HoldReason::ReconciliationRequired)],
+            ),
         ],
         records: &[ev!(BranchChangesObserved), ev!(IssueUnblocked)],
         ..ROW
@@ -1927,17 +2343,20 @@ pub const TRANSITIONS: &[Transition] = &[
         to: &[Target::RefutedStep],
         effects: &[
             Effect::DispatchClosed,
-            Effect::VerifiedHeadCleared,
+            Effect::If(
+                Select::Is(SelectorId::RefutedBeforeVerify),
+                &[Effect::VerifiedHeadCleared],
+            ),
             Effect::ItemsReopened,
             Effect::ReviewAbandoned,
-            Effect::AttemptPlusOne,
+            Effect::If(REFUTED_AT_BUILD, &[Effect::AttemptPlusOne]),
         ],
         records: &[
             ev!(ExecutorCallRecorded),
             ev!(RulingRecorded),
             Record::ChecklistEvents,
             ev!(StepCompleted),
-            ev!(AttemptFailed),
+            Record::If(REFUTED_AT_BUILD, FAILED),
         ],
         before: Before::Rows(&[T::I7, T::I8, T::I9, T::I13, T::I14, T::I27, T::I38]),
         ..ROW
@@ -1950,17 +2369,21 @@ pub const TRANSITIONS: &[Transition] = &[
         to: &[Target::SelectedRow],
         effects: &[
             Effect::ChangedPathsRecorded,
-            Effect::Hold(HoldReason::ReconciliationRequired),
-            Effect::Hold(HoldReason::Question),
+            Effect::If(STATUS_CHANGE, &[Effect::StatusChangeHeld]),
+            Effect::If(
+                OVERLAP_ASKED,
+                &[Effect::Question(Asked::Category(
+                    QuestionCategory::LaneOverlap,
+                ))],
+            ),
         ],
         records: &[
             ev!(BranchChangesObserved),
             Record::SelectedRow,
-            ev!(ReconciliationRequired),
-            ev!(GateOpened),
-            ev!(IssueBlocked),
-            ev!(GateWaived),
-            Record::ResolutionEvents,
+            Record::If(STATUS_CHANGE, RECONCILIATION),
+            Record::If(OVERLAP_ASKED, OPENED),
+            Record::If(ENTERS_A_HOLD, BLOCKED),
+            Record::If(Select::Is(SelectorId::LaneOverlapWaived), WAIVED_OVERLAP),
             ev!(IssueUnblocked),
         ],
         before: Before::Rows(&[T::I43, T::I48, T::I50]),

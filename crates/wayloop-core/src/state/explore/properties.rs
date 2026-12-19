@@ -61,8 +61,7 @@ pub(crate) fn e1(outcome: &Outcome) -> Option<Failure> {
 
 /// E2: the invariants of one issue and the narrowing of the model, on a world reached.
 pub(crate) fn e2(world: &World) -> Vec<Failure> {
-    let m = &world.model;
-    let v = &m.view;
+    let v = &world.model;
     let mut out = Vec::new();
     let at = |step| v.state == IssueState::Step(step);
     let terminal = v.state.is_terminal();
@@ -72,13 +71,13 @@ pub(crate) fn e2(world: &World) -> Vec<Failure> {
             "invariant 1: a checkout or a dispatch at merge or after",
         ));
     }
-    if terminal && (!v.holds.is_empty() || !m.questions.is_empty()) {
+    if terminal && (!v.holds.is_empty() || !v.questions.is_empty()) {
         out.push(failure(
             "E2",
             "invariant 4: a hold or a pending gate after the end",
         ));
     }
-    if m.closed.is_some() != v.holds.contains(&HoldReason::PullRequestClosed) {
+    if v.closed_pull_request.is_some() != v.holds.contains(&HoldReason::PullRequestClosed) {
         out.push(failure(
             "E2",
             "invariant 9: closed_pull_request without its hold, or the hold without it",
@@ -92,7 +91,7 @@ pub(crate) fn e2(world: &World) -> Vec<Failure> {
             ));
         }
     }
-    let questions = !m.questions.is_empty() || m.no_unit_question_pending;
+    let questions = !v.questions.is_empty();
     if questions != v.holds.contains(&HoldReason::Question) {
         out.push(failure("E2", "the hold question without a question held"));
     }
@@ -128,7 +127,7 @@ pub(crate) fn on_step(before: &IssueView, found: &Step) -> Vec<Failure> {
         let view = if a.row.id == TransitionId::I18 {
             before
         } else {
-            &found.model.view
+            &found.model
         };
         let neutral = InputView::new(InputName::IssueClosed);
         if !ConditionId::AtVerifiedHead.holds(view, &neutral) {
@@ -214,7 +213,7 @@ pub(crate) fn stuck(
         let mut holds: Option<BTreeSet<HoldReason>> = None;
         let mut open = false;
         for s in part {
-            let v = &states[*s].model.view;
+            let v = &states[*s].model;
             issue_states.insert(v.state);
             holds = Some(match holds {
                 None => v.holds.clone(),
@@ -238,7 +237,7 @@ pub(crate) fn stuck(
     }
     (0..states.len())
         .filter(|s| {
-            let v = &states[*s].model.view;
+            let v = &states[*s].model;
             let (issue_states, holds, open) = &reach[part_of[*s]];
             expanded[*s]
                 && !v.state.is_terminal()
@@ -270,7 +269,7 @@ pub(crate) fn e5(states: &[World], edges: &[Edge]) -> Vec<Vec<usize>> {
         }
         let members: BTreeSet<usize> = part.iter().copied().collect();
         let issue_states: BTreeSet<IssueState> =
-            part.iter().map(|s| states[*s].model.view.state).collect();
+            part.iter().map(|s| states[*s].model.state).collect();
         let dispatch = kept
             .iter()
             .any(|e| e.dispatch && members.contains(&e.from) && members.contains(&e.to));

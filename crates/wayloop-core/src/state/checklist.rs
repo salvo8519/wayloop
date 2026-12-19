@@ -269,6 +269,20 @@ pub fn refutes_an_item(input: &InputView) -> bool {
         .any(|(_, answer)| *answer == Answer::Refute)
 }
 
+/// R71, I52: the step that checked the earliest refuted item of `input`, in the order of the
+/// issue states, the step the refutation returns the issue to; none when the result refutes no
+/// item that a step checked.
+#[must_use]
+pub fn refuted_step(issue: &IssueView, input: &InputView) -> Option<IssueStep> {
+    input
+        .checklist
+        .answers
+        .iter()
+        .filter(|(_, answer)| *answer == Answer::Refute)
+        .filter_map(|(at, _)| issue.items.get(*at).and_then(|item| item.checked_at))
+        .min()
+}
+
 /// Whether the item counts for the merge: every item other than the `command` items of the
 /// phase `review`, which I16 and I17 confirm themselves.
 fn counts_before_merge(item: &ItemView) -> bool {
@@ -331,6 +345,7 @@ mod tests {
             kind,
             state,
             checked_by: (state != ItemState::Open).then_some(AUTHOR),
+            checked_at: None,
         }
     }
 
