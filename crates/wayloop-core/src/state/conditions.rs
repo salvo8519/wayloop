@@ -130,7 +130,7 @@ fn checks_after<'a>(
 /// the run does not report and a `cancelled` conclusion leave the entry unchanged (R38). The one
 /// rule of a run over the conclusions of a head, which the guards, the selectors and the model of
 /// `apply` read.
-pub fn after_run<'a>(
+pub(crate) fn after_run<'a>(
     held: &'a [Option<CheckConclusion>],
     run: &'a [Option<CheckConclusion>],
 ) -> impl Iterator<Item = Option<CheckConclusion>> + 'a {
@@ -140,4 +140,38 @@ pub fn after_run<'a>(
             Some(CheckConclusion::Cancelled) | None => *held,
             Some(conclusion) => Some(conclusion),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use wayloop_schemas::event::kinds::CheckConclusion as K;
+
+    use super::after_run;
+
+    #[test]
+    fn a_run_replaces_only_the_conclusions_it_reports() {
+        // R38: a check the run does not report and a `cancelled` conclusion keep the entry;
+        // `failure` and `timed_out` replace it, as `success` does; an entry of the run beyond the
+        // checks held is ignored, since the policy lists the checks.
+        let held = [Some(K::Success), Some(K::Failure), None, Some(K::Success)];
+        let run = [
+            None,
+            Some(K::Cancelled),
+            Some(K::TimedOut),
+            Some(K::Failure),
+            Some(K::Success),
+        ];
+        let after: Vec<Option<K>> = after_run(&held, &run).collect();
+        assert_eq!(
+            after,
+            [
+                Some(K::Success),
+                Some(K::Failure),
+                Some(K::TimedOut),
+                Some(K::Failure)
+            ]
+        );
+        let none: Vec<Option<K>> = after_run(&held, &[]).collect();
+        assert_eq!(none, held);
+    }
 }

@@ -85,7 +85,7 @@ wayloop_schemas::closed_enum! {
     pub(crate) enum Dim {
         /// A dispatch open, and a result citing it.
         Dispatch = "dispatch",
-        /// The holds: none, `question`, `pull_request_closed`.
+        /// The holds: none, `question`, `pull_request_closed`; an input of the table Holds names it.
         Holds = "holds",
         /// The pull request, its heads, `verified_head` and the head of the input.
         Heads = "heads",
@@ -263,11 +263,13 @@ impl Dim {
                 input.dispatch_current = on;
             }
             Self::Holds => {
-                issue.holds = match v {
-                    1 => BTreeSet::from([HoldReason::Question]),
-                    2 => BTreeSet::from([HoldReason::PullRequestClosed]),
-                    _ => BTreeSet::new(),
+                // An input of the table Holds names the hold the issue has.
+                input.hold = match v {
+                    1 => Some(HoldReason::Question),
+                    2 => Some(HoldReason::PullRequestClosed),
+                    _ => None,
                 };
+                issue.holds = input.hold.into_iter().collect();
             }
             Self::Heads => set_heads(v, issue, input),
             Self::HeadPending => {
@@ -387,7 +389,7 @@ fn set_heads(v: usize, issue: &mut IssueView, input: &mut InputView) {
         return;
     }
     let v = v - 6;
-    let mut heads = BTreeSet::from([H1]);
+    let mut heads = BTreeSet::new();
     let extra = v / 16;
     if extra & 1 != 0 {
         heads.insert(H2);
@@ -395,11 +397,10 @@ fn set_heads(v: usize, issue: &mut IssueView, input: &mut InputView) {
     if extra & 2 != 0 {
         heads.insert(H3);
     }
-    issue.pull_request = Some(PullRequestView {
-        head: H1,
-        heads,
-        head_pending: pending,
-    });
+    let mut pull_request = opened_at(H1);
+    pull_request.heads.extend(heads);
+    pull_request.head_pending = pending;
+    issue.pull_request = Some(pull_request);
     issue.verified_head = HEADS[(v / 4) % 4];
     input.head = HEADS[v % 4];
 }
@@ -428,24 +429,29 @@ fn items(one_unconfirmed: bool) -> Vec<ItemView> {
 }
 
 /// The step whose result checked an item of `phase` of an issue at `state` in the model: the
-/// latest step at or before `state` (every step, for a terminal state) that checks the phase (table Cycle phases, column Items
-/// checked by), and for the derived items of `review` the step `build`, whose work I13 checks
-/// them by (critic finding 17); none when no step at or before `state` checks the phase, a state
-/// that R71 makes unreachable, since a refutation reopens every item of the later phases.
+/// latest step at or before `state` that checks the phase (table Cycle phases, column Items
+/// checked by), every step for a terminal state, and for the derived items of `review` the step
+/// `build`, whose work I13 checks them by (critic finding 17); none when no step at or before
+/// `state` checks the phase, a state that R71 makes unreachable, since a refutation reopens
+/// every item of the later phases.
 pub(crate) fn checked_at(phase: CyclePhase, state: IssueState) -> Option<IssueStep> {
-    let current = match state {
-        IssueState::Open => return None,
-        IssueState::Step(step) => IssueStep::ALL.iter().position(|s| *s == step)?,
-        IssueState::Done | IssueState::Superseded => IssueStep::ALL.len(),
-    };
     IssueStep::ALL
         .iter()
-        .take(current + 1)
         .rev()
         .copied()
+        .filter(|step| IssueState::Step(*step) <= state)
         .find(|step| {
             checks_phase(*step, phase) || (phase == CyclePhase::Review && *step == IssueStep::Build)
         })
+}
+
+/// A pull request opened at `head`: `heads` holds that head only, no head pending.
+pub(crate) fn opened_at(head: Head) -> PullRequestView {
+    PullRequestView {
+        head,
+        heads: BTreeSet::from([head]),
+        head_pending: false,
+    }
 }
 
 /// The facts a selector reads.

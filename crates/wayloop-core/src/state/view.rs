@@ -407,6 +407,10 @@ pub struct InputView {
     /// in `accepted_overlaps` (R85, I53). Both facts may hold, each with its hold (#358,
     /// decided by the maintainer on 2026-12-18).
     pub lane_overlap: bool,
+    /// The reason of the hold that an input of the table Holds names (I32): the reason an
+    /// `unblock_requested` names, the hold of the question an `answer` resolves; absent when it
+    /// names none.
+    pub hold: Option<HoldReason>,
     /// The approval approves its gate.
     pub decision_approve: bool,
     /// The review has the state `changes_requested`.
@@ -483,6 +487,7 @@ impl InputView {
             tier_small: false,
             status_change_unapproved: false,
             lane_overlap: false,
+            hold: None,
             decision_approve: false,
             changes_requested: false,
             option_known: false,

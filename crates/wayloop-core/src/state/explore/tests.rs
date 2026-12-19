@@ -16,6 +16,7 @@ use super::model::{
     AGENT, Dim, GATES, PERSON_GATES, base_input, base_issue, condition_reads, guard_reads,
     possible, possible_reads, randomise_unowned, rows_read, selector_reads, visit,
 };
+use super::step::Extra;
 use crate::Code;
 use crate::state::checklist::phase_of;
 use crate::state::conditions::ConditionId;
@@ -1021,6 +1022,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         by_pull_request: _,                  // Dim::ByPullRequest
         tier_small: _,                       // Dim::TierSmall
         status_change_unapproved: _,         // Dim::Conflict
+        hold: _,                             // Dim::Holds
         lane_overlap: _,                     // Dim::Conflict
         decision_approve: _,                 // Dim::Decision
         changes_requested: _,                // Dim::ChangesRequested
@@ -1751,6 +1753,47 @@ fn the_move_of_r49_after_an_answer_is_followed_by_the_shared_move_of_i39() {
 }
 
 #[test]
+fn a_return_to_build_or_to_verify_starts_a_later_pass() {
+    // Section Checklists, Later passes: a failed verification returns to `build` (I11) and
+    // reopens the items of `development` and `review`; a move out of `review` to `verify`
+    // without an attempt (I43) sets the items that `verify` confirms back to `checked` and
+    // reopens those of `review`. The item of `analysis_and_planning` keeps its confirmation.
+    let verification = InputKind::Input(InputName::VerificationResult);
+    let failed = step_after(
+        at_step(IssueStep::Verify),
+        verification,
+        |i, n| {
+            Dim::Dispatch.set(1, i, n);
+            // No pull request, the result at H1.
+            Dim::Heads.set(1, i, n);
+            Dim::Items.set(0, i, n);
+        },
+        |_| {},
+    );
+    assert_eq!(failed.row, TransitionId::I11);
+    assert_eq!(failed.state, at_step(IssueStep::Build));
+    assert_eq!(
+        item_states(&failed),
+        [ItemState::Confirmed, ItemState::Open, ItemState::Open]
+    );
+    let changes = InputKind::Input(InputName::BranchChangesObserved);
+    let left = step_after(
+        at_step(IssueStep::Review),
+        changes,
+        |i, n| {
+            Dim::Heads.set(6 + 4 + 2, i, n);
+            Dim::Items.set(0, i, n);
+        },
+        |_| {},
+    );
+    assert_eq!(left.row, TransitionId::I43);
+    assert_eq!(
+        item_states(&left),
+        [ItemState::Confirmed, ItemState::Checked, ItemState::Open]
+    );
+}
+
+#[test]
 fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending() {
     // I43, I48: the question that the task has no coverage unit is withdrawn with `review_left`
     // and its hold removed only while it is pending.
@@ -1818,9 +1861,11 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
                 on,
                 &pair_dims(source, on, step_reads(on)),
                 |issue, input| {
-                    for extras in [false, true] {
+                    // The facts the views do not hold: all false, all true, and each alone.
+                    let alone = Extra::ALL.into_iter().map(|e| (false, Some(e)));
+                    for (all, flipped) in [(false, None), (true, None)].into_iter().chain(alone) {
                         let mut model = super::step::ModelIssue::from_view(issue.clone());
-                        model.set_extras(extras);
+                        model.set_extras(|e| all || flipped == Some(e));
                         let Some(found) = super::step::step(source, on, &model, input) else {
                             continue;
                         };
