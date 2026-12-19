@@ -596,6 +596,90 @@ pub enum Record {
     ForInput(InputKind, &'static [Record]),
 }
 
+/// Every entry of `records`, those under a clause or an input included, in order: the one
+/// traversal of a column Recorded.
+#[must_use]
+pub fn records_flat(records: &'static [Record]) -> Vec<&'static Record> {
+    let mut out = Vec::new();
+    for r in records {
+        out.push(r);
+        if let Record::If(_, inner) | Record::IfReached(_, inner) | Record::ForInput(_, inner) = r {
+            out.extend(records_flat(inner));
+        }
+    }
+    out
+}
+
+/// Every effect of `effects`, those under a clause or an input included, in order: the one
+/// traversal of the effects of a column To.
+#[must_use]
+pub fn effects_flat(effects: &[Effect]) -> Vec<Effect> {
+    let mut out = Vec::new();
+    for e in effects {
+        out.push(*e);
+        if let Effect::If(_, inner) | Effect::ForInput(_, inner) = e {
+            out.extend(effects_flat(inner));
+        }
+    }
+    out
+}
+
+impl Effect {
+    /// The hold the effect enters, if it enters one.
+    #[must_use]
+    pub const fn entered_hold(self) -> Option<HoldReason> {
+        match self {
+            Self::Hold(reason) => Some(reason),
+            Self::Question(_) => Some(HoldReason::Question),
+            Self::StatusChangeHeld => Some(HoldReason::ReconciliationRequired),
+            Self::CheckedOut
+            | Self::Released
+            | Self::DispatchOpened
+            | Self::DispatchClosed
+            | Self::DispatchCancelled
+            | Self::HoldRemoved(_)
+            | Self::NoUnitQuestionWithdrawn
+            | Self::NamedHoldRemoved
+            | Self::HoldsCleared
+            | Self::AttemptPlusOne
+            | Self::RetriesPlusOne
+            | Self::AgentQuestionsPlusOne
+            | Self::ItemsDueSet
+            | Self::FailuresReset
+            | Self::HeadRecorded
+            | Self::HeadPending
+            | Self::HeadPendingCleared
+            | Self::ChecksUpdated
+            | Self::PendingChecksKept
+            | Self::SeenChecksKept
+            | Self::VerifiedHeadSet
+            | Self::VerifiedHeadCleared
+            | Self::PullRequestRecorded
+            | Self::PullRequestClosedKept
+            | Self::ClosedPullRequestRestored
+            | Self::ClosedPullRequestDropped
+            | Self::PullRequestStepCompleted
+            | Self::PullRequestPassCompleted
+            | Self::PullRequestPassCleared
+            | Self::ChangedPathsRecorded
+            | Self::ItemsReopened
+            | Self::ReviewAbandoned
+            | Self::BaseResumed
+            | Self::BaseMovedCleared
+            | Self::AwaitedLaneCleared
+            | Self::ReviewItemsConfirmed(_)
+            | Self::AttemptsReset
+            | Self::RetriesReset
+            | Self::TurnsBelowLimit
+            | Self::AwaitedLaneSet
+            | Self::NoUnitAcknowledged
+            | Self::LeaseExtended
+            | Self::ForInput(..)
+            | Self::If(..) => None,
+        }
+    }
+}
+
 /// R31: whether a row records `issue_unblocked`, which the rows that list it record last, by the
 /// row of the input and never by a row it chains, when the input removed the last hold of the
 /// issue: the issue held one before the input (`held_before`) and holds none now (`held`). The one
@@ -654,6 +738,43 @@ impl Transition {
             .iter()
             .map(|guard| Guard::Check(*guard))
             .chain(self.guards.iter().copied())
+    }
+
+    /// Every clause of the columns To and Recorded of the row, each once: those of its targets,
+    /// its effects and its records, at any depth.
+    #[must_use]
+    pub fn clauses(&self) -> Vec<Select> {
+        let targets = self.to.iter().filter_map(|t| match t {
+            Target::When(c, _) => Some(*c),
+            Target::Same
+            | Target::Issue(_)
+            | Target::RefutedStep
+            | Target::HoldsTarget
+            | Target::SelectedRow
+            | Target::Session(_)
+            | Target::Gate(_) => None,
+        });
+        let effects = effects_flat(self.effects).into_iter().filter_map(|e| {
+            if let Effect::If(c, _) = e {
+                Some(c)
+            } else {
+                None
+            }
+        });
+        let records = records_flat(self.records).into_iter().filter_map(|r| {
+            if let Record::If(c, _) | Record::IfReached(c, _) = r {
+                Some(*c)
+            } else {
+                None
+            }
+        });
+        let mut out: Vec<Select> = Vec::new();
+        for c in targets.chain(effects).chain(records) {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+        out
     }
 
     /// Whether the effects of the row count an attempt for `input` taken as `on` in `source`:
@@ -1194,7 +1315,7 @@ const ROW_OF_THE_REOPENED_CHECKS: &[Record] = &[Record::ChainOneOf(&[
 ])];
 /// I53, both facts: the clause of `issue_blocked`, recorded once when the input enters a hold
 /// (#358, decided by the maintainer on 2026-12-18).
-const ENTERS_A_HOLD: Select = Select::Any(&[STATUS_CHANGE, OVERLAP_ASKED]);
+pub(crate) const ENTERS_A_HOLD: Select = Select::Any(&[STATUS_CHANGE, OVERLAP_ASKED]);
 
 /// The transition table of the slice: the rows of the tables Issue transitions, Session
 /// transitions and Gate transitions of SPEC-0002, in that order (R54).

@@ -56,8 +56,8 @@ use super::super::rules::Gap;
 use super::super::selection::{Outcome, Selected, outcome, select};
 use super::super::selectors::{Select, SelectorId};
 use super::super::transitions::{
-    Asked, Before, Effect, InputKind, Record, Source, Target, Transition, TransitionId, row,
-    unblocks,
+    Asked, Before, Effect, InputKind, Record, Source, Target, Transition, TransitionId,
+    effects_flat, records_flat, row, unblocks,
 };
 use super::super::view::{
     Answer, ClosedPullRequest, Head, HeldQuestion, InputView, IssueView, ItemState, PullRequestView,
@@ -373,30 +373,6 @@ fn selected_by_i53() -> &'static [TransitionId] {
     }
 }
 
-/// Every entry of `records`, those under a clause included, in order.
-fn flatten(records: &'static [Record]) -> Vec<&'static Record> {
-    let mut out = Vec::new();
-    for r in records {
-        out.push(r);
-        if let Record::If(_, inner) | Record::IfReached(_, inner) | Record::ForInput(_, inner) = r {
-            out.extend(flatten(inner));
-        }
-    }
-    out
-}
-
-/// Every effect of `effects`, those under a clause or an input included.
-fn flatten_effects(effects: &'static [Effect]) -> Vec<Effect> {
-    let mut out = Vec::new();
-    for e in effects {
-        out.push(*e);
-        if let Effect::If(_, inner) | Effect::ForInput(_, inner) = e {
-            out.extend(flatten_effects(inner));
-        }
-    }
-    out
-}
-
 /// Whether the top-level entry `entry` of a column Recorded holds `target`, itself or under a
 /// clause.
 fn entry_holds(entry: &'static Record, target: &Record) -> bool {
@@ -413,7 +389,7 @@ fn applies_checklist(r: &Transition) -> bool {
 
 /// Whether `r` reopens items by its own effects (I2, I52), so that no later pass applies.
 fn reopens_by_itself(r: &'static Transition) -> bool {
-    flatten_effects(r.effects)
+    effects_flat(r.effects)
         .iter()
         .any(|e| matches!(e, Effect::ItemsReopened | Effect::BaseResumed))
 }
@@ -932,13 +908,7 @@ impl Run {
                 holds::answer(question, input.option)
             } else {
                 self.remove_hold(reason);
-                holds::row_of(reason).map_or(
-                    holds::Removal {
-                        effects: &[],
-                        to: &[],
-                    },
-                    |r| r.removal,
-                )
+                holds::removal(reason)
             };
             for effect in removal.effects {
                 let kept = self.defect == Defect::KeepsClosedPullRequest
@@ -1082,7 +1052,7 @@ impl Run {
             return;
         };
         self.contributing.push(other);
-        for record in flatten(r.records) {
+        for record in records_flat(r.records) {
             if !matches!(
                 record,
                 Record::If(..) | Record::IfReached(..) | Record::ForInput(..)
@@ -1209,7 +1179,7 @@ const fn resolve(target: Target, same: Source) -> Option<Source> {
 fn allowed(r: &'static Transition, before: Source) -> Vec<Source> {
     let mut out = Vec::new();
     // The move of R49 that a row records reaches `pull_request` (I26, I32; table Holds).
-    if flatten(r.records).contains(&&Record::MoveOfR49) {
+    if records_flat(r.records).contains(&&Record::MoveOfR49) {
         out.push(at(IssueStep::PullRequest));
     }
     for target in r.to {
@@ -1247,12 +1217,12 @@ fn allowed(r: &'static Transition, before: Source) -> Vec<Source> {
 /// Whether `records` hold `target`, at their top or under a clause. Records are compared by
 /// value: the table is a constant, so the address of an entry is not stable.
 fn holds_record(records: &'static [Record], target: &Record) -> bool {
-    flatten(records).into_iter().any(|r| r == target)
+    records_flat(records).into_iter().any(|r| r == target)
 }
 
 /// Whether the column Recorded of `parent` chains `child`.
 fn chains(parent: &'static Transition, child: TransitionId) -> bool {
-    flatten(parent.records).into_iter().any(|r| match r {
+    records_flat(parent.records).into_iter().any(|r| match r {
         Record::Chain(id) => *id == child,
         Record::ChainOneOf(ids) => ids.contains(&child),
         Record::SelectedRow => selected_by_i53().contains(&child),
@@ -1273,33 +1243,6 @@ fn chains(parent: &'static Transition, child: TransitionId) -> bool {
         | Record::IfReached(..)
         | Record::ForInput(..) => false,
     })
-}
-
-/// Every clause of the columns To and Recorded of `r`: those of its targets, effects and records,
-/// at any depth, each once.
-pub(crate) fn row_clauses(r: &'static Transition) -> Vec<Select> {
-    let mut out: Vec<Select> = Vec::new();
-    let mut push = |c: Select| {
-        if !out.contains(&c) {
-            out.push(c);
-        }
-    };
-    for t in r.to {
-        if let Target::When(c, _) = t {
-            push(*c);
-        }
-    }
-    for e in flatten_effects(r.effects) {
-        if let Effect::If(c, _) = e {
-            push(c);
-        }
-    }
-    for rec in flatten(r.records) {
-        if let Record::If(c, _) | Record::IfReached(c, _) = rec {
-            push(*c);
-        }
-    }
-    out
 }
 
 /// The completeness of the records of `found`: every row applied once records, in the order of
@@ -1359,7 +1302,7 @@ fn complete(found: &Step, problems: &mut Vec<String>) {
     // R31, read from the holds and not from the step: an input that leaves none of the holds it
     // found records `issue_unblocked`, last, when a row it applied lists it.
     let lists = found.applied.iter().any(|a| {
-        flatten(a.row.records)
+        records_flat(a.row.records)
             .into_iter()
             .any(|r| *r == Record::Event(unblocked.clone()))
     });

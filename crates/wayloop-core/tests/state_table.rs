@@ -24,7 +24,7 @@ use wayloop_core::state::selectors::{Select, SelectorId};
 use wayloop_core::state::transitions::{
     Before, Effect, Guard, InputClass, InputKind, LAST_PROJECT_ROW, Prefix, RETIRED, Record,
     ResultInput, ResultOutcome, Source, TRANSITIONS, Target, Transition, TransitionId,
-    class as input_class, pending, row,
+    class as input_class, effects_flat, pending, records_flat, row,
 };
 use wayloop_schemas::contract::EVENTS;
 use wayloop_schemas::event::kinds::{
@@ -218,49 +218,11 @@ fn atoms_of(clause: Select, out: &mut Vec<Select>) {
     }
 }
 
-/// The clauses of the `Record::If` and `Record::IfReached` of `records`, at any depth.
-fn record_clauses(records: &[Record]) -> Vec<Select> {
-    records
-        .iter()
-        .flat_map(|r| match r {
-            Record::If(clause, inner) | Record::IfReached(clause, inner) => {
-                [vec![*clause], record_clauses(inner)].concat()
-            }
-            Record::ForInput(_, inner) => record_clauses(inner),
-            _ => vec![],
-        })
-        .collect()
-}
-
-/// The clauses of the `Effect::If` of `effects`, at any depth.
-fn effect_clauses(effects: &[Effect]) -> Vec<Select> {
-    effects
-        .iter()
-        .flat_map(|e| match e {
-            Effect::If(clause, inner) => [vec![*clause], effect_clauses(inner)].concat(),
-            Effect::ForInput(_, inner) => effect_clauses(inner),
-            _ => vec![],
-        })
-        .collect()
-}
-
-/// Every entry of `records`, those under a clause or an input included.
-fn flatten_records(records: &'static [Record]) -> Vec<&'static Record> {
-    let mut out = Vec::new();
-    for r in records {
-        out.push(r);
-        if let Record::If(_, inner) | Record::IfReached(_, inner) | Record::ForInput(_, inner) = r {
-            out.extend(flatten_records(inner));
-        }
-    }
-    out
-}
-
 /// The cases of a row: every assignment of its atomic clauses; one case without a clause when
 /// the row names none.
 fn cases(row: &Transition) -> Vec<Vec<(Select, bool)>> {
     let mut atoms: Vec<Select> = Vec::new();
-    for clause in [record_clauses(row.records), effect_clauses(row.effects)].concat() {
+    for clause in row.clauses() {
         atoms_of(clause, &mut atoms);
     }
     (0..1_u32 << atoms.len())
@@ -447,27 +409,12 @@ fn selector(select: Select) -> Vec<String> {
 }
 
 /// The line of a row of the table, in the form of the copy.
-/// Every effect of `effects`, those under a clause or an input included.
-fn all_effects(effects: &[Effect]) -> Vec<Effect> {
-    let mut out = Vec::new();
-    for e in effects {
-        out.push(*e);
-        if let Effect::If(_, inner) | Effect::ForInput(_, inner) = e {
-            out.extend(all_effects(inner));
-        }
-    }
-    out
-}
-
 fn render(id: TransitionId) -> String {
     let row = row(id).unwrap();
-    let every = all_effects(row.effects);
-    let holds = every.iter().filter_map(|effect| match effect {
-        Effect::Hold(reason) => Some(reason.id().to_owned()),
-        Effect::Question(_) => Some(HoldReason::Question.id().to_owned()),
-        Effect::StatusChangeHeld => Some(HoldReason::ReconciliationRequired.id().to_owned()),
-        _ => None,
-    });
+    let every = effects_flat(row.effects);
+    let holds = every
+        .iter()
+        .filter_map(|effect| effect.entered_hold().map(|reason| reason.id().to_owned()));
     let attempt = every.contains(&Effect::AttemptPlusOne);
     [
         format!("row {id}"),
@@ -531,12 +478,7 @@ fn implications(
 ) -> [(&'static str, bool, bool); 15] {
     let records = |kind: EventKind| all.contains(&&Record::Event(kind));
     let has = |effect: Effect| effects.contains(&effect);
-    let holds = effects.iter().any(|e| {
-        matches!(
-            e,
-            Effect::Hold(_) | Effect::Question(_) | Effect::StatusChangeHeld
-        )
-    });
+    let holds = effects.iter().any(|e| e.entered_hold().is_some());
     [
         (
             "checkout_acquired: checked out",
@@ -645,18 +587,12 @@ fn the_events_a_row_records_imply_the_effects_that_they_report() {
         // `issue_unblocked` is recorded under R31, when the input removed the last hold: the
         // row removes a hold in some case, or applies the row an observation selects (I53),
         // which removes the holds that row removes (I43, I48, I50).
-        let removes = cases(row).iter().any(|c| {
-            row.input.iter().any(|i| {
-                effects_at(row, *i, c).iter().any(|e| {
-                    matches!(
-                        e,
-                        Effect::HoldRemoved(_)
-                            | Effect::NamedHoldRemoved
-                            | Effect::NoUnitQuestionWithdrawn
-                    )
-                })
-            })
-        }) || flatten_records(row.records).contains(&&Record::SelectedRow);
+        let removes = effects_flat(row.effects).iter().any(|e| {
+            matches!(
+                e,
+                Effect::HoldRemoved(_) | Effect::NamedHoldRemoved | Effect::NoUnitQuestionWithdrawn
+            )
+        }) || records_flat(row.records).contains(&&Record::SelectedRow);
         let rules = implications(
             &effects,
             &all,

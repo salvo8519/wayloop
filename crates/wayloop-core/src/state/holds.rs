@@ -167,6 +167,12 @@ pub const ANSWERS: &[AnswerRow] = &[
     },
 ];
 
+/// The effects and the target of the removal of a hold of `reason` other than `question`.
+#[must_use]
+pub fn removal(reason: HoldReason) -> Removal {
+    row_of(reason).map_or(NONE, |row| row.removal)
+}
+
 /// The row of the table Holds of `reason`.
 #[must_use]
 pub fn row_of(reason: HoldReason) -> Option<&'static HoldRow> {

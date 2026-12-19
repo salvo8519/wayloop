@@ -16,7 +16,7 @@ use super::model::{
     AGENT, Dim, GATES, PERSON_GATES, base_input, base_issue, condition_reads, guard_reads,
     possible, possible_reads, randomise_unowned, rows_read, selector_reads, visit,
 };
-use super::step::{Extra, row_clauses};
+use super::step::Extra;
 use crate::Code;
 use crate::state::checklist::phase_of;
 use crate::state::conditions::ConditionId;
@@ -25,8 +25,8 @@ use crate::state::profiles::{GateClass, effective_set};
 use crate::state::selection::{Outcome, candidates, evaluate, failing_guards, outcome, select};
 use crate::state::selectors::{Select, SelectorId};
 use crate::state::transitions::{
-    EVALUATED_BY_G6, GatePhase, GuardContext, InputClass, InputKind, ResultInput, SessionPhase,
-    Source, TRANSITIONS, Transition, TransitionId,
+    ENTERS_A_HOLD, EVALUATED_BY_G6, GatePhase, GuardContext, InputClass, InputKind, ResultInput,
+    SessionPhase, Source, TRANSITIONS, Transition, TransitionId,
 };
 use crate::state::view::{
     Answer, Declared, HeldQuestion, InputView, IssueView, ItemState, ItemView, QuestionView, Tally,
@@ -2152,7 +2152,7 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
     let mut stepped: BTreeSet<TransitionId> = BTreeSet::new();
     let every: Vec<(TransitionId, Select)> = TRANSITIONS
         .iter()
-        .flat_map(|r| row_clauses(r).into_iter().map(move |c| (r.id, c)))
+        .flat_map(|r| r.clauses().into_iter().map(move |c| (r.id, c)))
         .collect();
     let mut seen = vec![[false; 2]; every.len()];
     for source in sources() {
@@ -2232,13 +2232,7 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
     let unreachable: &[(TransitionId, Select)] = &[
         (TransitionId::I32, Select::Is(SelectorId::Rebuilds)),
         (TransitionId::I22, Select::Is(SelectorId::MergeGatePending)),
-        (
-            TransitionId::I53,
-            Select::Any(&[
-                Select::Is(SelectorId::StatusChangeUnapproved),
-                Select::Is(SelectorId::LaneOverlapAsked),
-            ]),
-        ),
+        (TransitionId::I53, ENTERS_A_HOLD),
         (TransitionId::I53, Select::Is(SelectorId::LaneOverlapWaived)),
         // The items of the model hold no `command` item of `review` (plan rule 10, E9): the
         // search reaches one after a first I16, and a hand case covers it.
