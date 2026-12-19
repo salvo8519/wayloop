@@ -32,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-toolchain
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Upgrade lock files (not committed)
         run: |
           cargo update --verbose 2>&1 | tee cargo-update.txt
@@ -96,7 +96,7 @@ jobs:
       # cargo-deny 0.20.2: install-action downloads it with retries and checks its SHA-256.
       # If the download still fails (GitHub outage on release assets), the next step builds the
       # same version from crates.io with its published lockfile (#181).
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         id: deny-install
         continue-on-error: true
         timeout-minutes: 5
@@ -108,7 +108,7 @@ jobs:
         run: cargo install --locked cargo-deny@0.20.2
       - name: cargo deny check advisories
         run: cargo deny --locked --all-features check advisories
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: pip-audit on the locked Python dependencies
         run: |
           uv export --frozen --all-groups --no-emit-project --no-hashes -o requirements.txt
@@ -140,7 +140,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
           enable-cache: false
@@ -181,7 +181,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-toolchain
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         id: mutants-install
         continue-on-error: true
         timeout-minutes: 5
@@ -191,7 +191,7 @@ jobs:
       - name: Build cargo-mutants from crates.io (download failed)
         if: steps.mutants-install.outcome == 'failure'
         run: cargo install --locked cargo-mutants@27.1.0
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - name: cargo mutants on one slice of the pure crates (just mutants)
