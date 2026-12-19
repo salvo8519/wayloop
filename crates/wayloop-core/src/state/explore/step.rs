@@ -30,7 +30,8 @@
 //!    head it verified and R72 allows the skip.
 //! 5. I13: `pull_request` at the last lens; the checklist events of the `review` items only then,
 //!    and with I16 and I17 `checklist_items_defined` only while the checklist holds no item of the
-//!    phase `review` (`review_items_defined`; #358, decided by the maintainer on 2026-12-18).
+//!    phase `review` of their kind (`review_items_defined`; #358, decided by the maintainer on
+//!    2026-12-18, once per kind on 2026-12-19).
 //! 6. I10, I13: `pull_request_pass_completed` cleared only on the move to `pull_request`.
 //! 7. I15: `pull_request` from `merge`.
 //! 8. I16, I17: the checklist events one per required check, none without one.
@@ -429,8 +430,10 @@ struct Pre {
     gates_pending: bool,
     /// The question of I46 is pending.
     no_unit_question_pending: bool,
-    /// The derived items of `review` are defined ([`review_items_defined`]).
-    review_items: bool,
+    /// The derived `requirement` items of `review` are defined ([`review_items_defined`]).
+    review_requirements: bool,
+    /// The derived `command` items of `review` are defined.
+    review_commands: bool,
 }
 
 /// What the effects of a row read: the input, the facts before the row and its target.
@@ -488,7 +491,8 @@ impl Run {
             merge_gate_pending,
             gates_pending: merge_gate_pending || v.holds.contains(&HoldReason::Question),
             no_unit_question_pending: self.model.no_unit_question_pending,
-            review_items: review_items_defined(v),
+            review_requirements: review_items_defined(v, EvidenceKind::Requirement),
+            review_commands: review_items_defined(v, EvidenceKind::Command),
         }
     }
 
@@ -1176,7 +1180,12 @@ impl Run {
         ]
         .contains(kind);
         let defines = *kind == <ChecklistItemsDefined as Payload>::KIND;
-        if defines && pre.review_items {
+        let kind_defined = if id == TransitionId::I13 {
+            pre.review_requirements
+        } else {
+            pre.review_commands
+        };
+        if defines && kind_defined {
             // Defined at the first row only (section Checklists, Later passes).
             return false;
         }

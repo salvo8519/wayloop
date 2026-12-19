@@ -1262,8 +1262,10 @@ fn the_result_of_pull_request_chains_the_checks_or_the_move_of_i39() {
         [
             "step_completed",
             "checkout_released",
-            // The checklist holds a `review` item: checked and confirmed, not defined again
-            // (section Checklists, Later passes).
+            // The checklist holds a `requirement` item of `review`, not a `command` one: I16
+            // defines its `command` items (once per kind; #358, decided by the maintainer on
+            // 2026-12-19).
+            "checklist_items_defined",
             "checklist_item_checked",
             "checklist_item_confirmed",
             "gate_opened",
@@ -1650,7 +1652,8 @@ fn the_derived_items_of_review_are_defined_at_the_first_row_only() {
         ]
     );
     assert!(crate::state::checklist::review_items_defined(
-        &first.model.view
+        &first.model.view,
+        EvidenceKind::Requirement
     ));
     let later = at(0);
     assert_eq!(

@@ -297,16 +297,17 @@ pub fn review_skip_allowed(issue: &IssueView) -> bool {
         .any(|item| item.state == ItemState::Checked && item.kind == EvidenceKind::Requirement)
 }
 
-/// Whether the derived items of `review` are defined: the checklist holds an item of the phase
-/// `review`. The one condition of I13, I16 and I17, which define them at the first such row only
-/// and later check and confirm them again (section Checklists, Later passes; #358, decided by the
-/// maintainer on 2026-12-18).
+/// Whether the derived items of `review` of `kind` are defined: the checklist holds an item of the
+/// phase `review` of that kind. The one condition of I13 (`requirement`), I16 and I17
+/// (`command`), which define the items of their kind at the first such row only and later check
+/// and confirm them again (section Checklists, Later passes; #358, decided by the maintainer on
+/// 2026-12-18, once per kind on 2026-12-19).
 #[must_use]
-pub fn review_items_defined(issue: &IssueView) -> bool {
+pub fn review_items_defined(issue: &IssueView, kind: EvidenceKind) -> bool {
     issue
         .items
         .iter()
-        .any(|item| item.phase == CyclePhase::Review)
+        .any(|item| item.phase == CyclePhase::Review && item.kind == kind)
 }
 
 #[cfg(test)]
