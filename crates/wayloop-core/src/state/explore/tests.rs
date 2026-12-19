@@ -2743,7 +2743,7 @@ fn a_refutation_of_an_item_checked_at_review_keeps_the_verified_head() {
     assert_eq!(found.row, TransitionId::I52);
     assert_eq!(found.state, at_step(IssueStep::Review));
     assert!(found.model.verified_head.is_some());
-    assert!(found.counted.is_empty());
+    assert_eq!(found.counted, []);
 }
 
 #[test]

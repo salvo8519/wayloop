@@ -1263,12 +1263,15 @@ const STATUS_CHANGE: Select = Select::Is(SelectorId::StatusChangeUnapproved);
 /// I53: a lane overlap whose question is asked (R85).
 const OVERLAP_ASKED: Select = Select::Is(SelectorId::LaneOverlapAsked);
 
+/// The record of the items of a lens, defined once for I13 and I16 (a constant, not a nested
+/// borrow, so that the minimum supported Rust version evaluates it at compile time).
+const ITEMS_DEFINED: &[Record] = &[ev!(ChecklistItemsDefined)];
 /// I13 at the last lens: `checklist_items_defined` while no `requirement` item of `review` is
 /// defined, then the check and the confirmation of those items.
 const REVIEW_REQUIREMENTS: &[Record] = &[
     Record::If(
         Select::Not(SelectorId::ReviewRequirementsDefined),
-        &[ev!(ChecklistItemsDefined)],
+        ITEMS_DEFINED,
     ),
     ev!(ChecklistItemChecked),
     ev!(ChecklistItemConfirmed),
@@ -1278,7 +1281,7 @@ const REVIEW_REQUIREMENTS: &[Record] = &[
 const REVIEW_COMMANDS: &[Record] = &[
     Record::If(
         Select::Not(SelectorId::ReviewCommandsDefined),
-        &[ev!(ChecklistItemsDefined)],
+        ITEMS_DEFINED,
     ),
     ev!(ChecklistItemChecked),
     ev!(ChecklistItemConfirmed),
