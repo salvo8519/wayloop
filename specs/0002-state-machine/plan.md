@@ -396,11 +396,21 @@ task applies them, and the review checks them.
       a run at a head for which `stale_head` holds is kept in `seen_checks` at that head (I23)
       (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability).
     - **Search.** From the initial state of each configuration, the explorer applies every
-      input of the alphabet to every model state reached, breadth first, to a depth of 40
+      input of the alphabet to every model state reached, breadth first, to a depth of 10
       inputs, and expands each distinct model state once; the properties hold after each step,
       so this covers every sequence of that depth. Then 2,000 random walks of 400 inputs each,
       from a seed fixed in the test (`SplitMix64` of `test_support`), reach deeper states. Every
-      failure prints the seed, the depth and the shortest sequence that reaches it.
+      failure prints the seed, the depth and the shortest sequence that reaches it. The depth
+      was 40: T16 measured about five times the states for every two levels (33,000 states at
+      depth 10, 212,000 at depth 12, beyond the memory of the runner at 14), so the search keeps
+      depth 10 and reaches deeper states with the walks, within the CI step of 10 minutes (#359, decided by the maintainer on 2026-12-19).
+      Measured at the end of T16 on 2026-12-19: 19,009 distinct worlds per configuration at
+      depth 10, a world being the model state of the issue with what the actors outside the
+      engine hold (the remote head, the heads the CI ran, the pushes reported); every
+      configuration searched breadth first; 84 to 92 seconds (three runs) for the tests of `just explore`.
+      When the full set of configurations does not fit that step, the walks run under every
+      configuration and the search breadth first under the default configuration and one more
+      for each distinct effective set of person gates, as T16 measures and reports (#359, decided by the maintainer on 2026-12-19).
     - **Properties**, checked after every step:
       - E1: exactly one row is selected for each pair of model state and input, or one refusal,
         or one recorded rejection of section Input classes (R6, R18, R32); two rows, or none for
@@ -419,7 +429,9 @@ task applies them, and the review checks them.
         tracker that no modelled actor will produce, such as an observation of a head never
         pushed, is stuck, not `awaiting_external` (item (b) of the critic). The exclusion of I24, I34 and
         I36 is confirmed by the maintainer on 2026-11-28 (criterion: stability and
-        maintainability).
+        maintainability). The hold that a sequence removes is a hold of the state it starts
+        from: a stop then an unblock by a person is a way out, so a state that only a person's
+        action leaves is not stuck (#359, decided by the maintainer on 2026-12-19).
       - E5 (AC86): no unbounded loop. A cycle of the explored graph that passes through two issue states
         or more, or through a dispatch, and along which no counter grows (turns, attempts,
         retries, new external heads), fails (item (c) of the critic). A new external head is a head
@@ -427,7 +439,18 @@ task applies them, and the review checks them.
         named by a result (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability). A cycle of observations
         alone within one issue state is bounded by the tracker and is not reported. This definition
         of a cycle is confirmed by the maintainer on 2026-11-28 (criterion: stability and
-        maintainability).
+        maintainability). A cycle that needs an action of a person at every turn (an approval,
+        an answer, an unblock, a stop, a change of status) does not count: E5 counts only the
+        cycles driven by the engine, the agents and the external actors, the CI and the tracker;
+        an observation of what a person does on the tracker (a pull request closed, reopened,
+        reviewed or merged, an issue closed, a tracker block edited) is an action of that
+        person, for E4 and E5 alike {D}; and an expired lease of a dispatch counts a failed
+        attempt toward the limits of R27 (I31), so that no loop of a dispatch and its lease
+        repeats without bound
+        (#359, decided by the maintainer on 2026-12-19).
+      - The model of the gate machine for E6, the two sessions with S1 to S6 and invariant 6,
+        and invariants 5 and 8 are explored by T16b, which T7b and T7c (gates, sessions and
+        leases) wait for; T6a and T6b, which use neither, wait for T16 only (#359, decided by the maintainer on 2026-12-19).
       - E3 to E5 hold under each configuration above (AC86, #372); E3 concerns `gate_waived` of
         kind `merge` only (#372 B8, decided by the maintainer on 2026-11-28).
       - E6 (AC92): no `gate_waived` of a gate class of the floor (SPEC-0002 R61), and no
@@ -470,8 +493,8 @@ task applies them, and the review checks them.
       oracle, a deliberate copy of the effects of `apply` (AGENTS.md, one source), kept equal by
       this test (confirmed by the maintainer on 2026-11-28; criterion: stability and
       maintainability).
-    - **CI and time budget.** `cargo test` runs the search with a depth of 12 and 50 walks, so
-      that the instrumented run of CI and `just check` stay fast. The full search, with the
+    - **CI and time budget.** `cargo test` in a debug build skips the search (an ignored test),
+      so that the instrumented run of CI and `just check` stay fast. The full search, with the
       seed, depth and walks above, runs in release mode as its own step of the Rust job of
       `.github/workflows/ci.yml` (`uv run just explore`) and must finish within 5 minutes on the
       runner of CI; the step has a timeout of 10 minutes. T16 measures the time and the number

@@ -1142,7 +1142,7 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[Select::Is(Sel::AttemptLimitsReached)],
         guards: &[Guard::OfFailingRow],
         conditions: &[C::VerifiedHeadUnpublished, C::RequiredCheckFailed],
-        to: &[to(IssueStep::Build)],
+        to: &[to(IssueStep::Build), Target::Same],
         effects: &[Effect::Hold(HoldReason::Question)],
         records: &[
             Record::FailingRowThrough(<AttemptFailed as Payload>::KIND),
@@ -1235,6 +1235,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::When(C::AtVerifiedHead),
             Select::Is(Sel::MergeGateKept),
             Select::Is(Sel::ItemsConfirmedOrDropped),
+            Select::Is(Sel::PullRequestStepDone),
         ],
         conditions: &[
             C::AtVerifiedHead,
@@ -1263,6 +1264,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::When(C::AtVerifiedHead),
             Select::Not(Sel::MergeGateKept),
             Select::Is(Sel::ItemsConfirmedOrDropped),
+            Select::Is(Sel::PullRequestStepDone),
         ],
         conditions: &[C::AtVerifiedHead, C::RequiredChecksGreen],
         to: &[to(IssueStep::Merge)],
@@ -1405,6 +1407,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::HoldsCleared,
             Effect::ClosedPullRequestDropped,
             Effect::Released,
+            Effect::DispatchCancelled,
         ],
         records: &[
             ev!(PullRequestMerged),
@@ -1538,8 +1541,16 @@ pub const TRANSITIONS: &[Transition] = &[
         from: N,
         input: &[InputKind::LeaseEnded],
         selectors: &[Select::Is(Sel::LeaseEndReached)],
-        effects: &[Effect::Released, Effect::DispatchCancelled],
-        records: &[ev!(CheckoutReleased), ev!(ArtifactStatusChanged)],
+        effects: &[
+            Effect::Released,
+            Effect::DispatchCancelled,
+            Effect::AttemptPlusOne,
+        ],
+        records: &[
+            ev!(CheckoutReleased),
+            ev!(AttemptFailed),
+            ev!(ArtifactStatusChanged),
+        ],
         ..ROW
     },
     Transition {
@@ -1549,9 +1560,10 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[Select::Is(Sel::Held)],
         guards: &[Guard::HoldsTable],
         to: &[Target::HoldsTarget, to(IssueStep::PullRequest)],
-        effects: &[Effect::NamedHoldRemoved],
+        effects: &[Effect::NamedHoldRemoved, Effect::AttemptPlusOne],
         records: &[
             ev!(ApprovalRecorded),
+            ev!(AttemptFailed),
             ev!(StepCompleted),
             Record::Chain(T::I39),
             ev!(IssueUnblocked),
@@ -1884,9 +1896,10 @@ pub const TRANSITIONS: &[Transition] = &[
         input: &[InputKind::Input(In::PullRequestChecksCompleted)],
         selectors: &[
             Select::Is(Sel::CheckRunAtThePullRequest),
-            Select::Is(Sel::ChecksUndecidedOrUnpublished),
+            Select::Is(Sel::ChecksUndecidedOrStepPending),
         ],
         conditions: &[
+            C::AtVerifiedHead,
             C::VerifiedHeadUnpublished,
             C::RequiredChecksGreen,
             C::RequiredCheckFailed,
@@ -1965,6 +1978,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::When(C::RequiredChecksGreen),
             Select::When(C::AtVerifiedHead),
             Select::Not(Sel::ItemsConfirmedOrDropped),
+            Select::Is(Sel::PullRequestStepDone),
         ],
         conditions: &[C::AtVerifiedHead, C::RequiredChecksGreen],
         effects: &[

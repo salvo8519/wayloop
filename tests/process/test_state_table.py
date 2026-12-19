@@ -538,9 +538,10 @@ GUARD_WORDS = re.compile(
 def own_guards(row: str, rows: dict[str, list[str]]) -> list[str]:
     """The codes of the guards of a row, in the order of its column Guard, without the guards
     that every result row has: each code written in brackets, and each reference resolved to the
-    codes it names. "As the table says" (I32) is the removal of a hold by an approver (R14); "hand-
-    over valid and within its budget" (S5) are the guards of S2, whose codes the table Errors
-    lists for S2 and S5."""
+    codes it names. "As the table says" (I32) is the removal of a hold by an approver (R14), an
+    answer keeping the guards of G4 (table Holds, column Removed by); "hand-over valid and
+    within its budget" (S5) are the guards of S2, whose codes the table Errors lists for S2 and
+    S5."""
     cell = rows[row][3]
     events: list[tuple[int, list[str]]] = []
     for match in GUARD_WORDS.finditer(cell):
@@ -554,7 +555,7 @@ def own_guards(row: str, rows: dict[str, list[str]]) -> list[str]:
             named = own_guards(match.group("of"), rows)
         else:
             named = {
-                "holds": ["actor_not_authorised"],
+                "holds": ["actor_not_authorised", "option_unknown"],
                 "failing": ["failing_row"],
                 "outcome": ["outcome_row"],
                 "ready": list(readiness_codes()),
@@ -871,8 +872,13 @@ GUARD_SELECTORS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         r"neither `required_checks_green` nor `required_check_failed` holds.*?or"
-        r" `verified_head_unpublished` holds",
-        ("checks_undecided_or_unpublished",),
+        r" `verified_head_unpublished` holds.*?while the `pull_request` step has not completed"
+        r" or the issue is checked out",
+        ("checks_undecided_or_step_pending",),
+    ),
+    (
+        r"the `pull_request` step has completed and the issue is not checked out",
+        ("pull_request_step_done",),
     ),
     (
         r"not at `merge`, or at `merge` while `required_check_failed` does not hold",
@@ -1224,6 +1230,22 @@ def test_the_module_of_the_state_machine_denies_wildcard_matches() -> None:
     # Plan rule 2: a new state, input or event kind fails to compile until every match names it.
     text = STATE.read_text(encoding="utf-8")
     assert "#![deny(clippy::wildcard_enum_match_arm)]" in text
+
+
+def test_the_holds_a_person_may_remove_equal_the_column_of_the_table_holds() -> None:
+    # `PERSON_REMOVES` of the model step is a copy of the column "A person may remove it" of the
+    # table Holds until task T5 moves it into the table (review of #359).
+    step = (STATE.parent / "explore" / "step.rs").read_text(encoding="utf-8")
+    body = re.search(r"const PERSON_REMOVES: \[HoldReason; \d+\] = \[(.*?)\];", step, re.S)
+    assert body, "PERSON_REMOVES is not found in state/explore/step.rs"
+    copy = [
+        re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+        for name in re.findall(r"HoldReason::(\w+)", body.group(1))
+    ]
+    rows = tables(SPEC, "| Reason | Entered by |")
+    column = [TICKED.fullmatch(cells[0]).group(1) for cells in rows if cells[3] == "Yes"]  # type: ignore[union-attr]
+    assert column
+    assert copy == column
 
 
 def test_the_retired_row_i40_is_absent_from_the_tables() -> None:

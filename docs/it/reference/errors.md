@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 97f9646beb4d
+source_hash: 8780708e03cf
 ---
 # Codici di errore del ledger e della macchina a stati
 
@@ -33,7 +33,7 @@ I codici di `wayloop validate` sono nella sua pagina ([wayloop validate](validat
 | `verdict_commit_stale` | Definito da SPEC-0003 (R17) | `result_rejected` | Come lo fornisce SPEC-0003 | Nessuno | La prova di un verdetto è stata prodotta su un commit diverso dalla head che giudica |
 | `verdict_tree_dirty` | Definito da SPEC-0003 (R17) | `result_rejected` | Come lo fornisce SPEC-0003 | Nessuno | La prova di un verdetto è stata prodotta su un working tree con modifiche non committate |
 | `actor_not_authorised` | `requires` | `input_ignored` | Nessuno | Nessuno | Un'approvazione, una risposta, una review o una richiesta di una persona che non è un approvatore registrato |
-| `option_unknown` | `enum` | `input_ignored` | `retry`, `stop` per `repeated_failure`; `proceed`, `rebuild` e, finché l'issue non ha una pull request, `wait` per `lane_overlap` | Nessuno | Una risposta che non è una delle opzioni fisse della sua domanda |
+| `option_unknown` | `enum` | `input_ignored` | `retry`, `stop` per `repeated_failure`; `proceed`, `rebuild` in `build` o in uno stato successivo e, finché l'issue non ha una pull request, `wait` per `lane_overlap` | Nessuno | Una risposta che non è una delle opzioni fisse della sua domanda |
 | `subject_invalid` | `requires` | `input_ignored` | Nessuno | Nessuno | L'approvazione di un gate il cui oggetto non è valido; il primo errore dell'oggetto in `message` |
 | `question_unanswered` | `requires` | `input_ignored` | Nessuno | Nessuno | L'approvazione di un verbale del comitato con una domanda senza risposta |
 | `checks_not_green` | `requires` | `input_ignored` | Nessuno | Nessuno | L'approvazione di un gate di merge mentre i controlli richiesti non sono tutti `success` alla head registrata |

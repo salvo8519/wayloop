@@ -29,8 +29,8 @@ use super::super::profiles::{GateClass, effective_set};
 use super::super::selectors::{Select, SelectorId};
 use super::super::transitions::{Source, Transition};
 use super::super::view::{
-    Agent, Answer, Head, InputView, IssueView, ItemState, ItemView, PullRequestView, QuestionView,
-    Readiness, Tally,
+    Agent, Answer, AnswerOption, Head, InputView, IssueView, ItemState, ItemView, PullRequestView,
+    QuestionView, Readiness, Tally,
 };
 use crate::test_support::SplitMix64;
 
@@ -94,6 +94,8 @@ wayloop_schemas::closed_enum! {
         HeadPending = "head_pending",
         /// `pull_request_pass_completed`.
         PassCompleted = "pass_completed",
+        /// The issue is checked out.
+        CheckedOut = "checked_out",
         /// The required checks and their conclusions at the recorded head.
         Checks = "checks",
         /// A check run over the checks, for each required check a conclusion or none. No
@@ -157,8 +159,9 @@ wayloop_schemas::closed_enum! {
         Gate = "gate",
         /// The actor is a recorded approver.
         Approver = "approver",
-        /// The answer is an option.
-        OptionKnown = "option_known",
+        /// The option of an answer: none, or one of every option (G4 reads whether it is one of
+        /// the options of its question, [`AnswerOption::of`]).
+        Option = "option",
         /// The subject guards and the conditions of G7 hold.
         Subject = "subject",
         /// The session the input concerns holds a checkout.
@@ -221,9 +224,11 @@ impl Dim {
             Self::MergeFacts => 2 * 2 * 3,
             Self::Lens => 2 * TALLIES.len(),
             Self::Gate => GATES.len(),
+            Self::Option => 1 + AnswerOption::ALL.len(),
             Self::Dispatch
             | Self::HeadPending
             | Self::PassCompleted
+            | Self::CheckedOut
             | Self::Turns
             | Self::Attempts
             | Self::Retries
@@ -244,7 +249,6 @@ impl Dim {
             | Self::Decision
             | Self::ChangesRequested
             | Self::Approver
-            | Self::OptionKnown
             | Self::Subject
             | Self::SessionCheckout => 2,
         }
@@ -279,6 +283,7 @@ impl Dim {
                 }
             }
             Self::PassCompleted => issue.pull_request_pass_completed = on,
+            Self::CheckedOut => issue.checked_out = on,
             Self::Checks => {
                 issue.checks = match v.checked_sub(1).and_then(|p| PAIRS.get(p)) {
                     Some((a, b)) => vec![HELD[*a], HELD[*b]],
@@ -361,7 +366,7 @@ impl Dim {
                 }
             }
             Self::Approver => input.actor_is_approver = !on,
-            Self::OptionKnown => input.option_known = !on,
+            Self::Option => input.option = v.checked_sub(1).map(|at| AnswerOption::ALL[at]),
             Self::Subject => {
                 let hold = !on;
                 input.subject_valid = hold;
@@ -484,9 +489,11 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         | SelectorId::TallyUncovered
         | SelectorId::TallyNeedsValidation => &[Dim::Lens],
         SelectorId::CheckRunAtThePullRequest => &[Dim::Heads, Dim::Dispatch],
-        SelectorId::NoFailureAtMerge | SelectorId::ChecksUndecidedOrUnpublished => {
-            &[Dim::Heads, Dim::Checks]
+        SelectorId::NoFailureAtMerge => &[Dim::Heads, Dim::Checks],
+        SelectorId::ChecksUndecidedOrStepPending => {
+            &[Dim::Heads, Dim::Checks, Dim::PassCompleted, Dim::CheckedOut]
         }
+        SelectorId::PullRequestStepDone => &[Dim::PassCompleted, Dim::CheckedOut],
         SelectorId::MergeGateKept => &[Dim::MergeClass, Dim::MergeFacts, Dim::Checks, Dim::Heads],
         SelectorId::ItemsConfirmedOrDropped => &[Dim::Items],
         SelectorId::MergeGateApprovedOrWaived => &[Dim::MergeGate],
@@ -499,7 +506,7 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
             Dim::Decision,
             Dim::Gate,
             Dim::Approver,
-            Dim::OptionKnown,
+            Dim::Option,
             Dim::Subject,
             Dim::Heads,
             Dim::Checks,
@@ -511,7 +518,7 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         SelectorId::SubjectGuardsHold => &[
             Dim::Gate,
             Dim::Subject,
-            Dim::OptionKnown,
+            Dim::Option,
             Dim::Heads,
             Dim::Checks,
         ],
@@ -587,7 +594,7 @@ pub(crate) const fn guard_reads(guard: GuardId) -> &'static [Dim] {
         }
         GuardId::ChecksGreen => &[Dim::Heads, Dim::Checks],
         GuardId::ActorIsApprover => &[Dim::Approver],
-        GuardId::OptionKnown => &[Dim::OptionKnown, Dim::Gate],
+        GuardId::OptionKnown => &[Dim::Option, Dim::Gate, Dim::Heads],
         GuardId::SubjectValid
         | GuardId::QuestionsAnswered
         | GuardId::ProposalMatches
@@ -787,7 +794,6 @@ pub(crate) fn base_input(name: InputName, source: Source, issue: &IssueView) -> 
     input.handover_valid = true;
     input.handover_within_budget = true;
     input.late_handover_allowed = true;
-    input.option_known = true;
     input.subject_valid = true;
     input.questions_answered = true;
     input.proposal_matches = true;
@@ -856,7 +862,6 @@ pub(crate) fn randomise_unowned(
         valid: flip(),
         redo_turns_at_threshold: flip(),
     });
-    issue.checked_out = flip();
     issue.budget_available = flip();
     issue.readiness = Readiness {
         task_approved: flip(),

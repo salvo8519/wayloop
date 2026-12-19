@@ -14,7 +14,8 @@
 //! hold (a ruling, an accepted status change, a stale unit, a moved issue) is recorded once, and
 //! one written for each of a list it holds (the required checks of I16 and I17) is recorded once
 //! when the list has an entry and not at all when it is empty. The counters are where they stand
-//! against their limits, so an increment changes nothing.
+//! against their limits: the step reports the counter effects it applies ([`Step::counted`]),
+//! and the search decides whether a limit is reached.
 //!
 //! The clauses the table does not hold yet: each is written in the specification at its row and
 //! applied here, while the table holds the row without it (`Effect::If` and `Record::If` hold the
@@ -43,7 +44,10 @@
 //! 13. I26: the pull request restored, the row of a moved head, its own target, the move of R49
 //!     with its `step_completed`, then the row of the checks when the row of the moved head
 //!     chained none (#358, decided by the maintainer on 2026-12-18).
-//! 14. I32: the hold the input names removed, the target of the table Holds, the move of R49 with
+//! 14. I32: the hold the input names removed, or every hold a person may remove for an
+//!     `unblock_requested` naming none, with the effect of the option of an answer (`retry`,
+//!     `stop`, `proceed`, `rebuild`, `wait`, the question of I38 at `review`; #359), the target of
+//!     the table Holds, the move of R49 with
 //!     its `step_completed`, `approval_recorded` for the code `status_change_unapproved`; then the
 //!     shared move of I39, which its row declares (#358, decided by the maintainer on 2026-12-18).
 //! 15. I43, I48: the question of I46 withdrawn, with `gate_withdrawn` and its hold, only while it
@@ -53,12 +57,21 @@
 //! 17. I44: the row of the checks only at `verified_head` with no head pending; the move of I39
 //!     under `moved_after_verify`.
 //! 18. I46: the hold `question` it enters is the question of I46, which I43 and I48 withdraw.
-//! 19. I52: the step that checked the earliest refuted item; `verified_head` cleared only for a
+//! 19. I31: `attempt_failed`, with an attempt toward the limits of R27 and I12 at them, only
+//!     when the expired lease closes a dispatch (#359, decided by the maintainer on 2026-12-19).
+//! 20. I52: the step that checked the earliest refuted item; `verified_head` cleared only for a
 //!     step before `verify`; the items of R71 reopened; `attempt_failed` only for `build`; I12 in
 //!     its place at the limits of R27.
-//! 20. I53: the row that the observation selects without its conflict, then the holds and the
+//! 21. I53: the row that the observation selects without its conflict, then the holds and the
 //!     events of R79 and R85, each by its fact, both when both hold, `issue_blocked` once (#358,
 //!     decided by the maintainer on 2026-12-18).
+//! 22. I12: `build` from `build` or a later state, otherwise the state the issue is in (#359,
+//!     decided by the maintainer on 2026-12-19).
+//! 23. I12, I27, I37, I38, I46, I53: the category of the question each holds the issue with
+//!     ([`question_of`]), each category held once: the hold `question` is keyed by its gate.
+//! 24. I32: the holds a person may remove with an `unblock_requested` naming none
+//!     ([`PERSON_REMOVES`], the column "A person may remove it" of the table Holds, kept equal to
+//!     it by `tests/process/test_state_table.py`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,7 +100,7 @@ use super::super::transitions::{
     Before, Effect, InputKind, Record, Source, Target, Transition, TransitionId, row,
 };
 use super::super::view::{
-    Answer, Head, InputView, IssueView, ItemState, ItemView, PullRequestView,
+    Answer, AnswerOption, Head, InputView, IssueView, ItemState, ItemView, PullRequestView,
 };
 use super::model::{H1, checked_at, opened_at};
 
@@ -125,6 +138,8 @@ pub(crate) const CONDITIONAL: &[(TransitionId, EventKind)] = &[
     (TransitionId::I26, <StepCompleted as Payload>::KIND),
     (TransitionId::I32, <StepCompleted as Payload>::KIND),
     (TransitionId::I32, <ApprovalRecorded as Payload>::KIND),
+    (TransitionId::I31, <AttemptFailed as Payload>::KIND),
+    (TransitionId::I32, <AttemptFailed as Payload>::KIND),
     (TransitionId::I43, <GateWithdrawn as Payload>::KIND),
     (TransitionId::I48, <GateWithdrawn as Payload>::KIND),
     (TransitionId::I52, <AttemptFailed as Payload>::KIND),
@@ -135,7 +150,7 @@ pub(crate) const CONDITIONAL: &[(TransitionId, EventKind)] = &[
 ];
 
 /// A pull request cleared by I25 and kept in `closed_pull_request`, with what I26 restores.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Closed {
     /// The pull request with its head, `heads` and `head_pending`.
     pub(crate) pull_request: PullRequestView,
@@ -151,7 +166,7 @@ pub(crate) struct Closed {
     clippy::struct_excessive_bools,
     reason = "a model is a set of facts, each one boolean read by one clause of the table"
 )]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ModelIssue {
     /// What the predicates read.
     pub(crate) view: IssueView,
@@ -171,6 +186,12 @@ pub(crate) struct ModelIssue {
     pub(crate) no_unit_acknowledged: bool,
     /// The hold `reconciliation_required` has the code `status_change_unapproved` (R79).
     pub(crate) status_change_hold: bool,
+    /// The categories of the questions held, in order and each once, the question of I46 apart:
+    /// the hold `question` is held while one remains or the question of I46 is pending (a hold
+    /// is keyed by its gate).
+    pub(crate) questions: Vec<QuestionCategory>,
+    /// `awaited_lane` is set (R85, the answer `wait`).
+    pub(crate) awaited_lane: bool,
     /// For each item of the checklist, the step whose result checked it (R71, I52); none for a
     /// state that [`possible`](super::model::possible) leaves out.
     pub(crate) item_steps: Vec<Option<IssueStep>>,
@@ -181,6 +202,7 @@ impl ModelIssue {
     /// keeps the recorded pull request, or one at the head `H1`, in `closed_pull_request`
     /// (invariant 9).
     pub(crate) fn from_view(view: IssueView) -> Self {
+        let held_question = view.holds.contains(&HoldReason::Question);
         let item_steps = view
             .items
             .iter()
@@ -204,6 +226,14 @@ impl ModelIssue {
             no_unit_question_pending: false,
             no_unit_acknowledged: false,
             status_change_hold: false,
+            // A question held in a view: one of the category `decision`, unless the question of
+            // I46 is set pending after.
+            questions: if held_question {
+                vec![QuestionCategory::Decision]
+            } else {
+                Vec::new()
+            },
+            awaited_lane: false,
             item_steps,
         }
     }
@@ -219,6 +249,9 @@ impl ModelIssue {
             on(Extra::NoUnitQuestionPending) && at_review && held(HoldReason::Question);
         self.no_unit_acknowledged =
             on(Extra::NoUnitAcknowledged) && at_review && !self.no_unit_question_pending;
+        if self.no_unit_question_pending {
+            self.questions.clear();
+        }
         self.status_change_hold =
             on(Extra::StatusChangeHold) && held(HoldReason::ReconciliationRequired);
         if self.no_unit_question_pending || self.no_unit_acknowledged {
@@ -300,6 +333,34 @@ pub(crate) struct Step {
     pub(crate) moved_before: bool,
     /// The holds of the issue before the input.
     pub(crate) holds_before: BTreeSet<HoldReason>,
+    /// The counter effects the step applied, in order (`attempt`, `retries`,
+    /// `agent_questions`); those of I31, I32 and I52 only under their clause.
+    pub(crate) counted: Vec<Effect>,
+}
+
+/// A defect planted in the model step, so that a property of T16 is seen to fail on it before
+/// the search runs on the table as written (plan rule 10, Properties; tasks T16, Tests first).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Defect {
+    /// No defect: the table as written.
+    None,
+    /// I21 and I22 both selected by a push at `verified_head` while a dispatch is open, as if
+    /// I22 lacked its selector on the dispatch (E1).
+    OverlappingSelectors,
+    /// An unblock of `pull_request_closed` keeps `closed_pull_request` (E2, invariant 9).
+    KeepsClosedPullRequest,
+    /// I16 selected by a green check run without its condition on `verified_head` (E3).
+    MergeAtAnyHead,
+    /// I16 selected in place of I54, which holds the issue at `pull_request` while an item is
+    /// neither confirmed nor dropped (E9, invariant 11).
+    MergeWithOpenItem,
+    /// I44 returns the issue to `verify` on the head its result names, which is no new external
+    /// head, without counting anything (E5, item (c)).
+    UncountedReturn,
+    /// The `pull_request` step pushes nothing, no actor pushes outside the engine, and an
+    /// expired lease counts no attempt, so the issue waits for an observation of a head never
+    /// pushed with no way out (E4, item (b)).
+    NothingPushed,
 }
 
 /// The step of `input` taken as `on` on `model` in `source`, when the input selects a row whose
@@ -310,10 +371,44 @@ pub(crate) fn step(
     model: &ModelIssue,
     input: &InputView,
 ) -> Option<Step> {
-    let chosen = select(source, on, &model.view, input);
-    let Outcome::Row(id) = outcome(&chosen, source, on, &model.view, input) else {
+    step_planted(source, on, model, input, Defect::None)
+}
+
+/// [`step`] with a planted defect.
+pub(crate) fn step_planted(
+    source: Source,
+    on: InputKind,
+    model: &ModelIssue,
+    input: &InputView,
+    defect: Defect,
+) -> Option<Step> {
+    let mut chosen = select(source, on, &model.view, input);
+    let Outcome::Row(mut id) = outcome(&chosen, source, on, &model.view, input) else {
         return None;
     };
+    let planted_merge = match defect {
+        Defect::MergeAtAnyHead => {
+            matches!(id, TransitionId::I39 | TransitionId::I51)
+                && on == InputKind::Input(InputName::PullRequestChecksCompleted)
+                && ConditionId::RequiredChecksGreen.holds(&model.view, input)
+        }
+        Defect::MergeWithOpenItem => id == TransitionId::I54,
+        Defect::None
+        | Defect::OverlappingSelectors
+        | Defect::KeepsClosedPullRequest
+        | Defect::UncountedReturn
+        | Defect::NothingPushed => false,
+    };
+    if planted_merge {
+        chosen = row(TransitionId::I16)
+            .map(|r| Selected {
+                row: r,
+                failing: None,
+            })
+            .into_iter()
+            .collect();
+        id = TransitionId::I16;
+    }
     let selected = chosen.into_iter().find(|s| s.row.id == id)?;
     let mut run = Run {
         state: source,
@@ -323,10 +418,17 @@ pub(crate) fn step(
         contributing: Vec::new(),
         problems: Vec::new(),
         removed: false,
+        defect,
+        counted: Vec::new(),
     };
     let moved_before = run.shared_move_applies();
     let holds_before = model.view.holds.clone();
     let row = run.take(selected, on, input, None);
+    if defect == Defect::UncountedReturn && row == TransitionId::I44 {
+        run.record_head(input.head);
+        run.model.view.verified_head = None;
+        run.set_state(at(IssueStep::Verify));
+    }
     run.shared_move(None);
     Some(Step {
         row,
@@ -338,6 +440,7 @@ pub(crate) fn step(
         problems: run.problems,
         moved_before,
         holds_before,
+        counted: run.counted,
     })
 }
 
@@ -434,6 +537,8 @@ struct Pre {
     gates_pending: bool,
     /// The question of I46 is pending.
     no_unit_question_pending: bool,
+    /// A dispatch of the issue is open.
+    dispatch_open: bool,
     /// The derived `requirement` items of `review` are defined ([`review_items_defined`]).
     review_requirements: bool,
     /// The derived `command` items of `review` are defined.
@@ -482,9 +587,28 @@ struct Run {
     problems: Vec<String>,
     /// A hold was removed by the input (R31: `issue_unblocked` when the last one is).
     removed: bool,
+    /// The defect planted in the step.
+    defect: Defect,
+    /// The counter effects applied.
+    counted: Vec<Effect>,
 }
 
 impl Run {
+    /// Whether the effect `attempt` plus one of row `id` applies: for I31 when the expired lease
+    /// closes a dispatch (#359, decided by the maintainer on 2026-12-19), for I32 for the answer
+    /// `rebuild`, for I52 when the refuted item returns the issue to `build`; always otherwise.
+    fn counts_attempt(&self, id: TransitionId, input: &InputView, dispatch_open: bool) -> bool {
+        if id == TransitionId::I31 {
+            dispatch_open && self.defect != Defect::NothingPushed
+        } else if id == TransitionId::I32 {
+            rebuilds(input)
+        } else if id == TransitionId::I52 {
+            self.refuted_step(input) == Some(IssueStep::Build)
+        } else {
+            true
+        }
+    }
+
     /// The facts before a row.
     fn before(&self) -> Pre {
         let v = &self.model.view;
@@ -495,6 +619,7 @@ impl Run {
             merge_gate_pending,
             gates_pending: merge_gate_pending || v.holds.contains(&HoldReason::Question),
             no_unit_question_pending: self.model.no_unit_question_pending,
+            dispatch_open: v.dispatch_open,
             review_requirements: review_items_defined(v, EvidenceKind::Requirement),
             review_commands: review_items_defined(v, EvidenceKind::Command),
         }
@@ -531,6 +656,32 @@ impl Run {
                     .push("I52: a refuted item with no step that checked it".to_owned());
             }
         }
+        if selected.row.id == TransitionId::I32 && rebuilds(input) {
+            if let (true, Some(i12)) = (self.model.view.counters.attempts_at_limit, i12) {
+                // At the limits of R27, I12 with I32 as its failing row (#359, decided by the
+                // maintainer on 2026-12-19): the question answered, the question
+                // `repeated_failure` held.
+                if let Some(at) = self
+                    .model
+                    .questions
+                    .iter()
+                    .position(|q| *q == QuestionCategory::LaneOverlap)
+                {
+                    self.model.questions.remove(at);
+                }
+                self.apply(i12, Some(selected.row), on, input, by, by.is_some());
+                return TransitionId::I12;
+            }
+        }
+        let lease_at_limits = selected.row.id == TransitionId::I31
+            && self.counts_attempt(TransitionId::I31, input, self.model.view.dispatch_open)
+            && self.model.view.counters.attempts_at_limit;
+        if let (true, Some(i12)) = (lease_at_limits, i12) {
+            // An expired lease of a dispatch at the limits of R27: I12 with I31 its failing row
+            // (#359, decided by the maintainer on 2026-12-19).
+            self.apply(i12, Some(selected.row), on, input, by, by.is_some());
+            return TransitionId::I12;
+        }
         if let (TransitionId::I52, Some(i12)) = (selected.row.id, i12) {
             let to_build = self.refuted_step(input) == Some(IssueStep::Build);
             if to_build && self.model.view.counters.attempts_at_limit {
@@ -562,7 +713,10 @@ impl Run {
         let target = self.target(r, on, input, pre);
         let unobserved = by.and(observed(input.input).map(|_| input.input));
         let checklist = Record::ChecklistEvents;
-        if r.records.contains(&checklist) || failing.is_some_and(|f| f.records.contains(&checklist))
+        // I10 records `checklist_item_confirmed` for each item that a passing result confirms.
+        if r.records.contains(&checklist)
+            || r.id == TransitionId::I10
+            || failing.is_some_and(|f| f.records.contains(&checklist))
         {
             self.checklist(input);
         }
@@ -742,6 +896,14 @@ impl Run {
             step(input.last_lens, IssueStep::PullRequest, IssueStep::Review)
         } else if id == TransitionId::I15 && same == at(IssueStep::Merge) {
             at(IssueStep::PullRequest)
+        } else if id == TransitionId::I12 {
+            // A step before `build` keeps the issue at its step (#359, decided by the maintainer
+            // on 2026-12-19).
+            if from_build(same) {
+                at(IssueStep::Build)
+            } else {
+                same
+            }
         } else if id == TransitionId::I52 {
             self.refuted_step(input).map_or(same, at)
         } else if matches!(
@@ -817,6 +979,23 @@ impl Run {
         }
     }
 
+    /// Holds a question of `category`: each category once, in order, since a second question of
+    /// one category adds nothing that a predicate or a property reads and would keep the model
+    /// states from closing.
+    fn hold_question(&mut self, category: QuestionCategory) {
+        if let Err(at) = self.model.questions.binary_search(&category) {
+            self.model.questions.insert(at, category);
+        }
+    }
+
+    /// Removes the hold `question` once no question is held: neither a question of
+    /// [`ModelIssue::questions`] nor the question of I46.
+    fn release_question(&mut self) {
+        if self.model.questions.is_empty() && !self.model.no_unit_question_pending {
+            self.remove_hold(HoldReason::Question);
+        }
+    }
+
     /// Removes the hold `reason`, noting that the input removed one.
     fn remove_hold(&mut self, reason: HoldReason) {
         if self.model.view.holds.remove(&reason) {
@@ -846,15 +1025,22 @@ impl Run {
             Effect::Hold(_) if id == TransitionId::I53 => {}
             Effect::Hold(reason) => {
                 v.holds.insert(reason);
-                if id == TransitionId::I46 {
-                    self.model.no_unit_question_pending = true;
+                if reason == HoldReason::Question {
+                    if id == TransitionId::I46 {
+                        self.model.no_unit_question_pending = true;
+                    } else if let Some(category) = question_of(id, input) {
+                        self.hold_question(category);
+                    } else {
+                        self.problems
+                            .push(format!("{id:?}: a question of no category"));
+                    }
                 }
             }
             Effect::HoldRemoved(HoldReason::Question) => {
-                let withdrawn = withdraws_no_unit_question(id, pre);
-                if withdrawn || !matches!(id, TransitionId::I43 | TransitionId::I48) {
-                    self.model.no_unit_question_pending &= !withdrawn;
-                    self.remove_hold(HoldReason::Question);
+                // I43 and I48 withdraw the question of I46 only, while it is pending.
+                if withdraws_no_unit_question(id, pre) {
+                    self.model.no_unit_question_pending = false;
+                    self.release_question();
                 }
             }
             Effect::HoldRemoved(HoldReason::ReconciliationRequired) => {
@@ -871,16 +1057,21 @@ impl Run {
             }
             Effect::HoldsCleared => {
                 v.holds.clear();
+                self.model.questions.clear();
                 self.model.no_unit_question_pending = false;
                 self.model.status_change_hold = false;
             }
-            // The counters stand where they are against their limits; no predicate and no row of
-            // one issue reads `pull_request_step_completed` in the model (I31 records the task
-            // transition it guards as a group).
-            Effect::AttemptPlusOne
-            | Effect::RetriesPlusOne
-            | Effect::AgentQuestionsPlusOne
-            | Effect::FailuresReset
+            // The counters stand where they are against their limits: the step reports the
+            // effects it applied, and the search decides whether a limit is reached.
+            Effect::AttemptPlusOne => {
+                if self.counts_attempt(id, input, pre.dispatch_open) {
+                    self.counted.push(effect);
+                }
+            }
+            Effect::RetriesPlusOne | Effect::AgentQuestionsPlusOne => self.counted.push(effect),
+            // No predicate and no row of one issue reads `pull_request_step_completed` in the
+            // model (I31 records the task transition it guards as a group).
+            Effect::FailuresReset
             | Effect::ReviewAbandoned
             | Effect::LeaseExtended
             | Effect::PullRequestStepCompleted => {}
@@ -1212,8 +1403,17 @@ impl Run {
         {
             return self.state == at(IssueStep::PullRequest);
         }
-        if *kind == <AttemptFailed as Payload>::KIND && id == TransitionId::I52 {
-            return self.refuted_step(input) == Some(IssueStep::Build);
+        if *kind == <AttemptFailed as Payload>::KIND
+            && matches!(
+                id,
+                TransitionId::I31 | TransitionId::I32 | TransitionId::I52
+            )
+        {
+            return self.counts_attempt(id, input, pre.dispatch_open);
+        }
+        if *kind == <ApprovalRecorded as Payload>::KIND && id == TransitionId::I32 {
+            // Recorded by the removal of its hold (I32), never as a failing row of I12.
+            return false;
         }
         true
     }
@@ -1317,6 +1517,7 @@ impl Run {
         }
         if input.lane_overlap && !self.waived_overlap(input) {
             self.model.view.holds.insert(HoldReason::Question);
+            self.hold_question(QuestionCategory::LaneOverlap);
         }
     }
 
@@ -1422,49 +1623,136 @@ impl Run {
         moves
     }
 
+    /// Removes the hold `reason` that an input of the table Holds names, with its effects, and
+    /// returns its target when it has one (table Holds, column Target at removal).
+    fn remove_named(
+        &mut self,
+        reason: HoldReason,
+        input: &InputView,
+        approval: &mut bool,
+    ) -> Option<Source> {
+        match reason {
+            HoldReason::PullRequestClosed => {
+                self.remove_hold(reason);
+                if self.defect != Defect::KeepsClosedPullRequest {
+                    self.model.closed = None;
+                }
+                self.model.view.dispatch_open = false;
+                Some(at(IssueStep::Build))
+            }
+            HoldReason::StoppedByPolicy => {
+                self.remove_hold(reason);
+                Some(self.retry())
+            }
+            HoldReason::ReconciliationRequired => {
+                *approval = std::mem::take(&mut self.model.status_change_hold);
+                self.remove_hold(reason);
+                None
+            }
+            HoldReason::TurnLimit => {
+                self.model.view.counters.turns_at_limit = false;
+                self.remove_hold(reason);
+                None
+            }
+            HoldReason::ExecutorFailure => {
+                self.model.view.counters.retries_at_limit = false;
+                self.remove_hold(reason);
+                None
+            }
+            HoldReason::StoppedByPerson | HoldReason::AwaitingValidBlock => {
+                self.remove_hold(reason);
+                None
+            }
+            HoldReason::Question => self.answer(input),
+        }
+    }
+
+    /// The effect of the answer `retry` (table Holds): the attempt reset, the issue to `build`
+    /// from `build` or a later state, before it the step it is at restarted.
+    fn retry(&mut self) -> Source {
+        self.model.view.counters.attempts_at_limit = false;
+        if from_build(self.state) {
+            at(IssueStep::Build)
+        } else {
+            self.state
+        }
+    }
+
+    /// The answer of `input` to a question held: the question of its category removed, with the
+    /// effect of its option (table Holds), then the hold once no question remains.
+    fn answer(&mut self, input: &InputView) -> Option<Source> {
+        let category = input.question.map(|q| q.category);
+        if self.model.no_unit_question_pending
+            && category == Some(QuestionCategory::NeedsValidation)
+        {
+            // The question of I46: `no_unit_acknowledged`, no target (R49).
+            self.model.no_unit_question_pending = false;
+            self.model.no_unit_acknowledged = true;
+            self.release_question();
+            return None;
+        }
+        let Some(at_question) =
+            category.and_then(|c| self.model.questions.iter().position(|q| *q == c))
+        else {
+            self.problems
+                .push(format!("I32: an answer to {category:?}, which is not held"));
+            return None;
+        };
+        self.model.questions.remove(at_question);
+        let target = match (category, input.option) {
+            (Some(QuestionCategory::RepeatedFailure), Some(AnswerOption::Retry)) => {
+                Some(self.retry())
+            }
+            (Some(QuestionCategory::RepeatedFailure), Some(AnswerOption::Stop)) => {
+                self.model.view.holds.insert(HoldReason::StoppedByPerson);
+                None
+            }
+            (Some(QuestionCategory::LaneOverlap), Some(AnswerOption::Rebuild)) => {
+                // An attempt under R26, recorded by I32 with `attempt_failed`; at the limits of
+                // R27 I12 applies in its place ([`Run::take`]).
+                Some(at(IssueStep::Build))
+            }
+            (Some(QuestionCategory::LaneOverlap), Some(AnswerOption::Wait)) => {
+                self.model.awaited_lane = true;
+                None
+            }
+            (Some(QuestionCategory::NeedsValidation), _) => {
+                // The question of a tally (I38): `review` again from its first lens.
+                (self.state == at(IssueStep::Review)).then_some(self.state)
+            }
+            _ => None,
+        };
+        self.release_question();
+        target
+    }
+
     /// I32: the hold the input names removed, with the target of the table Holds from the state
     /// at that moment; at the last hold, the move of R49 while `no_unit_acknowledged` is set,
     /// then the shared move of I39; `issue_unblocked` when no hold remains.
     fn holds_removed(&mut self, r: &'static Transition, pass: &Pass<'_>, at_entry: usize) {
-        let Some(reason) = pass
-            .input
-            .hold
-            .filter(|r| self.model.view.holds.contains(r))
-        else {
-            // An `unblock_requested` that names no hold removes every hold a person may remove
-            // (R31); the model does not hold that list yet (task T16).
+        let input = pass.input;
+        let held = |r: &HoldReason| self.model.view.holds.contains(r);
+        let named: Vec<HoldReason> = match input.hold {
+            Some(reason) if held(&reason) => vec![reason],
+            // An `unblock_requested` that names no hold removes every hold that a person may
+            // remove (R31, table Holds).
+            None if input.input == InputName::UnblockRequested => {
+                PERSON_REMOVES.iter().copied().filter(|r| held(r)).collect()
+            }
+            Some(_) | None => Vec::new(),
+        };
+        if named.is_empty() {
             self.problems
                 .push("I32: the input names no hold of the issue".to_owned());
             return;
-        };
-        self.remove_hold(reason);
+        }
         let mut approval = false;
-        // The target of the table Holds, from the state at this moment; the answers to the
-        // questions `repeated_failure`, `lane_overlap` and `needs_validation` of I38 are not
-        // modelled yet (task T16): their question is removed with no target.
-        let target = match reason {
-            HoldReason::PullRequestClosed => {
-                self.model.closed = None;
-                self.model.view.dispatch_open = false;
-                at(IssueStep::Build)
+        let mut target = self.state;
+        for reason in named {
+            if let Some(to) = self.remove_named(reason, input, &mut approval) {
+                target = to;
             }
-            HoldReason::StoppedByPolicy => at(IssueStep::Build),
-            HoldReason::Question => {
-                if self.model.no_unit_question_pending {
-                    self.model.no_unit_question_pending = false;
-                    self.model.no_unit_acknowledged = true;
-                }
-                self.state
-            }
-            HoldReason::ReconciliationRequired => {
-                approval = std::mem::take(&mut self.model.status_change_hold);
-                self.state
-            }
-            HoldReason::TurnLimit
-            | HoldReason::ExecutorFailure
-            | HoldReason::StoppedByPerson
-            | HoldReason::AwaitingValidBlock => self.state,
-        };
+        }
         self.set_state(target);
         for record in r.records {
             if *record == Record::Chain(TransitionId::I39) {
@@ -1489,6 +1777,42 @@ impl Run {
             }
         }
     }
+}
+
+/// Whether `input` answers a question `lane_overlap` with `rebuild` (table Holds).
+fn rebuilds(input: &InputView) -> bool {
+    input.option == Some(AnswerOption::Rebuild)
+        && input
+            .question
+            .is_some_and(|q| q.category == QuestionCategory::LaneOverlap)
+}
+
+/// The holds that a person may remove with `unblock_requested` (table Holds, the column "A
+/// person may remove it"): every reason but `question` and `turn_limit`. A copy of that column
+/// until T5 moves it into the table; `tests/process/test_state_table.py` keeps it equal.
+pub(crate) const PERSON_REMOVES: [HoldReason; 6] = [
+    HoldReason::ExecutorFailure,
+    HoldReason::PullRequestClosed,
+    HoldReason::ReconciliationRequired,
+    HoldReason::StoppedByPerson,
+    HoldReason::StoppedByPolicy,
+    HoldReason::AwaitingValidBlock,
+];
+
+/// The category of the question that row `id` holds the issue with (table Questions): the
+/// question of a result (I27), or the category the row names.
+fn question_of(id: TransitionId, input: &InputView) -> Option<QuestionCategory> {
+    if id == TransitionId::I27 {
+        return input.question.map(|q| q.category);
+    }
+    [
+        (TransitionId::I12, QuestionCategory::RepeatedFailure),
+        (TransitionId::I37, QuestionCategory::InvalidTrackerBlock),
+        (TransitionId::I38, QuestionCategory::NeedsValidation),
+        (TransitionId::I53, QuestionCategory::LaneOverlap),
+    ]
+    .into_iter()
+    .find_map(|(row, category)| (row == id).then_some(category))
 }
 
 /// The state a simple target gives from `same`; none for a target computed as the row applies.

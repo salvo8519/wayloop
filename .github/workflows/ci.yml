@@ -128,7 +128,7 @@ jobs:
       - name: Rust tests with line coverage (cargo-llvm-cov)
         if: steps.changes.outputs.code == 'true'
         run: cargo llvm-cov --workspace --no-report
-      - name: Explorer of the state machine, full enumerations in release mode (justfile)
+      - name: Explorer of the state machine, full enumerations and search in release mode (justfile)
         if: steps.changes.outputs.code == 'true'
         timeout-minutes: 10
         run: uv run just explore

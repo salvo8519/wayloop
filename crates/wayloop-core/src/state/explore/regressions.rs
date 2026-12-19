@@ -1,0 +1,106 @@
+//! The counterexamples of the search (plan rule 10, Counterexamples; task T16): each a
+//! regression test with the sequence the explorer printed: it asserts the counterexample until the
+//! maintainer decides the rule it shows, and the property once the table follows the decision.
+
+#[cfg(test)]
+mod tests {
+    // A test stops at the line that failed.
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+    use wayloop_schemas::IssueStep;
+    use wayloop_schemas::event::machine::InputName;
+    use wayloop_schemas::state::IssueState;
+
+    use super::super::environment::{Action, World};
+    use super::super::model::H1;
+    use super::super::properties::e2;
+    use super::super::search::{Configuration, at_h1, successors};
+    use super::super::step::Defect;
+    use crate::state::transitions::{InputKind, TransitionId};
+
+    #[test]
+    fn a_merge_observed_while_a_dispatch_is_open_cancels_the_dispatch() {
+        // Counterexample of #359 (2026-12-19): at `pull_request` with the dispatch of its step
+        // open and the pull request opened at H1, `pull_request_merged` at H1 took the issue to
+        // `done` with the dispatch still open, against invariant 1. The maintainer decided on
+        // 2026-12-19 that the merge cancels the open dispatch, as I34 does (R75).
+        let world = at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
+            w.model.view.dispatch_open = true;
+            w.model.view.checked_out = true;
+        });
+        let mut merged = super::super::model::base_input(
+            InputName::PullRequestMerged,
+            world.source(),
+            &world.model.view,
+        );
+        merged.head = Some(H1);
+        let action = Action::Input(InputKind::Input(InputName::PullRequestMerged), merged);
+        let next = successors(&world, &action, Defect::None);
+        assert_eq!(next[0].row, Some(TransitionId::I24));
+        assert_eq!(next[0].world.model.view.state, IssueState::Done);
+        assert!(!next[0].world.model.view.dispatch_open);
+        let failures = e2(&next[0].world);
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
+    /// The world of the first configuration with two required checks at `pull_request`, the
+    /// pull request at `verified_head` H1, pushed, the checklist empty, after `change`.
+    fn waiting(change: impl FnOnce(&mut World)) -> World {
+        let configuration = Configuration::all().into_iter().find(|c| c.checks).unwrap();
+        at_h1(configuration, IssueStep::PullRequest, |w| {
+            w.model.view.items.clear();
+            w.model.item_steps.clear();
+            change(w);
+        })
+    }
+
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "a search: uv run just explore")]
+    fn a_lost_check_run_leaves_a_way_out_without_any_webhook() {
+        // Interruption (b) of #359 (2026-12-19): after its step, the issue waits for two required
+        // checks at H1, whose run the CI made and whose webhook was lost. Without any later
+        // delivery of the tracker or the CI, a way out remains: the issue is claimed again, its
+        // step dispatched, and each expired lease counts an attempt until I12 opens the question
+        // `repeated_failure` for a person. A duplicated delivery and a restart in the middle of a
+        // step leave no state stuck either (`search`).
+        use super::super::search::explore;
+        let world = waiting(|w| {
+            w.model.view.pull_request_pass_completed = true;
+            w.ci_ran.insert(H1);
+        });
+        let report = explore(world, 8, Defect::None);
+        let stuck: Vec<&str> = report
+            .failures
+            .keys()
+            .map(|f| f.property)
+            .filter(|p| p.starts_with("E4"))
+            .collect();
+        assert!(stuck.is_empty(), "{stuck:?}");
+    }
+
+    #[test]
+    fn green_checks_before_the_pull_request_step_wait_for_that_step() {
+        // Counterexample of #359 (2026-12-19): after I10 the issue is at `pull_request`, still
+        // checked out, no dispatch; green checks at `verified_head` took it to `merge` through
+        // I16 before its `pull_request` step ran, with its checkout held, against invariant 1.
+        // The maintainer decided on 2026-12-19 that I16 and I17 open the merge gate only after
+        // that step: I51 records the conclusions and the issue waits for the step.
+        use wayloop_schemas::event::kinds::CheckConclusion;
+        let world = waiting(|w| w.model.view.checked_out = true);
+        let mut run = super::super::model::base_input(
+            InputName::PullRequestChecksCompleted,
+            world.source(),
+            &world.model.view,
+        );
+        run.head = Some(H1);
+        run.run = vec![Some(CheckConclusion::Success); 2];
+        let action = Action::Input(InputKind::Input(InputName::PullRequestChecksCompleted), run);
+        let next = successors(&world, &action, Defect::None);
+        assert_eq!(next[0].row, Some(TransitionId::I51));
+        let v = &next[0].world.model.view;
+        assert_eq!(v.state, IssueState::Step(IssueStep::PullRequest));
+        assert_eq!(v.checks, vec![Some(CheckConclusion::Success); 2]);
+        let failures = e2(&next[0].world);
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+}

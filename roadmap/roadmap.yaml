@@ -106,6 +106,7 @@ milestones:
           - { issue: 458, title: "Roadmap edit never reverts a title from a stale checkout", status: done }
           - { issue: 471, title: "Mutation testing runs at release time only", status: done }
           - { issue: 473, title: "CI runs only the checks a change needs", status: done }
+          - { issue: 478, title: "Specifications keep their rules clean and their decisions in a record", status: open }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
@@ -200,7 +201,7 @@ milestones:
           - { issue: 354, title: "Align the IssueStep descriptions with the issue states", spec: "0002", status: done }
           - { issue: 357, title: "Transition table of the slice as data", spec: "0002", status: done }
           - { issue: 358, title: "Guard predicates, selectors and the model of the state machine", spec: "0002", status: done }
-          - { issue: 359, title: "Explorer of event sequences of the state machine", spec: "0002", status: open }
+          - { issue: 359, title: "Explorer of event sequences of the state machine", spec: "0002", status: done }
           - { issue: 376, title: "Verifiable checklists of the issue cycle", spec: "0002", status: done }
           - { issue: 377, title: "Gate issue records a waiver", spec: "0001", status: open }
           - { issue: 379, title: "Merge action carries the expected head", spec: "0002", status: open }

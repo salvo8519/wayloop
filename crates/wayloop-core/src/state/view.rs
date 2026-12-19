@@ -54,6 +54,55 @@ wayloop_schemas::closed_enum! {
     }
 }
 
+wayloop_schemas::closed_enum! {
+    /// The option an answer chooses for a question that has fixed options (table Questions; the
+    /// effects of table Holds): `retry` or `stop` for `repeated_failure`, `proceed`, `rebuild` or
+    /// `wait` for `lane_overlap` (R85).
+    pub enum AnswerOption {
+        /// `attempt` set to 1, `failures` reset, the issue to `build`.
+        Retry = "retry",
+        /// The hold replaced with `stopped_by_person`.
+        Stop = "stop",
+        /// The paths and the lane of the question added to `accepted_overlaps`; no target.
+        Proceed = "proceed",
+        /// An attempt counted under R26, the issue to `build`, or I12 at the limits of R27.
+        Rebuild = "rebuild",
+        /// `awaited_lane` set, while the issue has no pull request; no target.
+        Wait = "wait",
+    }
+}
+
+impl AnswerOption {
+    /// The options of a question of `category` asked of `issue` (table Holds, G4): `retry` and
+    /// `stop` for `repeated_failure`; `proceed`, `rebuild` at `build` or a later state (#359,
+    /// decided by the maintainer on 2026-12-19) and `wait` while the issue has no pull request
+    /// for `lane_overlap` (R85); none for a category answered with free text.
+    #[must_use]
+    pub fn of(category: QuestionCategory, issue: &IssueView) -> Vec<Self> {
+        match category {
+            QuestionCategory::RepeatedFailure => vec![Self::Retry, Self::Stop],
+            QuestionCategory::LaneOverlap => {
+                let mut options = vec![Self::Proceed];
+                if issue.state >= IssueState::Step(IssueStep::Build) {
+                    options.push(Self::Rebuild);
+                }
+                if issue.pull_request.is_none() {
+                    options.push(Self::Wait);
+                }
+                options
+            }
+            QuestionCategory::Decision
+            | QuestionCategory::IrreversibleAction
+            | QuestionCategory::SecuritySensitiveAction
+            | QuestionCategory::OutsideWorktree
+            | QuestionCategory::BrokenPlan
+            | QuestionCategory::MethodologyChoice
+            | QuestionCategory::NeedsValidation
+            | QuestionCategory::InvalidTrackerBlock => Vec::new(),
+        }
+    }
+}
+
 /// An item of the checklist of an issue, as the predicates read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ItemView {
@@ -415,8 +464,8 @@ pub struct InputView {
     pub decision_approve: bool,
     /// The review has the state `changes_requested`.
     pub changes_requested: bool,
-    /// The answer is one of the options of its question (G4).
-    pub option_known: bool,
+    /// The option an answer chooses, for a question with fixed options.
+    pub option: Option<AnswerOption>,
     /// The subject of the gate is valid (R15).
     pub subject_valid: bool,
     /// Every question of the council report is answered (R15).
@@ -490,7 +539,7 @@ impl InputView {
             hold: None,
             decision_approve: false,
             changes_requested: false,
-            option_known: false,
+            option: None,
             subject_valid: false,
             questions_answered: false,
             proposal_matches: false,

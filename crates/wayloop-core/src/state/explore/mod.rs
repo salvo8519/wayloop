@@ -6,14 +6,26 @@
 //! - [`step`]: the model step of the effects: the state and the events that the row of an input
 //!   gives on the model, with the rows it chains, and the check against the columns To and
 //!   Recorded of each row.
+//! - [`environment`]: what the actors outside the engine produce in a state (task T16).
+//! - [`search`]: the search breadth first and by seeded walks, with the properties of
+//!   [`properties`] after each step and on the graph; [`regressions`] keeps its counterexamples.
 //!
 //! The tests below are those of task T15: the named conditions over every model state, the
 //! selection of exactly one row, one refusal or one recorded rejection for every pair of source
 //! state and input kind, a positive and a negative case of each guard of each row, and the step
 //! of every row in its columns To and Recorded. The three that enumerate every model state run in
-//! a release build (`uv run just explore`), as the search of plan rule 10 does.
+//! a release build (`uv run just explore`), as the search of plan rule 10 does. The search of T16
+//! runs there too, at the depth the budget allows (`search`).
+
+mod environment;
 
 mod model;
+
+mod properties;
+
+mod regressions;
+
+mod search;
 
 mod step;
 

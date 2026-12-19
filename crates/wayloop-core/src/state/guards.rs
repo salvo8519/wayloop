@@ -8,7 +8,8 @@
 //! one, which the predicate calls rather than restates.
 
 use wayloop_schemas::IssueStep;
-use wayloop_schemas::state::{GateKind, IssueState, QuestionCategory};
+use wayloop_schemas::event::machine::InputName;
+use wayloop_schemas::state::{GateKind, IssueState};
 use wayloop_schemas::{
     CHECKLIST_CONFIRMATION_MISSING, CHECKLIST_ITEM_INVALID, CHECKLIST_ITEMS_UNCHECKED,
     CHECKS_INCOMPLETE, CONTEXT_NOT_FRESH, ENTRY_CHECKLIST_INCOMPLETE, HEAD_UNCHANGED,
@@ -18,7 +19,7 @@ use wayloop_schemas::{
 use super::checklist;
 use super::codes;
 use super::conditions::ConditionId;
-use super::view::{Head, InputView, IssueView};
+use super::view::{AnswerOption, Head, InputView, IssueView};
 use crate::Code;
 use crate::artifacts::codes::{HANDOVER_INPUT, TRANSITION_REFUSED};
 
@@ -370,13 +371,13 @@ impl GuardId {
             Self::HandoverValid => input.handover_valid,
             Self::HandoverWithinBudget => input.handover_within_budget,
             Self::LateHandoverAllowed => input.late_handover_allowed,
+            // Only an answer chooses an option: a waiver takes the resolution of R62 (G7).
             Self::OptionKnown => {
-                !input.question.is_some_and(|q| {
-                    matches!(
-                        q.category,
-                        QuestionCategory::RepeatedFailure | QuestionCategory::LaneOverlap
-                    )
-                }) || input.option_known
+                input.input != InputName::Answer
+                    || input.question.is_none_or(|q| {
+                        let options = AnswerOption::of(q.category, issue);
+                        options.is_empty() || input.option.is_some_and(|o| options.contains(&o))
+                    })
             }
             Self::SubjectValid => input.subject_valid,
             Self::QuestionsAnswered => input.questions_answered,
@@ -435,10 +436,10 @@ pub const READY: &[GuardId] = &[
 ];
 
 /// The guards of the removal of a hold by a person, an input of the table Holds (I32): the
-/// actor is a recorded approver (R14). Only that guard is held here; it applies to a removal by a
-/// person only, not to a removal by `plan_observed` or by `limits_set`, and the answer to a
-/// question keeps the guards of G4.
-pub const HOLDS_TABLE: &[GuardId] = &[GuardId::ActorIsApprover];
+/// actor is a recorded approver (R14), and an answer to a question keeps the guards of G4, its
+/// option one of the options of its question. They apply to a removal by a person only, not to a
+/// removal by `plan_observed` or by `limits_set`.
+pub const HOLDS_TABLE: &[GuardId] = &[GuardId::ActorIsApprover, GuardId::OptionKnown];
 
 /// The subject guards checked on approval, by gate kind: the column of the table Approval states
 /// (R15), which G2 evaluates for the kind of its gate and G7 reads as its selector. A question
