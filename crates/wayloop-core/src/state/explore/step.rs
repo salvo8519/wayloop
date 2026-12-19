@@ -64,77 +64,66 @@ use super::super::view::{
 };
 use super::model::{H1, checked_at};
 
-/// The model of one issue that the step reads and changes: its view, which holds every fact of
-/// the state that a predicate, a clause of the table or an effect reads.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ModelIssue {
-    /// What the predicates read.
-    pub(crate) view: IssueView,
+/// The model of `view`: every fact that the views of the enumeration do not set at its initial
+/// value; a hold `pull_request_closed` keeps the recorded pull request, or one at the head `H1`,
+/// in `closed_pull_request` (invariant 9). The model of one issue is its view, which holds every
+/// fact of the state that a predicate, a clause of the table or an effect reads.
+pub(crate) fn model_of(mut view: IssueView) -> IssueView {
+    let state = view.state;
+    for item in &mut view.items {
+        item.checked_at = checked_at(item.phase, state);
+    }
+    view.closed_pull_request = view
+        .holds
+        .contains(&HoldReason::PullRequestClosed)
+        .then(|| ClosedPullRequest {
+            pull_request: view
+                .pull_request
+                .clone()
+                .unwrap_or_else(|| PullRequestView::opened_at(H1)),
+            checks: view.checks.clone(),
+        });
+    if let Some(pr) = view.pull_request.as_mut() {
+        pr.seen_checks.clear();
+    }
+    view.pending_checks.clear();
+    // A question held in a view: one of the category `decision`, unless the question of I46 is
+    // set pending after.
+    view.questions = if view.holds.contains(&HoldReason::Question) {
+        BTreeSet::from([HeldQuestion::Of(QuestionCategory::Decision)])
+    } else {
+        BTreeSet::new()
+    };
+    view.base_moved = false;
+    view.counter_review_skipped = false;
+    view.no_unit_acknowledged = false;
+    view.status_change_hold = false;
+    view.awaited_lane = false;
+    view
 }
 
-impl ModelIssue {
-    /// The model of `view`, every other field at its initial value; a hold `pull_request_closed`
-    /// keeps the recorded pull request, or one at the head `H1`, in `closed_pull_request`
-    /// (invariant 9).
-    pub(crate) fn from_view(mut view: IssueView) -> Self {
-        let state = view.state;
-        for item in &mut view.items {
-            item.checked_at = checked_at(item.phase, state);
-        }
-        view.closed_pull_request = view
-            .holds
-            .contains(&HoldReason::PullRequestClosed)
-            .then(|| ClosedPullRequest {
-                pull_request: view
-                    .pull_request
-                    .clone()
-                    .unwrap_or_else(|| PullRequestView::opened_at(H1)),
-                checks: view.checks.clone(),
-            });
-        if let Some(pr) = view.pull_request.as_mut() {
-            pr.seen_checks.clear();
-        }
-        view.pending_checks.clear();
-        // A question held in a view: one of the category `decision`, unless the question of
-        // I46 is set pending after.
-        view.questions = if view.holds.contains(&HoldReason::Question) {
-            BTreeSet::from([HeldQuestion::Of(QuestionCategory::Decision)])
-        } else {
-            BTreeSet::new()
-        };
-        view.base_moved = false;
-        view.counter_review_skipped = false;
-        view.no_unit_acknowledged = false;
-        view.status_change_hold = false;
-        view.awaited_lane = false;
-        Self { view }
+/// Sets each fact of the model `v` that the enumeration varies apart (`Extra`) as `on` says, as
+/// far as the state allows it: the question of I46 pending only at `review` while a hold
+/// `question` is held, `no_unit_acknowledged` only at `review` and not while that question is
+/// pending, the code `status_change_unapproved` only on a hold `reconciliation_required`.
+pub(crate) fn set_extras(v: &mut IssueView, on: impl Fn(Extra) -> bool) {
+    let at_review = v.state == IssueState::Step(IssueStep::Review);
+    let pending =
+        on(Extra::NoUnitQuestionPending) && at_review && v.holds.contains(&HoldReason::Question);
+    if pending {
+        v.questions = BTreeSet::from([HeldQuestion::NoCoverageUnit]);
+    } else {
+        v.questions.remove(&HeldQuestion::NoCoverageUnit);
     }
-
-    /// Sets each fact of the model that the views do not hold as `on` says, as far as the state
-    /// allows it: the question of I46 pending only at `review` while a hold `question` is held,
-    /// `no_unit_acknowledged` only at `review` and not while that question is pending, the code
-    /// `status_change_unapproved` only on a hold `reconciliation_required`.
-    pub(crate) fn set_extras(&mut self, on: impl Fn(Extra) -> bool) {
-        let v = &mut self.view;
-        let at_review = v.state == IssueState::Step(IssueStep::Review);
-        let pending = on(Extra::NoUnitQuestionPending)
-            && at_review
-            && v.holds.contains(&HoldReason::Question);
-        if pending {
-            v.questions = BTreeSet::from([HeldQuestion::NoCoverageUnit]);
-        } else {
-            v.questions.remove(&HeldQuestion::NoCoverageUnit);
-        }
-        v.no_unit_acknowledged = on(Extra::NoUnitAcknowledged) && at_review && !pending;
-        v.status_change_hold =
-            on(Extra::StatusChangeHold) && v.holds.contains(&HoldReason::ReconciliationRequired);
-        if pending || v.no_unit_acknowledged {
-            v.no_coverage_unit = true;
-        }
-        v.checked_out |= on(Extra::CheckedOut);
-        v.base_moved = on(Extra::BaseMoved);
-        v.counter_review_skipped = on(Extra::CounterReviewSkipped);
+    v.no_unit_acknowledged = on(Extra::NoUnitAcknowledged) && at_review && !pending;
+    v.status_change_hold =
+        on(Extra::StatusChangeHold) && v.holds.contains(&HoldReason::ReconciliationRequired);
+    if pending || v.no_unit_acknowledged {
+        v.no_coverage_unit = true;
     }
+    v.checked_out |= on(Extra::CheckedOut);
+    v.base_moved = on(Extra::BaseMoved);
+    v.counter_review_skipped = on(Extra::CounterReviewSkipped);
 }
 
 wayloop_schemas::closed_enum! {
@@ -200,7 +189,7 @@ pub(crate) struct Step {
     /// I12, and the rows S2 and I31 that I30 and S6 chain for a session.
     pub(crate) contributing: Vec<TransitionId>,
     /// The model after the input.
-    pub(crate) model: ModelIssue,
+    pub(crate) model: IssueView,
     /// What the step could not decide: a column whose clause selects no outcome or two.
     pub(crate) problems: Vec<String>,
     /// The condition of the shared move of I39 already held before the input, a state that the
@@ -246,7 +235,7 @@ pub(crate) enum Defect {
 pub(crate) fn step(
     source: Source,
     on: InputKind,
-    model: &ModelIssue,
+    model: &IssueView,
     input: &InputView,
 ) -> Option<Step> {
     step_planted(source, on, model, input, Defect::None)
@@ -256,19 +245,19 @@ pub(crate) fn step(
 pub(crate) fn step_planted(
     source: Source,
     on: InputKind,
-    model: &ModelIssue,
+    model: &IssueView,
     input: &InputView,
     defect: Defect,
 ) -> Option<Step> {
-    let mut chosen = select(source, on, &model.view, input);
-    let Outcome::Row(mut id) = outcome(&chosen, source, on, &model.view, input) else {
+    let mut chosen = select(source, on, model, input);
+    let Outcome::Row(mut id) = outcome(&chosen, source, on, model, input) else {
         return None;
     };
     let planted_merge = match defect {
         Defect::MergeAtAnyHead => {
             matches!(id, TransitionId::I39 | TransitionId::I51)
                 && on == InputKind::Input(InputName::PullRequestChecksCompleted)
-                && ConditionId::RequiredChecksGreen.holds(&model.view, input)
+                && ConditionId::RequiredChecksGreen.holds(model, input)
         }
         Defect::MergeWithOpenItem => id == TransitionId::I54,
         Defect::None
@@ -298,16 +287,16 @@ pub(crate) fn step_planted(
         defect,
         counted: Vec::new(),
         clauses: Vec::new(),
-        held_before: !model.view.holds.is_empty(),
+        held_before: !model.holds.is_empty(),
         checks_chained: false,
         holds_target: None,
     };
     let moved_before = run.shared_move_applies();
-    let holds_before = model.view.holds.clone();
+    let holds_before = model.holds.clone();
     let row = run.take(selected, on, input, None);
     if defect == Defect::UncountedReturn && row == TransitionId::I44 {
         run.record_head(input.head);
-        run.model.view.verified_head = None;
+        run.model.verified_head = None;
         run.set_state(at(IssueStep::Verify));
     }
     run.shared_move(None);
@@ -442,7 +431,7 @@ struct Run {
     /// The state of the machine.
     state: Source,
     /// The model.
-    model: ModelIssue,
+    model: IssueView,
     /// The entries recorded.
     records: Vec<Leaf>,
     /// The rows applied.
@@ -509,7 +498,7 @@ impl Run {
     fn set_state(&mut self, state: Source) {
         self.state = state;
         if let Source::Issue(s) = state {
-            self.model.view.enter(s);
+            self.model.enter(s);
         }
     }
 
@@ -530,7 +519,6 @@ impl Run {
                 *a == Answer::Refute
                     && self
                         .model
-                        .view
                         .items
                         .get(*at)
                         .and_then(|i| i.checked_at)
@@ -544,7 +532,7 @@ impl Run {
             }
         }
         // The defect planted in I31: its expired lease closes no dispatch.
-        let mut view = self.model.view.clone();
+        let mut view = self.model.clone();
         if self.defect == Defect::NothingPushed && r.id == TransitionId::I31 {
             view.dispatch_open = false;
         }
@@ -574,12 +562,12 @@ impl Run {
             on,
             input,
             source: self.state,
-            before: self.model.view.clone(),
+            before: self.model.clone(),
         };
         let resolved = self.target(r, &ctx);
         let unobserved = by.and(observed(input.input).map(|_| input.input));
         if applies_checklist(r) || failing.is_some_and(applies_checklist) {
-            self.model.view.apply_checklist(input);
+            self.model.apply_checklist(input);
         }
         if let Some(f) = failing {
             self.contributing.push(f.id);
@@ -606,7 +594,7 @@ impl Run {
         if let (false, Source::Issue(before), Source::Issue(after)) =
             (reopens_by_itself(r), ctx.source, target)
         {
-            let gap = self.model.view.later_pass(before, after);
+            let gap = self.model.later_pass(before, after);
             self.gap(gap);
         }
         self.set_state(target);
@@ -670,7 +658,7 @@ impl Run {
     /// The state of the targets `to` of a removal of the table Holds, from the state at the
     /// removal: none for an empty list.
     fn removal_target(&mut self, to: &[Target], ctx: &Ctx<'_>) -> Option<Source> {
-        let view = self.model.view.clone();
+        let view = self.model.clone();
         for t in to {
             if let Target::When(clause, state) = t {
                 if self.clause(ctx.id, *clause, self.state, ctx.on, &view, ctx.input, true) {
@@ -690,16 +678,16 @@ impl Run {
 
     /// Removes the hold `question` once no question is held.
     fn release_question(&mut self) {
-        if self.model.view.questions.is_empty() {
+        if self.model.questions.is_empty() {
             self.remove_hold(HoldReason::Question);
         }
     }
 
     /// Removes the hold `reason`, with the code of a hold `reconciliation_required`.
     fn remove_hold(&mut self, reason: HoldReason) {
-        self.model.view.holds.remove(&reason);
+        self.model.holds.remove(&reason);
         if reason == HoldReason::ReconciliationRequired {
-            self.model.view.status_change_hold = false;
+            self.model.status_change_hold = false;
         }
     }
 
@@ -727,8 +715,8 @@ impl Run {
     )]
     fn effect(&mut self, effect: Effect, ctx: &Ctx<'_>) {
         let input = ctx.input;
-        let n = self.model.view.checks.len();
-        let v = &mut self.model.view;
+        let n = self.model.checks.len();
+        let v = &mut self.model;
         match effect {
             Effect::CheckedOut => v.checked_out = true,
             Effect::Released => v.checked_out = false,
@@ -742,7 +730,7 @@ impl Run {
             }
             Effect::Question(asked) => {
                 if let Some(question) = self.question(asked, ctx) {
-                    let v = &mut self.model.view;
+                    let v = &mut self.model;
                     v.holds.insert(HoldReason::Question);
                     v.questions.insert(question);
                 }
@@ -884,7 +872,7 @@ impl Run {
     /// has one, computed at the removal.
     fn remove_named(&mut self, ctx: &Ctx<'_>) {
         let input = ctx.input;
-        let named = holds::removed_by(&self.model.view, input);
+        let named = holds::removed_by(&self.model, input);
         if named.is_empty() {
             self.problems.push(format!(
                 "{:?}: the input names no hold of the issue",
@@ -895,9 +883,8 @@ impl Run {
         let mut target = None;
         for reason in named {
             let removal = if reason == HoldReason::Question {
-                let answered = holds::answered(&self.model.view, input);
-                let Some(question) = answered.filter(|q| self.model.view.questions.remove(q))
-                else {
+                let answered = holds::answered(&self.model, input);
+                let Some(question) = answered.filter(|q| self.model.questions.remove(q)) else {
                     let category = input.question.map(|q| q.category);
                     self.problems.push(format!(
                         "{:?}: an answer to {category:?}, which is not held",
@@ -932,7 +919,7 @@ impl Run {
     /// `seen_checks`), when it names one.
     fn record_head(&mut self, head: Option<Head>) {
         if let Some(head) = head {
-            self.model.view.record_head(head);
+            self.model.record_head(head);
         }
     }
 
@@ -960,7 +947,7 @@ impl Run {
                     if skip.as_ref() == Some(kind) {
                         continue;
                     }
-                    let held = !self.model.view.holds.is_empty();
+                    let held = !self.model.holds.is_empty();
                     if *kind == <IssueUnblocked as Payload>::KIND
                         && !unblocks(pass.chained, self.held_before, held)
                     {
@@ -993,8 +980,8 @@ impl Run {
                 Record::SelectedRow => self.selected_row(r, ctx),
                 Record::MovedHeadRow => self.moved_head(r.id, input),
                 Record::MoveOfR49 => {
-                    if self.model.view.move_of_r49() {
-                        self.state = Source::Issue(self.model.view.state);
+                    if self.model.move_of_r49() {
+                        self.state = Source::Issue(self.model.state);
                         if let Some(entry) = self.applied.get_mut(pass.at) {
                             entry.after = self.state;
                         }
@@ -1021,7 +1008,7 @@ impl Run {
                     }
                 }
                 Record::IfReached(clause, inner) => {
-                    let view = self.model.view.clone();
+                    let view = self.model.clone();
                     if self.clause(ctx.id, *clause, self.state, ctx.on, &view, input, true) {
                         self.walk(r, inner, pass);
                     }
@@ -1073,14 +1060,14 @@ impl Run {
 
     /// Whether the shared move of I39 applies to the issue in the state reached.
     fn shared_move_applies(&self) -> bool {
-        matches!(self.state, Source::Issue(_)) && self.model.view.shared_move_due()
+        matches!(self.state, Source::Issue(_)) && self.model.shared_move_due()
     }
 
     /// The row of `rows` that the checks recorded at the recorded head select in the state the
     /// issue is in, chained by `by`: selected as a check run at that head that reports nothing,
     /// or as a chained row (I15, I22, I26, I44). The row of the checks is decided once per input.
     fn chain_checks(&mut self, rows: &[TransitionId], by: TransitionId) {
-        let v = &self.model.view;
+        let v = &self.model;
         let mut run = InputView::new(InputName::PullRequestChecksCompleted);
         run.head = v.recorded_head();
         let mut found: Vec<(Selected, InputKind)> = Vec::new();
@@ -1124,7 +1111,7 @@ impl Run {
         let mut plain = ctx.input.clone();
         plain.status_change_unapproved = false;
         plain.lane_overlap = false;
-        let chosen: Vec<Selected> = select(self.state, on, &self.model.view, &plain)
+        let chosen: Vec<Selected> = select(self.state, on, &self.model, &plain)
             .into_iter()
             .filter(|s| selected_by_i53().contains(&s.row.id))
             .collect();
@@ -1145,17 +1132,17 @@ impl Run {
     fn moved_head(&mut self, by: TransitionId, input: &InputView) {
         let mut push = input.clone();
         push.input = InputName::PullRequestSynchronized;
-        if !ConditionId::NewHead.holds(&self.model.view, &push) {
+        if !ConditionId::NewHead.holds(&self.model, &push) {
             return;
         }
         let sync = InputKind::Input(InputName::PullRequestSynchronized);
-        let chosen = select(self.state, sync, &self.model.view, &push);
+        let chosen = select(self.state, sync, &self.model, &push);
         if let Some(one) = self.one(by, chosen, |s| s.row.id) {
             self.take(one, sync, &push, Some(by));
             return;
         }
         self.record_head(push.head);
-        if let Some(pr) = self.model.view.pull_request.as_mut() {
+        if let Some(pr) = self.model.pull_request.as_mut() {
             pr.head_pending = false;
         }
     }
@@ -1306,7 +1293,7 @@ fn complete(found: &Step, problems: &mut Vec<String>) {
             .into_iter()
             .any(|r| *r == Record::Event(unblocked.clone()))
     });
-    let unheld = !found.holds_before.is_empty() && found.model.view.holds.is_empty();
+    let unheld = !found.holds_before.is_empty() && found.model.holds.is_empty();
     if unheld && lists && events.last().is_none_or(|k| **k != unblocked) {
         problems.push("the last hold removed without issue_unblocked last".to_owned());
     }

@@ -25,20 +25,20 @@ mod tests {
         // `done` with the dispatch still open, against invariant 1. The maintainer decided on
         // 2026-12-19 that the merge cancels the open dispatch, as I34 does (R75).
         let world = at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
-            w.model.view.dispatch_open = true;
-            w.model.view.checked_out = true;
+            w.model.dispatch_open = true;
+            w.model.checked_out = true;
         });
         let mut merged = super::super::model::base_input(
             InputName::PullRequestMerged,
             world.source(),
-            &world.model.view,
+            &world.model,
         );
         merged.head = Some(H1);
         let action = Action::Input(InputKind::Input(InputName::PullRequestMerged), merged);
         let next = successors(&world, &action, Defect::None);
         assert_eq!(next[0].row, Some(TransitionId::I24));
-        assert_eq!(next[0].world.model.view.state, IssueState::Done);
-        assert!(!next[0].world.model.view.dispatch_open);
+        assert_eq!(next[0].world.model.state, IssueState::Done);
+        assert!(!next[0].world.model.dispatch_open);
         let failures = e2(&next[0].world);
         assert!(failures.is_empty(), "{failures:?}");
     }
@@ -48,7 +48,7 @@ mod tests {
     fn waiting(change: impl FnOnce(&mut World)) -> World {
         let configuration = Configuration::all().into_iter().find(|c| c.checks).unwrap();
         at_h1(configuration, IssueStep::PullRequest, |w| {
-            w.model.view.items.clear();
+            w.model.items.clear();
             change(w);
         })
     }
@@ -64,7 +64,7 @@ mod tests {
         // step leave no state stuck either (`search`).
         use super::super::search::explore;
         let world = waiting(|w| {
-            w.model.view.pull_request_pass_completed = true;
+            w.model.pull_request_pass_completed = true;
             w.ci_ran.insert(H1);
         });
         let report = explore(world, 8, Defect::None);
@@ -85,18 +85,18 @@ mod tests {
         // The maintainer decided on 2026-12-19 that I16 and I17 open the merge gate only after
         // that step: I51 records the conclusions and the issue waits for the step.
         use wayloop_schemas::event::kinds::CheckConclusion;
-        let world = waiting(|w| w.model.view.checked_out = true);
+        let world = waiting(|w| w.model.checked_out = true);
         let mut run = super::super::model::base_input(
             InputName::PullRequestChecksCompleted,
             world.source(),
-            &world.model.view,
+            &world.model,
         );
         run.head = Some(H1);
         run.run = vec![Some(CheckConclusion::Success); 2];
         let action = Action::Input(InputKind::Input(InputName::PullRequestChecksCompleted), run);
         let next = successors(&world, &action, Defect::None);
         assert_eq!(next[0].row, Some(TransitionId::I51));
-        let v = &next[0].world.model.view;
+        let v = &next[0].world.model;
         assert_eq!(v.state, IssueState::Step(IssueStep::PullRequest));
         assert_eq!(v.checks, vec![Some(CheckConclusion::Success); 2]);
         let failures = e2(&next[0].world);

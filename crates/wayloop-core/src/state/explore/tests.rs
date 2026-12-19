@@ -1182,10 +1182,10 @@ fn step_after(
     source: Source,
     on: InputKind,
     change: impl FnOnce(&mut IssueView, &mut InputView),
-    extra: impl FnOnce(&mut super::step::ModelIssue),
+    extra: impl FnOnce(&mut IssueView),
 ) -> super::step::Step {
     let (issue, input) = views_after(source, on, change);
-    let mut model = super::step::ModelIssue::from_view(issue);
+    let mut model = super::step::model_of(issue);
     extra(&mut model);
     super::step::step(source, on, &model, &input).expect("a row applies")
 }
@@ -1249,7 +1249,6 @@ fn a_pull_request_that_does_not_close_its_issue_is_held_and_chains_nothing() {
     assert!(
         found
             .model
-            .view
             .holds
             .contains(&wayloop_schemas::state::HoldReason::ReconciliationRequired)
     );
@@ -1299,7 +1298,7 @@ fn the_result_of_pull_request_chains_the_checks_or_the_move_of_i39() {
     );
     assert_eq!(moved.state, at_step(IssueStep::Verify));
     assert_eq!(recorded(&moved), ["step_completed"]);
-    assert!(moved.model.view.verified_head.is_none());
+    assert!(moved.model.verified_head.is_none());
 }
 
 #[test]
@@ -1334,7 +1333,6 @@ fn a_refutation_that_returns_to_build_at_the_limits_takes_i12() {
     assert!(
         found
             .model
-            .view
             .holds
             .contains(&wayloop_schemas::state::HoldReason::Question)
     );
@@ -1348,15 +1346,12 @@ fn a_refutation_that_returns_to_build_at_the_limits_takes_i12() {
 
 /// The states of the items of the checklist after a step.
 fn item_states(found: &super::step::Step) -> Vec<ItemState> {
-    found.model.view.items.iter().map(|i| i.state).collect()
+    found.model.items.iter().map(|i| i.state).collect()
 }
 
 /// The step of a result of a lens at `review` that refutes the item at `at`, every item of the
 /// model confirmed, after `extra`.
-fn refuted_at_review(
-    at: usize,
-    extra: impl FnOnce(&mut super::step::ModelIssue),
-) -> super::step::Step {
+fn refuted_at_review(at: usize, extra: impl FnOnce(&mut IssueView)) -> super::step::Step {
     let completed = InputKind::StepResult(crate::state::transitions::ResultOutcome::Completed);
     step_after(
         at_step(IssueStep::Review),
@@ -1391,8 +1386,8 @@ fn a_refutation_of_an_item_of_checklist_returns_there_and_reopens_the_later_item
         item_states(&found),
         [ItemState::Open, ItemState::Open, ItemState::Open]
     );
-    assert!(found.model.view.verified_head.is_none());
-    assert!(!found.model.view.dispatch_open);
+    assert!(found.model.verified_head.is_none());
+    assert!(!found.model.dispatch_open);
 }
 
 #[test]
@@ -1410,7 +1405,7 @@ fn a_claim_after_the_base_moved_resumes_at_build() {
                 Dim::Heads.set(3, i, n);
                 Dim::Items.set(0, i, n);
             },
-            |m| m.view.base_moved = moved,
+            |m| m.base_moved = moved,
         )
     };
     let found = resumed(true);
@@ -1420,16 +1415,16 @@ fn a_claim_after_the_base_moved_resumes_at_build() {
         recorded(&found),
         ["checkout_acquired", "artifact_status_changed"]
     );
-    assert!(found.model.view.verified_head.is_none());
-    assert!(found.model.view.checked_out);
-    assert!(!found.model.view.base_moved);
+    assert!(found.model.verified_head.is_none());
+    assert!(found.model.checked_out);
+    assert!(!found.model.base_moved);
     assert_eq!(
         item_states(&found),
         [ItemState::Confirmed, ItemState::Open, ItemState::Open]
     );
     let kept = resumed(false);
     assert_eq!(kept.state, at_step(IssueStep::Verify));
-    assert!(kept.model.view.verified_head.is_some());
+    assert!(kept.model.verified_head.is_some());
 }
 
 #[test]
@@ -1457,7 +1452,7 @@ fn a_new_head_at_verified_head_returns_to_pull_request_and_chains_its_checks() {
         recorded(&found),
         ["pull_request_synchronized", "gate_opened"]
     );
-    let pr = found.model.view.pull_request.as_ref().unwrap();
+    let pr = found.model.pull_request.as_ref().unwrap();
     assert_eq!(pr.head, super::model::H2);
     assert!(pr.heads.contains(&super::model::H1) && !pr.head_pending);
 }
@@ -1493,8 +1488,8 @@ fn a_reopened_pull_request_is_restored_and_its_checks_decide() {
             "issue_unblocked",
         ]
     );
-    assert!(found.model.view.holds.is_empty() && found.model.view.closed_pull_request.is_none());
-    assert_eq!(found.model.view.recorded_head(), Some(super::model::H1));
+    assert!(found.model.holds.is_empty() && found.model.closed_pull_request.is_none());
+    assert_eq!(found.model.recorded_head(), Some(super::model::H1));
 }
 
 #[test]
@@ -1519,8 +1514,8 @@ fn the_answer_to_the_question_of_i46_moves_the_issue_to_pull_request() {
     assert_eq!(found.row, TransitionId::I32);
     assert_eq!(found.state, at_step(IssueStep::PullRequest));
     assert_eq!(recorded(&found), ["step_completed", "issue_unblocked"]);
-    assert!(found.model.view.holds.is_empty());
-    assert!(!found.model.view.pull_request_pass_completed);
+    assert!(found.model.holds.is_empty());
+    assert!(!found.model.pull_request_pass_completed);
 }
 
 #[test]
@@ -1559,9 +1554,9 @@ fn small_changes_at_verified_head_skip_review_and_move_with_the_head() {
             "issue_unblocked",
         ]
     );
-    assert_eq!(found.model.view.changed_paths_at, Some(super::model::H1));
-    assert!(found.model.view.holds.is_empty());
-    assert!(!found.model.view.pull_request_pass_completed);
+    assert_eq!(found.model.changed_paths_at, Some(super::model::H1));
+    assert!(found.model.holds.is_empty());
+    assert!(!found.model.pull_request_pass_completed);
     // Recorded H1, heads {H1, H2}, verified H2, the observation at H2.
     let moved = at(6 + 16 + 8 + 2, false);
     assert_eq!(moved.row, TransitionId::I48);
@@ -1570,7 +1565,7 @@ fn small_changes_at_verified_head_skip_review_and_move_with_the_head() {
         recorded(&moved),
         ["branch_changes_observed", "step_completed"]
     );
-    assert!(moved.model.view.verified_head.is_none());
+    assert!(moved.model.verified_head.is_none());
 }
 
 #[test]
@@ -1607,10 +1602,10 @@ fn a_closed_pull_request_withdraws_only_a_pending_merge_gate() {
         }
         expected.push("issue_blocked");
         assert_eq!(recorded(&found), expected);
-        let v = &found.model.view;
+        let v = &found.model;
         assert!(v.pull_request.is_none() && !v.checked_out);
         assert!(v.holds.contains(&HoldReason::PullRequestClosed));
-        assert!(found.model.view.closed_pull_request.is_some());
+        assert!(found.model.closed_pull_request.is_some());
     }
 }
 
@@ -1665,7 +1660,7 @@ fn a_failed_required_check_withdraws_the_gate_only_at_merge() {
         }
         expected.push("attempt_failed");
         assert_eq!(recorded(&found), expected);
-        assert!(found.model.view.pull_request.as_ref().unwrap().head_pending);
+        assert!(found.model.pull_request.as_ref().unwrap().head_pending);
     }
 }
 
@@ -1695,7 +1690,6 @@ fn an_observation_at_a_stale_head_is_ignored_and_a_run_kept() {
         assert_eq!(recorded(&found), expected);
         let kept = found
             .model
-            .view
             .pull_request
             .as_ref()
             .and_then(|pr| pr.seen_checks.get(&super::model::H2));
@@ -1732,7 +1726,7 @@ fn a_merge_without_approval_ends_the_issue_with_its_reconciliation() {
             "issue_base_moved",
         ]
     );
-    assert!(!found.model.view.checked_out && found.model.view.holds.is_empty());
+    assert!(!found.model.checked_out && found.model.holds.is_empty());
 }
 
 #[test]
@@ -1823,7 +1817,7 @@ fn a_reopen_at_a_new_head_records_the_checks_of_one_row_only() {
         ]
     );
     assert_eq!(
-        found.model.view.holds,
+        found.model.holds,
         BTreeSet::from([HoldReason::ReconciliationRequired])
     );
 }
@@ -1864,7 +1858,7 @@ fn the_derived_items_of_review_are_defined_at_the_first_row_only() {
         ]
     );
     assert!(crate::state::checklist::review_items_defined(
-        &first.model.view,
+        &first.model,
         EvidenceKind::Requirement
     ));
     let later = at(0);
@@ -1942,7 +1936,7 @@ fn a_conflict_of_changed_paths_enters_the_hold_of_each_rule() {
         assert_eq!(rows, [TransitionId::I53, TransitionId::I50]);
         assert_eq!(recorded(&found), events, "{conflict} {waived}");
         let expected: BTreeSet<HoldReason> = holds.iter().copied().collect();
-        assert_eq!(found.model.view.holds, expected, "{conflict} {waived}");
+        assert_eq!(found.model.holds, expected, "{conflict} {waived}");
     }
 }
 
@@ -1963,14 +1957,14 @@ fn a_waived_overlap_after_the_last_hold_removed_records_issue_unblocked_last() {
             i.person_gates
                 .remove(&GateClass::Question(QuestionCategory::LaneOverlap));
         },
-        |m| m.view.status_change_hold = true,
+        |m| m.status_change_hold = true,
     );
     assert_eq!(found.row, TransitionId::I53);
     assert_eq!(
         recorded(&found),
         ["branch_changes_observed", "gate_waived", "issue_unblocked"]
     );
-    assert!(found.model.view.holds.is_empty());
+    assert!(found.model.holds.is_empty());
 }
 
 #[test]
@@ -2068,11 +2062,8 @@ fn an_input_of_the_table_holds_removes_the_hold_it_names() {
     assert_eq!(found.row, TransitionId::I32);
     assert_eq!(found.state, at_step(IssueStep::Build));
     assert_eq!(recorded(&found), Vec::<&str>::new());
-    assert_eq!(
-        found.model.view.holds,
-        BTreeSet::from([HoldReason::Question])
-    );
-    assert!(found.model.view.closed_pull_request.is_none());
+    assert_eq!(found.model.holds, BTreeSet::from([HoldReason::Question]));
+    assert!(found.model.closed_pull_request.is_none());
 }
 
 #[test]
@@ -2106,7 +2097,7 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
             &["branch_changes_observed"]
         };
         assert_eq!(recorded(&found), expected);
-        assert!(found.model.view.holds.is_empty());
+        assert!(found.model.holds.is_empty());
     }
 }
 
@@ -2166,15 +2157,14 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
                     // The facts the views do not hold: all false, all true, and each alone.
                     let alone = Extra::ALL.into_iter().map(|e| (false, Some(e)));
                     for (all, flipped) in [(false, None), (true, None)].into_iter().chain(alone) {
-                        let mut model = super::step::ModelIssue::from_view(issue.clone());
-                        model.set_extras(|e| all || flipped == Some(e));
+                        let mut model = super::step::model_of(issue.clone());
+                        super::step::set_extras(&mut model, |e| all || flipped == Some(e));
                         // A held question is removed by an answer of its category, as the
                         // environment of T16 produces it.
                         let mut input = input.clone();
                         let question = Some(wayloop_schemas::state::HoldReason::Question);
                         if on == InputKind::HoldsInput && input.hold == question {
                             let category = model
-                                .view
                                 .questions
                                 .iter()
                                 .find_map(|q| match q {
@@ -2199,7 +2189,7 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
                         // state that the shared move of I39 has not already left.
                         if matches!(found.state, Source::Issue(_))
                             && !found.moved_before
-                            && !possible(found.state, &found.model.view, input)
+                            && !possible(found.state, &found.model, input)
                         {
                             *wrong
                                 .entry(format!("{source:?} {}: not possible after", on.id()))
@@ -2263,8 +2253,8 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
 }
 
 /// Sets the question of I46 pending in `model`, as the only question held, or none.
-fn pending_question(model: &mut super::step::ModelIssue, pending: bool) {
-    model.view.questions = if pending {
+fn pending_question(model: &mut IssueView, pending: bool) {
+    model.questions = if pending {
         BTreeSet::from([HeldQuestion::NoCoverageUnit])
     } else {
         BTreeSet::new()
@@ -2299,7 +2289,7 @@ fn answered(
             answer_the(category, n);
             change(i, n);
         },
-        |m| m.view.questions = BTreeSet::from([HeldQuestion::Of(category)]),
+        |m| m.questions = BTreeSet::from([HeldQuestion::Of(category)]),
     )
 }
 
@@ -2318,8 +2308,8 @@ fn the_answers_to_a_repeated_failure_retry_at_build_or_stop() {
     assert_eq!(retry.row, TransitionId::I32);
     assert_eq!(retry.state, at_step(IssueStep::Build));
     assert_eq!(recorded(&retry), ["issue_unblocked"]);
-    assert!(retry.model.view.holds.is_empty());
-    assert!(!retry.model.view.counters.attempts_at_limit);
+    assert!(retry.model.holds.is_empty());
+    assert!(!retry.model.counters.attempts_at_limit);
     let stop = answered(
         IssueStep::Build,
         QuestionCategory::RepeatedFailure,
@@ -2328,7 +2318,7 @@ fn the_answers_to_a_repeated_failure_retry_at_build_or_stop() {
     );
     assert_eq!(recorded(&stop), Vec::<&str>::new());
     assert_eq!(
-        stop.model.view.holds,
+        stop.model.holds,
         BTreeSet::from([HoldReason::StoppedByPerson])
     );
 }
@@ -2351,8 +2341,8 @@ fn the_answer_retry_before_build_restarts_the_step_the_issue_is_at() {
     assert_eq!(retry.row, TransitionId::I32);
     assert_eq!(retry.state, at_step(IssueStep::Claim));
     assert_eq!(recorded(&retry), ["issue_unblocked"]);
-    assert!(retry.model.view.holds.is_empty());
-    assert!(!retry.model.view.counters.attempts_at_limit);
+    assert!(retry.model.holds.is_empty());
+    assert!(!retry.model.counters.attempts_at_limit);
     let problems = super::step::check(&retry);
     assert!(problems.is_empty(), "{problems:?}");
 }
@@ -2479,7 +2469,7 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
     assert_eq!(rebuild.row, TransitionId::I32);
     assert_eq!(rebuild.state, at_step(IssueStep::Build));
     assert_eq!(recorded(&rebuild), ["attempt_failed", "issue_unblocked"]);
-    assert!(rebuild.model.view.holds.is_empty());
+    assert!(rebuild.model.holds.is_empty());
     let at_limits = answered(
         IssueStep::Review,
         overlap,
@@ -2495,11 +2485,11 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
         ["attempt_failed", "gate_opened", "issue_blocked"]
     );
     assert_eq!(
-        at_limits.model.view.holds,
+        at_limits.model.holds,
         BTreeSet::from([HoldReason::Question])
     );
     assert_eq!(
-        at_limits.model.view.questions,
+        at_limits.model.questions,
         BTreeSet::from([HeldQuestion::Of(QuestionCategory::RepeatedFailure)])
     );
     let problems = super::step::check(&at_limits);
@@ -2527,7 +2517,7 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
         },
     );
     assert_eq!(wait.state, at_step(IssueStep::Build));
-    assert!(wait.model.view.awaited_lane);
+    assert!(wait.model.awaited_lane);
 }
 
 #[test]
@@ -2542,7 +2532,7 @@ fn the_answer_to_needs_validation_of_a_tally_runs_review_again() {
     );
     assert_eq!(found.state, at_step(IssueStep::Review));
     assert_eq!(recorded(&found), ["issue_unblocked"]);
-    assert!(found.model.view.holds.is_empty());
+    assert!(found.model.holds.is_empty());
 }
 
 #[test]
@@ -2564,15 +2554,12 @@ fn an_unblock_that_names_no_hold_removes_every_hold_a_person_may_remove() {
             ]);
             n.hold = None;
         },
-        |m| m.view.questions = BTreeSet::from([HeldQuestion::Of(QuestionCategory::Decision)]),
+        |m| m.questions = BTreeSet::from([HeldQuestion::Of(QuestionCategory::Decision)]),
     );
     assert_eq!(found.row, TransitionId::I32);
     assert_eq!(found.state, at_step(IssueStep::Build));
-    assert_eq!(
-        found.model.view.holds,
-        BTreeSet::from([HoldReason::Question])
-    );
-    assert!(found.model.view.closed_pull_request.is_none());
+    assert_eq!(found.model.holds, BTreeSet::from([HoldReason::Question]));
+    assert!(found.model.closed_pull_request.is_none());
     assert!(found.problems.is_empty(), "{:?}", found.problems);
 }
 
@@ -2606,7 +2593,7 @@ fn an_expired_lease_of_a_dispatch_counts_a_failed_attempt() {
             "artifact_status_changed"
         ]
     );
-    assert!(!counted.model.view.dispatch_open && !counted.model.view.checked_out);
+    assert!(!counted.model.dispatch_open && !counted.model.checked_out);
     let idle = lease(0, false);
     assert_eq!(
         recorded(&idle),
@@ -2626,9 +2613,9 @@ fn an_expired_lease_of_a_dispatch_counts_a_failed_attempt() {
             "issue_blocked"
         ]
     );
-    assert!(limits.model.view.holds.contains(&HoldReason::Question));
+    assert!(limits.model.holds.contains(&HoldReason::Question));
     assert_eq!(
-        limits.model.view.questions,
+        limits.model.questions,
         BTreeSet::from([HeldQuestion::Of(QuestionCategory::RepeatedFailure)])
     );
     let problems = super::step::check(&limits);
@@ -2655,8 +2642,8 @@ fn an_unblock_of_a_closed_pull_request_closes_the_dispatch_with_its_items_due() 
     );
     assert_eq!(found.row, TransitionId::I32);
     assert_eq!(found.state, at_step(IssueStep::Build));
-    assert!(!found.model.view.dispatch_open);
-    assert!(found.model.view.items_due.is_empty());
+    assert!(!found.model.dispatch_open);
+    assert!(found.model.items_due.is_empty());
 }
 
 #[test]
@@ -2668,10 +2655,10 @@ fn a_claim_clears_the_awaited_lane() {
             source,
             InputKind::Input(InputName::ClaimRequested),
             |_, _| {},
-            |m| m.view.awaited_lane = true,
+            |m| m.awaited_lane = true,
         );
-        assert!(found.model.view.checked_out);
-        assert!(!found.model.view.awaited_lane, "{source:?}");
+        assert!(found.model.checked_out);
+        assert!(!found.model.awaited_lane, "{source:?}");
     }
 }
 
@@ -2707,7 +2694,6 @@ fn the_derived_command_items_are_defined_by_the_first_merge_only() {
     );
     let commands = found
         .model
-        .view
         .items
         .iter()
         .filter(|i| i.phase == CyclePhase::Review && i.kind == EvidenceKind::Command)
@@ -2750,13 +2736,13 @@ fn a_refutation_of_an_item_checked_at_review_keeps_the_verified_head() {
     // with `verified_head`, which only a return before `verify` clears, and no attempt is
     // counted.
     let found = refuted_at_review(2, |m| {
-        if let Some(item) = m.view.items.get_mut(2) {
+        if let Some(item) = m.items.get_mut(2) {
             item.checked_at = Some(IssueStep::Review);
         }
     });
     assert_eq!(found.row, TransitionId::I52);
     assert_eq!(found.state, at_step(IssueStep::Review));
-    assert!(found.model.view.verified_head.is_some());
+    assert!(found.model.verified_head.is_some());
     assert!(found.counted.is_empty());
 }
 

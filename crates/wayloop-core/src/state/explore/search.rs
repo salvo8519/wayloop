@@ -15,7 +15,7 @@ use super::super::view::{IssueView, ItemState, ItemView, PullRequestView};
 use super::environment::{Action, World, actions};
 use super::model::PERSON_GATES;
 use super::properties::{Edge, Failure, e1, e2, e4, e5, excluded, on_step, stuck};
-use super::step::{Defect, ModelIssue, step_planted};
+use super::step::{Defect, model_of, step_planted};
 use crate::test_support::SplitMix64;
 
 /// A configuration of plan rule 10: the effective set of person gates, the tier, the required
@@ -87,7 +87,7 @@ impl Configuration {
             ..IssueView::default()
         };
         World {
-            model: ModelIssue::from_view(view),
+            model: model_of(view),
             remote: None,
             ci_ran: std::collections::BTreeSet::new(),
             reported: [None; 2],
@@ -103,7 +103,7 @@ pub(crate) fn at_h1(
     change: impl FnOnce(&mut World),
 ) -> World {
     let mut world = configuration.initial();
-    let v = &mut world.model.view;
+    let v = &mut world.model;
     v.state = wayloop_schemas::state::IssueState::Step(step);
     v.pull_request = Some(PullRequestView::opened_at(super::model::H1));
     v.verified_head = Some(super::model::H1);
@@ -137,13 +137,13 @@ pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<
         }
         Action::ApproveMerge => {
             let mut next = world.clone();
-            next.model.view.merge_gate_passed = true;
+            next.model.merge_gate_passed = true;
             return vec![plain(next, false)];
         }
         Action::Input(on, input) => (*on, input),
     };
     let source = world.source();
-    let view = &world.model.view;
+    let view = &world.model;
     let chosen = select(source, on, view, input);
     let mut found = outcome(&chosen, source, on, view, input);
     if defect == Defect::OverlappingSelectors && found == Outcome::Row(TransitionId::I21) {
@@ -169,10 +169,7 @@ pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<
     }
     if found == Outcome::Reconciliation {
         // R32: an observation that no row takes holds the issue for reconciliation.
-        next.model
-            .view
-            .holds
-            .insert(HoldReason::ReconciliationRequired);
+        next.model.holds.insert(HoldReason::ReconciliationRequired);
         return vec![plain_with(next, false, failures)];
     }
     let kind = refused.unwrap_or(on);
@@ -232,19 +229,19 @@ fn plain_with(world: World, growth: bool, mut failures: Vec<Failure>) -> Success
 /// by a `turn`: below its limit a counter may stay below or reach it.
 fn counters(next: &World, counted: &[Effect], turn: bool) -> Vec<World> {
     let mut out = vec![next.clone()];
-    let c = &next.model.view.counters;
+    let c = &next.model.counters;
     let mut flips: Vec<fn(&mut World)> = Vec::new();
     if counted.contains(&Effect::AttemptPlusOne) && !c.attempts_at_limit {
-        flips.push(|w| w.model.view.counters.attempts_at_limit = true);
+        flips.push(|w| w.model.counters.attempts_at_limit = true);
     }
     if counted.contains(&Effect::RetriesPlusOne) && !c.retries_at_limit {
-        flips.push(|w| w.model.view.counters.retries_at_limit = true);
+        flips.push(|w| w.model.counters.retries_at_limit = true);
     }
     if counted.contains(&Effect::AgentQuestionsPlusOne) && !c.agent_questions_at_limit {
-        flips.push(|w| w.model.view.counters.agent_questions_at_limit = true);
+        flips.push(|w| w.model.counters.agent_questions_at_limit = true);
     }
     if turn && !c.turns_at_limit {
-        flips.push(|w| w.model.view.counters.turns_at_limit = true);
+        flips.push(|w| w.model.counters.turns_at_limit = true);
     }
     for flip in flips {
         let mut more = Vec::new();
@@ -318,8 +315,7 @@ pub(crate) fn explore(initial: World, depth: u32, defect: Defect) -> Report {
                     to,
                     growth: next.growth,
                     excluded: excluded(next.row),
-                    dispatch: !world.model.view.dispatch_open
-                        && states[to].model.view.dispatch_open,
+                    dispatch: !world.model.dispatch_open && states[to].model.dispatch_open,
                     action: position,
                     person: action.by_person(),
                     delivered: action.delivered(),
@@ -339,7 +335,7 @@ pub(crate) fn explore(initial: World, depth: u32, defect: Defect) -> Report {
         for at in found {
             let f = Failure {
                 property,
-                what: format!("stuck at {:?}", states[at].model.view.state),
+                what: format!("stuck at {:?}", states[at].model.state),
             };
             report
                 .failures
@@ -355,7 +351,7 @@ pub(crate) fn explore(initial: World, depth: u32, defect: Defect) -> Report {
             what: format!(
                 "a loop through {:?}",
                 part.iter()
-                    .map(|s| states[*s].model.view.state)
+                    .map(|s| states[*s].model.state)
                     .collect::<std::collections::BTreeSet<_>>()
             ),
         };
@@ -415,7 +411,7 @@ pub(crate) fn walks(
             report.edges += 1;
             // A terminal state is checked, not entered: the walk goes on from where it is, so
             // that it reaches the depth of its length.
-            if reached.world.model.view.state.is_terminal() {
+            if reached.world.model.state.is_terminal() {
                 path.pop();
                 continue;
             }
@@ -463,7 +459,7 @@ fn cycle(
                     .map(|e| {
                         let all = actions(&states[e.from], defect);
                         let name = all.get(e.action).map_or_else(String::new, label);
-                        format!("{name} -> {:?}", states[e.to].model.view.state)
+                        format!("{name} -> {:?}", states[e.to].model.state)
                     })
                     .collect();
             }
@@ -560,9 +556,9 @@ mod tests {
     /// The world of the first configuration at `step`, checked out, after `change`.
     fn world_at(step: IssueStep, change: impl FnOnce(&mut World)) -> World {
         let mut world = Configuration::all()[0].initial();
-        world.model.view.state = IssueState::Step(step);
-        world.model.view.checked_out = true;
-        for item in &mut world.model.view.items {
+        world.model.state = IssueState::Step(step);
+        world.model.checked_out = true;
+        for item in &mut world.model.items {
             item.checked_at = None;
         }
         change(&mut world);
@@ -578,9 +574,9 @@ mod tests {
     /// `verify` passed, H2, pushed: a push observed at H2 selects I21.
     fn dispatched_with_a_push() -> World {
         at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
-            w.model.view.checked_out = true;
-            w.model.view.dispatch_open = true;
-            w.model.view.verified_head = Some(H2);
+            w.model.checked_out = true;
+            w.model.dispatch_open = true;
+            w.model.verified_head = Some(H2);
             w.remote = Some(H2);
         })
     }
@@ -596,8 +592,8 @@ mod tests {
     #[test]
     fn e2_fails_on_an_unblock_that_keeps_the_closed_pull_request() {
         let world = world_at(IssueStep::Build, |w| {
-            w.model.view.holds.insert(HoldReason::PullRequestClosed);
-            w.model.view.closed_pull_request = Some(ClosedPullRequest {
+            w.model.holds.insert(HoldReason::PullRequestClosed);
+            w.model.closed_pull_request = Some(ClosedPullRequest {
                 pull_request: PullRequestView::opened_at(H1),
                 checks: Vec::new(),
             });
@@ -612,9 +608,9 @@ mod tests {
         // The pull request at H1, `verify` passed H2, which is not published: a green run at H1
         // selects I51; without its condition on `verified_head`, I16 opens the merge gate.
         let world = at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
-            w.model.view.verified_head = Some(H2);
+            w.model.verified_head = Some(H2);
             w.remote = None;
-            w.model.view.items.clear();
+            w.model.items.clear();
         });
         assert!(!failed(&explore(world.clone(), 1, Defect::None)).contains("E3"));
         let planted = explore(world, 1, Defect::MergeAtAnyHead);
@@ -627,8 +623,8 @@ mod tests {
         // checked and not confirmed: a green run at H1 selects I54, which keeps the issue at
         // `pull_request`; I16 in its place opens the merge gate.
         let world = at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
-            w.model.view.pull_request_pass_completed = true;
-            if let Some(first) = w.model.view.items.first_mut() {
+            w.model.pull_request_pass_completed = true;
+            if let Some(first) = w.model.items.first_mut() {
                 first.state = ItemState::Checked;
             }
         });
@@ -643,9 +639,9 @@ mod tests {
         // At `pull_request` with no pull request: when the step pushes nothing and no actor
         // pushes, no observation ever moves the issue (item (b)); with pushes it is not stuck.
         let world = world_at(IssueStep::PullRequest, |w| {
-            w.model.view.checked_out = false;
-            w.model.view.verified_head = Some(H1);
-            w.model.view.items.clear();
+            w.model.checked_out = false;
+            w.model.verified_head = Some(H1);
+            w.model.items.clear();
         });
         let planted = explore(world.clone(), 10, Defect::NothingPushed);
         assert!(
@@ -664,9 +660,9 @@ mod tests {
         // recorded at H1 skips `review`, so no turn grows. E5 finds it within depth 6; the table
         // as written has no loop through two states there.
         let world = at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
-            w.model.view.checked_out = true;
-            w.model.view.changed_paths_at = Some(H1);
-            w.model.view.items.clear();
+            w.model.checked_out = true;
+            w.model.changed_paths_at = Some(H1);
+            w.model.items.clear();
         });
         let through_two = |report: &Report| {
             report
