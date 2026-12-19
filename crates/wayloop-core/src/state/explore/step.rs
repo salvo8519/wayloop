@@ -750,7 +750,13 @@ impl Run {
         ) {
             same
         } else if let [one] = r.to {
-            resolve(*one, same).unwrap_or(same)
+            resolve(*one, same).unwrap_or_else(|| {
+                self.problems.push(format!(
+                    "{id:?} {}: a target the row does not resolve",
+                    on.id()
+                ));
+                same
+            })
         } else {
             self.problems
                 .push(format!("{id:?} {}: several targets", on.id()));
@@ -1585,22 +1591,37 @@ pub(crate) fn conditional_outcomes(found: &Step) -> Vec<(usize, bool)> {
 /// recorded, is the last event of the input (R31).
 fn complete(found: &Step, problems: &mut Vec<String>) {
     let unblocked = <IssueUnblocked as Payload>::KIND;
-    for a in &found.applied {
+    for (i, a) in found.applied.iter().enumerate() {
         let id = a.row.id;
         if found.applied.iter().filter(|b| b.row.id == id).count() > 1 {
+            problems.push(format!("{id:?} applied twice"));
             continue;
         }
         let own: Vec<&Leaf> = found.records.iter().filter(|l| l.from == id).collect();
         let skipped = a.unobserved.and_then(observed);
         for record in a.row.records {
-            let Record::Event(kind) = record else {
-                continue;
+            let required = match record {
+                Record::Event(kind) => {
+                    *kind != unblocked
+                        && skipped.as_ref() != Some(kind)
+                        && !CONDITIONAL.iter().any(|(r, k)| *r == id && k == kind)
+                }
+                // The observed event of the row of the input; a chained row, the shared move of
+                // I39 included, did not receive one.
+                Record::ObservedEvent => i == 0,
+                Record::ChecklistEvents | Record::ApprovalRow | Record::ArtifactTransitions => true,
+                Record::ChecklistEventsOf(_)
+                | Record::FailingRowThrough(_)
+                | Record::SelectedRow
+                | Record::MovedHeadRow
+                | Record::ResolutionEvents
+                | Record::Chain(_)
+                | Record::ChainOneOf(_)
+                | Record::If(..)
+                | Record::ForInput(..) => false,
             };
-            let conditional = *kind == unblocked
-                || skipped.as_ref() == Some(kind)
-                || CONDITIONAL.iter().any(|(r, k)| *r == id && k == kind);
-            if !conditional && !own.iter().any(|l| l.record == record) {
-                problems.push(format!("{id:?} does not record {}", kind.id()));
+            if required && !own.iter().any(|l| l.record == record) {
+                problems.push(format!("{id:?} does not record {record:?}"));
             }
         }
         let mut at = 0;
