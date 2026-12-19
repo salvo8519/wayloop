@@ -15,6 +15,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::checklist::AgentIdentity;
 use wayloop_schemas::event::kinds::CheckoutAcquired;
 use wayloop_schemas::event::machine::{
@@ -29,7 +30,6 @@ use wayloop_schemas::validate::Status;
 use wayloop_schemas::value::{
     ActorId, ArtifactId, ExternalId, IssueNumber, PolicyName, SessionId, ToolName,
 };
-use wayloop_schemas::{CheckoutHolder, IssueStep};
 
 use super::apply::apply;
 use super::codes;
@@ -407,7 +407,10 @@ fn guard_error(context: &Context<'_>, guard: GuardId) -> Error {
 }
 
 /// The error of a guard whose code carries `found` (section Errors), when the state holds it:
-/// the holder of the checkout, the issue that occupies the lane, the open dispatch.
+/// the issue that occupies the lane, the open dispatch. The `found` of `checkout_held` names the
+/// end of the lease of the holding session, which needs the addition of minutes to a time that
+/// the core does not have yet: its error is given without `found` until it does (open question
+/// of T6a), never with a wrong end.
 fn with_found(
     context: &Context<'_>,
     guard: GuardId,
@@ -416,15 +419,6 @@ fn with_found(
     reason: Reason,
 ) -> Option<Error> {
     let p = pointer.clone();
-    if guard == GuardId::NoCheckout {
-        let checkout = context.issue.stage.checkout()?;
-        let session = context.state.sessions.get(checkout.session.as_ref()?)?;
-        let holder = CheckoutHolder {
-            holder: checkout.holder.clone(),
-            lease_ends_at: session.lease_from.clone(),
-        };
-        return Some(codes::CHECKOUT_HELD.error(message, p, reason, &holder));
-    }
     if guard == GuardId::LaneFree {
         return Some(codes::LANE_BUSY.error(message, p, reason, &occupant(context)?));
     }
