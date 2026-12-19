@@ -299,11 +299,6 @@ pub(crate) struct Report {
     pub(crate) hits: [usize; 2],
 }
 
-/// The search of `configuration` breadth first to `depth`, with E4 and E5 on the graph.
-pub(crate) fn breadth_first(configuration: Configuration, depth: u32, defect: Defect) -> Report {
-    explore(configuration.initial(), depth, defect)
-}
-
 /// The search from `initial` breadth first to `depth`, with E4 and E5 on the graph.
 pub(crate) fn explore(initial: World, depth: u32, defect: Defect) -> Report {
     let mut index: BTreeMap<World, usize> = BTreeMap::new();
@@ -723,65 +718,95 @@ mod tests {
         assert!(!through_two(&explore(world, 6, Defect::None)));
     }
 
+    /// The depth of the breadth-first search of each configuration (#359, decided by the
+    /// maintainer on 2026-12-19).
+    const DEPTH: u32 = 10;
+    /// The random walks of each configuration, and the inputs of each walk (#359, decided by the
+    /// maintainer on 2026-12-19).
+    const WALKS: usize = 2_000;
+    const WALK_LENGTH: usize = 400;
+    /// The seed of the walks of configuration `i` is `SEED + i`.
+    const SEED: u64 = 359;
+
     /// The search of plan rule 10 on the table as written, under every configuration of the
-    /// effective set of person gates at `gates`: breadth first to depth 10, each state once, then
-    /// 2,000 walks of 400 inputs from a seed of the configuration (#359, decided by the maintainer
-    /// on 2026-12-19). Returns the failures and the hits of I39 by a check run and of I22 from
-    /// `merge`.
-    fn search(gates: usize) -> (BTreeSet<(&'static str, String)>, [usize; 2]) {
-        let mut found: BTreeSet<(&str, String)> = BTreeSet::new();
+    /// effective set of person gates at `gates`: breadth first to [`DEPTH`], each state once,
+    /// then [`WALKS`] walks of [`WALK_LENGTH`] inputs from a seed of the configuration. Checks
+    /// that it finds only the failures of [`AWAITING`] and never reaches I39 by a check run nor
+    /// I22 from `merge`; a failure message names, for each failure, the configuration, the seed
+    /// or the depth and the shortest sequence found. The core forbids printing (`lib.rs`), so
+    /// the counts appear only in the messages; the time is the one Cargo reports.
+    fn search_finds_only_the_awaited(gates: usize) {
+        let mut found: BTreeMap<(&str, String), String> = BTreeMap::new();
         let mut hits = [0; 2];
         let mut states = 0;
         for (i, configuration) in Configuration::all().into_iter().enumerate() {
             if configuration.gates != gates {
                 continue;
             }
-            let deep = breadth_first(configuration, 10, Defect::None);
-            let walked = walks(configuration, 2_000, 400, 359 + i as u64, Defect::None);
+            let seed = SEED + i as u64;
+            let deep = explore(configuration.initial(), DEPTH, Defect::None);
+            let walked = walks(configuration, WALKS, WALK_LENGTH, seed, Defect::None);
             // A floor against a search that collapses: 16,725 states at depth 10 on 2026-12-19.
-            assert!(deep.states > 15_000, "{}", deep.states);
+            assert!(
+                deep.states > 15_000,
+                "configuration {i}: {} states",
+                deep.states
+            );
             states += deep.states;
-            for report in [&deep, &walked] {
-                for f in report.failures.keys() {
-                    found.insert((f.property, f.what.clone()));
+            for (report, how) in [
+                (&deep, format!("breadth first to depth {DEPTH}")),
+                (&walked, format!("walks from seed {seed}")),
+            ] {
+                for (f, path) in &report.failures {
+                    found
+                        .entry((f.property, f.what.clone()))
+                        .or_insert_with(|| {
+                            format!("configuration {i}, {how}, depth {}: {path:?}", path.len())
+                        });
                 }
                 for (h, n) in hits.iter_mut().zip(report.hits) {
                     *h += n;
                 }
             }
         }
+        let counts = format!("{states} states, hits of I39 and I22 {hits:?}");
         // 16 configurations of 16,725 states each on 2026-12-19.
-        assert!(states > 240_000, "{states}");
-        (found, hits)
-    }
-
-    /// The failures expected of the search: those of [`AWAITING`].
-    fn awaiting() -> BTreeSet<(&'static str, String)> {
-        AWAITING
+        assert!(states > 240_000, "{counts}");
+        // Every failure found is a counterexample reported to the maintainer; a new one, or one
+        // that is gone, fails here.
+        let awaiting: BTreeSet<(&str, String)> = AWAITING
             .iter()
             .map(|(p, w)| (*p, (*w).to_owned()))
-            .collect()
+            .collect();
+        let new: Vec<String> = found
+            .iter()
+            .filter(|(key, _)| !awaiting.contains(*key))
+            .map(|((p, w), at)| format!("{p} {w} ({at})"))
+            .collect();
+        let gone: Vec<&(&str, String)> = awaiting
+            .iter()
+            .filter(|key| !found.contains_key(*key))
+            .collect();
+        assert!(
+            new.is_empty() && gone.is_empty(),
+            "the counterexamples changed ({counts}): new {new:#?}, gone {gone:?}"
+        );
+        // No sequence within the budget reaches I39 by a check run under `moved_after_verify`,
+        // nor I22 from `merge`: both kept as safety nets, counted here (#358, decided by the
+        // maintainer on 2026-12-19); a hit fails, so that it is reported.
+        assert_eq!(hits, [0, 0], "{counts}");
     }
 
     #[test]
     #[cfg_attr(debug_assertions, ignore = "a search: uv run just explore")]
     fn the_search_under_the_default_effective_set_finds_only_the_awaited_counterexamples() {
-        // Every failure found is a counterexample reported to the maintainer; a new one, or one
-        // that is gone, fails here.
-        let (found, hits) = search(0);
-        assert_eq!(found, awaiting(), "the counterexamples changed");
-        // No sequence within the budget reaches I39 by a check run under `moved_after_verify`,
-        // nor I22 from `merge`: both kept as safety nets, counted here (#358, decided by the
-        // maintainer on 2026-12-19); a hit fails, so that it is reported.
-        assert_eq!(hits, [0, 0]);
+        search_finds_only_the_awaited(0);
     }
 
     #[test]
     #[cfg_attr(debug_assertions, ignore = "a search: uv run just explore")]
     fn the_search_under_the_other_effective_set_finds_only_the_awaited_counterexamples() {
-        let (found, hits) = search(1);
-        assert_eq!(found, awaiting(), "the counterexamples changed");
-        assert_eq!(hits, [0, 0]);
+        search_finds_only_the_awaited(1);
     }
 
     /// The counterexamples the searches above find on the table as written, each awaiting the

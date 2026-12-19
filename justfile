@@ -147,9 +147,10 @@ coverage-floor floor=pure_coverage_floor:
 
 # The full enumerations of the explorer of the state machine (SPEC-0002 plan rule 10, tasks T15
 # and T16), ignored in a debug build: every pair of source state and input kind over every model
-# state, a positive and a negative case of each guard, and the search under every configuration:
-# breadth first to depth 10 and 2,000 walks of 400 inputs from fixed seeds (`state/explore/search.rs`).
-# Release mode, within the CI step of 10 minutes.
+# state, a positive and a negative case of each guard, and the search under every configuration,
+# breadth first and by random walks from fixed seeds, with the budget of the constants `DEPTH`,
+# `WALKS`, `WALK_LENGTH` and `SEED` of `state/explore/search.rs`. Release mode, within the CI step
+# of 10 minutes.
 explore:
     cargo test --release -p wayloop-core --lib state::explore -- --include-ignored
 
