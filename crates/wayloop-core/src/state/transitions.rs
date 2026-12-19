@@ -1746,8 +1746,8 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::DispatchCancelled,
             Effect::VerifiedHeadCleared,
             // Applied only while the question of I46 is pending, with its `gate_withdrawn`
-            // (`review_left`): a clause of the column Recorded that the table does not hold yet
-            // (clause 15 of `state/explore/step.rs`, moved into the table by T5).
+            // (`review_left`), as the column Recorded of the row says ("when the question of I46
+            // is pending"); a clause the table does not hold yet, moved into it by T5.
             Effect::HoldRemoved(HoldReason::Question),
             Effect::ForInput(
                 InputKind::Input(In::BranchChangesObserved),
@@ -1840,8 +1840,8 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::PullRequestPassCleared,
             Effect::HoldRemoved(HoldReason::ReconciliationRequired),
             // Applied only while the question of I46 is pending, with its `gate_withdrawn`
-            // (`review_left`): a clause of the column Recorded that the table does not hold yet
-            // (clause 15 of `state/explore/step.rs`, moved into the table by T5).
+            // (`review_left`), as the column Recorded of the row says ("when the question of I46
+            // is pending"); a clause the table does not hold yet, moved into it by T5.
             Effect::HoldRemoved(HoldReason::Question),
         ],
         records: &[
