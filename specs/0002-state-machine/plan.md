@@ -407,7 +407,7 @@ task applies them, and the review checks them.
       Measured at the end of T16 on 2026-12-19: 19,009 distinct worlds per configuration at
       depth 10, a world being the model state of the issue with what the actors outside the
       engine hold (the remote head, the heads the CI ran, the pushes reported); every
-      configuration searched breadth first; 84 to 89 seconds for the tests of `just explore`.
+      configuration searched breadth first; 84 to 92 seconds (three runs) for the tests of `just explore`.
       When the full set of configurations does not fit that step, the walks run under every
       configuration and the search breadth first under the default configuration and one more
       for each distinct effective set of person gates, as T16 measures and reports (#359, decided by the maintainer on 2026-12-19).
