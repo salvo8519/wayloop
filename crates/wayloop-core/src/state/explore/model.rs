@@ -143,7 +143,7 @@ wayloop_schemas::closed_enum! {
         ByPullRequest = "by_pull_request",
         /// The tier with the observed paths is `small`.
         TierSmall = "tier_small",
-        /// The result refutes an item.
+        /// The result refutes no item, the first, or the second.
         Refutes = "refutes",
         /// An unapproved status change (R79), a lane overlap (R85), neither or both.
         Conflict = "conflict",
@@ -210,7 +210,7 @@ impl Dim {
     /// The number of values of the fact.
     pub(crate) const fn size(self) -> usize {
         match self {
-            Self::Items => 3,
+            Self::Items | Self::Refutes => 3,
             // No pull request: `verified_head` absent or H1, the input at no head, H1 or H2;
             // a pull request at H1: four sets of heads, four verified heads, four input heads.
             Self::Heads => 2 * 3 + 4 * 4 * 4,
@@ -240,7 +240,6 @@ impl Dim {
             | Self::Reserve
             | Self::ByPullRequest
             | Self::TierSmall
-            | Self::Refutes
             | Self::Handover
             | Self::Decision
             | Self::ChangesRequested
@@ -337,10 +336,12 @@ impl Dim {
             Self::ByPullRequest => input.by_pull_request = on,
             Self::TierSmall => input.tier_small = on,
             Self::Refutes => {
-                input.checklist.answers = if on {
-                    vec![(0, Answer::Refute)]
-                } else {
-                    Vec::new()
+                // None, the first item (of `analysis_and_planning`) or the second (of
+                // `development`, checked at `build`).
+                input.checklist.answers = match v {
+                    1 => vec![(0, Answer::Refute)],
+                    2 => vec![(1, Answer::Refute)],
+                    _ => Vec::new(),
                 };
             }
             Self::Conflict => {

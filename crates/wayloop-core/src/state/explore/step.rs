@@ -97,7 +97,7 @@ type Conclusions = Vec<Option<CheckConclusion>>;
 /// The events that a row records only under a clause the table does not hold yet (module
 /// documentation): the completeness check of [`check`] does not require them. `issue_unblocked`
 /// is conditional in every row (clause 1).
-const CONDITIONAL: &[(TransitionId, EventKind)] = &[
+pub(crate) const CONDITIONAL: &[(TransitionId, EventKind)] = &[
     (TransitionId::I13, <ChecklistItemsDefined as Payload>::KIND),
     (TransitionId::I13, <ChecklistItemChecked as Payload>::KIND),
     (TransitionId::I13, <ChecklistItemConfirmed as Payload>::KIND),
@@ -224,6 +224,7 @@ impl ModelIssue {
         if self.no_unit_question_pending || self.no_unit_acknowledged {
             self.view.no_coverage_unit = true;
         }
+        self.view.checked_out |= on(Extra::CheckedOut);
         self.base_moved = on(Extra::BaseMoved);
         self.counter_review_skipped = on(Extra::CounterReviewSkipped);
     }
@@ -243,6 +244,9 @@ wayloop_schemas::closed_enum! {
         NoUnitAcknowledged = "no_unit_acknowledged",
         /// The hold `reconciliation_required` has the code `status_change_unapproved`.
         StatusChangeHold = "status_change_hold",
+        /// The issue is checked out, a fact of the view that no clause of a selection reads,
+        /// set here so that the rows that release a checkout are seen with one.
+        CheckedOut = "checked_out",
     }
 }
 
@@ -1555,6 +1559,24 @@ fn chains(parent: &'static Transition, child: TransitionId) -> bool {
         | Record::If(..)
         | Record::ForInput(..) => false,
     })
+}
+
+/// For each entry of [`CONDITIONAL`] whose row `found` applied, its position and whether the
+/// row recorded its event, so that the enumeration sees each clause both ways.
+pub(crate) fn conditional_outcomes(found: &Step) -> Vec<(usize, bool)> {
+    let mut out = Vec::new();
+    for a in &found.applied {
+        for (at, (id, kind)) in CONDITIONAL.iter().enumerate() {
+            if *id == a.row.id {
+                let recorded = found
+                    .records
+                    .iter()
+                    .any(|l| l.from == *id && l.event.as_ref() == Some(kind));
+                out.push((at, recorded));
+            }
+        }
+    }
+    out
 }
 
 /// The completeness of the records of `found`: every row applied once records, in the order of
