@@ -304,9 +304,10 @@ task applies them, and the review checks them.
    goes through `Storage` (SPEC-0003 R62, AC63); the tests inject failures at each operation and
    at each byte of an append (AC22, AC48, AC64, AC65).
 8. **A mutation-score floor** for `state/transitions.rs` and `state/guards.rs`, checked by
-   `just mutants` before the pull requests of T15, T6a, T6b, T7a, T7b and T7c: no surviving mutant, except the
-   equivalent mutants listed in the configuration of `cargo-mutants` of the repository, each with
-   a comment that says why it is equivalent, reviewed in the pull request that adds it (D3).
+   `just mutants` before a release, not before the pull request of a task: no surviving mutant,
+   except the equivalent mutants listed in the configuration of `cargo-mutants` of the
+   repository, each with a comment that says why it is equivalent (D3; mutation testing runs at
+   release time only, (#471, decided by the maintainer on 2026-12-19)).
 9. **A trace schema and a runner** for `examples/` (R58, AC43), built in T11; the schema is a test
    fixture, `specs/0002-state-machine/examples/trace.schema.json`.
 10. **The table is explored before code builds on it** (decided by the maintainer on 2026-11-25:
@@ -491,7 +492,8 @@ D3 (a)).
   `state/transitions.rs` and `state/guards.rs`, with a reviewed list of equivalent mutants;
   (b) 90 percent of mutants caught; (c) measure in T6 and set the floor in T7. Decided: (a): the
   table is data and every row and guard has a positive and a negative case (AC1), so a surviving
-  mutant is a missing test or an equivalent mutant to list.
+  mutant is a missing test or an equivalent mutant to list. The floor is checked before a release,
+  not before each task: mutation testing runs at release time only (#471, decided by the maintainer on 2026-12-19).
 
 ## Contract changes
 
@@ -572,7 +574,7 @@ All new or additive; no released contract changes. Every task that adds a snapsh
 - **Fault injection.** The test storage of plan rule 7 fails or stops at every operation and
   every byte offset.
 - **Core quality.** The line coverage floor of the pure crates (95 percent) holds after every
-  task; `just mutants` meets the floor of D3 on the transition module.
+  task; before a release, `just mutants` meets the floor of D3 on the transition module.
 
 Acceptance criteria per task:
 

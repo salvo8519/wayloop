@@ -266,8 +266,8 @@ ticks it when it closes (section Reading this specification of the specification
 | AC43 | T2, ticked by #56 when T3 closes it (PQ5) | Contract test |
 | AC45 | T2 for the `<name>_env` clause, ticked by #56 (PQ5); the issue of SPEC-0003 that delivers `ledger recover` for the `ledger_recover` clauses (PQ1) | Contract test |
 
-The mutation testing of the changed lines (ADR 0033) runs on every task that changes a pure
-crate. Every task runs the targeted checks of what it touches (AGENTS.md, item 5; ADR 0033 C5),
+Mutation testing runs at release time only, not on a task (ADR 0033, amendment of 2026-12-19;
+#471, decided by the maintainer on 2026-12-19). Every task runs the targeted checks of what it touches (AGENTS.md, item 5; ADR 0033 C5),
 `uv run just schemas` when it writes snapshots.
 
 ## Documentation
