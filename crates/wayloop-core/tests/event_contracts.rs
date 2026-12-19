@@ -138,6 +138,13 @@ fn payloads() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            "attempt_failed",
+            json!({
+                "attempt": 2, "source": "lease_expired", "failing_checks": [], "failing_items": [],
+                "note": {"tried": "A cache.", "failed": "lease", "first_error": "no heartbeat", "next": "Claim again."}
+            }),
+        ),
+        (
             "branch_changes_observed",
             json!({
                 "branch": "feat/12-record-time-entry", "head_sha": HEAD, "part": 1, "parts": 2,
@@ -1999,6 +2006,9 @@ fn audit_rule_cases() -> Vec<RuleCase> {
         ("attempt_failed", failed("checklist"), true),
         ("attempt_failed", failed("lane_overlap"), true),
         ("attempt_failed", failed("merge_rejected"), true),
+        // An expired lease names no failing item either (#359, decided by the maintainer on
+        // 2026-12-19).
+        ("attempt_failed", failed("lease_expired"), true),
     ]
 }
 
