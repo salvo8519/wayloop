@@ -737,8 +737,7 @@ mod projection {
             tier,
             review_skipped_by_tier: issue.changed_paths.is_some() && skips(tier, IssueStep::Review),
             security_sensitive_change: security_sensitive(rules, issue),
-            // The waivers of a rule are labels whose application the tracker reports (R66,
-            // SPEC-0021 R13); no event of the slice records them, so none is used.
+            // shortcut: no event records waiver labels, revisit with SPEC-0021 R13.
             unapproved_rule_waiver: false,
             merge_gate_passed: issue.merge_gate == MergeGate::Passed,
             no_coverage_unit: task.is_some_and(|t| !has_coverage_unit(state, t)),
