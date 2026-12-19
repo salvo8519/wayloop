@@ -133,7 +133,7 @@ impl SortKey for ItemId {
 
 /// The agent of an executor step, its executor and its holder (SPEC-0002 R49, R71, R81): the
 /// verifier of a dispatch, or the agent that checked, confirmed or refuted an item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 pub struct AgentIdentity {
     /// The executor of the agent.
     pub executor: ExecutorName,

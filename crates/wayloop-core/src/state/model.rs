@@ -581,17 +581,21 @@ pub struct State {
     pub unassigned_provider_tokens: ProviderTokens,
     /// The identity of each agent the state met, at the index of its [`Agent`].
     pub agents: Vec<AgentIdentity>,
+    /// The agent of each identity of [`State::agents`], the lookup built once.
+    pub agent_index: BTreeMap<AgentIdentity, Agent>,
 }
 
 impl State {
-    /// The agent of `identity`, met now when the state has not met it before; the agents are
-    /// few, the executors and holders of a project, so the lookup scans them.
+    /// The agent of `identity`, met now when the state has not met it before: the index of
+    /// the identity in the order in which the state first meets it, the one lookup of an agent.
     pub fn agent_of(&mut self, identity: &AgentIdentity) -> Agent {
-        if let Some(at) = self.agents.iter().position(|a| a == identity) {
-            return Agent(u32::try_from(at).unwrap_or(u32::MAX));
+        if let Some(agent) = self.agent_index.get(identity) {
+            return *agent;
         }
+        let agent = Agent(u32::try_from(self.agents.len()).unwrap_or(u32::MAX));
         self.agents.push(identity.clone());
-        Agent(u32::try_from(self.agents.len() - 1).unwrap_or(u32::MAX))
+        self.agent_index.insert(identity.clone(), agent);
+        agent
     }
 
     /// The required checks of the recorded policy, in its order; none without a policy.
