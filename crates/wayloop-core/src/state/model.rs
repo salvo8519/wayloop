@@ -37,6 +37,7 @@ use wayloop_schemas::value::{
     SpecId, ToolName,
 };
 
+use super::conditions::replaces;
 use super::rules::{Cycle, Runs, cycle_fields};
 use super::view::{Agent, Head, HeldQuestion, ItemView};
 
@@ -48,7 +49,7 @@ impl Runs for Checks {
     fn after(&self, run: &Self) -> Self {
         let mut held = self.clone();
         for (name, conclusion) in run {
-            if *conclusion != CheckConclusion::Cancelled {
+            if replaces(*conclusion) {
                 held.insert(name.clone(), *conclusion);
             }
         }

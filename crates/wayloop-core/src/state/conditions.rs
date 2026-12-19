@@ -142,12 +142,21 @@ pub(crate) fn after_run<'a>(
     held: &'a [Option<CheckConclusion>],
     run: &'a [Option<CheckConclusion>],
 ) -> impl Iterator<Item = Option<CheckConclusion>> + 'a {
-    held.iter()
-        .enumerate()
-        .map(move |(i, held)| match run.get(i).copied().flatten() {
-            Some(CheckConclusion::Cancelled) | None => *held,
-            Some(conclusion) => Some(conclusion),
-        })
+    held.iter().enumerate().map(move |(i, held)| {
+        run.get(i)
+            .copied()
+            .flatten()
+            .filter(|c| replaces(*c))
+            .or(*held)
+    })
+}
+
+/// R38: whether a conclusion that a run reports replaces the conclusion held for its check; a
+/// `cancelled` conclusion leaves it unchanged. The one predicate of the rule, which the view
+/// ([`after_run`]) and the state (`Runs` of its checks) apply.
+#[must_use]
+pub(crate) const fn replaces(conclusion: CheckConclusion) -> bool {
+    !matches!(conclusion, CheckConclusion::Cancelled)
 }
 
 #[cfg(test)]
