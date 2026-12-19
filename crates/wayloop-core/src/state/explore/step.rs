@@ -52,7 +52,7 @@ use wayloop_schemas::state::{EvidenceKind, HoldReason, IssueState, QuestionCateg
 use super::super::checklist::refuted_step;
 use super::super::conditions::{ConditionId, after_run};
 use super::super::holds;
-use super::super::rules::Gap;
+use super::super::rules::{Cycle, Gap};
 use super::super::selection::{Outcome, Selected, outcome, select};
 use super::super::selectors::{Select, SelectorId};
 use super::super::transitions::{

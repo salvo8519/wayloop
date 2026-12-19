@@ -2,24 +2,24 @@
 //! step, E4 and E5 on the explored graph.
 //!
 //! - E1: one row, one refusal or one recorded rejection for each pair of state and input.
-//! - E2: the invariants 1, 2, 4, 9, 10 and 11 of section Invariants on the model, and the
+//! - E2: the invariants of one issue of section Invariants on the model, the predicates of the
+//!   core that `check_invariants` also reads (`invariants::of_issue`: 1, 2, 4, 9 to 12), and the
 //!   narrowing of the model states (`possible`). Invariant 3 holds by construction (the holds
-//!   are a set) and 12 by the model step (a reopened item is `open`); 5, 6 and 8 need two issues,
-//!   two sessions and the ledger, which the model of one issue does not hold (AC20, AC56 check
-//!   them on the state); the counts of invariant 7 are abstract in the model (below or at their
-//!   limit).
+//!   are a set); 5, 6 and 8 need two issues, two sessions and the ledger, which the model of one
+//!   issue does not hold (AC56 checks them on the state, T16b explores them); the counts of
+//!   invariant 7 are abstract in the model (below or at their limit).
 //! - E3 and E9: no merge gate opened or waived and no merge of I18 at a recorded head other than
 //!   `verified_head`, or while an item is neither confirmed nor dropped.
 //! - E4: no stuck state; E5: no unbounded loop.
 
 use std::collections::BTreeSet;
 
-use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{HoldReason, IssueState};
 
 use super::super::checklist::confirmed_or_dropped;
 use super::super::conditions::ConditionId;
+use super::super::invariants::{Invariant, of_issue};
 use super::super::selection::Outcome;
 use super::super::transitions::TransitionId;
 use super::super::view::{InputView, IssueView};
@@ -59,48 +59,22 @@ pub(crate) fn e1(outcome: &Outcome) -> Option<Failure> {
     }
 }
 
-/// E2: the invariants of one issue and the narrowing of the model, on a world reached.
+/// E2: the invariants of one issue and the narrowing of the model, on a world reached. The
+/// invariants are the predicates of the core ([`of_issue`]), which `check_invariants` reads on
+/// the projection of the state (task T5): each invariant written once.
 pub(crate) fn e2(world: &World) -> Vec<Failure> {
     let v = &world.model;
-    let mut out = Vec::new();
-    let at = |step| v.state == IssueState::Step(step);
-    let terminal = v.state.is_terminal();
-    if (at(IssueStep::Merge) || terminal) && (v.checked_out || v.dispatch_open) {
-        out.push(failure(
-            "E2",
-            "invariant 1: a checkout or a dispatch at merge or after",
-        ));
-    }
-    if terminal && (!v.holds.is_empty() || !v.questions.is_empty()) {
-        out.push(failure(
-            "E2",
-            "invariant 4: a hold or a pending gate after the end",
-        ));
-    }
-    if v.closed_pull_request.is_some() != v.holds.contains(&HoldReason::PullRequestClosed) {
-        out.push(failure(
-            "E2",
-            "invariant 9: closed_pull_request without its hold, or the hold without it",
-        ));
-    }
-    if let Some(pr) = &v.pull_request {
-        if !pr.heads.contains(&pr.head) {
-            out.push(failure(
-                "E2",
-                "invariant 10: the recorded head not in heads",
-            ));
-        }
-    }
-    let questions = !v.questions.is_empty();
-    if questions != v.holds.contains(&HoldReason::Question) {
-        out.push(failure("E2", "the hold question without a question held"));
-    }
-    if at(IssueStep::Merge) && !confirmed_or_dropped(v) {
-        out.push(failure(
-            "E9",
-            "invariant 11: an item not confirmed at merge",
-        ));
-    }
+    let mut out: Vec<Failure> = of_issue(v)
+        .into_iter()
+        .map(|invariant| {
+            let property = if invariant == Invariant::ItemsConfirmedAtMerge {
+                "E9"
+            } else {
+                "E2"
+            };
+            failure(property, format!("{invariant:?}"))
+        })
+        .collect();
     let neutral = InputView::new(InputName::IssueClosed);
     if !possible(world.source(), v, &neutral) {
         out.push(failure(

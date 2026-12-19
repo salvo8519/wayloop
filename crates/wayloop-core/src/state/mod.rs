@@ -41,6 +41,7 @@
 // Plan rule 2: a new state, input or event kind fails to compile until every match names it.
 #![deny(clippy::wildcard_enum_match_arm)]
 
+pub mod apply;
 pub mod checklist;
 pub mod codes;
 pub mod conditions;
@@ -48,6 +49,8 @@ pub mod conditions;
 mod explore;
 pub mod guards;
 pub mod holds;
+pub mod invariants;
+pub mod model;
 pub mod profiles;
 pub mod rules;
 pub mod selection;
