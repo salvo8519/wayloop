@@ -976,3 +976,86 @@ fn the_rule_of_seen_checks_is_one_function_for_the_view_and_the_state() {
     );
     assert_eq!(state.view(issue_number()).unwrap().checks, view.checks);
 }
+
+/// The events of [`cycle`] up to the `gate_opened` of the merge gate: the issue at `merge`.
+fn at_merge() -> Vec<(&'static str, Value, Value)> {
+    let script = cycle();
+    let end = script
+        .iter()
+        .position(|(k, _, _)| *k == "gate_opened")
+        .unwrap();
+    script[..=end].to_vec()
+}
+
+/// The `seq` of the `gate_opened` of [`at_merge`], whose hash names the gate.
+fn merge_gate(script: &[(&str, Value, Value)]) -> String {
+    hash(
+        script
+            .iter()
+            .position(|(k, _, _)| *k == "gate_opened")
+            .unwrap() as u64
+            + 1,
+    )
+}
+
+#[test]
+fn a_merge_gate_withdrawn_for_a_new_head_returns_to_pull_request_and_for_a_close_keeps_merge() {
+    // I22, I39: `head_changed` returns the issue at `merge` to `pull_request`; I25 keeps the
+    // state, with the pull request kept and its hold.
+    let mut moved = at_merge();
+    let gate = merge_gate(&moved);
+    moved.push(sync(1, A, B));
+    moved.push((
+        "gate_withdrawn",
+        Value::Null,
+        json!({"gate": gate, "reason": "head_changed"}),
+    ));
+    let state = folded(&numbered(&moved));
+    // The head is not `verified_head`: the shared move of I39 then takes the issue to `verify`.
+    assert_eq!(issue(&state).state(), IssueState::Step(IssueStep::Verify));
+    let mut closed = at_merge();
+    closed.push(("pull_request_closed", observed(400), json!({"number": 31, "branch": "feat/12-x", "head_sha": A, "closed_at": "2027-01-15T17:41:00Z", "occurrence": 1})));
+    closed.push((
+        "gate_withdrawn",
+        Value::Null,
+        json!({"gate": gate, "reason": "pull_request_closed"}),
+    ));
+    closed.push((
+        "issue_blocked",
+        Value::Null,
+        json!({"reason": "pull_request_closed"}),
+    ));
+    let state = folded(&numbered(&closed));
+    assert_eq!(issue(&state).state(), IssueState::Step(IssueStep::Merge));
+    state.check_invariants().unwrap();
+}
+
+#[test]
+fn the_wait_for_checks_starts_with_the_pass_and_ends_with_the_checks() {
+    // Field `checks_wait` (R38): present exactly while `awaiting_required_checks` holds and the
+    // issue has no hold.
+    let state = folded(&numbered(&at_pull_request()));
+    assert!(issue(&state).checks_wait.is_some());
+    let state = folded(&numbered(&at_merge()));
+    assert!(issue(&state).checks_wait.is_none());
+}
+
+#[test]
+fn a_dispatch_open_at_a_merge_outside_the_engine_is_cancelled() {
+    // I24, R75: the dispatch open when the issue ends is kept in `cancelled_dispatches`.
+    let mut script = claimed();
+    script.push((
+        "step_started",
+        command(),
+        json!({"step": "claim", "turn": true, "attempt": 1}),
+    ));
+    script.push((
+        "issue_done",
+        Value::Null,
+        json!({"pull_request": 31, "merge_commit": C}),
+    ));
+    let state = folded(&numbered(&script));
+    let i = issue(&state);
+    assert_eq!(i.state(), IssueState::Done);
+    assert_eq!(i.cancelled_dispatches.len(), 1);
+}

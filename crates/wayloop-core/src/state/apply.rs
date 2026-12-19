@@ -33,6 +33,7 @@ use wayloop_schemas::event::kinds::{
 use wayloop_schemas::event::machine::{
     AttemptFailed, BranchChangesObserved, FailureSource, GateOpened, InputName, IssueBlocked,
     IssueUnblocked, PolicySet, QuestionAnswered, StepCompleted, StepOutcome, StepStarted,
+    WithdrawalReason,
 };
 use wayloop_schemas::event::values::Lens;
 use wayloop_schemas::event::{Cause, Event, EventPayload};
@@ -81,6 +82,9 @@ impl State {
     pub fn apply(&mut self, event: &Event<EventPayload>) {
         self.record_identity(event);
         let issue = event.issue;
+        let head_before = issue
+            .and_then(|n| self.issues.get(&n))
+            .and_then(Cycle::recorded_head);
         match &event.payload {
             EventPayload::LimitsSet(set) => {
                 self.settings = Some(set.settings.clone());
@@ -182,10 +186,11 @@ impl State {
             EventPayload::GateResolved(resolved) => {
                 let gate = resolved.gate.clone();
                 let approved = resolved.resolution == Resolution::Approved;
-                self.close_gate(&gate, GateState::Resolved, approved);
+                self.close_gate(&gate, GateState::Resolved(approved), false);
             }
             EventPayload::GateWithdrawn(withdrawn) => {
-                self.close_gate(&withdrawn.gate, GateState::Withdrawn, false);
+                let moved = withdrawn.reason == WithdrawalReason::HeadChanged;
+                self.close_gate(&withdrawn.gate, GateState::Withdrawn, moved);
             }
             EventPayload::GateWaived(waived) => {
                 if waived.kind == GateKind::Merge {
@@ -234,6 +239,14 @@ impl State {
             EventPayload::IssueUnblocked(unblocked) => self.issue_unblocked(issue, unblocked),
             EventPayload::IssueDone(_) => {
                 if let Some(i) = self.issue_mut(issue) {
+                    // I24: a dispatch open at the merge is cancelled (R75).
+                    removal_effects(
+                        i,
+                        Removal {
+                            effects: &[Effect::DispatchCancelled],
+                            to: &[],
+                        },
+                    );
                     i.holds.clear();
                     i.closed_pull_request = None;
                     i.enter(IssueState::Done);
@@ -333,7 +346,7 @@ impl State {
             | EventPayload::CoverageVerdict(_) => {}
         }
         if let Some(number) = issue {
-            self.after_issue_event(number, event);
+            self.after_issue_event(number, event, head_before);
         }
     }
 
@@ -450,10 +463,11 @@ impl State {
     }
 
     /// A gate resolved or withdrawn: its state, the hold of its question removed, and for the
-    /// merge gate of an issue, passed when approved, none otherwise; a merge gate withdrawn at
-    /// `merge` returns the issue to `pull_request` (I22, I39), and the rows that withdraw it on a
-    /// failure move the issue by their own events (I20, I25).
-    fn close_gate(&mut self, at: &GateRef, to: GateState, approved: bool) {
+    /// merge gate of an issue, passed when approved, none otherwise. A merge gate withdrawn
+    /// because the head changed (`head_changed`) returns an issue at `merge` to `pull_request`
+    /// (I22, I39); the rows that withdraw it for another reason keep the state or move the issue
+    /// by their own events (I20 by `attempt_failed`, I25 at the same state).
+    fn close_gate(&mut self, at: &GateRef, to: GateState, head_moved: bool) {
         let Some(gate) = self.gates.get_mut(at) else {
             return;
         };
@@ -466,12 +480,12 @@ impl State {
             .holds
             .remove(&(HoldReason::Question, Some(at.clone())));
         if kind == GateKind::Merge {
-            issue.merge_gate = if approved {
+            issue.merge_gate = if to == GateState::Resolved(true) {
                 MergeGate::Passed
             } else {
                 MergeGate::None
             };
-            if to == GateState::Withdrawn && issue.state() == IssueState::Step(IssueStep::Merge) {
+            if head_moved && issue.state() == IssueState::Step(IssueStep::Merge) {
                 move_to(issue, IssueState::Step(IssueStep::PullRequest));
             }
         }
@@ -504,11 +518,16 @@ impl State {
         event: &Event<EventPayload>,
         acquired: &CheckoutAcquired,
     ) {
-        let resumes = number.is_some_and(|n| {
-            self.view(n).is_some_and(|v| {
-                SelectorId::ResumesFromBase.holds(&v, &InputView::new(InputName::ClaimRequested))
-            })
-        });
+        let base_moved = number
+            .and_then(|n| self.issues.get(&n))
+            .is_some_and(|i| i.base_moved);
+        let resumes = base_moved
+            && number.is_some_and(|n| {
+                self.view(n).is_some_and(|v| {
+                    SelectorId::ResumesFromBase
+                        .holds(&v, &InputView::new(InputName::ClaimRequested))
+                })
+            });
         let Some(issue) = self.issue_mut(number) else {
             return;
         };
@@ -679,28 +698,48 @@ impl State {
 
     /// What every event of an issue ends with: the shared move of I39, the wait for checks of
     /// R38, and the lane a yielding issue gets back (R89).
-    fn after_issue_event(&mut self, number: IssueNumber, event: &Event<EventPayload>) {
+    fn after_issue_event(
+        &mut self,
+        number: IssueNumber,
+        event: &Event<EventPayload>,
+        head_before: Option<super::view::Head>,
+    ) {
         if self.shared_move_due(number) {
             if let Some(issue) = self.issues.get_mut(&number) {
                 issue.verified_head = None;
                 move_to(issue, IssueState::Step(IssueStep::Verify));
             }
         }
-        let awaiting = self.view(number).is_some_and(|v| {
-            v.holds.is_empty()
-                && ConditionId::AwaitingRequiredChecks
-                    .holds(&v, &InputView::new(InputName::PlanObserved))
-        });
+        let awaiting = self.awaiting_checks(number);
         if let Some(issue) = self.issues.get_mut(&number) {
+            let head_changed = issue.recorded_head() != head_before;
             if !awaiting {
                 issue.checks_wait = None;
-            } else if issue.checks_wait.is_none() {
+            } else if issue.checks_wait.is_none() || head_changed {
                 issue.checks_wait = Some(ChecksWait {
                     since: event.recorded_at.clone(),
                     deadlines: 0,
                 });
             }
         }
+    }
+
+    /// Whether the issue waits for its required checks with no hold (field `checks_wait`): the
+    /// named condition `awaiting_required_checks` on the projection, read only once the cheap
+    /// facts of the state allow it.
+    fn awaiting_checks(&self, number: IssueNumber) -> bool {
+        let Some(issue) = self.issues.get(&number) else {
+            return false;
+        };
+        let candidate = issue.holds.is_empty()
+            && issue.pull_request_pass_completed
+            && issue.state() == IssueState::Step(IssueStep::PullRequest)
+            && issue.stage.dispatch().is_none();
+        candidate
+            && self.view(number).is_some_and(|v| {
+                ConditionId::AwaitingRequiredChecks
+                    .holds(&v, &InputView::new(InputName::PlanObserved))
+            })
     }
 
     /// Whether the shared move of I39 applies to the issue: the predicate of the view, on the

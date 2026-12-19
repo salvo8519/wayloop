@@ -110,16 +110,15 @@ pub struct Session {
     pub lease_from: Timestamp,
 }
 
-wayloop_schemas::closed_enum! {
-    /// The state of a gate (section Gates and approval states).
-    pub enum GateState {
-        /// Opened and not yet resolved or withdrawn.
-        Pending = "pending",
-        /// Resolved by a person, approved, rejected or answered.
-        Resolved = "resolved",
-        /// Withdrawn by the engine.
-        Withdrawn = "withdrawn",
-    }
+/// The state of a gate (section Gates and approval states).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateState {
+    /// Opened and not yet resolved or withdrawn.
+    Pending,
+    /// Resolved by a person: `true` when approved, `false` when rejected or answered.
+    Resolved(bool),
+    /// Withdrawn by the engine.
+    Withdrawn,
 }
 
 /// A gate opened by `gate_opened`.
