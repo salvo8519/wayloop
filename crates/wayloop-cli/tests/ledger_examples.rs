@@ -37,7 +37,7 @@ use wayloop_core::ledger::{
 use wayloop_core::schema::{Schema, contract_schema};
 use wayloop_core::sha256::sha256;
 use wayloop_core::{Error, Reason, Source, parse_json};
-use wayloop_schemas::contract::EVENTS;
+use wayloop_schemas::contract::{EVENTS, EventPayload};
 use wayloop_schemas::event::Seq;
 use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::state::Integrity;
@@ -128,6 +128,18 @@ fn assert_valid_event(event: &Value) -> String {
     assert_eq!(errors, [], "{kind}");
     assert_eq!(&(file.registered.reread)(event).unwrap(), event, "{kind}");
     kind
+}
+
+#[test]
+fn every_event_of_the_valid_ledger_reads_into_the_closed_enum_and_writes_back_unchanged() {
+    // The closed enum of the payloads changes no JSON of an event (#48, decided by the
+    // maintainer on 2026-12-19): each event reads into the variant of its kind and writes back
+    // to the same value.
+    for event in valid_events() {
+        let read = EventPayload::read(&event).unwrap();
+        assert_eq!(read.payload.kind(), read.kind, "{event}");
+        assert_eq!(serde_json::to_value(&read).unwrap(), event);
+    }
 }
 
 #[test]

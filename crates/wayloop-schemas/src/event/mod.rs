@@ -23,6 +23,8 @@ use crate::hash::{DispatchRef, Sha256};
 use crate::time::Timestamp;
 use crate::value::{ActorId, ExternalId, IssueNumber, SchemaVersion, SessionId, TrackerHandle};
 
+pub use crate::contract::EventPayload;
+
 pub mod checklist;
 pub mod kinds;
 pub mod machine;
@@ -275,6 +277,25 @@ pub struct Event<P> {
     pub prev_hash: Sha256,
     /// Hash of this event (SPEC-0003 R58).
     pub hash: Sha256,
+}
+
+impl<P> Event<P> {
+    /// The same event with the payload `wrap` gives for its payload: the header unchanged.
+    pub fn with_payload<Q>(self, wrap: impl FnOnce(P) -> Q) -> Event<Q> {
+        Event {
+            seq: self.seq,
+            kind: self.kind,
+            schema_version: self.schema_version,
+            recorded_at: self.recorded_at,
+            actor: self.actor,
+            session: self.session,
+            issue: self.issue,
+            cause: self.cause,
+            payload: wrap(self.payload),
+            prev_hash: self.prev_hash,
+            hash: self.hash,
+        }
+    }
 }
 
 /// An event of the ledger: the common fields of every kind and the fields of its kind in

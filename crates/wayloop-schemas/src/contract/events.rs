@@ -24,7 +24,17 @@ use crate::event::machine::{
     InputIgnored, IssueBlocked, IssueDone, IssueUnblocked, LimitsSet, PlanObserved, PolicySet,
     QuestionAnswered, ReconciliationRequired, StepCompleted, StepFailed, StepRetried, StepStarted,
 };
-use crate::event::{Event, Payload, Rules};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::event::{Event, EventKind, Payload, Rules};
+
+/// The member of the header of an event that names its kind.
+const KIND: &str = "kind";
+
+/// Why an event is not read into [`EventPayload`]: its header names no kind that this version
+/// registers.
+const UNREGISTERED: &str = "the kind of the event is not registered by this version";
 
 /// The registration of the header with the payload `$payload`, named `Event_<Payload>`.
 macro_rules! event_registered {
@@ -72,6 +82,57 @@ macro_rules! event_contracts {
         /// names, `Event_<Payload>`, are then in byte order too.
         pub(super) const EVENT_TYPES: [Registered; EVENT_COUNT] =
             [$(event_registered!($payload)),*];
+
+        /// The payload of an event of any kind this version registers, one variant per kind,
+        /// named after its payload type: a closed enum, so that every match on it names each
+        /// kind and a new kind fails to compile until every match handles it (SPEC-0002 plan
+        /// rule 2; #48, decided by the maintainer on 2026-12-19). It writes as the payload of
+        /// its kind, so the JSON of an event is the same whether it is held with its payload
+        /// type or with this enum; it is read with [`EventPayload::read`], which takes the kind
+        /// from the header.
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+        #[serde(untagged)]
+        #[expect(
+            clippy::large_enum_variant,
+            reason = "an event is read and applied one at a time, never held in bulk by variant"
+        )]
+        pub enum EventPayload {
+            $(
+                #[doc = concat!("`", $kind, "`.")]
+                $payload($payload),
+            )*
+        }
+
+        impl EventPayload {
+            /// The kind of every variant, in the order of [`EVENTS`].
+            pub const KINDS: [EventKind; EVENT_COUNT] = [$(<$payload as Payload>::KIND),*];
+
+            /// The kind of the payload.
+            #[must_use]
+            pub const fn kind(&self) -> EventKind {
+                match self {
+                    $(Self::$payload(_) => <$payload as Payload>::KIND,)*
+                }
+            }
+
+            /// Reads `event`, an event of the ledger, into the payload of the kind its header
+            /// names, with the rules of that payload (the reading of [`Event`]).
+            ///
+            /// # Errors
+            ///
+            /// The error of reading the event into the type of its kind, or an error that
+            /// names a kind this version does not register.
+            pub fn read(event: &Value) -> Result<Event<Self>, serde_json::Error> {
+                let kind = event.get(KIND).and_then(Value::as_str);
+                match kind {
+                    $(
+                        Some($kind) => Event::<$payload>::deserialize(event)
+                            .map(|event| event.with_payload(Self::$payload)),
+                    )*
+                    Some(_) | None => Err(serde::de::Error::custom(UNREGISTERED)),
+                }
+            }
+        }
     };
 }
 
