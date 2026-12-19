@@ -492,7 +492,9 @@ fn build(
         if let Record::Event(kind) = record {
             drafts.extend(event_of(context, taken, kind, at)?);
         } else if *record == Record::ArtifactTransitions {
-            drafts.extend(claim_transitions(context, true, at));
+            // The first claim (I1) moves the plan of the task; a later claim (I2), the task only
+            // (section Artifact transitions taken by the engine).
+            drafts.extend(claim_transitions(context, taken.id == TransitionId::I1, at));
         } else {
             return Err(internal(&format!(
                 "The record {record:?} of the row {} is built by a later task.",
@@ -554,9 +556,6 @@ fn event_of(
     if *kind == CheckoutAcquired::KIND {
         let acquired = checkout_acquired(context)?;
         return Ok(vec![draft(context, &input.actor, at, &acquired)]);
-    }
-    if *kind == ArtifactStatusChanged::KIND {
-        return Ok(claim_transitions(context, false, at));
     }
     if *kind == StepStarted::KIND {
         let started = step_started(context, taken)?;
@@ -734,4 +733,4 @@ pub fn allowed(state: IssueState, on: InputKind) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

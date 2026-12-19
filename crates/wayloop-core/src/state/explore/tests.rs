@@ -1411,10 +1411,9 @@ fn a_claim_after_the_base_moved_resumes_at_build() {
     let found = resumed(true);
     assert_eq!(found.row, TransitionId::I2);
     assert_eq!(found.state, at_step(IssueStep::Build));
-    assert_eq!(
-        recorded(&found),
-        ["checkout_acquired", "artifact_status_changed"]
-    );
+    // The task to `implementing` if `approved`: the artifact transitions of R43, a group the
+    // model does not hold.
+    assert_eq!(recorded(&found), ["checkout_acquired"]);
     assert!(found.model.verified_head.is_none());
     assert!(found.model.checked_out);
     assert!(!found.model.base_moved);

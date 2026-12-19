@@ -1370,7 +1370,10 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::BaseMovedCleared,
             Effect::AwaitedLaneCleared,
         ],
-        records: &[ev!(CheckoutAcquired), ev!(ArtifactStatusChanged)],
+        // "Task to `implementing` if `approved`": the artifact transitions of R43 at a later
+        // claim, none when the task is already `implementing` (#48, T6a: the conformance test
+        // found the event recorded for a task that has no transition).
+        records: &[ev!(CheckoutAcquired), Record::ArtifactTransitions],
         ..ROW
     },
     Transition {

@@ -26,15 +26,15 @@ use super::{Input, Request, decide};
 use crate::ErrorReport;
 use crate::ledger::encode::Last;
 
-const ISSUE: u64 = 12;
-const SESSION_A: &str = "session-5b0c7a1e-2027-01-15-01";
-const SESSION_B: &str = "session-5b0c7a1e-2027-01-15-02";
+pub(crate) const ISSUE: u64 = 12;
+pub(crate) const SESSION_A: &str = "session-5b0c7a1e-2027-01-15-01";
+pub(crate) const SESSION_B: &str = "session-5b0c7a1e-2027-01-15-02";
 
-fn at() -> Timestamp {
+pub(crate) fn at() -> Timestamp {
     serde_json::from_value(json!("2027-01-15T10:00:00Z")).unwrap()
 }
 
-fn number(n: u64) -> IssueNumber {
+pub(crate) fn number(n: u64) -> IssueNumber {
     serde_json::from_value(json!(n)).unwrap()
 }
 
@@ -51,9 +51,9 @@ fn agent(holder: &str) -> Actor {
 
 /// A ledger in memory: the state, and each event appended as the writer would, finished from the
 /// last event and applied.
-struct Ledger {
-    state: State,
-    commands: u64,
+pub(crate) struct Ledger {
+    pub(crate) state: State,
+    pub(crate) commands: u64,
 }
 
 impl Ledger {
@@ -134,7 +134,7 @@ impl Ledger {
         );
     }
 
-    fn session(&mut self, session: &str, holder: &str, executor: &str) {
+    pub(crate) fn session(&mut self, session: &str, holder: &str, executor: &str) {
         let cause = self.command();
         self.push(
             "session_started",
@@ -186,7 +186,7 @@ fn configuration(limits: &[(LimitKey, u64)]) -> super::super::config::Configurat
 }
 
 /// The ledger with the plan of [`items`] and the session A open.
-fn ready() -> Ledger {
+pub(crate) fn ready() -> Ledger {
     ready_with(&items(), &[])
 }
 
@@ -198,7 +198,12 @@ fn ready_with(items: &Value, limits: &[(LimitKey, u64)]) -> Ledger {
 }
 
 /// A command of `name` on `issue` from `session`, with the current revision.
-fn command(ledger: &mut Ledger, name: InputName, session: &str, request: Request) -> Input {
+pub(crate) fn command(
+    ledger: &mut Ledger,
+    name: InputName,
+    session: &str,
+    request: Request,
+) -> Input {
     ledger.commands += 1;
     let input_hash = sha(1000 + ledger.commands);
     Input {
@@ -214,7 +219,7 @@ fn command(ledger: &mut Ledger, name: InputName, session: &str, request: Request
     }
 }
 
-fn claim(ledger: &mut Ledger, session: &str) -> Input {
+pub(crate) fn claim(ledger: &mut Ledger, session: &str) -> Input {
     let request = Request {
         title: Some("Record a time entry".to_owned()),
         ..Request::default()
@@ -235,7 +240,7 @@ fn step(ledger: &mut Ledger, step: IssueStep, verifier: Option<(&str, &str)>) ->
 }
 
 /// The checkout of the session A released with a hand-over.
-fn release(ledger: &mut Ledger) {
+pub(crate) fn release(ledger: &mut Ledger) {
     ledger.push(
         "checkout_released",
         Some(ISSUE),
@@ -447,7 +452,7 @@ fn ac1_i3_a_dispatch_of_the_current_step_records_step_started() {
 
 /// The ledger with the issue at `counter_review`, its `reanalysis` dispatched in the session A
 /// of the agent `(claude, agent-1)` and completed.
-fn at_counter_review(limits: &[(LimitKey, u64)]) -> Ledger {
+pub(crate) fn at_counter_review(limits: &[(LimitKey, u64)]) -> Ledger {
     let mut ledger = ready_with(&items(), limits);
     let first = claim(&mut ledger, SESSION_A);
     accepted(&mut ledger, &first);
@@ -513,11 +518,11 @@ fn ac31_at_the_limit_of_turns_a_step_request_holds_the_issue_with_turn_limit() {
     assert!(holds.keys().any(|(r, _)| *r == HoldReason::TurnLimit));
 }
 
-#[test]
-fn ac1_i0_an_observation_already_recorded_records_nothing() {
-    let mut ledger = ready();
-    let input = Input {
-        name: InputName::PullRequestOpened,
+/// An observation of `name` about the issue of the tests whose `external_id` is the one of the
+/// plan the ledger recorded (R33).
+pub(crate) fn recorded_observation(name: InputName) -> Input {
+    Input {
+        name,
         issue: Some(number(ISSUE)),
         actor: Actor {
             kind: ActorKind::Tracker,
@@ -529,7 +534,13 @@ fn ac1_i0_an_observation_already_recorded_records_nothing() {
         dispatch: None,
         external_id: Some(ExternalId::new("observation:100")),
         request: Request::default(),
-    };
+    }
+}
+
+#[test]
+fn ac1_i0_an_observation_already_recorded_records_nothing() {
+    let mut ledger = ready();
+    let input = recorded_observation(InputName::PullRequestOpened);
     let first = claim(&mut ledger, SESSION_A);
     accepted(&mut ledger, &first);
     assert_eq!(selected(&ledger, &input), [TransitionId::I0]);

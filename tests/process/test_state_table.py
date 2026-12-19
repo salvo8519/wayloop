@@ -350,7 +350,10 @@ RECORDED = re.compile(
     r"|the shared move of (?P<move>I\d+)"
     r"|the row (?P<one_of>(?:I\d+, )*I\d+,? or I\d+) that"
     r"|(?P<observed>[Tt]he observed event)"
-    r"|(?P<cascade>(?:the artifact )?transitions of R43)"
+    r"|(?P<cascade>(?:the artifact )?transitions of R43"
+    # A transition of the task under the condition of its status is the artifact transition of
+    # R43 that the status allows, none otherwise (I2; #48, T6a).
+    r"|task to `\w+` if `\w+`)"
     r"|(?P<task>task to `\w+`)"
     r"|(?:a )?hold `\w+`"
     r"|without `\w+` and `\w+`"
