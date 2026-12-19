@@ -336,9 +336,12 @@ fn every_envelope_and_every_accepted_input_read_into_their_types() {
     }
 }
 
-/// The canonical JSON of RFC 8785 for the values of the cases, written apart from the core:
+/// The canonical JSON of RFC 8785 for the values of the cases, written apart from the core, a
+/// deliberate independent oracle of its input hash (SPEC-0004 R11), which
+/// `the_input_hash_of_every_case_agrees_with_an_independent_computation` keeps equal to the core:
 /// members without null, keys sorted by UTF-16 code units, integers only (a case with another
-/// number fails here), strings escaped as `JSON.stringify` escapes them.
+/// number fails here), strings escaped by `serde_json`, which escapes them as `JSON.stringify`
+/// does.
 fn canonical(value: &Value, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),
@@ -351,23 +354,7 @@ fn canonical(value: &Value, out: &mut String) {
                 .expect("integers only");
             out.push_str(&text);
         }
-        Value::String(text) => {
-            out.push('"');
-            for c in text.chars() {
-                match c {
-                    '"' => out.push_str("\\\""),
-                    '\\' => out.push_str("\\\\"),
-                    '\u{8}' => out.push_str("\\b"),
-                    '\t' => out.push_str("\\t"),
-                    '\n' => out.push_str("\\n"),
-                    '\u{c}' => out.push_str("\\f"),
-                    '\r' => out.push_str("\\r"),
-                    c if u32::from(c) < 0x20 => write!(out, "\\u{:04x}", u32::from(c)).unwrap(),
-                    c => out.push(c),
-                }
-            }
-            out.push('"');
-        }
+        Value::String(text) => out.push_str(&serde_json::to_string(text).unwrap()),
         Value::Array(items) => {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
