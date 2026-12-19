@@ -14,7 +14,8 @@
 //! hold (a ruling, an accepted status change, a stale unit, a moved issue) is recorded once, and
 //! one written for each of a list it holds (the required checks of I16 and I17) is recorded once
 //! when the list has an entry and not at all when it is empty. The counters are where they stand
-//! against their limits, so an increment changes nothing.
+//! against their limits: the step reports the counter effects it applies ([`Step::counted`]),
+//! and the search decides whether a limit is reached.
 //!
 //! The clauses the table does not hold yet: each is written in the specification at its row and
 //! applied here, while the table holds the row without it (`Effect::If` and `Record::If` hold the
@@ -64,6 +65,13 @@
 //! 21. I53: the row that the observation selects without its conflict, then the holds and the
 //!     events of R79 and R85, each by its fact, both when both hold, `issue_blocked` once (#358,
 //!     decided by the maintainer on 2026-12-18).
+//! 22. I12: `build` from `build` or a later state, otherwise the state the issue is in (#359,
+//!     decided by the maintainer on 2026-12-19).
+//! 23. I12, I27, I37, I38, I46, I53: the category of the question each holds the issue with
+//!     ([`question_of`]), each category held once: the hold `question` is keyed by its gate.
+//! 24. I32: the holds a person may remove with an `unblock_requested` naming none
+//!     ([`PERSON_REMOVES`], the column "A person may remove it" of the table Holds, kept equal to
+//!     it by `tests/process/test_state_table.py`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1780,7 +1788,8 @@ fn rebuilds(input: &InputView) -> bool {
 }
 
 /// The holds that a person may remove with `unblock_requested` (table Holds, the column "A
-/// person may remove it"): every reason but `question` and `turn_limit`.
+/// person may remove it"): every reason but `question` and `turn_limit`. A copy of that column
+/// until T5 moves it into the table; `tests/process/test_state_table.py` keeps it equal.
 pub(crate) const PERSON_REMOVES: [HoldReason; 6] = [
     HoldReason::ExecutorFailure,
     HoldReason::PullRequestClosed,

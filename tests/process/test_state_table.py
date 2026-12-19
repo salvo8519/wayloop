@@ -1232,6 +1232,22 @@ def test_the_module_of_the_state_machine_denies_wildcard_matches() -> None:
     assert "#![deny(clippy::wildcard_enum_match_arm)]" in text
 
 
+def test_the_holds_a_person_may_remove_equal_the_column_of_the_table_holds() -> None:
+    # `PERSON_REMOVES` of the model step is a copy of the column "A person may remove it" of the
+    # table Holds until task T5 moves it into the table (review of #359).
+    step = (STATE.parent / "explore" / "step.rs").read_text(encoding="utf-8")
+    body = re.search(r"const PERSON_REMOVES: \[HoldReason; \d+\] = \[(.*?)\];", step, re.S)
+    assert body, "PERSON_REMOVES is not found in state/explore/step.rs"
+    copy = [
+        re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+        for name in re.findall(r"HoldReason::(\w+)", body.group(1))
+    ]
+    rows = tables(SPEC, "| Reason | Entered by |")
+    column = [TICKED.fullmatch(cells[0]).group(1) for cells in rows if cells[3] == "Yes"]  # type: ignore[union-attr]
+    assert column
+    assert copy == column
+
+
 def test_the_retired_row_i40_is_absent_from_the_tables() -> None:
     rows = {cells[0] for cells in tables(SPEC, "| # | From |")}
     assert "I40" not in rows

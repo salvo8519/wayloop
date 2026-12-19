@@ -710,7 +710,7 @@ mod tests {
             let seed = SEED + i as u64;
             let deep = explore(configuration.initial(), DEPTH, Defect::None);
             let walked = walks(configuration, WALKS, WALK_LENGTH, seed, Defect::None);
-            // A floor against a search that collapses: 16,725 states at depth 10 on 2026-12-19.
+            // A floor against a search that collapses: 19,009 states at depth 10 on 2026-12-19.
             assert!(
                 deep.states > 15_000,
                 "configuration {i}: {} states",
@@ -734,7 +734,7 @@ mod tests {
             }
         }
         let counts = format!("{states} states, hits of I39 and I22 {hits:?}");
-        // 16 configurations of 16,725 states each on 2026-12-19.
+        // 16 configurations of 19,009 states each on 2026-12-19.
         assert!(states > 240_000, "{counts}");
         // Every failure found is a counterexample reported to the maintainer; a new one, or one
         // that is gone, fails here.

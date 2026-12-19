@@ -404,6 +404,10 @@ task applies them, and the review checks them.
       was 40: T16 measured about five times the states for every two levels (33,000 states at
       depth 10, 212,000 at depth 12, beyond the memory of the runner at 14), so the search keeps
       depth 10 and reaches deeper states with the walks, within the CI step of 10 minutes (#359, decided by the maintainer on 2026-12-19).
+      Measured at the end of T16 on 2026-12-19: 19,009 distinct worlds per configuration at
+      depth 10, a world being the model state of the issue with what the actors outside the
+      engine hold (the remote head, the heads the CI ran, the pushes reported); every
+      configuration searched breadth first; 84 to 89 seconds for the tests of `just explore`.
       When the full set of configurations does not fit that step, the walks run under every
       configuration and the search breadth first under the default configuration and one more
       for each distinct effective set of person gates, as T16 measures and reports (#359, decided by the maintainer on 2026-12-19).
@@ -489,8 +493,8 @@ task applies them, and the review checks them.
       oracle, a deliberate copy of the effects of `apply` (AGENTS.md, one source), kept equal by
       this test (confirmed by the maintainer on 2026-11-28; criterion: stability and
       maintainability).
-    - **CI and time budget.** `cargo test` runs the search with a depth of 12 and 50 walks, so
-      that the instrumented run of CI and `just check` stay fast. The full search, with the
+    - **CI and time budget.** `cargo test` in a debug build skips the search (an ignored test),
+      so that the instrumented run of CI and `just check` stay fast. The full search, with the
       seed, depth and walks above, runs in release mode as its own step of the Rust job of
       `.github/workflows/ci.yml` (`uv run just explore`) and must finish within 5 minutes on the
       runner of CI; the step has a timeout of 10 minutes. T16 measures the time and the number
