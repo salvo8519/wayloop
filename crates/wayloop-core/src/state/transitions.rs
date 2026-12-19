@@ -1030,7 +1030,7 @@ pub mod pending {
 }
 
 /// An issue state of a step.
-const fn at(step: IssueStep) -> IssueState {
+pub(crate) const fn at(step: IssueStep) -> IssueState {
     IssueState::Step(step)
 }
 

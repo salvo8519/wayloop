@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use wayloop_core::state::checklist::{CYCLE_PHASES, CheckedBy, confirmation};
 use wayloop_core::state::conditions::ConditionId;
 use wayloop_core::state::guards::{GuardId, HOLDS_TABLE, READY, RuleId, subject_guards};
+use wayloop_core::state::holds::{ANSWERS, HOLDS, Removal};
 use wayloop_core::state::profiles::{Decision, FLOOR, GateClass, NOT_HELD, PROFILES, decision};
 use wayloop_core::state::selectors::{Select, SelectorId};
 use wayloop_core::state::transitions::{
@@ -26,6 +27,7 @@ use wayloop_core::state::transitions::{
     ResultInput, ResultOutcome, Source, TRANSITIONS, Target, Transition, TransitionId,
     class as input_class, effects_flat, pending, records_flat, row,
 };
+use wayloop_core::state::view::HeldQuestion;
 use wayloop_schemas::contract::EVENTS;
 use wayloop_schemas::event::kinds::{
     CheckoutAcquired, CheckoutReleased, ExecutorCallRecorded, LeaseRenewed, PullRequestClosed,
@@ -1638,4 +1640,42 @@ fn the_class_of_every_input_equals_the_table_inputs() {
         })
         .collect();
     assert_eq!(found, expected);
+}
+
+/// The effects and the targets of a removal of the table Holds, in the form of the copy.
+fn removal(removal: Removal) -> String {
+    format!(
+        "effects {} | to {}",
+        set(removal.effects.iter().flat_map(|e| effect(*e))),
+        set(removal.to.iter().map(|t| target(*t)))
+    )
+}
+
+#[test]
+fn the_table_holds_equals_its_table_in_the_specification() {
+    // Table Holds and table Questions: for each reason, whether a person may remove it, and the
+    // effects and the target of its removal; for each answer that changes the state, its
+    // effects and its target (task T5).
+    let mut found: BTreeMap<String, String> = BTreeMap::new();
+    for row in HOLDS {
+        let line = format!(
+            "hold {} | person {} | {}",
+            row.reason.id(),
+            if row.person_may_remove { "yes" } else { "no" },
+            removal(row.removal)
+        );
+        found.insert(key(&line), line);
+    }
+    for row in ANSWERS {
+        let question = match row.question {
+            HeldQuestion::Of(category) => category.id(),
+            HeldQuestion::NoCoverageUnit => "no_coverage_unit",
+        };
+        let option = row.option.map_or("any", |o| o.id());
+        let line = format!("answer {question}:{option} | {}", removal(row.removal));
+        found.insert(key(&line), line);
+    }
+    let mut expected = copy_of("hold");
+    expected.extend(copy_of("answer"));
+    assert_eq!(expected, found);
 }

@@ -55,6 +55,13 @@ ROW_ID = re.compile(r"[ISGP]\d+")
 TICKED = re.compile(r"`([a-z_]+)`")
 
 
+def ticked(cell: str) -> str:
+    """The word in backticks that is the whole cell."""
+    match = TICKED.fullmatch(cell)
+    assert match, cell
+    return match.group(1)
+
+
 def unbracketed(text: str) -> str:
     """`text` without its bracketed parts, nested brackets included, spaces normalised."""
     kept: list[str] = []
@@ -98,7 +105,7 @@ def tables(text: str, header: str) -> list[list[str]]:
 def catalogue() -> frozenset[str]:
     """The kinds of the event catalogue of SPEC-0003: the first column of its first table."""
     rows = tables(section(LEDGER, "Event catalogue"), "| Kind |")
-    kinds = {TICKED.fullmatch(cells[0]).group(1) for cells in rows}  # type: ignore[union-attr]
+    kinds = {ticked(cells[0]) for cells in rows}
     assert "gate_waived" in kinds
     return frozenset(kinds)
 
@@ -109,7 +116,7 @@ ISSUE_STATE_ROWS = tables(SPEC, "| `issue_state` | Meaning |")
 # The states of the table Issue states, in its order; `N`, `X` and the executor steps of the
 # introduction of the table Issue transitions: the non-terminal states, the states from `claim`
 # to `pull_request`, and the steps whose start counts a turn.
-ISSUE_STATES = tuple(TICKED.fullmatch(cells[0]).group(1) for cells in ISSUE_STATE_ROWS)  # type: ignore[union-attr]
+ISSUE_STATES = tuple(ticked(cells[0]) for cells in ISSUE_STATE_ROWS)
 N = tuple(
     state
     for state, cells in zip(ISSUE_STATES, ISSUE_STATE_ROWS, strict=True)
@@ -329,17 +336,6 @@ def entered(row: str, rows: dict[str, list[str]], inputs_of_row: list[str]) -> l
             if m
         }
     )
-
-
-def holds(cell: str) -> list[str]:
-    """The holds a row enters: each `hold x` of a clause that does not remove it."""
-    found: list[str] = []
-    for clause in unbracketed(cell).split(";"):
-        for part in re.split(r",(?![^`]*`)", clause):
-            if "removed" in part:
-                continue
-            found.extend(re.findall(r"\bhold `(\w+)`", part))
-    return found
 
 
 RECORDED = re.compile(
@@ -1368,6 +1364,114 @@ def input_lines() -> list[str]:
     return lines
 
 
+# The effects and the targets of the removal of each hold, read from the last column of the table
+# Holds (and, for `turn_limit`, from the column Removed by: the raise of its limit), as
+# `state_table.rs` writes `HOLDS`; each phrase must be written in its cell. A cell that names no
+# phrase is "None": no effect and no target.
+RETRY = ("attempts_reset", "if:at_build_or_later/build")
+HOLD_REMOVALS: dict[str, tuple[int, tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]]] = {
+    "turn_limit": (
+        2,
+        (
+            (
+                r"`limits_set` with `limits.turns_per_issue` above `turns`",
+                ("turns_below_limit",),
+                (),
+            ),
+        ),
+    ),
+    "executor_failure": (
+        4,
+        ((r"retries and the repetition of the panel reset", ("retries_reset",), ()),),
+    ),
+    "pull_request_closed": (
+        4,
+        (
+            (
+                r"After an unblock: `build`, and `closed_pull_request` dropped",
+                ("closed_pull_request_dropped",),
+                ("build",),
+            ),
+            (r"the move to `build` closes an open dispatch", ("dispatch_cancelled",), ()),
+        ),
+    ),
+    "stopped_by_policy": (
+        4,
+        (
+            (
+                r"As the answer `retry`: `attempt` set to 1, `failures` reset,"
+                r" the issue to `build`",
+                (RETRY[0],),
+                (RETRY[1],),
+            ),
+        ),
+    ),
+}
+
+# The answers that change the state, read from the last column of the row `question` of the table
+# Holds, as `state_table.rs` writes `ANSWERS`: `<category>:<option>`, or `any` for every option.
+# The answer `proceed` adds to `accepted_overlaps`, which the model of one issue does not hold, and
+# the answer to `needs_validation` of I38 keeps the issue at `review`: neither changes the state
+# the views hold.
+ANSWER_PHRASES: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        r"answer `retry` sets `attempt` to 1, resets `failures` and moves the issue to `build` from"
+        r" `build` or a later state",
+        "repeated_failure:retry",
+        (RETRY[0],),
+        (RETRY[1],),
+    ),
+    (
+        r"answer `stop` replaces the hold with `stopped_by_person`",
+        "repeated_failure:stop",
+        ("hold:stopped_by_person",),
+        (),
+    ),
+    (r"answer `rebuild`.*?moves the issue to `build`", "lane_overlap:rebuild", (), ("build",)),
+    (r"answer `wait`.*?sets `awaited_lane`", "lane_overlap:wait", ("awaited_lane_set",), ()),
+    (
+        r"for `needs_validation` of I46.*?the answer sets `no_unit_acknowledged`",
+        "no_coverage_unit:any",
+        ("no_unit_acknowledged",),
+        (),
+    ),
+)
+
+
+def joined(words: tuple[str, ...] | list[str]) -> str:
+    """`words` sorted, each once, joined by spaces; `-` when there is none."""
+    return " ".join(sorted(set(words))) or "-"
+
+
+def hold_lines() -> list[str]:
+    """The table Holds: for each reason, whether a person may remove it, the effects and the
+    target of its removal; then the answers that change the state."""
+    lines: list[str] = []
+    rows = tables(SPEC, "| Reason | Entered by |")
+    for cells in rows:
+        reason = ticked(cells[0])
+        column, phrases = HOLD_REMOVALS.get(reason, (4, ()))
+        text = " ".join(unbracketed(cells[column]).split())
+        effects: list[str] = []
+        to: list[str] = []
+        for pattern, found_effects, found_to in phrases:
+            assert re.search(pattern, text), f"{reason}: {pattern}"
+            effects.extend(found_effects)
+            to.extend(found_to)
+        if not phrases and reason != "question":
+            assert text.startswith("None"), f"{reason}: {text}"
+        person = "yes" if cells[3] == "Yes" else "no"
+        lines.append(
+            f"hold {reason} | person {person} | effects {joined(effects)} | to {joined(to)}"
+        )
+    question = next(cells for cells in rows if ticked(cells[0]) == "question")
+    text = " ".join(unbracketed(question[4]).split())
+    for pattern, answer, effects_of, to_of in ANSWER_PHRASES:
+        assert re.search(pattern, text), f"question: {pattern}"
+        lines.append(f"answer {answer} | effects {joined(effects_of)} | to {joined(to_of)}")
+    return lines
+
+
 def specification_lines() -> list[str]:
     """Every line the copy must hold, in its order."""
     return [
@@ -1378,6 +1482,7 @@ def specification_lines() -> list[str]:
         *profile_lines(),
         *checklist_lines(),
         *input_lines(),
+        *hold_lines(),
     ]
 
 
@@ -1428,29 +1533,6 @@ def test_the_module_of_the_state_machine_denies_wildcard_matches() -> None:
     # Plan rule 2: a new state, input or event kind fails to compile until every match names it.
     text = STATE.read_text(encoding="utf-8")
     assert "#![deny(clippy::wildcard_enum_match_arm)]" in text
-
-
-def ticked(cell: str) -> str:
-    """The word in backticks that is the whole cell."""
-    match = TICKED.fullmatch(cell)
-    assert match, cell
-    return match.group(1)
-
-
-def test_the_table_holds_of_the_core_equals_the_table_holds() -> None:
-    # `HOLDS` of `state/holds.rs` holds the table Holds as data (task T5; review of #359): its
-    # reasons in the order of the table, and its column "A person may remove it".
-    text = (STATE.parent / "holds.rs").read_text(encoding="utf-8")
-    body = re.search(r"pub const HOLDS: &\[HoldRow\] = &\[(.*?)\n\];", text, re.S)
-    assert body, "HOLDS is not found in state/holds.rs"
-    entries = re.findall(
-        r"reason: HoldReason::(\w+),\s*person_may_remove: (true|false),", body.group(1)
-    )
-    snake = [(re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower(), may) for name, may in entries]
-    rows = tables(SPEC, "| Reason | Entered by |")
-    table = [(ticked(cells[0]), "true" if cells[3] == "Yes" else "false") for cells in rows]
-    assert table
-    assert snake == table
 
 
 def test_the_retired_row_i40_is_absent_from_the_tables() -> None:

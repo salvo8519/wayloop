@@ -6,11 +6,12 @@
 //! `tests/process/test_state_table.py` keeps its column "A person may remove it" equal to the
 //! specification.
 
+use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 
 use super::selectors::{Select, SelectorId};
-use super::transitions::{Effect, Target};
+use super::transitions::{Effect, Target, at};
 use super::view::{AnswerOption, HeldQuestion, InputView, IssueView};
 
 /// What the removal of a hold, or the answer to a question, does: its effects, then its target,
@@ -32,7 +33,7 @@ const NONE: Removal = Removal {
 };
 
 /// The step of `build`.
-const BUILD: IssueState = IssueState::Step(wayloop_schemas::IssueStep::Build);
+const BUILD: IssueState = at(IssueStep::Build);
 
 /// The target of the answer `retry` and of the removal of `stopped_by_policy`: `build` from
 /// `build` or a later state, otherwise the state the issue is in (#359, decided on 2026-12-19).

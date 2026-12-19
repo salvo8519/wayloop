@@ -406,7 +406,7 @@ impl SelectorId {
             }
             Self::AtMerge => issue.state == IssueState::Step(IssueStep::Merge),
             Self::AtBuildOrLater => at_build_or_later(issue),
-            Self::RequiredChecksListed => !issue.checks.is_empty(),
+            Self::RequiredChecksListed => required_checks_listed(issue),
             Self::ReviewRequirementsDefined => {
                 checklist::review_items_defined(issue, EvidenceKind::Requirement)
             }
@@ -448,6 +448,11 @@ impl SelectorId {
     }
 }
 
+/// Whether the recorded policy lists a required check (R78).
+fn required_checks_listed(issue: &IssueView) -> bool {
+    !issue.checks.is_empty()
+}
+
 /// Whether the issue is at `build` or a later state: the one rule of the returns to `build` that
 /// never move an issue forward (I12, the answer `retry`, R91; #359, decided by the maintainer on
 /// 2026-12-19).
@@ -479,7 +484,7 @@ fn merge_waivable(issue: &IssueView) -> bool {
     Head::same(issue.changed_paths_at, issue.recorded_head())
         && !issue.security_sensitive_change
         && !issue.unapproved_rule_waiver
-        && !issue.checks.is_empty()
+        && required_checks_listed(issue)
 }
 
 /// G6: the approval or the answer fails a guard of the row of G2 to G4 that its other clauses

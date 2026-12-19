@@ -198,3 +198,16 @@ input issue_closed | class observation
 input issue_reopened | class observation
 input default_branch_pushed | class observation
 input tracker_block_invalid | class observation
+hold question | person no | effects - | to -
+hold turn_limit | person no | effects turns_below_limit | to -
+hold executor_failure | person yes | effects retries_reset | to -
+hold pull_request_closed | person yes | effects closed_pull_request_dropped dispatch_cancelled | to build
+hold reconciliation_required | person yes | effects - | to -
+hold stopped_by_person | person yes | effects - | to -
+hold stopped_by_policy | person yes | effects attempts_reset | to if:at_build_or_later/build
+hold awaiting_valid_block | person yes | effects - | to -
+answer repeated_failure:retry | effects attempts_reset | to if:at_build_or_later/build
+answer repeated_failure:stop | effects hold:stopped_by_person | to -
+answer lane_overlap:rebuild | effects - | to build
+answer lane_overlap:wait | effects awaited_lane_set | to -
+answer no_coverage_unit:any | effects no_unit_acknowledged | to -
