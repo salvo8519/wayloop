@@ -218,9 +218,13 @@ fn people(world: &World, out: &mut Vec<Action>) {
         out.push(plain(world, InputName::Approval));
     }
     for category in &world.model.questions {
-        let built = v.state >= IssueState::Step(IssueStep::Build);
-        for option in options(*category, v.pull_request.is_some(), built) {
-            out.push(answer(world, *category, option));
+        // Every option of every question with options: G4 refuses those outside its options.
+        if AnswerOption::of(*category, v).is_empty() {
+            out.push(answer(world, *category, None));
+        } else {
+            for option in AnswerOption::ALL {
+                out.push(answer(world, *category, Some(option)));
+            }
         }
     }
     if world.model.no_unit_question_pending {
@@ -240,40 +244,6 @@ fn people(world: &World, out: &mut Vec<Action>) {
     }
     out.push(plain(world, InputName::StopRequested));
     out.push(plain(world, InputName::StatusChangeRequested));
-}
-
-/// The options of an answer to a question of `category` (table Questions): `retry` or `stop` for
-/// `repeated_failure`; `proceed`, `rebuild` at `build` or later (#359, decided by the maintainer
-/// on 2026-12-19) and, while the issue has no pull request, `wait` for `lane_overlap`; free text
-/// for the others.
-fn options(
-    category: QuestionCategory,
-    has_pull_request: bool,
-    built: bool,
-) -> Vec<Option<AnswerOption>> {
-    match category {
-        QuestionCategory::RepeatedFailure => {
-            vec![Some(AnswerOption::Retry), Some(AnswerOption::Stop)]
-        }
-        QuestionCategory::LaneOverlap => {
-            let mut options = vec![Some(AnswerOption::Proceed)];
-            if built {
-                options.push(Some(AnswerOption::Rebuild));
-            }
-            if !has_pull_request {
-                options.push(Some(AnswerOption::Wait));
-            }
-            options
-        }
-        QuestionCategory::Decision
-        | QuestionCategory::IrreversibleAction
-        | QuestionCategory::SecuritySensitiveAction
-        | QuestionCategory::OutsideWorktree
-        | QuestionCategory::BrokenPlan
-        | QuestionCategory::MethodologyChoice
-        | QuestionCategory::NeedsValidation
-        | QuestionCategory::InvalidTrackerBlock => vec![None],
-    }
 }
 
 /// An answer of `option` to the question of `category`, by a recorded approver.

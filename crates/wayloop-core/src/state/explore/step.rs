@@ -615,12 +615,6 @@ impl Run {
             }
         }
         if selected.row.id == TransitionId::I32 && rebuilds(input) {
-            if !from_build(self.state) {
-                // Not an option of the question before `build`: G4 refuses the answer with
-                // `option_unknown` (#359, decided by the maintainer on 2026-12-19).
-                self.problems
-                    .push("I32: rebuild before build, refused with option_unknown".to_owned());
-            }
             if let (true, Some(i12)) = (self.model.view.counters.attempts_at_limit, i12) {
                 // At the limits of R27, I12 with I32 as its failing row (#359, decided by the
                 // maintainer on 2026-12-19): the question answered, the question
@@ -1605,7 +1599,7 @@ impl Run {
             }
             HoldReason::StoppedByPolicy => {
                 self.remove_hold(reason);
-                Some(at(IssueStep::Build))
+                Some(self.retry())
             }
             HoldReason::ReconciliationRequired => {
                 *approval = std::mem::take(&mut self.model.status_change_hold);
@@ -1627,6 +1621,17 @@ impl Run {
                 None
             }
             HoldReason::Question => self.answer(input),
+        }
+    }
+
+    /// The effect of the answer `retry` (table Holds): the attempt reset, the issue to `build`
+    /// from `build` or a later state, before it the step it is at restarted.
+    fn retry(&mut self) -> Source {
+        self.model.view.counters.attempts_at_limit = false;
+        if from_build(self.state) {
+            at(IssueStep::Build)
+        } else {
+            self.state
         }
     }
 
@@ -1653,8 +1658,7 @@ impl Run {
         self.model.questions.remove(at_question);
         let target = match (category, input.option) {
             (Some(QuestionCategory::RepeatedFailure), Some(AnswerOption::Retry)) => {
-                self.model.view.counters.attempts_at_limit = false;
-                Some(at(IssueStep::Build))
+                Some(self.retry())
             }
             (Some(QuestionCategory::RepeatedFailure), Some(AnswerOption::Stop)) => {
                 self.model.view.holds.insert(HoldReason::StoppedByPerson);

@@ -72,6 +72,37 @@ wayloop_schemas::closed_enum! {
     }
 }
 
+impl AnswerOption {
+    /// The options of a question of `category` asked of `issue` (table Holds, G4): `retry` and
+    /// `stop` for `repeated_failure`; `proceed`, `rebuild` at `build` or a later state (#359,
+    /// decided by the maintainer on 2026-12-19) and `wait` while the issue has no pull request
+    /// for `lane_overlap` (R85); none for a category answered with free text.
+    #[must_use]
+    pub fn of(category: QuestionCategory, issue: &IssueView) -> Vec<Self> {
+        match category {
+            QuestionCategory::RepeatedFailure => vec![Self::Retry, Self::Stop],
+            QuestionCategory::LaneOverlap => {
+                let mut options = vec![Self::Proceed];
+                if issue.state >= IssueState::Step(IssueStep::Build) {
+                    options.push(Self::Rebuild);
+                }
+                if issue.pull_request.is_none() {
+                    options.push(Self::Wait);
+                }
+                options
+            }
+            QuestionCategory::Decision
+            | QuestionCategory::IrreversibleAction
+            | QuestionCategory::SecuritySensitiveAction
+            | QuestionCategory::OutsideWorktree
+            | QuestionCategory::BrokenPlan
+            | QuestionCategory::MethodologyChoice
+            | QuestionCategory::NeedsValidation
+            | QuestionCategory::InvalidTrackerBlock => Vec::new(),
+        }
+    }
+}
+
 /// An item of the checklist of an issue, as the predicates read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ItemView {
@@ -435,8 +466,6 @@ pub struct InputView {
     pub changes_requested: bool,
     /// The option an answer chooses, for a question with fixed options.
     pub option: Option<AnswerOption>,
-    /// The answer is one of the options of its question (G4).
-    pub option_known: bool,
     /// The subject of the gate is valid (R15).
     pub subject_valid: bool,
     /// Every question of the council report is answered (R15).
@@ -511,7 +540,6 @@ impl InputView {
             decision_approve: false,
             changes_requested: false,
             option: None,
-            option_known: false,
             subject_valid: false,
             questions_answered: false,
             proposal_matches: false,

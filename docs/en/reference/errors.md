@@ -30,7 +30,7 @@ page ([wayloop validate](validate.md#errors)).
 | `verdict_commit_stale` | Defined by SPEC-0003 (R17) | `result_rejected` | As SPEC-0003 gives it | None | The evidence of a verdict was produced on a commit other than the head it judges |
 | `verdict_tree_dirty` | Defined by SPEC-0003 (R17) | `result_rejected` | As SPEC-0003 gives it | None | The evidence of a verdict was produced on a working tree with changes that are not committed |
 | `actor_not_authorised` | `requires` | `input_ignored` | None | None | An approval, an answer, a review or a request of a person who is not a recorded approver |
-| `option_unknown` | `enum` | `input_ignored` | `retry`, `stop` for `repeated_failure`; `proceed`, `rebuild` and, while the issue has no pull request, `wait` for `lane_overlap` | None | An answer that is not one of the fixed options of its question |
+| `option_unknown` | `enum` | `input_ignored` | `retry`, `stop` for `repeated_failure`; `proceed`, `rebuild` at `build` or a later state and, while the issue has no pull request, `wait` for `lane_overlap` | None | An answer that is not one of the fixed options of its question |
 | `subject_invalid` | `requires` | `input_ignored` | None | None | The approval of a gate whose subject is not valid; the first error of the subject in `message` |
 | `question_unanswered` | `requires` | `input_ignored` | None | None | The approval of a council report with a question not answered |
 | `checks_not_green` | `requires` | `input_ignored` | None | None | The approval of a merge gate while the required checks are not all `success` at the recorded head |

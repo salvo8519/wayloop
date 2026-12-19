@@ -538,9 +538,10 @@ GUARD_WORDS = re.compile(
 def own_guards(row: str, rows: dict[str, list[str]]) -> list[str]:
     """The codes of the guards of a row, in the order of its column Guard, without the guards
     that every result row has: each code written in brackets, and each reference resolved to the
-    codes it names. "As the table says" (I32) is the removal of a hold by an approver (R14); "hand-
-    over valid and within its budget" (S5) are the guards of S2, whose codes the table Errors
-    lists for S2 and S5."""
+    codes it names. "As the table says" (I32) is the removal of a hold by an approver (R14), an
+    answer keeping the guards of G4 (table Holds, column Removed by); "hand-over valid and
+    within its budget" (S5) are the guards of S2, whose codes the table Errors lists for S2 and
+    S5."""
     cell = rows[row][3]
     events: list[tuple[int, list[str]]] = []
     for match in GUARD_WORDS.finditer(cell):
@@ -554,7 +555,7 @@ def own_guards(row: str, rows: dict[str, list[str]]) -> list[str]:
             named = own_guards(match.group("of"), rows)
         else:
             named = {
-                "holds": ["actor_not_authorised"],
+                "holds": ["actor_not_authorised", "option_unknown"],
                 "failing": ["failing_row"],
                 "outcome": ["outcome_row"],
                 "ready": list(readiness_codes()),

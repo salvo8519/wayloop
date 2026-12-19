@@ -617,7 +617,8 @@ fn falsify(guard: GuardId, issue: &mut IssueView, input: &mut InputView) -> bool
         GuardId::HandoverWithinBudget => input.handover_within_budget = false,
         GuardId::LateHandoverAllowed => input.late_handover_allowed = false,
         GuardId::OptionKnown => {
-            input.option_known = false;
+            input.input = InputName::Answer;
+            input.option = None;
             input.question = input.question.map(|q| QuestionView {
                 category: QuestionCategory::RepeatedFailure,
                 ..q
@@ -1028,8 +1029,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         lane_overlap: _,                     // Dim::Conflict
         decision_approve: _,                 // Dim::Decision
         changes_requested: _,                // Dim::ChangesRequested
-        option: _,                           // randomise_unowned; the effect of I32 only
-        option_known: _,                     // Dim::OptionKnown
+        option: _,                           // Dim::Option
         subject_valid: _,                    // Dim::Subject
         questions_answered: _,               // Dim::Subject
         proposal_matches: _,                 // Dim::Subject
@@ -2276,6 +2276,125 @@ fn the_answers_to_a_repeated_failure_retry_at_build_or_stop() {
 }
 
 #[test]
+fn the_answer_retry_before_build_restarts_the_step_the_issue_is_at() {
+    // Table Holds: before `build`, `retry` resets the attempt and restarts the step the issue is
+    // at, never skipping `checklist` or `counter_review` (#359, decided on 2026-12-19, following
+    // the maintainer's decisions of that day on rebuild and on the limits).
+    use crate::state::view::AnswerOption;
+    let retry = answered(
+        IssueStep::Claim,
+        QuestionCategory::RepeatedFailure,
+        Some(AnswerOption::Retry),
+        |i, n| {
+            Dim::Heads.set(1, i, n);
+            i.counters.attempts_at_limit = true;
+        },
+    );
+    assert_eq!(retry.row, TransitionId::I32);
+    assert_eq!(retry.state, at_step(IssueStep::Claim));
+    assert_eq!(recorded(&retry), ["issue_unblocked"]);
+    assert!(retry.model.view.holds.is_empty());
+    assert!(!retry.model.view.counters.attempts_at_limit);
+    let problems = super::step::check(&retry);
+    assert!(problems.is_empty(), "{problems:?}");
+}
+
+#[test]
+fn g4_holds_only_for_an_option_of_the_question() {
+    // G4 reads the options of the question from its category, the state of the issue and its
+    // pull request (`AnswerOption::of`): `rebuild` only at `build` or later, `wait` only without
+    // a pull request (#359, decided by the maintainer on 2026-12-19); free text otherwise.
+    use crate::state::view::AnswerOption as O;
+    use QuestionCategory as Q;
+    let cases: [(IssueStep, bool, Q, Option<O>, bool); 12] = [
+        (
+            IssueStep::Build,
+            false,
+            Q::RepeatedFailure,
+            Some(O::Retry),
+            true,
+        ),
+        (
+            IssueStep::Claim,
+            false,
+            Q::RepeatedFailure,
+            Some(O::Stop),
+            true,
+        ),
+        (
+            IssueStep::Build,
+            false,
+            Q::RepeatedFailure,
+            Some(O::Proceed),
+            false,
+        ),
+        (IssueStep::Build, false, Q::RepeatedFailure, None, false),
+        (
+            IssueStep::Checklist,
+            false,
+            Q::LaneOverlap,
+            Some(O::Proceed),
+            true,
+        ),
+        (
+            IssueStep::Checklist,
+            false,
+            Q::LaneOverlap,
+            Some(O::Wait),
+            true,
+        ),
+        (
+            IssueStep::Checklist,
+            false,
+            Q::LaneOverlap,
+            Some(O::Rebuild),
+            false,
+        ),
+        (
+            IssueStep::Review,
+            true,
+            Q::LaneOverlap,
+            Some(O::Rebuild),
+            true,
+        ),
+        (
+            IssueStep::Review,
+            true,
+            Q::LaneOverlap,
+            Some(O::Wait),
+            false,
+        ),
+        (
+            IssueStep::Build,
+            false,
+            Q::LaneOverlap,
+            Some(O::Retry),
+            false,
+        ),
+        (IssueStep::Build, false, Q::Decision, None, true),
+        (IssueStep::Build, false, Q::NeedsValidation, None, true),
+    ];
+    for (step, with_pull_request, category, option, holds) in cases {
+        let (issue, input) = views_after(at_step(step), InputKind::HoldsInput, |i, n| {
+            Dim::Heads.set(if with_pull_request { 6 + 4 + 1 } else { 1 }, i, n);
+            n.option = option;
+            answer_the(category, n);
+        });
+        assert_eq!(
+            GuardId::OptionKnown.holds(&issue, &input),
+            holds,
+            "{step:?} {with_pull_request} {category:?} {option:?}"
+        );
+    }
+    // Only an answer chooses an option: a waiver takes the resolution of R62.
+    let (issue, input) = views_after(at_step(IssueStep::Build), InputKind::HoldsInput, |_, n| {
+        answer_the(Q::RepeatedFailure, n);
+        n.input = InputName::UnblockRequested;
+    });
+    assert!(GuardId::OptionKnown.holds(&issue, &input));
+}
+
+#[test]
 fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
     // Table Holds, R85: `proceed` has no target; `rebuild` counts an attempt and moves the issue
     // to `build`, or at the limits of R27 holds it with the question `repeated_failure` (I12);
@@ -2329,15 +2448,18 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
     assert!(problems.is_empty(), "{problems:?}");
     // Before `build`, `rebuild` is not an option of the question: G4 refuses it with
     // `option_unknown` (#359, decided by the maintainer on 2026-12-19).
-    let early = answered(
-        IssueStep::Checklist,
-        overlap,
-        Some(AnswerOption::Rebuild),
+    let early = outcome_after(
+        at_step(IssueStep::Checklist),
+        InputKind::HoldsInput,
         |i, n| {
             Dim::Heads.set(1, i, n);
+            i.holds = BTreeSet::from([HoldReason::Question]);
+            n.hold = Some(HoldReason::Question);
+            n.option = Some(AnswerOption::Rebuild);
+            answer_the(overlap, n);
         },
     );
-    assert!(!early.problems.is_empty());
+    assert_eq!(early, Outcome::Ignored(crate::state::codes::OPTION_UNKNOWN));
     let wait = answered(
         IssueStep::Build,
         overlap,
