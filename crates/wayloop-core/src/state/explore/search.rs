@@ -600,7 +600,7 @@ mod tests {
     #[cfg_attr(debug_assertions, ignore = "a search: uv run just explore")]
     fn the_search_on_the_table_finds_only_the_counterexamples_awaiting_the_maintainer() {
         // The table as written, the first configuration: breadth first to the depth that fits
-        // the budget (#359: depth 10, 42,509 states in about 3 seconds; depth 12 takes 51
+        // the budget (#359: depth 10, about 33,000 states in about 3 seconds; depth 12 takes 51
         // seconds and depth 14 exceeds the memory of the runner), then seeded walks. Every
         // failure found is a counterexample reported to the maintainer; a new one, or one that
         // is gone, fails here.
@@ -616,7 +616,8 @@ mod tests {
             .map(|(p, w)| (*p, (*w).to_owned()))
             .collect();
         assert_eq!(found, awaiting, "the counterexamples changed");
-        assert!(deep.states > 40_000, "{}", deep.states);
+        // A floor against a search that collapses: 33,337 states on 2026-12-19.
+        assert!(deep.states > 30_000, "{}", deep.states);
     }
 
     /// The counterexamples the search above finds on the table as written, each reported to
@@ -624,9 +625,5 @@ mod tests {
     /// one state through a dispatch, driven by a stop and an unblock or by an observation and an
     /// unblock, with no counter growing. The dispatch left open by I24 at `done` lies deeper
     /// (depth 12) and is kept in `regressions.rs`.
-    const AWAITING: &[(&str, &str)] = &[
-        ("E5", "a loop through {Step(Claim)}"),
-        ("E5", "a loop through {Step(PullRequest)}"),
-        ("E5", "a loop through {Step(Verify)}"),
-    ];
+    const AWAITING: &[(&str, &str)] = &[("E5", "a loop through {Step(Claim)}")];
 }

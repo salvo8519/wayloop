@@ -35,7 +35,7 @@ use crate::test_support::{SplitMix64, subset};
 use wayloop_schemas::event::EventKind;
 use wayloop_schemas::event::Payload;
 use wayloop_schemas::event::machine::GateOverride;
-use wayloop_schemas::event::machine::{GateWaived, GateWithdrawn, IssueBlocked};
+use wayloop_schemas::event::machine::{AttemptFailed, GateWaived, GateWithdrawn, IssueBlocked};
 use wayloop_schemas::event::values::SortedSet;
 
 /// The input of the table Inputs that stands for `on` in the model: the input itself, a
@@ -2182,7 +2182,11 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
     // waives (I53, covered by its hand cases), and I22 at `merge`, which needs a new head equal to
     // `verified_head` while at `merge` the recorded head is `verified_head` (an open question of
     // #358, 2026-12-19).
-    let unreachable: [(TransitionId, EventKind); 3] = [
+    // The `attempt_failed` of I32 is recorded for the answer `rebuild` to a question
+    // `lane_overlap`, which this enumeration never holds (a view holds a question `decision`):
+    // its hand cases cover it (#359).
+    let unreachable: [(TransitionId, EventKind); 4] = [
+        (TransitionId::I32, <AttemptFailed as Payload>::KIND),
         (TransitionId::I22, <GateWithdrawn as Payload>::KIND),
         (TransitionId::I53, <IssueBlocked as Payload>::KIND),
         (TransitionId::I53, <GateWaived as Payload>::KIND),
@@ -2278,13 +2282,17 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
     );
     assert_eq!(proceed.state, at_step(IssueStep::Review));
     assert_eq!(recorded(&proceed), ["issue_unblocked"]);
+    // `rebuild` records `attempt_failed` in I32; at the limits of R27, I12 with I32 its failing
+    // row (#359, decided by the maintainer on 2026-12-19).
     let rebuild = answered(
         IssueStep::Review,
         overlap,
         Some(AnswerOption::Rebuild),
         |_, _| {},
     );
+    assert_eq!(rebuild.row, TransitionId::I32);
     assert_eq!(rebuild.state, at_step(IssueStep::Build));
+    assert_eq!(recorded(&rebuild), ["attempt_failed", "issue_unblocked"]);
     assert!(rebuild.model.view.holds.is_empty());
     let at_limits = answered(
         IssueStep::Review,
@@ -2294,7 +2302,12 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
             i.counters.attempts_at_limit = true;
         },
     );
+    assert_eq!(at_limits.row, TransitionId::I12);
     assert_eq!(at_limits.state, at_step(IssueStep::Build));
+    assert_eq!(
+        recorded(&at_limits),
+        ["attempt_failed", "gate_opened", "issue_blocked"]
+    );
     assert_eq!(
         at_limits.model.view.holds,
         BTreeSet::from([HoldReason::Question])
@@ -2303,6 +2316,19 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
         at_limits.model.questions,
         [QuestionCategory::RepeatedFailure]
     );
+    let problems = super::step::check(&at_limits);
+    assert!(problems.is_empty(), "{problems:?}");
+    // Before `build`, `rebuild` is not an option of the question: G4 refuses it with
+    // `option_unknown` (#359, decided by the maintainer on 2026-12-19).
+    let early = answered(
+        IssueStep::Checklist,
+        overlap,
+        Some(AnswerOption::Rebuild),
+        |i, n| {
+            Dim::Heads.set(1, i, n);
+        },
+    );
+    assert!(!early.problems.is_empty());
     let wait = answered(
         IssueStep::Build,
         overlap,

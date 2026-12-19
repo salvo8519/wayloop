@@ -1405,6 +1405,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::HoldsCleared,
             Effect::ClosedPullRequestDropped,
             Effect::Released,
+            Effect::DispatchCancelled,
         ],
         records: &[
             ev!(PullRequestMerged),
@@ -1549,9 +1550,10 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[Select::Is(Sel::Held)],
         guards: &[Guard::HoldsTable],
         to: &[Target::HoldsTarget, to(IssueStep::PullRequest)],
-        effects: &[Effect::NamedHoldRemoved],
+        effects: &[Effect::NamedHoldRemoved, Effect::AttemptPlusOne],
         records: &[
             ev!(ApprovalRecorded),
+            ev!(AttemptFailed),
             ev!(StepCompleted),
             Record::Chain(T::I39),
             ev!(IssueUnblocked),

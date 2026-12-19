@@ -128,6 +128,7 @@ pub(crate) const CONDITIONAL: &[(TransitionId, EventKind)] = &[
     (TransitionId::I26, <StepCompleted as Payload>::KIND),
     (TransitionId::I32, <StepCompleted as Payload>::KIND),
     (TransitionId::I32, <ApprovalRecorded as Payload>::KIND),
+    (TransitionId::I32, <AttemptFailed as Payload>::KIND),
     (TransitionId::I43, <GateWithdrawn as Payload>::KIND),
     (TransitionId::I48, <GateWithdrawn as Payload>::KIND),
     (TransitionId::I52, <AttemptFailed as Payload>::KIND),
@@ -606,6 +607,29 @@ impl Run {
             if unnamed {
                 self.problems
                     .push("I52: a refuted item with no step that checked it".to_owned());
+            }
+        }
+        if selected.row.id == TransitionId::I32 && rebuilds(input) {
+            if !from_build(self.state) {
+                // Not an option of the question before `build`: G4 refuses the answer with
+                // `option_unknown` (#359, decided by the maintainer on 2026-12-19).
+                self.problems
+                    .push("I32: rebuild before build, refused with option_unknown".to_owned());
+            }
+            if let (true, Some(i12)) = (self.model.view.counters.attempts_at_limit, i12) {
+                // At the limits of R27, I12 with I32 as its failing row (#359, decided by the
+                // maintainer on 2026-12-19): the question answered, the question
+                // `repeated_failure` held.
+                if let Some(at) = self
+                    .model
+                    .questions
+                    .iter()
+                    .position(|q| *q == QuestionCategory::LaneOverlap)
+                {
+                    self.model.questions.remove(at);
+                }
+                self.apply(i12, Some(selected.row), on, input, by, by.is_some());
+                return TransitionId::I12;
             }
         }
         if let (TransitionId::I52, Some(i12)) = (selected.row.id, i12) {
@@ -1308,6 +1332,13 @@ impl Run {
         {
             return self.state == at(IssueStep::PullRequest);
         }
+        if *kind == <AttemptFailed as Payload>::KIND && id == TransitionId::I32 {
+            return rebuilds(input);
+        }
+        if *kind == <ApprovalRecorded as Payload>::KIND && id == TransitionId::I32 {
+            // Recorded by the removal of its hold (I32), never as a failing row of I12.
+            return false;
+        }
         if *kind == <AttemptFailed as Payload>::KIND && id == TransitionId::I52 {
             return self.refuted_step(input) == Some(IssueStep::Build);
         }
@@ -1584,7 +1615,6 @@ impl Run {
             return None;
         };
         self.model.questions.remove(at_question);
-        let attempts_at_limit = self.model.view.counters.attempts_at_limit;
         let target = match (category, input.option) {
             (Some(QuestionCategory::RepeatedFailure), Some(AnswerOption::Retry)) => {
                 self.model.view.counters.attempts_at_limit = false;
@@ -1595,11 +1625,8 @@ impl Run {
                 None
             }
             (Some(QuestionCategory::LaneOverlap), Some(AnswerOption::Rebuild)) => {
-                // An attempt under R26; at the limits of R27, I12: the question
-                // `repeated_failure`, at `build`.
-                if attempts_at_limit {
-                    self.model.questions.push(QuestionCategory::RepeatedFailure);
-                }
+                // An attempt under R26, recorded by I32 with `attempt_failed`; at the limits of
+                // R27 I12 applies in its place ([`Run::take`]).
                 Some(at(IssueStep::Build))
             }
             (Some(QuestionCategory::LaneOverlap), Some(AnswerOption::Wait)) => {
@@ -1667,6 +1694,14 @@ impl Run {
             }
         }
     }
+}
+
+/// Whether `input` answers a question `lane_overlap` with `rebuild` (table Holds).
+fn rebuilds(input: &InputView) -> bool {
+    input.option == Some(AnswerOption::Rebuild)
+        && input
+            .question
+            .is_some_and(|q| q.category == QuestionCategory::LaneOverlap)
 }
 
 /// The holds that a person may remove with `unblock_requested` (table Holds, the column "A

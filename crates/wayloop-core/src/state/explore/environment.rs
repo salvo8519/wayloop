@@ -167,7 +167,8 @@ fn people(world: &World, out: &mut Vec<Action>) {
         out.push(plain(world, InputName::Approval));
     }
     for category in &world.model.questions {
-        for option in options(*category, v.pull_request.is_some()) {
+        let built = v.state >= IssueState::Step(IssueStep::Build);
+        for option in options(*category, v.pull_request.is_some(), built) {
             out.push(answer(world, *category, option));
         }
     }
@@ -191,15 +192,23 @@ fn people(world: &World, out: &mut Vec<Action>) {
 }
 
 /// The options of an answer to a question of `category` (table Questions): `retry` or `stop` for
-/// `repeated_failure`; `proceed`, `rebuild` and, while the issue has no pull request, `wait` for
-/// `lane_overlap`; free text for the others.
-fn options(category: QuestionCategory, has_pull_request: bool) -> Vec<Option<AnswerOption>> {
+/// `repeated_failure`; `proceed`, `rebuild` at `build` or later (#359, decided by the maintainer
+/// on 2026-12-19) and, while the issue has no pull request, `wait` for `lane_overlap`; free text
+/// for the others.
+fn options(
+    category: QuestionCategory,
+    has_pull_request: bool,
+    built: bool,
+) -> Vec<Option<AnswerOption>> {
     match category {
         QuestionCategory::RepeatedFailure => {
             vec![Some(AnswerOption::Retry), Some(AnswerOption::Stop)]
         }
         QuestionCategory::LaneOverlap => {
-            let mut options = vec![Some(AnswerOption::Proceed), Some(AnswerOption::Rebuild)];
+            let mut options = vec![Some(AnswerOption::Proceed)];
+            if built {
+                options.push(Some(AnswerOption::Rebuild));
+            }
             if !has_pull_request {
                 options.push(Some(AnswerOption::Wait));
             }
