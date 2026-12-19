@@ -66,6 +66,34 @@ pub(crate) enum Action {
     ApproveMerge,
 }
 
+impl Action {
+    /// Whether a person produces the action: an approval, an answer, an unblock, a stop, a
+    /// change of status, the approval of the merge gate; and the observations of what a person
+    /// does on the tracker, which the tracker only reports: a pull request closed, reopened,
+    /// reviewed or merged, an issue closed, a tracker block edited into an invalid one (a reading
+    /// of #359, 2026-12-19, for the maintainer to confirm).
+    pub(crate) fn by_person(&self) -> bool {
+        match self {
+            Self::ApproveMerge => true,
+            Self::Push(_) => false,
+            Self::Input(_, input) => matches!(
+                input.input,
+                InputName::Approval
+                    | InputName::Answer
+                    | InputName::UnblockRequested
+                    | InputName::StopRequested
+                    | InputName::StatusChangeRequested
+                    | InputName::PullRequestClosed
+                    | InputName::PullRequestReopened
+                    | InputName::PullRequestReviewSubmitted
+                    | InputName::PullRequestMerged
+                    | InputName::IssueClosed
+                    | InputName::TrackerBlockInvalid
+            ),
+        }
+    }
+}
+
 impl World {
     /// The state of the issue as a source of the table.
     pub(crate) fn source(&self) -> Source {

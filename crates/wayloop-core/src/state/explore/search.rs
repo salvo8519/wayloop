@@ -346,6 +346,7 @@ pub(crate) fn explore(initial: World, depth: u32, defect: Defect) -> Report {
                     dispatch: !world.model.view.dispatch_open
                         && states[to].model.view.dispatch_open,
                     action: position,
+                    person: action.by_person(),
                 });
             }
         }
@@ -437,7 +438,11 @@ fn cycle(
     let inside: Vec<&Edge> = edges
         .iter()
         .filter(|e| {
-            !e.growth && e.from != e.to && members.contains(&e.from) && members.contains(&e.to)
+            !e.growth
+                && !e.person
+                && e.from != e.to
+                && members.contains(&e.from)
+                && members.contains(&e.to)
         })
         .collect();
     let mut back: BTreeMap<usize, &Edge> = BTreeMap::new();
@@ -598,9 +603,58 @@ mod tests {
 
     #[test]
     #[cfg_attr(debug_assertions, ignore = "a search: uv run just explore")]
+    fn e4_fails_on_a_wait_for_a_head_never_pushed() {
+        // At `pull_request` with no pull request: when the step pushes nothing and no actor
+        // pushes, no observation ever moves the issue (item (b)); with pushes it is not stuck.
+        let world = world_at(IssueStep::PullRequest, |w| {
+            w.model.view.checked_out = false;
+            w.model.view.verified_head = Some(H1);
+            w.model.view.items.clear();
+            w.model.item_steps.clear();
+        });
+        let planted = explore(world.clone(), 10, Defect::NothingPushed);
+        assert!(
+            failed(&planted).contains("E4"),
+            "{:?}",
+            planted.failures.keys()
+        );
+        assert!(!failed(&explore(world, 6, Defect::None)).contains("E4"));
+    }
+
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "a search: uv run just explore")]
+    fn e5_fails_on_a_return_to_verify_that_counts_nothing() {
+        // A return to `verify` on the head a result of `pull_request` names, counting nothing,
+        // loops `verify` and `pull_request` through a dispatch: the tier `small` with the paths
+        // recorded at H1 skips `review`, so no turn grows. E5 finds it within depth 6; the table
+        // as written has no loop through two states there.
+        let world = world_at(IssueStep::PullRequest, |w| {
+            w.model.view.pull_request = Some(opened_at(H1));
+            w.model.view.verified_head = Some(H1);
+            w.model.view.changed_paths_at = Some(H1);
+            w.remote = Some(H1);
+            w.model.view.items.clear();
+            w.model.item_steps.clear();
+        });
+        let through_two = |report: &Report| {
+            report
+                .failures
+                .keys()
+                .any(|f| f.property == "E5" && f.what.contains(", "))
+        };
+        assert!(through_two(&explore(
+            world.clone(),
+            6,
+            Defect::UncountedReturn
+        )));
+        assert!(!through_two(&explore(world, 6, Defect::None)));
+    }
+
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "a search: uv run just explore")]
     fn the_search_on_the_table_finds_only_the_counterexamples_awaiting_the_maintainer() {
         // The table as written, the first configuration: breadth first to the depth that fits
-        // the budget (#359: depth 10, about 33,000 states in about 3 seconds; depth 12 takes 51
+        // the budget (#359: depth 10, about 17,000 states in about 1 second; depth 12 takes 51
         // seconds and depth 14 exceeds the memory of the runner), then seeded walks. Every
         // failure found is a counterexample reported to the maintainer; a new one, or one that
         // is gone, fails here.
@@ -616,14 +670,14 @@ mod tests {
             .map(|(p, w)| (*p, (*w).to_owned()))
             .collect();
         assert_eq!(found, awaiting, "the counterexamples changed");
-        // A floor against a search that collapses: 33,337 states on 2026-12-19.
-        assert!(deep.states > 30_000, "{}", deep.states);
+        // A floor against a search that collapses: 16,725 states on 2026-12-19.
+        assert!(deep.states > 15_000, "{}", deep.states);
     }
 
     /// The counterexamples the search above finds on the table as written, each reported to
-    /// the maintainer by #359 on 2026-12-19 with its shortest sequence and its cycle: a loop at
-    /// one state through a dispatch, driven by a stop and an unblock or by an observation and an
-    /// unblock, with no counter growing. The dispatch left open by I24 at `done` lies deeper
-    /// (depth 12) and is kept in `regressions.rs`.
+    /// the maintainer by #359 on 2026-12-19 with its shortest sequence and its cycle: at `claim`,
+    /// the dispatch of the step opened, the lease ended (I31 cancels it and releases the issue),
+    /// the issue claimed again (I2), with no counter growing, since `claim` counts no turn and
+    /// an ended lease is no failure.
     const AWAITING: &[(&str, &str)] = &[("E5", "a loop through {Step(Claim)}")];
 }

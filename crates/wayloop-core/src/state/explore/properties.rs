@@ -148,6 +148,10 @@ pub(crate) fn on_step(before: &IssueView, found: &Step) -> Vec<Failure> {
 }
 
 /// An edge of the explored graph.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the facts of an edge that E4 and E5 read, each one boolean"
+)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Edge {
     /// The state it leaves.
@@ -161,6 +165,9 @@ pub(crate) struct Edge {
     pub(crate) excluded: bool,
     /// It opens a dispatch.
     pub(crate) dispatch: bool,
+    /// A person produced its action: an approval, an answer, an unblock, a stop or a change of
+    /// status.
+    pub(crate) person: bool,
     /// The position of its action among the actions of the state it leaves.
     pub(crate) action: usize,
 }
@@ -224,12 +231,15 @@ pub(crate) fn e4(states: &[World], expanded: &[bool], edges: &[Edge]) -> Vec<usi
         .collect()
 }
 
-/// E5: the strongly connected parts of the graph without its growth edges and self-loops that
-/// pass through two issue states or more, or through a dispatch; each as its states.
+/// E5: the strongly connected parts of the graph without its growth edges, its self-loops and
+/// the actions of a person, that pass through two issue states or more, or through a dispatch;
+/// each as its states. A cycle that needs an action of a person at every turn does not count:
+/// only the engine, the agents and the external actors (CI, tracker) drive a loop (#359, decided
+/// by the maintainer on 2026-12-19).
 pub(crate) fn e5(states: &[World], edges: &[Edge]) -> Vec<Vec<usize>> {
     let kept: Vec<&Edge> = edges
         .iter()
-        .filter(|e| !e.growth && e.from != e.to)
+        .filter(|e| !e.growth && !e.person && e.from != e.to)
         .collect();
     let mut next: Vec<Vec<usize>> = vec![Vec::new(); states.len()];
     for e in &kept {

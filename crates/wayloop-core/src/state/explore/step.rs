@@ -175,8 +175,9 @@ pub(crate) struct ModelIssue {
     pub(crate) no_unit_acknowledged: bool,
     /// The hold `reconciliation_required` has the code `status_change_unapproved` (R79).
     pub(crate) status_change_hold: bool,
-    /// The categories of the questions held, the question of I46 apart: the hold `question` is
-    /// held while one remains or the question of I46 is pending (a hold is keyed by its gate).
+    /// The categories of the questions held, in order and each once, the question of I46 apart:
+    /// the hold `question` is held while one remains or the question of I46 is pending (a hold
+    /// is keyed by its gate).
     pub(crate) questions: Vec<QuestionCategory>,
     /// `awaited_lane` is set (R85, the answer `wait`).
     pub(crate) awaited_lane: bool,
@@ -336,8 +337,8 @@ pub(crate) enum Defect {
     KeepsClosedPullRequest,
     /// I16 selected by a green check run without its condition on `verified_head` (E3).
     MergeAtAnyHead,
-    /// I44 takes the head its result names, of any kind, as the new head and returns to
-    /// `verify` without counting anything (E5).
+    /// I44 returns the issue to `verify` on the head its result names, which is no new external
+    /// head, without counting anything (E5, item (c)).
     UncountedReturn,
     /// The `pull_request` step pushes nothing and no actor pushes outside the engine, so the
     /// issue waits for an observation of a head never pushed (E4, item (b)).
@@ -395,10 +396,7 @@ pub(crate) fn step_planted(
     let moved_before = run.shared_move_applies();
     let holds_before = model.view.holds.clone();
     let row = run.take(selected, on, input, None);
-    if defect == Defect::UncountedReturn
-        && row == TransitionId::I44
-        && !Head::same(input.head, run.model.view.verified_head)
-    {
+    if defect == Defect::UncountedReturn && row == TransitionId::I44 {
         run.record_head(input.head);
         run.model.view.verified_head = None;
         run.set_state(at(IssueStep::Verify));
@@ -921,6 +919,15 @@ impl Run {
         }
     }
 
+    /// Holds a question of `category`: each category once, in order, since a second question of
+    /// one category adds nothing that a predicate or a property reads and would keep the model
+    /// states from closing.
+    fn hold_question(&mut self, category: QuestionCategory) {
+        if let Err(at) = self.model.questions.binary_search(&category) {
+            self.model.questions.insert(at, category);
+        }
+    }
+
     /// Removes the hold `question` once no question is held: neither a question of
     /// [`ModelIssue::questions`] nor the question of I46.
     fn release_question(&mut self) {
@@ -962,7 +969,7 @@ impl Run {
                     if id == TransitionId::I46 {
                         self.model.no_unit_question_pending = true;
                     } else if let Some(category) = question_of(id, input) {
-                        self.model.questions.push(category);
+                        self.hold_question(category);
                     } else {
                         self.problems
                             .push(format!("{id:?}: a question of no category"));
@@ -1444,7 +1451,7 @@ impl Run {
         }
         if input.lane_overlap && !self.waived_overlap(input) {
             self.model.view.holds.insert(HoldReason::Question);
-            self.model.questions.push(QuestionCategory::LaneOverlap);
+            self.hold_question(QuestionCategory::LaneOverlap);
         }
     }
 
