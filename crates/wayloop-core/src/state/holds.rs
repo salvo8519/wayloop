@@ -10,8 +10,7 @@ use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 
-use super::selectors::{Select, SelectorId};
-use super::transitions::{Effect, Target, at};
+use super::transitions::{AT_BUILD_OR_LATER, Effect, Target, at};
 use super::view::{AnswerOption, HeldQuestion, InputView, IssueView};
 
 /// What the removal of a hold, or the answer to a question, does: its effects, then its target,
@@ -39,7 +38,7 @@ const BUILD: IssueState = at(IssueStep::Build);
 /// `build` or a later state, otherwise the state the issue is in (#359, decided on 2026-12-19).
 const RETRY: Removal = Removal {
     effects: &[Effect::AttemptsReset],
-    to: &[Target::When(Select::Is(SelectorId::AtBuildOrLater), BUILD)],
+    to: &[Target::When(AT_BUILD_OR_LATER, BUILD)],
 };
 
 /// A row of the table Holds.

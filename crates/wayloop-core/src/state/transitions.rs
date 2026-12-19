@@ -1228,6 +1228,11 @@ const LINKED_RECORDS: &[Record] = &[Record::ChainOneOf(ROW_OF_THE_CHECKS), ev!(I
 // a clause are named constants, since nested slices of `Record` cannot be built inside the table
 // on the minimum supported Rust version.
 
+/// I10: `verify` skips `review` (R25, R72).
+const REVIEW_SKIPPED: Select = Select::Is(SelectorId::ReviewSkipped);
+/// I12, the answer `retry`, the removal of `stopped_by_policy` and of `pull_request_closed`: the
+/// issue is at `build` or a later state, never moved forward (#359).
+pub(crate) const AT_BUILD_OR_LATER: Select = Select::Is(SelectorId::AtBuildOrLater);
 /// I2: the resumption of R91 applies (`base_moved`, released without a pull request, at `build`
 /// or later).
 const RESUMES: Select = Select::Is(SelectorId::ResumesFromBase);
@@ -1460,19 +1465,13 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         conditions: &[C::StaleHead, C::MovedAfterVerify],
         to: &[
-            Target::When(
-                Select::Is(SelectorId::ReviewSkipped),
-                at(IssueStep::PullRequest),
-            ),
+            Target::When(REVIEW_SKIPPED, at(IssueStep::PullRequest)),
             to(IssueStep::Review),
         ],
         effects: &[
             Effect::DispatchClosed,
             Effect::VerifiedHeadSet,
-            Effect::If(
-                Select::Is(SelectorId::ReviewSkipped),
-                &[Effect::PullRequestPassCleared],
-            ),
+            Effect::If(REVIEW_SKIPPED, &[Effect::PullRequestPassCleared]),
             Effect::FailuresReset,
         ],
         records: &[
@@ -1504,7 +1503,7 @@ pub const TRANSITIONS: &[Transition] = &[
         guards: &[Guard::OfFailingRow],
         conditions: &[C::VerifiedHeadUnpublished, C::RequiredCheckFailed],
         to: &[
-            Target::When(Select::Is(SelectorId::AtBuildOrLater), at(IssueStep::Build)),
+            Target::When(AT_BUILD_OR_LATER, at(IssueStep::Build)),
             Target::Same,
         ],
         effects: &[Effect::Question(Asked::Category(

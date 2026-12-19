@@ -287,12 +287,11 @@ pub(crate) fn step_planted(
         defect,
         counted: Vec::new(),
         clauses: Vec::new(),
-        held_before: !model.holds.is_empty(),
+        holds_before: model.holds.clone(),
         checks_chained: false,
         holds_target: None,
     };
     let moved_before = run.shared_move_applies();
-    let holds_before = model.holds.clone();
     let row = run.take(selected, on, input, None);
     if defect == Defect::UncountedReturn && row == TransitionId::I44 {
         run.record_head(input.head);
@@ -309,7 +308,7 @@ pub(crate) fn step_planted(
         model: run.model,
         problems: run.problems,
         moved_before,
-        holds_before,
+        holds_before: run.holds_before,
         counted: run.counted,
         clauses: run.clauses,
     })
@@ -344,15 +343,6 @@ fn observed(name: InputName) -> Option<EventKind> {
     .find_map(|(input, kind)| (input == name).then_some(kind))
 }
 
-/// The event an entry records, when it is one event.
-fn event_of(record: &Record) -> Option<EventKind> {
-    if let Record::Event(kind) = record {
-        Some(kind.clone())
-    } else {
-        None
-    }
-}
-
 /// The rows of which I53 applies the one that the observation selects without its conflict: the
 /// rows it is evaluated before, read from the table.
 fn selected_by_i53() -> &'static [TransitionId] {
@@ -360,12 +350,6 @@ fn selected_by_i53() -> &'static [TransitionId] {
         Some(Before::Rows(rows)) => rows,
         Some(Before::None | Before::All) | None => &[],
     }
-}
-
-/// Whether the top-level entry `entry` of a column Recorded holds `target`, itself or under a
-/// clause.
-fn entry_holds(entry: &'static Record, target: &Record) -> bool {
-    holds_record(std::slice::from_ref(entry), target)
 }
 
 /// Whether `r` applies the checklist part of its result: its column Recorded records the
@@ -446,8 +430,8 @@ struct Run {
     counted: Vec<Effect>,
     /// The clauses evaluated.
     clauses: Vec<(TransitionId, Select, bool)>,
-    /// The issue held a hold before the input (R31).
-    held_before: bool,
+    /// The holds of the issue before the input (R31).
+    holds_before: BTreeSet<HoldReason>,
     /// A row of the checks was chained by the input: it is decided once.
     checks_chained: bool,
     /// The target of the holds removed by the effect being applied (table Holds).
@@ -949,7 +933,7 @@ impl Run {
                     }
                     let held = !self.model.holds.is_empty();
                     if *kind == <IssueUnblocked as Payload>::KIND
-                        && !unblocks(pass.chained, self.held_before, held)
+                        && !unblocks(pass.chained, !self.holds_before.is_empty(), held)
                     {
                         continue;
                     }
@@ -971,7 +955,7 @@ impl Run {
                         let through = f
                             .records
                             .iter()
-                            .position(|e| entry_holds(e, &event))
+                            .position(|e| holds_record(std::slice::from_ref(e), &event))
                             .map_or(f.records.len(), |p| p + 1);
                         let (head, _) = f.records.split_at(through);
                         self.walk(f, head, pass);
@@ -1044,7 +1028,12 @@ impl Run {
                 record,
                 Record::If(..) | Record::IfReached(..) | Record::ForInput(..)
             ) {
-                self.leaf(other, record, event_of(record));
+                let event = if let Record::Event(kind) = record {
+                    Some(kind.clone())
+                } else {
+                    None
+                };
+                self.leaf(other, record, event);
             }
         }
     }
@@ -1386,8 +1375,11 @@ pub(crate) fn check(found: &Step) -> Vec<String> {
             });
             if let Some(kind) = through {
                 let event = Record::Event(kind.clone());
-                let limit = r.records.iter().position(|e| entry_holds(e, &event));
-                let position = r.records.iter().position(|e| entry_holds(e, leaf.record));
+                let holds = |e: &'static Record, target: &Record| {
+                    holds_record(std::slice::from_ref(e), target)
+                };
+                let limit = r.records.iter().position(|e| holds(e, &event));
+                let position = r.records.iter().position(|e| holds(e, leaf.record));
                 if let (Some(limit), Some(position)) = (limit, position) {
                     if position > limit {
                         problems.push(format!("{:?} records past attempt_failed", leaf.from));
