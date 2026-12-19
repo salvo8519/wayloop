@@ -29,8 +29,8 @@ use super::super::profiles::{GateClass, effective_set};
 use super::super::selectors::{Select, SelectorId};
 use super::super::transitions::{Source, Transition};
 use super::super::view::{
-    Agent, Answer, Head, InputView, IssueView, ItemState, ItemView, PullRequestView, QuestionView,
-    Readiness, Tally,
+    Agent, Answer, AnswerOption, Head, InputView, IssueView, ItemState, ItemView, PullRequestView,
+    QuestionView, Readiness, Tally,
 };
 use crate::test_support::SplitMix64;
 
@@ -877,4 +877,6 @@ pub(crate) fn randomise_unowned(
     input.verifier_independent = flip();
     input.lens_expected = flip();
     input.session_open = flip();
+    let options = AnswerOption::ALL;
+    input.option = Some(options[random.below(options.len() as u64)]);
 }

@@ -1028,6 +1028,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         lane_overlap: _,                     // Dim::Conflict
         decision_approve: _,                 // Dim::Decision
         changes_requested: _,                // Dim::ChangesRequested
+        option: _,                           // randomise_unowned; the effect of I32 only
         option_known: _,                     // Dim::OptionKnown
         subject_valid: _,                    // Dim::Subject
         questions_answered: _,               // Dim::Subject
@@ -1486,8 +1487,12 @@ fn the_answer_to_the_question_of_i46_moves_the_issue_to_pull_request() {
             Dim::Heads.set(6 + 4 + 1, i, n);
             Dim::Holds.set(1, i, n);
             i.pull_request_pass_completed = true;
+            answer_the(QuestionCategory::NeedsValidation, n);
         },
-        |m| m.no_unit_question_pending = true,
+        |m| {
+            m.no_unit_question_pending = true;
+            m.questions.clear();
+        },
     );
     assert_eq!(found.row, TransitionId::I32);
     assert_eq!(found.state, at_step(IssueStep::PullRequest));
@@ -1515,7 +1520,10 @@ fn small_changes_at_verified_head_skip_review_and_move_with_the_head() {
                     Dim::Holds.set(1, i, n);
                 }
             },
-            |m| m.no_unit_question_pending = pending,
+            |m| {
+                m.no_unit_question_pending = pending;
+                m.questions.clear();
+            },
         )
     };
     let found = at(6 + 4 + 1, true);
@@ -1951,8 +1959,12 @@ fn the_move_of_r49_after_an_answer_is_followed_by_the_shared_move_of_i39() {
             // Recorded H1, heads {H1, H2}, verified H2.
             Dim::Heads.set(6 + 16 + 8, i, n);
             Dim::Holds.set(1, i, n);
+            answer_the(QuestionCategory::NeedsValidation, n);
         },
-        |m| m.no_unit_question_pending = true,
+        |m| {
+            m.no_unit_question_pending = true;
+            m.questions.clear();
+        },
     );
     assert_eq!(found.row, TransitionId::I32);
     let rows: Vec<(TransitionId, Option<TransitionId>)> =
@@ -2052,7 +2064,10 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
                     i.holds.insert(wayloop_schemas::state::HoldReason::Question);
                 }
             },
-            |m| m.no_unit_question_pending = pending,
+            |m| {
+                m.no_unit_question_pending = pending;
+                m.questions.clear();
+            },
         );
         assert_eq!(found.row, TransitionId::I43);
         assert_eq!(found.state, at_step(IssueStep::Verify));
@@ -2113,6 +2128,19 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
                     for (all, flipped) in [(false, None), (true, None)].into_iter().chain(alone) {
                         let mut model = super::step::ModelIssue::from_view(issue.clone());
                         model.set_extras(|e| all || flipped == Some(e));
+                        // A held question is removed by an answer of its category, as the
+                        // environment of T16 produces it.
+                        let mut input = input.clone();
+                        let question = Some(wayloop_schemas::state::HoldReason::Question);
+                        if on == InputKind::HoldsInput && input.hold == question {
+                            let category = model
+                                .questions
+                                .first()
+                                .copied()
+                                .unwrap_or(QuestionCategory::NeedsValidation);
+                            answer_the(category, &mut input);
+                        }
+                        let input = &input;
                         let Some(found) = super::step::step(source, on, &model, input) else {
                             continue;
                         };
@@ -2167,4 +2195,168 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
         .collect();
     assert!(one_way.is_empty(), "seen one way only: {one_way:?}");
     assert!(steps > 100_000, "{steps}");
+}
+
+/// Makes `input` an answer to the question of `category`.
+fn answer_the(category: QuestionCategory, input: &mut InputView) {
+    input.input = InputName::Answer;
+    if let Some(q) = input.question.as_mut() {
+        q.category = category;
+    }
+}
+
+/// The step of an answer of `option` to the question of `category`, the only question held by
+/// an issue at `step` with its pull request at `verified_head`, after `change`.
+fn answered(
+    step: IssueStep,
+    category: QuestionCategory,
+    option: Option<crate::state::view::AnswerOption>,
+    change: impl FnOnce(&mut IssueView, &mut InputView),
+) -> super::step::Step {
+    use wayloop_schemas::state::HoldReason;
+    step_after(
+        at_step(step),
+        InputKind::HoldsInput,
+        |i, n| {
+            Dim::Heads.set(6 + 4 + 1, i, n);
+            i.holds = BTreeSet::from([HoldReason::Question]);
+            n.input = InputName::Answer;
+            n.hold = Some(HoldReason::Question);
+            n.option = option;
+            if let Some(q) = n.question.as_mut() {
+                q.category = category;
+            }
+            change(i, n);
+        },
+        |m| m.questions = vec![category],
+    )
+}
+
+#[test]
+fn the_answers_to_a_repeated_failure_retry_at_build_or_stop() {
+    // Table Holds: `retry` sets `attempt` to 1 and moves the issue to `build`; `stop` replaces
+    // the hold with `stopped_by_person`, so nothing is unblocked.
+    use crate::state::view::AnswerOption;
+    use wayloop_schemas::state::HoldReason;
+    let retry = answered(
+        IssueStep::Build,
+        QuestionCategory::RepeatedFailure,
+        Some(AnswerOption::Retry),
+        |i, _| i.counters.attempts_at_limit = true,
+    );
+    assert_eq!(retry.row, TransitionId::I32);
+    assert_eq!(retry.state, at_step(IssueStep::Build));
+    assert_eq!(recorded(&retry), ["issue_unblocked"]);
+    assert!(retry.model.view.holds.is_empty());
+    assert!(!retry.model.view.counters.attempts_at_limit);
+    let stop = answered(
+        IssueStep::Build,
+        QuestionCategory::RepeatedFailure,
+        Some(AnswerOption::Stop),
+        |_, _| {},
+    );
+    assert_eq!(recorded(&stop), Vec::<&str>::new());
+    assert_eq!(
+        stop.model.view.holds,
+        BTreeSet::from([HoldReason::StoppedByPerson])
+    );
+}
+
+#[test]
+fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
+    // Table Holds, R85: `proceed` has no target; `rebuild` counts an attempt and moves the issue
+    // to `build`, or at the limits of R27 holds it with the question `repeated_failure` (I12);
+    // `wait` sets `awaited_lane`, with no target.
+    use crate::state::view::AnswerOption;
+    use wayloop_schemas::state::HoldReason;
+    let overlap = QuestionCategory::LaneOverlap;
+    let proceed = answered(
+        IssueStep::Review,
+        overlap,
+        Some(AnswerOption::Proceed),
+        |_, _| {},
+    );
+    assert_eq!(proceed.state, at_step(IssueStep::Review));
+    assert_eq!(recorded(&proceed), ["issue_unblocked"]);
+    let rebuild = answered(
+        IssueStep::Review,
+        overlap,
+        Some(AnswerOption::Rebuild),
+        |_, _| {},
+    );
+    assert_eq!(rebuild.state, at_step(IssueStep::Build));
+    assert!(rebuild.model.view.holds.is_empty());
+    let at_limits = answered(
+        IssueStep::Review,
+        overlap,
+        Some(AnswerOption::Rebuild),
+        |i, _| {
+            i.counters.attempts_at_limit = true;
+        },
+    );
+    assert_eq!(at_limits.state, at_step(IssueStep::Build));
+    assert_eq!(
+        at_limits.model.view.holds,
+        BTreeSet::from([HoldReason::Question])
+    );
+    assert_eq!(
+        at_limits.model.questions,
+        [QuestionCategory::RepeatedFailure]
+    );
+    let wait = answered(
+        IssueStep::Build,
+        overlap,
+        Some(AnswerOption::Wait),
+        |i, n| {
+            Dim::Heads.set(1, i, n);
+        },
+    );
+    assert_eq!(wait.state, at_step(IssueStep::Build));
+    assert!(wait.model.awaited_lane);
+}
+
+#[test]
+fn the_answer_to_needs_validation_of_a_tally_runs_review_again() {
+    // Table Holds: the question of I38 answered at `review` gives `review` again from its first
+    // lens; at another state, no target.
+    let found = answered(
+        IssueStep::Review,
+        QuestionCategory::NeedsValidation,
+        None,
+        |_, _| {},
+    );
+    assert_eq!(found.state, at_step(IssueStep::Review));
+    assert_eq!(recorded(&found), ["issue_unblocked"]);
+    assert!(found.model.view.holds.is_empty());
+}
+
+#[test]
+fn an_unblock_that_names_no_hold_removes_every_hold_a_person_may_remove() {
+    // R31, table Holds: `executor_failure` and `pull_request_closed` removed, the target of the
+    // latter `build` with `closed_pull_request` dropped; the question, which no person removes
+    // with `unblock_requested`, remains.
+    use wayloop_schemas::state::HoldReason;
+    let found = step_after(
+        at_step(IssueStep::Review),
+        InputKind::HoldsInput,
+        |i, n| {
+            Dim::Heads.set(6 + 4 + 1, i, n);
+            i.pull_request = None;
+            i.holds = BTreeSet::from([
+                HoldReason::Question,
+                HoldReason::ExecutorFailure,
+                HoldReason::PullRequestClosed,
+            ]);
+            n.hold = None;
+        },
+        |m| m.questions = vec![QuestionCategory::Decision],
+    );
+    assert_eq!(found.row, TransitionId::I32);
+    assert_eq!(found.state, at_step(IssueStep::Build));
+    assert_eq!(
+        found.model.view.holds,
+        BTreeSet::from([HoldReason::Question])
+    );
+    assert!(found.model.closed.is_none());
+    assert!(found.problems.is_empty(), "{:?}", found.problems);
 }

@@ -54,6 +54,24 @@ wayloop_schemas::closed_enum! {
     }
 }
 
+wayloop_schemas::closed_enum! {
+    /// The option an answer chooses for a question that has fixed options (table Questions; the
+    /// effects of table Holds): `retry` or `stop` for `repeated_failure`, `proceed`, `rebuild` or
+    /// `wait` for `lane_overlap` (R85).
+    pub enum AnswerOption {
+        /// `attempt` set to 1, `failures` reset, the issue to `build`.
+        Retry = "retry",
+        /// The hold replaced with `stopped_by_person`.
+        Stop = "stop",
+        /// The paths and the lane of the question added to `accepted_overlaps`; no target.
+        Proceed = "proceed",
+        /// An attempt counted under R26, the issue to `build`, or I12 at the limits of R27.
+        Rebuild = "rebuild",
+        /// `awaited_lane` set, while the issue has no pull request; no target.
+        Wait = "wait",
+    }
+}
+
 /// An item of the checklist of an issue, as the predicates read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ItemView {
@@ -415,6 +433,8 @@ pub struct InputView {
     pub decision_approve: bool,
     /// The review has the state `changes_requested`.
     pub changes_requested: bool,
+    /// The option an answer chooses, for a question with fixed options.
+    pub option: Option<AnswerOption>,
     /// The answer is one of the options of its question (G4).
     pub option_known: bool,
     /// The subject of the gate is valid (R15).
@@ -490,6 +510,7 @@ impl InputView {
             hold: None,
             decision_approve: false,
             changes_requested: false,
+            option: None,
             option_known: false,
             subject_valid: false,
             questions_answered: false,
