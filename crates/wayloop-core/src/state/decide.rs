@@ -15,7 +15,6 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::checklist::AgentIdentity;
 use wayloop_schemas::event::kinds::CheckoutAcquired;
 use wayloop_schemas::event::machine::{
@@ -30,6 +29,7 @@ use wayloop_schemas::validate::Status;
 use wayloop_schemas::value::{
     ActorId, ArtifactId, ExternalId, IssueNumber, PolicyName, SessionId, ToolName,
 };
+use wayloop_schemas::{CheckoutHolder, IssueStep};
 
 use super::apply::apply;
 use super::codes;
@@ -404,10 +404,8 @@ fn guard_error(context: &Context<'_>, guard: GuardId) -> Error {
 }
 
 /// The error of a guard whose code carries `found` (section Errors), when the state holds it:
-/// the issue that occupies the lane, the open dispatch. The `found` of `checkout_held` names the
-/// end of the lease of the holding session, which needs the addition of minutes to a time that
-/// the core does not have yet: its error is given without `found` until it does (open question
-/// of T6a), never with a wrong end.
+/// the holder of the checkout and the end of the lease of its session, the issue that occupies the
+/// lane, the open dispatch.
 fn with_found(
     context: &Context<'_>,
     guard: GuardId,
@@ -416,6 +414,23 @@ fn with_found(
     reason: Reason,
 ) -> Option<Error> {
     let p = pointer.clone();
+    if guard == GuardId::NoCheckout {
+        let checkout = context.issue.stage.checkout()?;
+        let session = context.state.sessions.get(checkout.session.as_ref()?)?;
+        let minutes = context
+            .state
+            .settings
+            .as_ref()?
+            .limits
+            .lease_minutes
+            .get()
+            .get();
+        let holder = CheckoutHolder {
+            holder: checkout.holder.clone(),
+            lease_ends_at: crate::time::plus_minutes(&session.lease_from, minutes)?,
+        };
+        return Some(codes::CHECKOUT_HELD.error(message, p, reason, &holder));
+    }
     if guard == GuardId::LaneFree {
         return Some(codes::LANE_BUSY.error(message, p, reason, &occupant(context)?));
     }
@@ -587,7 +602,7 @@ fn checkout_acquired(context: &Context<'_>) -> Result<CheckoutAcquired, Box<Erro
         executor: session.executor.clone(),
         branch,
         worktree,
-        resumed_from: None,
+        resumed_from: context.issue.latest_handover.clone(),
     })
 }
 

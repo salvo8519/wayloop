@@ -428,6 +428,33 @@ fn ac1_i2_a_later_claim_reuses_the_names_and_keeps_the_state() {
 }
 
 #[test]
+fn ac1_i2_a_later_claim_resumes_from_the_latest_hand_over_of_the_issue() {
+    let mut ledger = ready();
+    let first = claim(&mut ledger, SESSION_A);
+    accepted(&mut ledger, &first);
+    for n in [1, 2] {
+        let cause = ledger.command();
+        ledger.push(
+            "handover_recorded",
+            Some(ISSUE),
+            Some(SESSION_A),
+            Some(&cause),
+            &json!({"record": {"branch": "feat/12-record-a-time-entry", "executor": "claude",
+                "files_touched": [], "holder": "agent-1", "id": format!("HANDOVER-12-{n}"),
+                "issue": ISSUE, "kind": "handover", "next_step": "Go on.", "not_done": [],
+                "open_questions": [], "recorded_at": "2027-01-15T10:00:00Z", "rulings": [],
+                "schema_version": 1, "session": SESSION_A, "step": "claim", "task": "TASK-0001",
+                "tokens": 10}}),
+        );
+    }
+    release(&mut ledger);
+    ledger.session(SESSION_B, "agent-2", "codex");
+    let again = claim(&mut ledger, SESSION_B);
+    let events = accepted(&mut ledger, &again);
+    assert_eq!(payload(&events[0])["resumed_from"], "HANDOVER-12-2");
+}
+
+#[test]
 fn ac1_i3_a_dispatch_of_the_current_step_records_step_started() {
     let mut ledger = ready();
     let first = claim(&mut ledger, SESSION_A);
@@ -601,6 +628,12 @@ fn ac44_a_claim_is_refused_with_every_unmet_condition_in_one_pass() {
             ("issue_on_hold".into(), "/issue".into()),
             ("checkout_held".into(), "/issue".into())
         ]
+    );
+    // The holder and the end of its lease, the start plus `limits.lease_minutes` (120).
+    let errors = refusal(&ledger, &input);
+    assert_eq!(
+        errors[2]["found"],
+        json!({"holder": "agent-1", "lease_ends_at": "2027-01-15T12:00:00Z"})
     );
 }
 

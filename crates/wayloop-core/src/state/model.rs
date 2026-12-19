@@ -33,8 +33,8 @@ use wayloop_schemas::state::{
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::tokens::ProviderTokens;
 use wayloop_schemas::value::{
-    ActorId, ExecutorName, ExternalId, IssueNumber, ProjectPath, PullRequestNumber, SessionId,
-    SpecId, ToolName,
+    ActorId, ExecutorName, ExternalId, HandoverId, IssueNumber, ProjectPath, PullRequestNumber,
+    SessionId, SpecId, ToolName,
 };
 
 use super::conditions::replaces;
@@ -446,6 +446,9 @@ pub struct Issue {
     /// The branch and the worktree derived at the first claim, which later claims reuse (R20;
     /// section Names of a checkout).
     pub names: Option<(ToolName, ToolName)>,
+    /// The latest hand-over recorded for the issue, which its next claim names in `resumed_from`
+    /// (I2).
+    pub latest_handover: Option<HandoverId>,
 }
 
 impl Default for Issue {
@@ -465,6 +468,7 @@ impl Default for Issue {
             verifiers: BTreeSet::new(),
             ran: BTreeMap::new(),
             names: None,
+            latest_handover: None,
             pull_request: None,
             checks: Checks::new(),
             pending_checks: BTreeMap::new(),

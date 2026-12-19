@@ -232,6 +232,12 @@ impl State {
                     attempt_failed(i, failed);
                 }
             }
+            EventPayload::HandoverRecorded(recorded) => {
+                // The latest hand-over of the issue, from which its next claim resumes (I2).
+                if let Some(i) = self.issue_mut(issue) {
+                    i.latest_handover = Some(recorded.record.identity.id.clone());
+                }
+            }
             EventPayload::IssueBlocked(blocked) => {
                 if let Some(i) = self.issue_mut(issue) {
                     issue_blocked(i, blocked);
@@ -342,13 +348,12 @@ impl State {
                 }
             }
             // Facts that no field of the state of section Machines and state holds: the ledger,
-            // its versions and its tail, the hand-overs, rulings and approvals (the resolution
+            // its versions and its tail, the rulings and approvals (the resolution
             // of a gate is its own event), the observations that a row records with no effect
             // of their own, the verdicts of coverage and the ignored inputs.
             EventPayload::LedgerCreated(_)
             | EventPayload::MinEngineVersionRaised(_)
             | EventPayload::TornTailDiscarded(_)
-            | EventPayload::HandoverRecorded(_)
             | EventPayload::RulingRecorded(_)
             | EventPayload::ApprovalRecorded(_)
             | EventPayload::GateBypassed(_)
