@@ -1205,3 +1205,32 @@ fn the_answers_to_a_lane_overlap_set_the_accepted_overlaps_or_the_awaited_lane()
     );
     assert_eq!(issue(&again).awaited_lane, None);
 }
+
+#[test]
+fn a_resolved_question_gate_leaves_its_hold_until_its_hold_removed() {
+    // R31 (#48, decided by the maintainer on 2026-12-19): `hold_removed` is the one source of a
+    // removal; neither `gate_resolved` nor `issue_unblocked` removes a hold.
+    let mut script = claimed();
+    let opened = script.len() as u64;
+    script.push(("gate_opened", Value::Null, json!({"kind": "question", "question": {"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A."]}})));
+    script.push((
+        "issue_blocked",
+        Value::Null,
+        json!({"reason": "question", "gate": hash(opened + 1)}),
+    ));
+    script.push((
+        "gate_resolved",
+        observed(900),
+        json!({"gate": hash(opened + 1), "resolution": "answered", "by": "@salvo8519"}),
+    ));
+    let resolved = folded(&numbered(&script));
+    assert!(issue(&resolved).holds_reason(HoldReason::Question));
+    resolved.check_invariants().unwrap();
+    script.push((
+        "hold_removed",
+        observed(900),
+        json!({"reason": "question", "gate": hash(opened + 1), "issue_state": "claim"}),
+    ));
+    let removed = folded(&numbered(&script));
+    assert!(issue(&removed).holds.is_empty());
+}

@@ -242,9 +242,9 @@ impl State {
                     hold_removed(i, removed);
                 }
             }
+            // The holds are removed by their `hold_removed` events, the one source (R31).
             EventPayload::IssueUnblocked(unblocked) => {
                 if let Some(i) = self.issue_mut(issue) {
-                    i.holds.clear();
                     move_to(i, unblocked.resumed_at);
                 }
             }
@@ -477,9 +477,6 @@ impl State {
         let Some(issue) = self.issue_mut(number) else {
             return;
         };
-        issue
-            .holds
-            .remove(&(HoldReason::Question, Some(at.clone())));
         if kind == GateKind::Merge {
             issue.merge_gate = if to == GateState::Resolved(true) {
                 MergeGate::Passed
@@ -914,10 +911,13 @@ fn issue_blocked(issue: &mut Issue, blocked: &IssueBlocked) {
         .insert((blocked.reason, blocked.gate.clone()), Hold { code });
 }
 
-/// `hold_removed` (R31, table Holds): the hold removed, while it is still held, with the effects
-/// of its removal by a person or by the input that names it; a hold already removed by the event
-/// of its own input (a new or reopened pull request, invariant 9) and a question, whose answer
-/// applied its effects, have none here. The issue is then at the state of the event.
+/// `hold_removed` (R31, table Holds): the one source of the removal of a hold. The hold is
+/// removed with the effects of its removal by a person or by the input that names it; a
+/// question has none here, since its answer applied them (`question_answered`). A hold that is
+/// not held changes nothing and applies no effect: the hold `pull_request_closed` that a new or
+/// reopened pull request already removed with `closed_pull_request` (invariant 9), or a hold
+/// that a gap of a replay left out (R57: `apply` never refuses). The issue is then at the
+/// state of the event, the final state of its input.
 fn hold_removed(issue: &mut Issue, removed: &HoldRemoved) {
     let held = issue
         .holds
