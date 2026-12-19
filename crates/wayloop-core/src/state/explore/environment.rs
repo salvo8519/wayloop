@@ -146,29 +146,24 @@ impl World {
 
     /// The heads a result may name (item (a)): the recorded head, an earlier head of `heads`, an
     /// unpublished head and the remote branch head.
-    fn result_heads(&self) -> Vec<Head> {
-        let v = &self.model.view;
-        let mut heads: BTreeSet<Head> = BTreeSet::new();
-        if let Some(pr) = &v.pull_request {
-            heads.extend(pr.heads.iter().copied());
-        }
-        heads.extend(self.remote);
+    fn result_heads(&self) -> BTreeSet<Head> {
+        let mut heads = self.pushed();
         heads.extend(self.fresh());
         if heads.is_empty() {
-            heads.extend(v.verified_head);
+            heads.extend(self.model.view.verified_head);
         }
-        heads.into_iter().collect()
+        heads
     }
 
     /// The heads the tracker can report: the remote branch head and the heads of the pull
     /// request, all of them pushed.
-    fn pushed(&self) -> Vec<Head> {
+    fn pushed(&self) -> BTreeSet<Head> {
         let mut heads: BTreeSet<Head> = BTreeSet::new();
         heads.extend(self.remote);
         if let Some(pr) = &self.model.view.pull_request {
             heads.extend(pr.heads.iter().copied());
         }
-        heads.into_iter().collect()
+        heads
     }
 }
 
@@ -182,7 +177,12 @@ fn input(world: &World, name: InputName) -> InputView {
 
 /// The kind and the input of `name`, taken as an input of its own name.
 fn plain(world: &World, name: InputName) -> Action {
-    Action::Input(InputKind::Input(name), input(world, name))
+    observed(input(world, name))
+}
+
+/// `input` taken as an input of its own name.
+fn observed(input: InputView) -> Action {
+    Action::Input(InputKind::Input(input.input), input)
 }
 
 /// Every action of the modelled actors in `world`.
@@ -272,10 +272,7 @@ fn results(world: &World, out: &mut Vec<Action>) {
                     result.head = Some(head);
                     result.verification_passed = passed;
                     result.checklist.answers = confirmations(world, TransitionId::I10);
-                    out.push(Action::Input(
-                        InputKind::Input(InputName::VerificationResult),
-                        result,
-                    ));
+                    out.push(observed(result));
                 }
             }
         }
@@ -331,21 +328,15 @@ fn results(world: &World, out: &mut Vec<Action>) {
     ));
     let mut failure = input(world, InputName::ExecutorFailure);
     failure.dispatch_current = true;
-    out.push(Action::Input(
-        InputKind::Input(InputName::ExecutorFailure),
-        failure,
-    ));
+    out.push(observed(failure));
     let mut refused = completed(world, step);
     refused.schema_valid = false;
-    let kind = if step == IssueStep::Verify {
-        InputKind::Input(InputName::VerificationResult)
-    } else {
-        InputKind::StepResult(ResultOutcome::Completed)
-    };
-    if step == IssueStep::Verify {
+    out.push(if step == IssueStep::Verify {
         refused.input = InputName::VerificationResult;
-    }
-    out.push(Action::Input(kind, refused));
+        observed(refused)
+    } else {
+        Action::Input(InputKind::StepResult(ResultOutcome::Completed), refused)
+    });
 }
 
 /// A completed result of the dispatch of `step` that checks every open item of the phases that
@@ -416,10 +407,7 @@ fn tracker(world: &World, defect: Defect, out: &mut Vec<Action>) {
                 let mut opened = input(world, InputName::PullRequestOpened);
                 opened.head = Some(head);
                 opened.closes_issue = closes;
-                out.push(Action::Input(
-                    InputKind::Input(InputName::PullRequestOpened),
-                    opened,
-                ));
+                out.push(observed(opened));
             }
         }
         if (v.pull_request.is_some() || world.model.closed.is_some())
@@ -427,10 +415,7 @@ fn tracker(world: &World, defect: Defect, out: &mut Vec<Action>) {
         {
             let mut sync = input(world, InputName::PullRequestSynchronized);
             sync.head = Some(head);
-            out.push(Action::Input(
-                InputKind::Input(InputName::PullRequestSynchronized),
-                sync,
-            ));
+            out.push(observed(sync));
         }
         let changes_reported = world.reported[1] == Some(head);
         for (small, conflict) in [(true, 0), (false, 0), (false, 1), (false, 2)] {
@@ -442,10 +427,7 @@ fn tracker(world: &World, defect: Defect, out: &mut Vec<Action>) {
             changes.tier_small = small;
             changes.status_change_unapproved = conflict == 1;
             changes.lane_overlap = conflict == 2;
-            out.push(Action::Input(
-                InputKind::Input(InputName::BranchChangesObserved),
-                changes,
-            ));
+            out.push(observed(changes));
         }
     }
     for head in world.pushed() {
@@ -456,36 +438,24 @@ fn tracker(world: &World, defect: Defect, out: &mut Vec<Action>) {
             let mut checks = input(world, InputName::PullRequestChecksCompleted);
             checks.head = Some(head);
             checks.run = run;
-            out.push(Action::Input(
-                InputKind::Input(InputName::PullRequestChecksCompleted),
-                checks,
-            ));
+            out.push(observed(checks));
         }
     }
     if let Some(head) = recorded {
         let mut review = input(world, InputName::PullRequestReviewSubmitted);
         review.head = Some(head);
         review.changes_requested = true;
-        out.push(Action::Input(
-            InputKind::Input(InputName::PullRequestReviewSubmitted),
-            review,
-        ));
+        out.push(observed(review));
         let mut merged = input(world, InputName::PullRequestMerged);
         merged.head = Some(head);
-        out.push(Action::Input(
-            InputKind::Input(InputName::PullRequestMerged),
-            merged,
-        ));
+        out.push(observed(merged));
         out.push(plain(world, InputName::PullRequestClosed));
     }
     if let Some(closed) = &world.model.closed {
         let mut reopened = input(world, InputName::PullRequestReopened);
         reopened.head = world.remote.or(Some(closed.pull_request.head));
         reopened.reopens_closed_pull_request = true;
-        out.push(Action::Input(
-            InputKind::Input(InputName::PullRequestReopened),
-            reopened,
-        ));
+        out.push(observed(reopened));
     }
     out.push(plain(world, InputName::IssueClosed));
     out.push(plain(world, InputName::TrackerBlockInvalid));

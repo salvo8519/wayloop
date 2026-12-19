@@ -10,7 +10,7 @@ use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{CyclePhase, EvidenceKind, HoldReason, RiskTier};
 
 use super::super::selection::{Outcome, outcome, select};
-use super::super::transitions::{InputKind, ResultInput, TransitionId, counts_a_turn};
+use super::super::transitions::{Effect, InputKind, ResultInput, TransitionId, counts_a_turn};
 use super::super::view::{IssueView, ItemState, ItemView};
 use super::environment::{Action, World, actions};
 use super::model::PERSON_GATES;
@@ -93,6 +93,23 @@ impl Configuration {
     }
 }
 
+/// A builder of the tests of the search and of its regressions: the initial world of
+/// `configuration` at `step`, its pull request opened, verified and pushed at H1, after `change`.
+pub(crate) fn at_h1(
+    configuration: Configuration,
+    step: wayloop_schemas::IssueStep,
+    change: impl FnOnce(&mut World),
+) -> World {
+    let mut world = configuration.initial();
+    let v = &mut world.model.view;
+    v.state = wayloop_schemas::state::IssueState::Step(step);
+    v.pull_request = Some(super::model::opened_at(super::model::H1));
+    v.verified_head = Some(super::model::H1);
+    world.remote = Some(super::model::H1);
+    change(&mut world);
+    world
+}
+
 /// A successor of a world by one action.
 pub(crate) struct Successor {
     /// The world reached.
@@ -154,25 +171,11 @@ pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<
             .view
             .holds
             .insert(HoldReason::ReconciliationRequired);
-        failures.extend(e2(&next));
-        return vec![Successor {
-            world: next,
-            row: None,
-            growth: false,
-            failures,
-            hits: [false; 2],
-        }];
+        return vec![plain_with(next, false, failures)];
     }
     let kind = refused.unwrap_or(on);
     let Some(step) = step_planted(source, kind, &world.model, input, defect) else {
-        failures.extend(e2(&next));
-        return vec![Successor {
-            world: next,
-            row: None,
-            growth: false,
-            failures,
-            hits: [false; 2],
-        }];
+        return vec![plain_with(next, false, failures)];
     };
     failures.extend(on_step(view, &step));
     let first = step.applied.first().map(|a| a.row.id);
@@ -188,13 +191,11 @@ pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<
         // The result of `pull_request` names the head of the remote branch after the step.
         next.remote = input.head;
     }
-    let ids: Vec<TransitionId> = step.applied.iter().map(|a| a.row.id).collect();
-    let grows = growth(world, &ids, input.step)
-        && !(defect == Defect::NothingPushed && ids == [TransitionId::I31]);
-    let lease =
-        ids.contains(&TransitionId::I31) && view.dispatch_open && defect != Defect::NothingPushed;
+    let turn = step.applied.iter().any(|a| a.row.id == TransitionId::I3)
+        && input.step.is_some_and(counts_a_turn);
+    let grows = turn || !step.counted.is_empty();
     let mut out = Vec::new();
-    for reached in counters(&next, &ids, input.step, lease) {
+    for reached in counters(&next, &step.counted, turn) {
         let mut f = failures.clone();
         f.extend(e2(&reached));
         out.push(Successor {
@@ -210,7 +211,12 @@ pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<
 
 /// A successor that applies no row.
 fn plain(world: World, growth: bool) -> Successor {
-    let failures = e2(&world);
+    plain_with(world, growth, Vec::new())
+}
+
+/// A successor that applies no row, with the `failures` found on the way and E2 on `world`.
+fn plain_with(world: World, growth: bool, mut failures: Vec<Failure>) -> Successor {
+    failures.extend(e2(&world));
     Successor {
         world,
         row: None,
@@ -220,56 +226,21 @@ fn plain(world: World, growth: bool) -> Successor {
     }
 }
 
-/// Whether the rows `ids` grow a counter: a turn (an executor step started, I3), an attempt
-/// (I11, I14, I19, I20, I52, and I31 when the lease closes a dispatch), a retry (I28) or an
-/// agent question (I27).
-fn growth(world: &World, ids: &[TransitionId], step: Option<wayloop_schemas::IssueStep>) -> bool {
-    let lease = ids.contains(&TransitionId::I31) && world.model.view.dispatch_open;
-    lease
-        || ids.iter().any(|id| {
-            matches!(
-                id,
-                TransitionId::I11
-                    | TransitionId::I14
-                    | TransitionId::I19
-                    | TransitionId::I20
-                    | TransitionId::I52
-                    | TransitionId::I28
-                    | TransitionId::I27
-            ) || (*id == TransitionId::I3 && step.is_some_and(counts_a_turn))
-        })
-}
-
-/// The worlds after a counter of the issue grows: below its limit it may stay below or reach it.
-fn counters(
-    next: &World,
-    ids: &[TransitionId],
-    step: Option<wayloop_schemas::IssueStep>,
-    lease: bool,
-) -> Vec<World> {
+/// The worlds after the counters of the issue grow, by the effects `counted` of the table and
+/// by a `turn`: below its limit a counter may stay below or reach it.
+fn counters(next: &World, counted: &[Effect], turn: bool) -> Vec<World> {
     let mut out = vec![next.clone()];
     let c = &next.model.view.counters;
     let mut flips: Vec<fn(&mut World)> = Vec::new();
-    let attempt = ids.iter().any(|id| {
-        matches!(
-            id,
-            TransitionId::I11
-                | TransitionId::I14
-                | TransitionId::I19
-                | TransitionId::I20
-                | TransitionId::I52
-        )
-    });
-    if (attempt || lease) && !c.attempts_at_limit {
+    if counted.contains(&Effect::AttemptPlusOne) && !c.attempts_at_limit {
         flips.push(|w| w.model.view.counters.attempts_at_limit = true);
     }
-    if ids.contains(&TransitionId::I28) && !c.retries_at_limit {
+    if counted.contains(&Effect::RetriesPlusOne) && !c.retries_at_limit {
         flips.push(|w| w.model.view.counters.retries_at_limit = true);
     }
-    if ids.contains(&TransitionId::I27) && !c.agent_questions_at_limit {
+    if counted.contains(&Effect::AgentQuestionsPlusOne) && !c.agent_questions_at_limit {
         flips.push(|w| w.model.view.counters.agent_questions_at_limit = true);
     }
-    let turn = ids.contains(&TransitionId::I3) && step.is_some_and(counts_a_turn);
     if turn && !c.turns_at_limit {
         flips.push(|w| w.model.view.counters.turns_at_limit = true);
     }
@@ -602,9 +573,9 @@ mod tests {
     /// At `pull_request` with a dispatch open, the pull request recorded at H1 and the head
     /// `verify` passed, H2, pushed: a push observed at H2 selects I21.
     fn dispatched_with_a_push() -> World {
-        world_at(IssueStep::PullRequest, |w| {
+        at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
+            w.model.view.checked_out = true;
             w.model.view.dispatch_open = true;
-            w.model.view.pull_request = Some(opened_at(H1));
             w.model.view.verified_head = Some(H2);
             w.remote = Some(H2);
         })
@@ -637,10 +608,9 @@ mod tests {
     fn e3_fails_on_a_merge_gate_opened_at_a_head_verify_never_checked() {
         // The pull request at H1, `verify` passed H2, which is not published: a green run at H1
         // selects I51; without its condition on `verified_head`, I16 opens the merge gate.
-        let world = world_at(IssueStep::PullRequest, |w| {
-            w.model.view.checked_out = false;
-            w.model.view.pull_request = Some(opened_at(H1));
+        let world = at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
             w.model.view.verified_head = Some(H2);
+            w.remote = None;
             w.model.view.items.clear();
             w.model.item_steps.clear();
         });
@@ -654,12 +624,8 @@ mod tests {
         // The pull request at H1, verified at H1, after its `pull_request` step, with an item
         // checked and not confirmed: a green run at H1 selects I54, which keeps the issue at
         // `pull_request`; I16 in its place opens the merge gate.
-        let world = world_at(IssueStep::PullRequest, |w| {
-            w.model.view.checked_out = false;
+        let world = at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
             w.model.view.pull_request_pass_completed = true;
-            w.model.view.pull_request = Some(opened_at(H1));
-            w.model.view.verified_head = Some(H1);
-            w.remote = Some(H1);
             if let Some(first) = w.model.view.items.first_mut() {
                 first.state = ItemState::Checked;
             }
@@ -696,11 +662,9 @@ mod tests {
         // loops `verify` and `pull_request` through a dispatch: the tier `small` with the paths
         // recorded at H1 skips `review`, so no turn grows. E5 finds it within depth 6; the table
         // as written has no loop through two states there.
-        let world = world_at(IssueStep::PullRequest, |w| {
-            w.model.view.pull_request = Some(opened_at(H1));
-            w.model.view.verified_head = Some(H1);
+        let world = at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
+            w.model.view.checked_out = true;
             w.model.view.changed_paths_at = Some(H1);
-            w.remote = Some(H1);
             w.model.view.items.clear();
             w.model.item_steps.clear();
         });

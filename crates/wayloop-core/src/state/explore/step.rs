@@ -325,6 +325,9 @@ pub(crate) struct Step {
     pub(crate) moved_before: bool,
     /// The holds of the issue before the input.
     pub(crate) holds_before: BTreeSet<HoldReason>,
+    /// The counter effects the step applied, in order (`attempt`, `retries`,
+    /// `agent_questions`); those of I31, I32 and I52 only under their clause.
+    pub(crate) counted: Vec<Effect>,
 }
 
 /// A defect planted in the model step, so that a property of T16 is seen to fail on it before
@@ -408,6 +411,7 @@ pub(crate) fn step_planted(
         problems: Vec::new(),
         removed: false,
         defect,
+        counted: Vec::new(),
     };
     let moved_before = run.shared_move_applies();
     let holds_before = model.view.holds.clone();
@@ -428,6 +432,7 @@ pub(crate) fn step_planted(
         problems: run.problems,
         moved_before,
         holds_before,
+        counted: run.counted,
     })
 }
 
@@ -576,9 +581,26 @@ struct Run {
     removed: bool,
     /// The defect planted in the step.
     defect: Defect,
+    /// The counter effects applied.
+    counted: Vec<Effect>,
 }
 
 impl Run {
+    /// Whether the effect `attempt` plus one of row `id` applies: for I31 when the expired lease
+    /// closes a dispatch (#359, decided by the maintainer on 2026-12-19), for I32 for the answer
+    /// `rebuild`, for I52 when the refuted item returns the issue to `build`; always otherwise.
+    fn counts_attempt(&self, id: TransitionId, input: &InputView, dispatch_open: bool) -> bool {
+        if id == TransitionId::I31 {
+            dispatch_open && self.defect != Defect::NothingPushed
+        } else if id == TransitionId::I32 {
+            rebuilds(input)
+        } else if id == TransitionId::I52 {
+            self.refuted_step(input) == Some(IssueStep::Build)
+        } else {
+            true
+        }
+    }
+
     /// The facts before a row.
     fn before(&self) -> Pre {
         let v = &self.model.view;
@@ -643,9 +665,8 @@ impl Run {
                 return TransitionId::I12;
             }
         }
-        let lease_at_limits = self.defect != Defect::NothingPushed
-            && selected.row.id == TransitionId::I31
-            && self.model.view.dispatch_open
+        let lease_at_limits = selected.row.id == TransitionId::I31
+            && self.counts_attempt(TransitionId::I31, input, self.model.view.dispatch_open)
             && self.model.view.counters.attempts_at_limit;
         if let (true, Some(i12)) = (lease_at_limits, i12) {
             // An expired lease of a dispatch at the limits of R27: I12 with I31 its failing row
@@ -1032,13 +1053,17 @@ impl Run {
                 self.model.no_unit_question_pending = false;
                 self.model.status_change_hold = false;
             }
-            // The counters stand where they are against their limits; no predicate and no row of
-            // one issue reads `pull_request_step_completed` in the model (I31 records the task
-            // transition it guards as a group).
-            Effect::AttemptPlusOne
-            | Effect::RetriesPlusOne
-            | Effect::AgentQuestionsPlusOne
-            | Effect::FailuresReset
+            // The counters stand where they are against their limits: the step reports the
+            // effects it applied, and the search decides whether a limit is reached.
+            Effect::AttemptPlusOne => {
+                if self.counts_attempt(id, input, pre.dispatch_open) {
+                    self.counted.push(effect);
+                }
+            }
+            Effect::RetriesPlusOne | Effect::AgentQuestionsPlusOne => self.counted.push(effect),
+            // No predicate and no row of one issue reads `pull_request_step_completed` in the
+            // model (I31 records the task transition it guards as a group).
+            Effect::FailuresReset
             | Effect::ReviewAbandoned
             | Effect::LeaseExtended
             | Effect::PullRequestStepCompleted => {}
@@ -1370,19 +1395,17 @@ impl Run {
         {
             return self.state == at(IssueStep::PullRequest);
         }
-        if *kind == <AttemptFailed as Payload>::KIND && id == TransitionId::I31 {
-            // An expired lease counts an attempt only when it closes a dispatch (#359).
-            return pre.dispatch_open && self.defect != Defect::NothingPushed;
-        }
-        if *kind == <AttemptFailed as Payload>::KIND && id == TransitionId::I32 {
-            return rebuilds(input);
+        if *kind == <AttemptFailed as Payload>::KIND
+            && matches!(
+                id,
+                TransitionId::I31 | TransitionId::I32 | TransitionId::I52
+            )
+        {
+            return self.counts_attempt(id, input, pre.dispatch_open);
         }
         if *kind == <ApprovalRecorded as Payload>::KIND && id == TransitionId::I32 {
             // Recorded by the removal of its hold (I32), never as a failing row of I12.
             return false;
-        }
-        if *kind == <AttemptFailed as Payload>::KIND && id == TransitionId::I52 {
-            return self.refuted_step(input) == Some(IssueStep::Build);
         }
         true
     }

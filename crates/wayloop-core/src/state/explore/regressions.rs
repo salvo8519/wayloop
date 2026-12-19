@@ -12,9 +12,9 @@ mod tests {
     use wayloop_schemas::state::IssueState;
 
     use super::super::environment::{Action, World};
-    use super::super::model::{H1, opened_at};
+    use super::super::model::H1;
     use super::super::properties::e2;
-    use super::super::search::{Configuration, successors};
+    use super::super::search::{Configuration, at_h1, successors};
     use super::super::step::Defect;
     use crate::state::transitions::{InputKind, TransitionId};
 
@@ -24,14 +24,10 @@ mod tests {
         // open and the pull request opened at H1, `pull_request_merged` at H1 took the issue to
         // `done` with the dispatch still open, against invariant 1. The maintainer decided on
         // 2026-12-19 that the merge cancels the open dispatch, as I34 does (R75).
-        let mut world: World = Configuration::all()[0].initial();
-        let v = &mut world.model.view;
-        v.state = IssueState::Step(IssueStep::PullRequest);
-        v.dispatch_open = true;
-        v.checked_out = true;
-        v.pull_request = Some(opened_at(H1));
-        v.verified_head = Some(H1);
-        world.remote = Some(H1);
+        let world = at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
+            w.model.view.dispatch_open = true;
+            w.model.view.checked_out = true;
+        });
         let mut merged = super::super::model::base_input(
             InputName::PullRequestMerged,
             world.source(),
@@ -51,16 +47,11 @@ mod tests {
     /// pull request at `verified_head` H1, pushed, the checklist empty, after `change`.
     fn waiting(change: impl FnOnce(&mut World)) -> World {
         let configuration = Configuration::all().into_iter().find(|c| c.checks).unwrap();
-        let mut world: World = configuration.initial();
-        let v = &mut world.model.view;
-        v.state = IssueState::Step(IssueStep::PullRequest);
-        v.pull_request = Some(opened_at(H1));
-        v.verified_head = Some(H1);
-        v.items.clear();
-        world.model.item_steps.clear();
-        world.remote = Some(H1);
-        change(&mut world);
-        world
+        at_h1(configuration, IssueStep::PullRequest, |w| {
+            w.model.view.items.clear();
+            w.model.item_steps.clear();
+            change(w);
+        })
     }
 
     #[test]

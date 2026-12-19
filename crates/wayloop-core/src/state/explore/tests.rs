@@ -2233,12 +2233,9 @@ fn answered(
         |i, n| {
             Dim::Heads.set(6 + 4 + 1, i, n);
             i.holds = BTreeSet::from([HoldReason::Question]);
-            n.input = InputName::Answer;
             n.hold = Some(HoldReason::Question);
             n.option = option;
-            if let Some(q) = n.question.as_mut() {
-                q.category = category;
-            }
+            answer_the(category, n);
             change(i, n);
         },
         |m| m.questions = vec![category],
