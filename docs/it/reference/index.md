@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: b36348c0bb95
+source_hash: 026d964bafea
 ---
 # Riferimento
 
@@ -107,7 +107,7 @@ La domanda di un gate di tipo `question` nomina, per la categoria `lane_overlap`
 blocco è registrata da `hold_removed`, con il motivo del blocco, il suo gate per una domanda e lo
 stato finale dell'issue dopo l'intero input, lo stesso per ogni rimozione di uno stesso input; la
 rimozione dell'ultimo blocco è seguita da `issue_unblocked`, che fa riprendere l'issue da quello
-stato.
+stato e non ripete il motivo del blocco.
 
 Una versione, una volta rilasciata, cambia solo in modo additivo: un nuovo membro facoltativo
 di input, un nuovo membro di output, un nuovo valore di `enum`. Ogni altra modifica è una nuova

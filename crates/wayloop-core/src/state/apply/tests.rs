@@ -218,7 +218,7 @@ fn every_kind() -> Vec<(&'static str, Value, Value)> {
         (
             "issue_unblocked",
             none.clone(),
-            json!({"removed": "turn_limit", "resumed_at": "build"}),
+            json!({"resumed_at": "build"}),
         ),
         ("lease_renewed", command(), json!({})),
         (
@@ -1133,7 +1133,7 @@ fn each_hold_removed_is_removed_by_its_event_while_other_holds_remain() {
     script.push((
         "issue_unblocked",
         observed(701),
-        json!({"removed": "stopped_by_person", "resumed_at": "claim"}),
+        json!({"resumed_at": "claim"}),
     ));
     let state = folded(&numbered(&script));
     assert!(issue(&state).holds.is_empty());
@@ -1169,7 +1169,7 @@ fn overlap_answered(option: &str) -> State {
     script.push((
         "issue_unblocked",
         observed(800),
-        json!({"removed": "question", "resumed_at": "claim"}),
+        json!({"resumed_at": "claim"}),
     ));
     folded(&numbered(&script))
 }
@@ -1278,7 +1278,7 @@ fn the_answer_to_the_question_of_i46_leaves_the_issue_at_pull_request() {
     script.push((
         "issue_unblocked",
         observed(950),
-        json!({"removed": "question", "resumed_at": "pull_request"}),
+        json!({"resumed_at": "pull_request"}),
     ));
     let state = folded(&numbered(&script));
     let i = issue(&state);

@@ -1533,11 +1533,11 @@ impl Rules for HoldRemoved {
 }
 
 /// `issue_unblocked`: the last hold of the issue of the header was removed (SPEC-0002, Holds).
+/// The reason of that hold is in the `hold_removed` before it, the one source of every removal,
+/// so this event does not repeat it (#48, decided by the orchestrator on 2026-12-19).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct IssueUnblocked {
-    /// The reason of the hold removed.
-    pub removed: HoldReason,
-    /// The state the issue resumes at.
+    /// The state the issue resumes at, the `issue_state` of the last `hold_removed` (R31).
     pub resumed_at: IssueState,
 }
 

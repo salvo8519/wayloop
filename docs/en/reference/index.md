@@ -103,7 +103,8 @@ whose active work the changed paths overlap and the overlapping `paths`, at leas
 refused for any other category. Every removal of a hold is recorded by `hold_removed`, with the
 reason of the hold, its gate for a question, and the final state of the issue after the whole
 input, the same for every removal of one input; the removal of the last hold is followed by
-`issue_unblocked`, which resumes the issue at that state.
+`issue_unblocked`, which resumes the issue at that state and does not repeat the reason of
+the hold.
 
 A version, once released, changes only additively: a new optional input member, a new output
 member, a new `enum` value. Any other change is a new version, published beside the earlier

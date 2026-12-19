@@ -387,10 +387,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
             "hold_removed",
             json!({"reason": "executor_failure", "issue_state": "build"}),
         ),
-        (
-            "issue_unblocked",
-            json!({"removed": "executor_failure", "resumed_at": "pull_request"}),
-        ),
+        ("issue_unblocked", json!({"resumed_at": "pull_request"})),
         ("lease_renewed", json!({})),
         (
             "ledger_created",
@@ -2539,4 +2536,18 @@ fn the_codes_of_the_checklist_and_of_the_audit_have_their_found_shapes() {
     assert_eq!(below.found(), Some(&json!(2)));
     let limit = QUESTION_LIMIT.error("Limit.", at, Reason::Range, &Questions::new(3));
     assert_eq!(limit.found(), Some(&json!(3)));
+}
+
+#[test]
+fn issue_unblocked_does_not_repeat_the_reason_of_the_last_hold_removed() {
+    // #48, decided by the orchestrator on 2026-12-19: the reason of the last hold is in its
+    // `hold_removed`, the one source of every removal, so `issue_unblocked` has no `removed`.
+    let document = event(
+        "issue_unblocked",
+        json!({"removed": "executor_failure", "resumed_at": "build"}),
+    );
+    assert_eq!(
+        found(&errors(&contract("issue_unblocked"), &document)),
+        [("/payload/removed".to_owned(), Reason::UnknownField)]
+    );
 }

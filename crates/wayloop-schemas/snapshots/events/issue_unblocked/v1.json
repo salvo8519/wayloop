@@ -30,20 +30,6 @@
       ],
       "type": "string"
     },
-    "HoldReason": {
-      "description": "Why an issue is held, `hold_reason` (SPEC-0002, Holds): an issue is blocked while its set of holds is not empty, and keeps its state. It serialises as its identifier.\n\n- `question`: A question gate of the issue is pending; removed by its answer (G4) or by the withdrawal of its gate.\n- `turn_limit`: The issue used every turn of `limits.turns_per_issue` (R28).\n- `executor_failure`: The executor failed beyond its retries (I29).\n- `pull_request_closed`: The pull request of the issue was closed without a merge (I25).\n- `reconciliation_required`: An observation is not consistent with the state of the issue (R32).\n- `stopped_by_person`: A person stopped the issue (I33, or the answer `stop`).\n- `stopped_by_policy`: A question `repeated_failure` was waived with the resolution `stop` (G7, R62); removed by an approver, with the effect of the answer `retry`.\n- `awaiting_valid_block`: A question `invalid_tracker_block` that names the issue was waived with the resolution `no_answer` (G7, R62); removed by a later valid `plan_observed` of the item or by an approver.",
-      "enum": [
-        "question",
-        "turn_limit",
-        "executor_failure",
-        "pull_request_closed",
-        "reconciliation_required",
-        "stopped_by_person",
-        "stopped_by_policy",
-        "awaiting_valid_block"
-      ],
-      "type": "string"
-    },
     "IssueState": {
       "description": "The state of the issue cycle of one issue, `issue_state` (SPEC-0002, Issue cycle): `open`, then each step of the cycle in order, from `claim` to `merge`, then the terminal `done` or `superseded`. It is not the status of the task artifact; `blocked` is not a value, since an issue is blocked while its set of holds is not empty.\n\n- `open`: Planned, never claimed.\n- `claim`: First checkout in progress: branch and worktree being prepared.\n- `reanalysis`: The issue, story, specification and code are read again.\n- `counter_review`: A second agent looks for gaps; every objection ends in a ruling or a question.\n- `checklist`: The checklist is generated from the specification and published.\n- `build`: Tests where they pay, then the code.\n- `verify`: Deterministic checks decide.\n- `review`: Verifiers by risk tier, one dispatch per lens, none of them the implementer or the counter-reviewer (R8, R11, R49).\n- `pull_request`: The pull request is opened or updated, then its required checks run.\n- `merge`: Approval state: the merge gate is pending, approved or waived; the merge is awaited.\n- `done`: Closing pull request merged; terminal.\n- `superseded`: Task superseded; terminal.",
       "enum": [
@@ -64,19 +50,14 @@
     },
     "IssueUnblocked": {
       "additionalProperties": false,
-      "description": "`issue_unblocked`: the last hold of the issue of the header was removed (SPEC-0002, Holds).",
+      "description": "`issue_unblocked`: the last hold of the issue of the header was removed (SPEC-0002, Holds). The reason of that hold is in the `hold_removed` before it, the one source of every removal, so this event does not repeat it (#48, decided by the orchestrator on 2026-12-19).",
       "properties": {
-        "removed": {
-          "$ref": "#/$defs/HoldReason",
-          "description": "The reason of the hold removed."
-        },
         "resumed_at": {
           "$ref": "#/$defs/IssueState",
-          "description": "The state the issue resumes at."
+          "description": "The state the issue resumes at, the `issue_state` of the last `hold_removed` (R31)."
         }
       },
       "required": [
-        "removed",
         "resumed_at"
       ],
       "type": "object"
