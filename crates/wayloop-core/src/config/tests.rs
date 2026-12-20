@@ -228,9 +228,10 @@ fn the_input_hash_of_config_show_never_depends_on_the_value_of_a_variable() {
     let other = run(json!({"WAYLOOP_LIMITS_SAME_FAILURE": "4"}));
     assert_eq!(hash(&four), hash(&seven));
     assert_ne!(hash(&four), hash(&other));
-    let secret = run(json!({"WAYLOOP_LIMITS_TURNZ_PER_ISSUE": "x9secret"}));
-    assert!(!secret.contains("x9secret"), "{secret}");
-    assert!(secret.contains("config_variable_unknown"), "{secret}");
+    // The assertions print no envelope: a failure must not write the value it checks for.
+    let unknown = run(json!({"WAYLOOP_LIMITS_TURNZ_PER_ISSUE": "x9value"}));
+    assert!(!unknown.contains("x9value"));
+    assert!(unknown.contains("config_variable_unknown"));
     // Another command hashes its input as given.
     let given = json!({"environment": {"A": "b"}});
     let unchanged = crate::command::hashed(Command::Version, &given);
