@@ -1037,7 +1037,8 @@ mod projection {
             .and_then(|i| i.awaited_lane.as_ref());
         let awaited_free =
             awaited.is_none_or(|name| all.iter().filter(|lane| lane.name == *name).all(free));
-        let lane_free = lanes.first().is_some_and(|lane| free(lane)) && awaited_free;
+        // An issue in no lane is reported by `not_in_lane` alone, never as busy.
+        let lane_free = lanes.iter().all(|lane| free(lane)) && awaited_free;
         Readiness {
             task_approved: APPROVED.contains(&task.status),
             plan_approved: epic.is_none_or(|e| status_in(state, e, &APPROVED))

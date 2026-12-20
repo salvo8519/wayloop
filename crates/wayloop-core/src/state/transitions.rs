@@ -1420,7 +1420,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::If(WITHOUT_PULL_REQUEST, RELEASED_BY_R88),
         ],
         // The release of R88 at the hold, with no pull request (AC31; #48, decided by the
-        // maintainer on 2026-12-19).
+        // orchestrator on 2026-12-19, pending the maintainer's approval of the pull request).
         records: &[
             ev!(IssueBlocked),
             Record::If(WITHOUT_PULL_REQUEST, RELEASE_OF_R88),

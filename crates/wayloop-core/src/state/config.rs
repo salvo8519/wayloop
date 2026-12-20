@@ -450,8 +450,9 @@ pub fn policy_errors(
     errors
 }
 
-/// R19: the paths of two areas that overlap, each pair once, `area_paths_overlap` at the later path
-/// with both paths in `pointers`. The patterns are prefixes (M1); they are sorted once, and each is
+/// R19: the paths of two areas that overlap: for each path inside a path of another area, one
+/// `area_paths_overlap` at that path, with the nearest such path of another area and itself in
+/// `pointers`. The patterns are prefixes (M1); they are sorted once, and each is
 /// compared with the prefixes before it that still contain it, held in a stack, so that the work
 /// is linear in the number of paths beyond the sort. Two paths of one area may nest.
 fn overlapping_areas(areas: &[PolicyArea]) -> Vec<Error> {

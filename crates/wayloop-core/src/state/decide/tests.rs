@@ -1015,3 +1015,28 @@ fn r19_without_an_active_sprint_each_area_of_the_policy_is_a_lane() {
     assert_eq!(codes(&errors), ["lane_busy"]);
     assert_eq!(errors[0]["found"], 13);
 }
+
+#[test]
+fn ac18_an_issue_outside_every_lane_is_refused_with_not_in_lane_alone() {
+    for sprint in [true, false] {
+        let mut items = items();
+        items[5]["area"] = json!("docs");
+        let mut ledger = ready_with(&items, &[]);
+        if !sprint {
+            ledger.state.plan.sprint = None;
+            if let Some(sprint) = ledger.state.plan.sprint.as_mut() {
+                sprint.lanes.clear();
+            }
+        } else if let Some(sprint) = ledger.state.plan.sprint.as_mut() {
+            for lane in &mut sprint.lanes {
+                lane.issues.retain(|n| *n != number(ISSUE));
+            }
+        }
+        let input = claim(&mut ledger, SESSION_A);
+        assert_eq!(
+            codes(&refusal(&ledger, &input)),
+            ["not_in_lane"],
+            "sprint {sprint}"
+        );
+    }
+}

@@ -723,7 +723,8 @@ fn check_world(base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) 
                 Ok(_) => Vec::new(),
                 Err(report) => report.errors().map(|e| e.code().id().to_owned()).collect(),
             };
-            if !codes.iter().any(|c| c == "entry_checklist_incomplete") {
+            let incomplete = super::super::guards::GuardId::EntryChecklistComplete.code();
+            if !codes.iter().any(|c| c == incomplete.id()) {
                 note(
                     &mut out.report,
                     &path,
