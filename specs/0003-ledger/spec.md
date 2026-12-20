@@ -694,8 +694,9 @@ unsupported.
   (SPEC-0006 R5).
 - Between processes, such as two `wayloop` commands in two worktrees, the MCP server and an
   unattended run, the writer takes an exclusive whole-file lock on `ledger.lock` for each write:
-  `flock` on Linux and macOS, `LockFileEx` on Windows, taken with `File::lock` of the Rust
-  standard library, which needs Rust 1.89, the minimum supported version (#50, decided by the
+  `flock` on Linux and macOS, `LockFileEx` on Windows, taken with `File::try_lock` of the Rust
+  standard library, tried again with growing pauses until `lock_timeout_seconds` has passed,
+  which needs Rust 1.89, the minimum supported version (#50, decided by the
   maintainer on 2026-12-20). Record locks of `fcntl` are not used,
   because a process loses them when it closes any descriptor of the file. Under the lock the
   writer reads the tail, repairs a torn tail (R20), verifies and folds every event appended
