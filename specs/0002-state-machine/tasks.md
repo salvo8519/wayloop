@@ -265,7 +265,7 @@ request of each task (plan rule 8; #471).
 
 ## Step 7: the writer in the runtime (#50, part 3)
 
-- [ ] **T9 Write the ledger through one locked writer behind a storage interface**
+- [x] **T9 Write the ledger through one locked writer behind a storage interface**
   - Covers: SPEC-0003 R1, R18 to R20, R24, R27, R28, R52, R62, R63, section One writer and concurrency, section Storage (segments, quarantine of a torn tail, genesis by rename); SPEC-0002 R41 (under the lock), R59; the acceptance criteria of T9 in `plan.md`; the lease part of #162.; SPEC-0004 AC39, a stale `expected_revision` refused with `revision_stale` and nothing appended, a missing one refused with `missing`, and the exceptions of SPEC-0002 section Revisions (SPEC-0004 plan, PQ1; #54, decided by the maintainer on 2026-12-13). Issue: closes #50.
   - Files: `crates/wayloop-runtime/src/ledger/{mod,storage,lock,writer,loader}.rs`, `Cargo.toml` (the minimum supported Rust version 1.89, for the lock `File::lock` of the standard library, with no crate; #50, decided by the maintainer on 2026-12-20), `crates/wayloop-runtime/tests/`, `.github/workflows/ci.yml` (AC13 on Linux, macOS and Windows), `docs/en/concepts/architecture.md` and its Italian edition, `changes/`.
   - Tests first: one test per AC of T9; the test storage injects a failure at every operation and an interruption at every byte of an append (AC48, AC65); AC13 with the test binary and the append path it names.
