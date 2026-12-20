@@ -13,6 +13,24 @@ use wayloop_core::ledger::verify::EventSchemas;
 
 use crate::ledger::{Operation, Storage};
 
+/// The bytes of the example `name` of SPEC-0003, `specs/0003-ledger/examples/<name>`, read when
+/// the test runs: a crate embeds no file outside its folder (ADR 0030).
+///
+/// # Panics
+///
+/// When the example cannot be read: a test stops there.
+#[must_use]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a helper of tests stops at the line that failed"
+)]
+pub fn example(name: &str) -> Vec<u8> {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../specs/0003-ledger/examples")
+        .join(name);
+    std::fs::read(examples).unwrap()
+}
+
 /// The schemas of the event kinds, loaded once for every test of a binary.
 ///
 /// # Panics

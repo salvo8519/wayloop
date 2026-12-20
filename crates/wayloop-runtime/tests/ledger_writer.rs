@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -19,7 +20,7 @@ use wayloop_runtime::ledger::writer::{
 };
 use wayloop_runtime::ledger::{Failure, Files, Operation, Storage};
 use wayloop_runtime::test_support::TempProject;
-use wayloop_runtime::test_support::ledger::{Fault, Memory, object, schemas};
+use wayloop_runtime::test_support::ledger::{Fault, Memory, example, object, schemas};
 use wayloop_schemas::event::Seq;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::hash::{Revision, Sha256};
@@ -27,11 +28,9 @@ use wayloop_schemas::state::Integrity;
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::SessionId;
 
-const VALID: &[u8] = include_bytes!("../../../specs/0003-ledger/examples/ledger.valid.jsonl");
-const TORN: &[u8] =
-    include_bytes!("../../../specs/0003-ledger/examples/ledger.torn-tail.invalid.jsonl");
-const EDITED: &[u8] =
-    include_bytes!("../../../specs/0003-ledger/examples/ledger.edited-line.invalid.jsonl");
+static VALID: LazyLock<Vec<u8>> = LazyLock::new(|| example("ledger.valid.jsonl"));
+static TORN: LazyLock<Vec<u8>> = LazyLock::new(|| example("ledger.torn-tail.invalid.jsonl"));
+static EDITED: LazyLock<Vec<u8>> = LazyLock::new(|| example("ledger.edited-line.invalid.jsonl"));
 
 /// The first segment, relative to the folder `wayloop`.
 const SEGMENT: &str = "ledger/000000000000.jsonl";
@@ -79,7 +78,7 @@ fn writer(memory: &Memory) -> Writer<'static, Memory> {
 /// The ledger of the valid fixture, in memory.
 fn valid() -> Memory {
     let memory = Memory::new();
-    memory.put(SEGMENT, VALID);
+    memory.put(SEGMENT, &VALID);
     memory
 }
 
@@ -297,7 +296,7 @@ fn ac14_a_retry_is_answered_before_its_revision_and_a_stale_revision_appends_not
 #[test]
 fn ac15_a_reader_ignores_a_torn_tail_and_the_writer_quarantines_it() {
     let memory = Memory::new();
-    memory.put(SEGMENT, TORN);
+    memory.put(SEGMENT, &TORN);
     let before = ledger_files(&memory);
     let loader = load(&memory, schemas()).unwrap();
     assert_eq!(loader.loaded().chain().last().unwrap().seq, Seq::new(22));
@@ -355,7 +354,7 @@ fn ac15_a_malformed_line_that_is_not_the_last_is_reported_and_nothing_moves() {
 #[test]
 fn a_broken_ledger_refuses_every_append() {
     let memory = Memory::new();
-    memory.put(SEGMENT, EDITED);
+    memory.put(SEGMENT, &EDITED);
     let before = ledger_files(&memory);
     let failure = writer(&memory).write(&ts(NOW), &end(1, None)).unwrap_err();
     assert!(
@@ -506,7 +505,7 @@ fn ac63_every_file_operation_of_the_writer_goes_through_the_storage() {
         Created::Created
     );
     let torn = Memory::new();
-    torn.put(SEGMENT, TORN);
+    torn.put(SEGMENT, &TORN);
     writer(&torn).write(&ts(NOW), &end(1, None)).unwrap();
     replace(&torn, "state.yaml", b"{}\n").unwrap();
     let calls: Vec<_> = memory.calls().into_iter().chain(torn.calls()).collect();
@@ -626,7 +625,7 @@ fn torn_bytes() -> &'static [u8] {
 fn ac65_a_repair_interrupted_after_any_operation_keeps_the_torn_bytes_and_ends_recorded() {
     for at in 0.. {
         let memory = Memory::new();
-        memory.put(SEGMENT, TORN);
+        memory.put(SEGMENT, &TORN);
         memory.inject(Fault::Fail(at));
         let first = writer(&memory).write(&ts(NOW), &Fake::default());
         if !memory.died() {

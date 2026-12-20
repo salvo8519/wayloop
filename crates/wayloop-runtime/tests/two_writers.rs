@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use std::env;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -25,13 +26,13 @@ use wayloop_runtime::ledger::loader::{Loader, load};
 use wayloop_runtime::ledger::writer::{self, Engine, Options, Outcome, Writer};
 use wayloop_runtime::ledger::{Files, Storage, root};
 use wayloop_runtime::test_support::TempProject;
-use wayloop_runtime::test_support::ledger::{object, schemas};
+use wayloop_runtime::test_support::ledger::{example, object, schemas};
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::SessionId;
 
-const VALID: &[u8] = include_bytes!("../../../specs/0003-ledger/examples/ledger.valid.jsonl");
+static VALID: LazyLock<Vec<u8>> = LazyLock::new(|| example("ledger.valid.jsonl"));
 
 /// The renewals each process sends.
 const RENEWALS: usize = 1_000;
@@ -114,7 +115,10 @@ fn set_up(storage: &Files) -> usize {
         .create(&layout::segment(wayloop_schemas::event::Seq::new(0)))
         .unwrap();
     storage
-        .append(&layout::segment(wayloop_schemas::event::Seq::new(0)), VALID)
+        .append(
+            &layout::segment(wayloop_schemas::event::Seq::new(0)),
+            &VALID,
+        )
         .unwrap();
     let mut events = Vec::new();
     for (index, lane) in LANES.into_iter().enumerate() {
