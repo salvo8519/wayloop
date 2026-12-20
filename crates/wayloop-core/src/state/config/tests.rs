@@ -487,3 +487,32 @@ fn r37_of_spec_0003_a_budget_below_256_tokens_is_refused() {
     let pointers: Vec<String> = refused(run(&c)).into_iter().map(|e| e.2).collect();
     assert_eq!(pointers, ["/ledger_budgets/handover"]);
 }
+
+#[test]
+fn r19_two_areas_whose_paths_overlap_are_refused_with_area_paths_overlap() {
+    let area = |name: &str, paths: &[&str]| {
+        serde_json::from_value(json!({"name": name, "paths": paths, "tier": "small"})).unwrap()
+    };
+    let c = with_policy(|p| {
+        p.areas = vec![
+            area("core", &["src/", "tests/"]),
+            area("docs", &["docs/"]),
+            area("engine", &["src/state/"]),
+        ];
+    });
+    let errors = report_of(run(&c));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["code"], "area_paths_overlap");
+    assert_eq!(errors[0]["reason"], "conflict");
+    assert_eq!(
+        errors[0]["pointers"],
+        json!(["/policy/areas/0/paths/0", "/policy/areas/2/paths/0"])
+    );
+    let c = with_policy(|p| {
+        p.areas = vec![
+            area("core", &["src/", "src/state/"]),
+            area("docs", &["docs/"]),
+        ];
+    });
+    assert!(run(&c).is_ok(), "the paths of one area may nest");
+}

@@ -399,6 +399,7 @@ pub fn policy_errors(
             }
         }
     }
+    errors.extend(overlapping_areas(&policy.areas));
     let waived_at = at(&["policy", "waived_gates"]);
     let kept_at = at(&["policy", "kept_gates"]);
     let passed = entry_errors(waived, kept, enabled, &mut errors);
@@ -438,6 +439,53 @@ pub fn policy_errors(
     errors.extend(unordered(
         profile, &passed, kept, waived, &waived_at, &kept_at,
     ));
+    errors
+}
+
+/// R19: the paths of two areas that overlap, each pair once, `area_paths_overlap` at the later path
+/// with both paths in `pointers`. The patterns are prefixes (M1); they are sorted once, and each is
+/// compared with the prefixes before it that still contain it, held in a stack, so that the work
+/// is linear in the number of paths beyond the sort. Two paths of one area may nest.
+fn overlapping_areas(areas: &[PolicyArea]) -> Vec<Error> {
+    let mut paths: Vec<(&str, usize, usize)> = areas
+        .iter()
+        .enumerate()
+        .flat_map(|(a, area)| {
+            area.paths
+                .iter()
+                .enumerate()
+                .map(move |(p, path)| (path.as_str(), a, p))
+        })
+        .collect();
+    paths.sort_unstable();
+    let pointer = |a: usize, p: usize| {
+        at(&["policy", "areas"])
+            .join_index(a)
+            .join("paths")
+            .join_index(p)
+    };
+    let mut errors = Vec::new();
+    let mut open: Vec<(&str, usize, usize)> = Vec::new();
+    for (path, a, p) in paths {
+        while open
+            .last()
+            .is_some_and(|(prefix, _, _)| !path.starts_with(prefix))
+        {
+            open.pop();
+        }
+        if let Some((_, oa, op)) = open.iter().rev().find(|(_, oa, _)| *oa != a) {
+            errors.push(
+                Error::new(
+                    codes::AREA_PATHS_OVERLAP,
+                    "The paths of two areas overlap, so a changed path has two tiers.",
+                    pointer(a, p),
+                    Reason::Conflict,
+                )
+                .with_pointers([pointer(*oa, *op), pointer(a, p)]),
+            );
+        }
+        open.push((path, a, p));
+    }
     errors
 }
 
