@@ -998,3 +998,20 @@ fn b1_lane_busy_names_the_issue_that_occupies_the_awaited_lane() {
     assert_eq!(errors[0]["code"], "lane_busy");
     assert_eq!(errors[0]["found"], 13);
 }
+
+#[test]
+fn r19_without_an_active_sprint_each_area_of_the_policy_is_a_lane() {
+    // Q5 of SPEC-0002 (decided by the maintainer on 2026-11-17): with no sprint, the issue is in
+    // the lane of its area, free while no other issue of that area occupies it.
+    let mut ledger = ready();
+    ledger.state.plan.sprint = None;
+    ledger.session(SESSION_B, "agent-2", "codex");
+    let mut other = claim(&mut ledger, SESSION_B);
+    other.issue = Some(number(13));
+    let events = accepted(&mut ledger, &other);
+    assert_eq!(events[0].kind.id(), "checkout_acquired");
+    let input = claim(&mut ledger, SESSION_A);
+    let errors = refusal(&ledger, &input);
+    assert_eq!(codes(&errors), ["lane_busy"]);
+    assert_eq!(errors[0]["found"], 13);
+}

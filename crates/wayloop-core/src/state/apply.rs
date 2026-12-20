@@ -55,7 +55,7 @@ use super::rules::Cycle;
 use super::selectors::SelectorId;
 use super::transitions::Effect;
 use super::view::{
-    Answer, AnswerOption, HeldQuestion, InputView, ItemState, ItemView, lane_occupied,
+    Answer, AnswerOption, HeldQuestion, InputView, ItemState, ItemView, lane_occupied, lanes,
 };
 
 /// Applies `event` to `state` (R1): the state after the event.
@@ -746,16 +746,13 @@ impl State {
         }
     }
 
-    /// R89: in each lane of the sprint that lists the issue, once no issue occupies the lane,
+    /// R89: in each lane (of the sprint, or of an area without one) that lists the issue, once no issue occupies the lane,
     /// `lane_yielded` of the first yielding issue of the lane, by issue number, is cleared. The
     /// scan reads every lane of the sprint once to find those that list the issue, then the
     /// issues of those lanes: linear in the size of the sprint, for each event of an issue.
     fn yielded_lanes_freed(&mut self, number: IssueNumber) {
-        let Some(sprint) = self.plan.sprint.as_ref() else {
-            return;
-        };
         let mut freed = Vec::new();
-        for lane in sprint.lanes.iter().filter(|l| l.issues.contains(&number)) {
+        for lane in lanes(self).iter().filter(|l| l.issues.contains(&number)) {
             let occupied = lane_occupied(self, lane, None);
             let first = lane
                 .issues

@@ -500,13 +500,10 @@ fn task_of<'s>(context: &Context<'s>) -> Option<&'s wayloop_schemas::event::mach
 fn occupant(context: &Context<'_>) -> Option<IssueNumber> {
     let state = context.state;
     let awaited = context.issue.awaited_lane.as_ref();
-    state
-        .plan
-        .sprint
-        .iter()
-        .flat_map(|s| s.lanes.iter())
+    super::view::lanes(state)
+        .into_iter()
         .filter(|lane| lane.issues.contains(&context.number) || Some(&lane.name) == awaited)
-        .flat_map(|lane| lane.issues.iter().copied())
+        .flat_map(|lane| lane.issues)
         .find(|other| {
             *other != context.number
                 && state

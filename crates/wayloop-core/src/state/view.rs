@@ -735,7 +735,9 @@ pub fn project_input(
     out
 }
 
-pub(super) use projection::{entry_checklist_missing, lane_occupied, occupies_lane, view_of};
+pub(super) use projection::{
+    entry_checklist_missing, lane_occupied, lanes, occupies_lane, view_of,
+};
 
 /// The computations of the projection.
 mod projection {
@@ -1015,11 +1017,9 @@ mod projection {
             .iter()
             .flatten()
             .all(|cited| status_in(state, cited.spec.as_str(), &SPECIFIED));
-        let lanes: Vec<_> = state
-            .plan
-            .sprint
+        let all = lanes(state);
+        let lanes: Vec<_> = all
             .iter()
-            .flat_map(|s| s.lanes.iter())
             .filter(|lane| lane.issues.contains(&number))
             .collect();
         let area_known = state
@@ -1035,15 +1035,8 @@ mod projection {
             .issues
             .get(&number)
             .and_then(|i| i.awaited_lane.as_ref());
-        let awaited_free = awaited.is_none_or(|name| {
-            state
-                .plan
-                .sprint
-                .iter()
-                .flat_map(|s| s.lanes.iter())
-                .filter(|lane| lane.name == *name)
-                .all(free)
-        });
+        let awaited_free =
+            awaited.is_none_or(|name| all.iter().filter(|lane| lane.name == *name).all(free));
         let lane_free = lanes.first().is_some_and(|lane| free(lane)) && awaited_free;
         Readiness {
             task_approved: APPROVED.contains(&task.status),
@@ -1086,6 +1079,43 @@ mod projection {
             missing.push("depends_on");
         }
         missing
+    }
+
+    /// The lanes of the plan (section Ready work and lanes): the lanes of the active sprint, or,
+    /// with no active sprint, one lane per area of the recorded policy, named after the area,
+    /// with its paths and the issues whose task names it (Q5, decided by the maintainer on
+    /// 2026-11-17), so that an issue is ready without a sprint. The one source of the lanes that
+    /// readiness, R85, R89 and invariant 5 read.
+    pub(in super::super) fn lanes(state: &State) -> Vec<wayloop_schemas::event::machine::Lane> {
+        if let Some(sprint) = &state.plan.sprint {
+            return sprint.lanes.clone();
+        }
+        let Some(policy) = state.policy.as_ref() else {
+            return Vec::new();
+        };
+        policy
+            .rules
+            .areas
+            .items()
+            .iter()
+            .map(|area| wayloop_schemas::event::machine::Lane {
+                name: ToolName::new(area.name.as_str()),
+                paths: area.paths.clone(),
+                issues: state
+                    .plan
+                    .tasks
+                    .iter()
+                    .filter(|(_, id)| {
+                        state
+                            .plan
+                            .items
+                            .get(*id)
+                            .is_some_and(|t| t.area.as_ref() == Some(&area.name))
+                    })
+                    .map(|(n, _)| *n)
+                    .collect(),
+            })
+            .collect()
     }
 
     /// Whether an issue of `lane` other than `except` occupies it (section Ready work and lanes):
