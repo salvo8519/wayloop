@@ -270,7 +270,7 @@ request of each task (plan rule 8; #471).
   - Files: `crates/wayloop-runtime/src/ledger/{mod,storage,lock,writer,loader}.rs`, `crates/wayloop-runtime/Cargo.toml` (lock crate, if one is needed, under `docs/en/project/dependencies.md`), `crates/wayloop-runtime/tests/`, `.github/workflows/ci.yml` (AC13 on Linux, macOS and Windows), `docs/en/concepts/architecture.md` and its Italian edition, `changes/`.
   - Tests first: one test per AC of T9; the test storage injects a failure at every operation and an interruption at every byte of an append (AC48, AC65); AC13 with the test binary and the append path it names.
   - Verification: TDD, property test, end-to-end (AC13).
-  - Depends on: T8. Security review if a dependency is added.
+  - Depends on: T6a for the revision check of R41; T8 is not a predecessor (#50, decided by the maintainer on 2026-12-19). Security review if a dependency is added.
   - Size: M. Maintainer (crates).
 
 ## Step 8: replay, projection and a golden ledger (#51, part 1)
