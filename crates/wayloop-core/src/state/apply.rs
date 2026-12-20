@@ -194,11 +194,11 @@ impl State {
                 self.close_gate(&withdrawn.gate, GateState::Withdrawn, moved);
             }
             EventPayload::GateWaived(waived) => {
-                if waived.kind == GateKind::Merge {
-                    if let Some(i) = self.issue_mut(issue) {
-                        i.merge_gate = MergeGate::Passed;
-                        move_to(i, IssueState::Step(IssueStep::Merge));
-                    }
+                if waived.kind == GateKind::Merge
+                    && let Some(i) = self.issue_mut(issue)
+                {
+                    i.merge_gate = MergeGate::Passed;
+                    move_to(i, IssueState::Step(IssueStep::Merge));
                 }
             }
             EventPayload::QuestionAnswered(answered) => self.question_answered(issue, answered),
@@ -299,10 +299,10 @@ impl State {
                 }
             }
             EventPayload::PullRequestSynchronized(synchronized) => {
-                if let Some(i) = self.issue_mut(issue) {
-                    if i.pull_request.is_some() {
-                        moved_head(i, &synchronized.head_sha);
-                    }
+                if let Some(i) = self.issue_mut(issue)
+                    && i.pull_request.is_some()
+                {
+                    moved_head(i, &synchronized.head_sha);
                 }
             }
             EventPayload::PullRequestChecksCompleted(completed) => {
@@ -311,14 +311,14 @@ impl State {
                 }
             }
             EventPayload::PullRequestClosed(_) => {
-                if let Some(i) = self.issue_mut(issue) {
-                    if let Some(pull_request) = i.pull_request.take() {
-                        let checks = std::mem::take(&mut i.checks);
-                        i.closed_pull_request = Some(ClosedPullRequest {
-                            pull_request,
-                            checks,
-                        });
-                    }
+                if let Some(i) = self.issue_mut(issue)
+                    && let Some(pull_request) = i.pull_request.take()
+                {
+                    let checks = std::mem::take(&mut i.checks);
+                    i.closed_pull_request = Some(ClosedPullRequest {
+                        pull_request,
+                        checks,
+                    });
                 }
             }
             EventPayload::PullRequestReopened(reopened) => {
@@ -381,18 +381,23 @@ impl State {
         if super::revision::touches_project(&event.kind) {
             self.project_touched = Some(event.seq);
         }
-        if let Some(session) = &event.session {
-            if super::revision::touches_session(&event.kind) {
-                self.session_touched.insert(session.clone(), event.seq);
-            }
+        if let Some(session) = &event.session
+            && super::revision::touches_session(&event.kind)
+        {
+            self.session_touched.insert(session.clone(), event.seq);
         }
         match &event.cause {
             Some(Cause::Observation { external_id }) => {
                 self.external_ids.insert(external_id.clone());
             }
+            // A lease renewal repeats its content, so its `input_hash`, at every heartbeat: it is
+            // never a retry, and it is not entered, so that renewals neither overwrite an entry
+            // nor grow the map (SPEC-0003 R52; second counter-review B8 and check N-S4).
+            Some(Cause::Command { .. })
+                if matches!(event.payload, EventPayload::LeaseRenewed(_)) => {}
             Some(Cause::Command { input_hash }) => {
                 self.commands
-                    .entry(input_hash.clone())
+                    .entry((input_hash.clone(), event.session.clone()))
                     .and_modify(|caused| caused.last = event.seq)
                     .or_insert(Caused {
                         first: event.seq,
@@ -421,10 +426,11 @@ impl State {
         if let Some(before) = self.policy.as_ref() {
             for issue in self.issues.values_mut() {
                 for (item, check) in issue.items.iter_mut().zip(&issue.item_checks) {
-                    if let Some(check) = check {
-                        if listed(&before.rules, check) && !listed(&set.rules, check) {
-                            item.state = ItemState::Dropped;
-                        }
+                    if let Some(check) = check
+                        && listed(&before.rules, check)
+                        && !listed(&set.rules, check)
+                    {
+                        item.state = ItemState::Dropped;
                     }
                 }
             }
@@ -576,10 +582,10 @@ impl State {
         };
         let session = issue.stage.checkout().and_then(|c| c.session.clone());
         issue.stage.set_checkout(None);
-        if released.reason == ReleaseReason::LeaseExpired {
-            if let Some(dispatch) = issue.stage.take_dispatch() {
-                issue.cancelled_dispatches.insert(dispatch.at, session);
-            }
+        if released.reason == ReleaseReason::LeaseExpired
+            && let Some(dispatch) = issue.stage.take_dispatch()
+        {
+            issue.cancelled_dispatches.insert(dispatch.at, session);
         }
     }
 
@@ -642,12 +648,12 @@ impl State {
         let dispatch = issue.stage.take_dispatch();
         issue.retries = 0;
         issue.panel_repeated = false;
-        if let Some(sha) = &completed.head_sha {
-            if step == IssueStep::Verify {
-                let head = issue.head_of(sha);
-                issue.verified_head = Some(head);
-                issue.failures.clear();
-            }
+        if let Some(sha) = &completed.head_sha
+            && step == IssueStep::Verify
+        {
+            let head = issue.head_of(sha);
+            issue.verified_head = Some(head);
+            issue.failures.clear();
         }
         match completed.outcome {
             StepOutcome::QuestionRaised => {}
@@ -725,11 +731,11 @@ impl State {
         event: &Event<EventPayload>,
         head_before: Option<super::view::Head>,
     ) {
-        if self.shared_move_due(number) {
-            if let Some(issue) = self.issues.get_mut(&number) {
-                issue.verified_head = None;
-                move_to(issue, IssueState::Step(IssueStep::Verify));
-            }
+        if self.shared_move_due(number)
+            && let Some(issue) = self.issues.get_mut(&number)
+        {
+            issue.verified_head = None;
+            move_to(issue, IssueState::Step(IssueStep::Verify));
         }
         self.yielded_lanes_freed(number);
         let awaiting = self.awaiting_checks(number);
@@ -918,10 +924,10 @@ fn attempt_failed(issue: &mut Issue, failed: &AttemptFailed) {
         let count = issue.failures.entry(check.clone()).or_insert(0);
         *count = count.saturating_add(1);
     }
-    if failed.source == FailureSource::PullRequestChecks {
-        if let Some(pr) = issue.pull_request.as_mut() {
-            pr.head_pending = true;
-        }
+    if failed.source == FailureSource::PullRequestChecks
+        && let Some(pr) = issue.pull_request.as_mut()
+    {
+        pr.head_pending = true;
     }
     let build = IssueState::Step(IssueStep::Build);
     if failed.source != FailureSource::LeaseExpired && issue.state() >= build {
@@ -1096,10 +1102,10 @@ fn items_defined(issue: &mut Issue, defined: &ChecklistItemsDefined) {
 
 /// `checklist_item_confirmed`: the item confirmed.
 fn item_confirmed(issue: &mut Issue, confirmed: &ChecklistItemConfirmed) {
-    if let Some(item) = position(confirmed.item).and_then(|at| issue.items.get_mut(at)) {
-        if item.state != ItemState::Dropped {
-            item.state = ItemState::Confirmed;
-        }
+    if let Some(item) = position(confirmed.item).and_then(|at| issue.items.get_mut(at))
+        && item.state != ItemState::Dropped
+    {
+        item.state = ItemState::Confirmed;
     }
 }
 

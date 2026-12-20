@@ -10,21 +10,95 @@
 //!   type reads one event; the loader reports its refusals with the code [`EVENT_SCHEMA`] and
 //!   the reason `conflict`, as it reports a refusal of `Rules` of `wayloop-schemas`.
 //!
+//! - [`layout`] spells the folders and files of the ledger under `<git common dir>/wayloop/`
+//!   (R24, section Storage).
+//! - [`load`] folds the verified events into the state as the writer reads them, and drafts the
+//!   repair of a torn tail (R18, R20).
+//! - [`retry`] answers a command already recorded (R52).
+//! - [`clock`] decides the time an event is recorded at from the time given to the writer (R27).
+//!
 //! The codes of the ledger and the shape of their `found` are contract values of
 //! `wayloop-schemas` (SPEC-0003, Errors; ADR 0030 G1), re-exported here; the runtime reads,
 //! writes and flushes the files, and decides nothing (ADR 0006).
 
+use core::num::NonZeroU64;
+
 use wayloop_schemas::event::kinds::LINE_LIMIT_MIN_BYTES;
+use wayloop_schemas::event::values::ByteLimit;
 pub use wayloop_schemas::{
     BROKEN_CHAIN, BrokenLine, EVENT_KIND_UNKNOWN, EVENT_SCHEMA, EVENT_TOO_LARGE,
     EVENT_VERSION_UNKNOWN, LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS,
     LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LEDGER_TIME_ORDER,
     UNSUPPORTED,
 };
+use wayloop_schemas::{Code, Error, Pointer, Reason};
+/// The codes of the environment of the ledger, exit code 3, in the one table of exit codes of the
+/// envelope (`wayloop_schemas::ENVIRONMENT`).
+pub use wayloop_schemas::{LEDGER_LOCKED, LEDGER_MISSING, STORAGE_FAILED};
 
 pub mod checklist;
+pub mod clock;
 pub mod encode;
+pub mod layout;
+pub mod load;
+pub mod retry;
 pub mod verify;
+
+/// The code of the warning of a torn tail repaired by the writer, with the reason `syntax`
+/// (SPEC-0003 R20, Errors).
+pub const LEDGER_TORN_TAIL: Code = Code::new("ledger_torn_tail");
+
+/// The code of a write whose given time is earlier than the last event by more than the lease of
+/// a session, with the reason `range` (SPEC-0003 R27, Errors).
+pub const CLOCK_BEHIND: Code = Code::new("clock_behind");
+
+/// The seconds a writer waits for the lock of the ledger before it fails with
+/// [`LEDGER_LOCKED`], unless `lock_timeout_seconds` of `[ledger]` in `wayloop.toml` says
+/// otherwise (SPEC-0003, Budgets).
+pub const LOCK_TIMEOUT_SECONDS: u64 = 10;
+
+/// The error of a command that finds no ledger (R63).
+#[must_use]
+pub fn missing() -> Error {
+    Error::new(
+        LEDGER_MISSING,
+        "No ledger exists under the folder wayloop of the git common directory; `wayloop init` \
+         creates it.",
+        Pointer::root(),
+        Reason::Missing,
+    )
+}
+
+/// The error of an `operation` of the storage of the ledger on `path`, relative to the folder
+/// `wayloop`, that the file system refused with `detail` (SPEC-0003 R62;
+/// #50, decided by the maintainer on 2026-12-20).
+#[must_use]
+pub fn storage_failed(operation: &str, path: &str, detail: &str) -> Error {
+    Error::new(
+        STORAGE_FAILED,
+        format!(
+            "The storage of the ledger refused the operation {operation} on {}: {detail}. What \
+             was not flushed is not recorded; run the command again once the cause is removed.",
+            layout::common_dir_path(path).as_str()
+        ),
+        Pointer::root(),
+        Reason::State,
+    )
+}
+
+/// The error of a writer that waited `seconds` for the lock of the ledger (R18).
+#[must_use]
+pub fn locked(seconds: u64) -> Error {
+    Error::new(
+        LEDGER_LOCKED,
+        format!(
+            "Another writer held the lock of the ledger for more than {seconds} seconds, the \
+             value of lock_timeout_seconds."
+        ),
+        Pointer::root(),
+        Reason::State,
+    )
+}
 
 /// The version of the format of the lines that this engine writes and reads: the
 /// `format_version` of the genesis event (SPEC-0003 R23). A ledger of another version is
@@ -32,10 +106,14 @@ pub mod verify;
 pub const FORMAT_VERSION: u64 = 1;
 
 /// The line limit of a ledger that this engine creates, in bytes, the final line feed included:
-/// the `line_limit_bytes` that `wayloop init` writes in the genesis event (SPEC-0003 Q5, AC12).
-/// A ledger keeps the limit of its genesis event; this value is never read for a ledger that
-/// exists.
-pub const LINE_LIMIT_BYTES: u64 = 65_536;
+/// the `line_limit_bytes` that `wayloop init` writes in the genesis event (SPEC-0003 Q5, AC12),
+/// 65,536 bytes. A ledger keeps the limit of its genesis event; this value is never read for a
+/// ledger that exists, nor for the genesis event itself, which is measured against
+/// `LINE_LIMIT_MIN_BYTES` ([`line_limit`]).
+pub const LINE_LIMIT: ByteLimit = ByteLimit::new(NonZeroU64::MIN.saturating_add(65_535));
+
+/// [`LINE_LIMIT`] as a number, for the genesis event that records it.
+pub const LINE_LIMIT_BYTES: u64 = LINE_LIMIT.get().get();
 
 /// The members of an event that finishing writes and verification reads, spelt as `Event`,
 /// `LedgerCreated` and `MinEngineVersionRaised` of `wayloop-schemas` serialise them; a test of

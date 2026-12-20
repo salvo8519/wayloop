@@ -155,7 +155,7 @@ mod tests {
     fn value(random: &mut SplitMix64, depth: u32) -> Value {
         match random.below(if depth == 0 { 4 } else { 6 }) {
             0 => Value::Null,
-            1 => json!(random.next() % 2 == 0),
+            1 => json!(random.next().is_multiple_of(2)),
             2 => json!(f64::from(u32::try_from(random.next() % 100_000).unwrap()) / 8.0),
             3 => json!(KEYS[random.below(8)]),
             4 => (0..random.below(4))

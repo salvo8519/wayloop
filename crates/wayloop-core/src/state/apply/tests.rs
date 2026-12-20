@@ -1294,3 +1294,24 @@ fn the_answer_to_the_question_of_i46_leaves_the_issue_at_pull_request() {
     assert_eq!(i.items[0].state, ItemState::Confirmed);
     state.check_invariants().unwrap();
 }
+
+#[test]
+fn a_lease_renewal_is_not_entered_in_the_map_of_commands() {
+    // SPEC-0003 R52: every heartbeat repeats the `input_hash` of a renewal, which is never a
+    // retry; the map keeps the commands that a retry finds.
+    let renewal = json!({"input_hash": hash(7)});
+    let mut state = State::default();
+    for seq in 0..3 {
+        state.apply(&event(seq, "lease_renewed", true, &renewal, &json!({})));
+    }
+    assert_eq!(state.commands.len(), 0, "{:?}", state.commands);
+    let ended = json!({"input_hash": hash(8)});
+    state.apply(&event(
+        3,
+        "session_ended",
+        false,
+        &ended,
+        &json!({"outcome": "completed"}),
+    ));
+    assert_eq!(state.commands.len(), 1);
+}

@@ -13,10 +13,11 @@
 //! neither of them may depend on the runtime. `scripts/check_core_io.py` holds the pure crates
 //! to their reviewed allowlists of dependencies, which enforces that direction.
 //!
-//! Its first component is [`project`]: it reads the stored artifacts of a project, at the
+//! Its components are [`project`], which reads the stored artifacts of a project, at the
 //! locations the core names, into the canonical input of `validate` (SPEC-0001, plan D1),
 //! parsing YAML with the rules of the plan, and the statuses of the same artifacts on the
-//! default branch through git.
+//! default branch through git; and [`ledger`], the one writer of the ledger behind a storage
+//! interface, with its lock and its loader (SPEC-0003, One writer and concurrency).
 
 #![allow(
     clippy::disallowed_methods,
@@ -24,6 +25,7 @@
     reason = "the runtime performs I/O: the lists of clippy.toml bind the pure crates only"
 )]
 
+pub mod ledger;
 pub mod project;
 mod refusal;
 pub mod regular;

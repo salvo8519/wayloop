@@ -197,6 +197,15 @@ Prerequisites outside this specification:
     configuration, read-only mode, `person_only`, the dry run); SPEC-0002 T6a (`genesis`) and
     #50 (the writer), since `init` records the first `limits_set` and `policy_set` (SPEC-0002
     R53, AC53; SPEC-0004 plan, PQ8; #54, decided by the maintainer on 2026-12-13).
+  - Open question for this task (#50, left to #5 by the maintainer on 2026-12-20): what `init`
+    does when a ledger exists. The writer of #50 writes the genesis event only when no segment
+    exists and otherwise returns `Created::Exists` with nothing written. Options: (a) refuse
+    with a new code, such as `ledger_exists`, exit code 3; (b) succeed with nothing changed,
+    the data saying that the ledger exists, after the ledger is loaded, so that a broken or
+    unsupported ledger is still reported with its own code; (c) succeed only when the existing
+    genesis event names the same project, and refuse otherwise. Recommended: (b), since the
+    tests of this task already ask that a second run change nothing, and a run of `init` in a
+    second clone or after an interruption must not stop the loop; it adds no code.
   - Size: M. Maintainer (crates, contract change).
 
 - [x] **T21 [P] Document the artifact model**

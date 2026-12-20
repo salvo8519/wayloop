@@ -199,13 +199,13 @@ impl<'s> Checker<'s> {
     }
 
     fn rules(&mut self, rules: &Rules, value: &Value, pointer: &mut Pointer) {
-        if let Some(kind) = rules.kind {
-            if !has_type(kind, value) {
-                self.push(pointer, Reason::Type, || {
-                    format!("Expected {}, found {}.", kind.name(), type_of(value))
-                });
-                return;
-            }
+        if let Some(kind) = rules.kind
+            && !has_type(kind, value)
+        {
+            self.push(pointer, Reason::Type, || {
+                format!("Expected {}, found {}.", kind.name(), type_of(value))
+            });
+            return;
         }
         if integer(value).is_some_and(|n| !is_safe(n)) {
             self.push(pointer, Reason::Range, || {
@@ -291,21 +291,24 @@ impl<'s> Checker<'s> {
             });
             return;
         }
-        if let Some(format) = rules.format {
-            if !format::accepts(format, text) {
-                let message = || {
-                    format!(
-                        "{subject} is not in the form of the format `{}`.",
-                        format.id()
-                    )
-                };
-                self.report(pointer, Reason::Syntax, message, |error| match format::fix(
-                    format, text,
-                ) {
+        if let Some(format) = rules.format
+            && !format::accepts(format, text)
+        {
+            let message = || {
+                format!(
+                    "{subject} is not in the form of the format `{}`.",
+                    format.id()
+                )
+            };
+            self.report(
+                pointer,
+                Reason::Syntax,
+                message,
+                |error| match format::fix(format, text) {
                     Some(fix) => error.with_fix(fix),
                     None => error,
-                });
-            }
+                },
+            );
         }
     }
 

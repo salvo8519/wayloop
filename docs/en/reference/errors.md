@@ -85,6 +85,20 @@ why an issue is not ready to be claimed. Each keeps one meaning:
 | `policy_override_conflict` | `conflict` | refusal | None; the two entries in `pointers` | None | A gate class that `waived_gates` waives and `kept_gates` keeps |
 | `policy_merge_gates_unordered` | `conflict` | refusal | None; the entries of `waived_gates` and `kept_gates` that name a tier of `merge`, in `pointers` | None | The merge of a tier is a person gate while the merge of a higher tier is waived |
 
+The writer of the ledger (`wayloop-runtime`, SPEC-0003 section One writer and concurrency) uses
+these codes. None is carried by an event and none carries `found`. The three codes with exit
+code 3 are, with `input_unreadable`, the one table of the errors of the environment of the
+envelope (`ENVIRONMENT` in `wayloop-schemas`): the command stopped outside its decision, and
+nothing that was not flushed is recorded.
+
+| Code | Reason | Severity | Exit code | Meaning |
+| --- | --- | --- | --- | --- |
+| `ledger_missing` | `missing` | refusal | 3 | No ledger exists under `<git common dir>/wayloop/`; nothing is created (SPEC-0003 R63) |
+| `ledger_locked` | `state` | refusal | 3 | Another writer held the lock of the ledger for longer than `lock_timeout_seconds` (R18) |
+| `storage_failed` | `state` | refusal | 3 | The file system refused an operation of the storage of the ledger (lock, list, read, create, append, flush, truncate or rename), named in `message` with its file; a command sent again after the cause is removed is recorded once (R62; #50, decided by the maintainer on 2026-12-20) |
+| `clock_behind` | `range` | refusal | 1 | The time given to the writer is earlier than the last event by more than the lease of a session, 120 minutes before the first `limits_set` (R27) |
+| `ledger_torn_tail` | `syntax` | warning | None | The last line of the ledger had no line feed: its bytes are kept in `quarantine/torn-<seq>-<sha256>.bin` and `torn_tail_discarded` records them (R20) |
+
 Two codes of the checklists are defined with these contracts but are not carried by an event:
 `verify_checks_empty` refuses a policy whose `verify_checks` is absent or empty, with the reason
 `missing`; `entry_checklist_incomplete` is reported, with the reason `missing`, for an issue that

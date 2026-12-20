@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 8780708e03cf
+source_hash: db5ee4117a54
 ---
 # Codici di errore del ledger e della macchina a stati
 
@@ -88,6 +88,20 @@ un solo significato:
 | `policy_floor_not_waivable` | `enum`, `missing` | rifiuto | Per una voce di `waived_gates` (`enum`): i tipi, o le categorie di `question`, a cui si può rinunciare e che sono abilitati, un elenco che può essere vuoto; per `security_sensitive_paths` (`missing`): `wayloop.toml` | Nessuno | Una policy che toglie una protezione del livello minimo |
 | `policy_override_conflict` | `conflict` | rifiuto | Nessuno; le due voci in `pointers` | Nessuno | Una classe di gate a cui `waived_gates` rinuncia e che `kept_gates` mantiene |
 | `policy_merge_gates_unordered` | `conflict` | rifiuto | Nessuno; le voci di `waived_gates` e `kept_gates` che nominano un tier di `merge`, in `pointers` | Nessuno | Il merge di un tier è un gate di persona mentre si rinuncia al merge di un tier superiore |
+
+Lo scrittore del ledger (`wayloop-runtime`, SPEC-0003 sezione One writer and concurrency) usa
+questi codici. Nessuno è portato da un evento e nessuno porta `found`. I tre codici con exit
+code 3 formano, con `input_unreadable`, l'unica tabella degli errori dell'ambiente
+dell'envelope (`ENVIRONMENT` in `wayloop-schemas`): il comando si è fermato fuori dalla sua
+decisione, e nulla di ciò che non è stato svuotato su disco viene registrato.
+
+| Codice | Motivo | Gravità | Exit code | Significato |
+| --- | --- | --- | --- | --- |
+| `ledger_missing` | `missing` | rifiuto | 3 | Non esiste un ledger sotto `<git common dir>/wayloop/`; non viene creato nulla (SPEC-0003 R63) |
+| `ledger_locked` | `state` | rifiuto | 3 | Un altro scrittore ha tenuto il lock del ledger più a lungo di `lock_timeout_seconds` (R18) |
+| `storage_failed` | `state` | rifiuto | 3 | Il file system ha rifiutato un'operazione dello storage del ledger (lock, elenco, lettura, creazione, aggiunta, svuotamento su disco, troncamento o rinomina), indicata in `message` con il suo file; un comando rimandato dopo aver rimosso la causa viene registrato una volta sola (R62; #50, deciso dal maintainer il 2026-12-20) |
+| `clock_behind` | `range` | rifiuto | 1 | L'ora data allo scrittore è precedente all'ultimo evento di più del lease di una sessione, 120 minuti prima del primo `limits_set` (R27) |
+| `ledger_torn_tail` | `syntax` | avviso | Nessuno | L'ultima riga del ledger non aveva il line feed: i suoi byte sono conservati in `quarantine/torn-<seq>-<sha256>.bin` e `torn_tail_discarded` li registra (R20) |
 
 Due codici delle checklist sono definiti con questi contratti ma non sono portati da un evento:
 `verify_checks_empty` rifiuta una policy il cui `verify_checks` è assente o vuoto, con il motivo

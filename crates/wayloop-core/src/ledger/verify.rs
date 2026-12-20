@@ -135,6 +135,14 @@ impl Stopped {
         Box::new(Self { report, integrity })
     }
 
+    /// A failure of the engine with `message`, which has no integrity.
+    pub(crate) fn internal(message: &str) -> Box<Self> {
+        Box::new(Self {
+            report: ErrorReport::single(Error::internal(message)),
+            integrity: None,
+        })
+    }
+
     /// Every error of the line that failed, in the order of the checks.
     #[must_use]
     pub const fn report(&self) -> &ErrorReport {
@@ -259,17 +267,55 @@ impl<'s> Chain<'s> {
         bytes: &[u8],
         last: bool,
     ) -> Result<Option<TornTail>, Box<Stopped>> {
+        self.segment_from(
+            segment,
+            bytes,
+            last,
+            Line::new(NonZeroU64::MIN),
+            &mut |_| {},
+        )
+    }
+
+    /// Verifies `bytes`, the part of the segment at `segment` that follows the lines already
+    /// verified, whose first line is the line `first` of the segment, as [`Chain::segment`]
+    /// does, and calls `verified` with the event of each line once the line is verified, in
+    /// order: the writer reads only what was appended since its last known `seq` (SPEC-0003
+    /// R18), and folds each event as it is verified, without parsing a line twice. The offset of
+    /// a torn tail is relative to `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Chain::segment`].
+    pub fn segment_from(
+        &mut self,
+        segment: &CommonDirPath,
+        bytes: &[u8],
+        last: bool,
+        first: Line,
+        verified: &mut dyn FnMut(&Value),
+    ) -> Result<Option<TornTail>, Box<Stopped>> {
         if self.stopped {
-            return Err(Box::new(Stopped {
-                report: ErrorReport::single(Error::internal(
-                    "The verification of the ledger stopped at an earlier line.",
-                )),
-                integrity: None,
-            }));
+            return Err(Stopped::internal(
+                "The verification of the ledger stopped at an earlier line.",
+            ));
         }
-        let outcome = self.lines(segment, bytes, last);
+        let outcome = self.lines(segment, bytes, last, first, verified);
         self.stopped = outcome.is_err();
         outcome
+    }
+
+    /// The line limit of the ledger, read from its genesis event, its final line feed included;
+    /// `None` before the genesis event (SPEC-0003 R23, R59).
+    #[must_use]
+    pub fn line_limit(&self) -> Option<u64> {
+        self.format.map(|format| format.line_limit)
+    }
+
+    /// The `recorded_at` of the last valid event, from which the writer records the next one
+    /// (SPEC-0003 R27); `None` before the genesis event.
+    #[must_use]
+    pub const fn recorded_at(&self) -> Option<&Timestamp> {
+        self.recorded_at.as_ref()
     }
 
     /// The lines of a segment, in order. The search for the line feed of a line looks at no
@@ -279,9 +325,11 @@ impl<'s> Chain<'s> {
         segment: &CommonDirPath,
         bytes: &[u8],
         last: bool,
+        first: Line,
+        verified: &mut dyn FnMut(&Value),
     ) -> Result<Option<TornTail>, Box<Stopped>> {
         let mut offset = 0;
-        let mut number = NonZeroU64::MIN;
+        let mut number = first.get();
         while offset < bytes.len() {
             let rest = bytes.get(offset..).unwrap_or_default();
             let place = Place {
@@ -311,7 +359,7 @@ impl<'s> Chain<'s> {
                                of the last segment.";
                 return Err(self.malformed(&place, message, Reason::Syntax, None));
             };
-            self.line(&place, searched.get(..end).unwrap_or_default())?;
+            self.line(&place, searched.get(..end).unwrap_or_default(), verified)?;
             offset = offset.saturating_add(end).saturating_add(1);
             number = number.saturating_add(1);
         }
@@ -369,7 +417,12 @@ impl<'s> Chain<'s> {
 
     /// Verifies one line, `text` without its line feed and within the line limit, and makes
     /// its event the last valid one.
-    fn line(&mut self, place: &Place<'_>, text: &[u8]) -> Result<(), Box<Stopped>> {
+    fn line(
+        &mut self,
+        place: &Place<'_>,
+        text: &[u8],
+        verified: &mut dyn FnMut(&Value),
+    ) -> Result<(), Box<Stopped>> {
         // (3) UTF-8, JSON, integers and the canonical form.
         let event: Value = match serde_json::from_slice(text) {
             Ok(event) => event,
@@ -475,6 +528,7 @@ impl<'s> Chain<'s> {
             return Err(Stopped::new(report));
         }
         self.keep(&parsed, format, hash);
+        verified(&event);
         Ok(())
     }
 

@@ -153,7 +153,7 @@ context and the layers, and prints the envelope.
   dev-dependency chosen in T10 under `docs/en/project/dependencies.md`; the workspace forbids
   `unsafe_code`, so no direct call of `openpty` is written. Under PQ9 the dependency is
   `portable-pty` (MIT), used to run the binary cases of a `person_only` command on Unix and on
-  Windows, when it passes the security review and builds with Rust 1.85 under resolver 3;
+  Windows, when it passes the security review and builds with Rust 1.89 (the minimum supported version raised from 1.85: #50, decided by the maintainer on 2026-12-20) under resolver 3;
   otherwise those cases run on Windows through the entry point only, with the exception written
   in the README of the runner. T10 records which rule applied. The routing to the pseudo-terminal is tested with a
   `person_only` entry made in the test, and the cases of `init` run with every other case, under
@@ -330,4 +330,4 @@ questions.
 | PQ6. Which codes does the exit code table hold? | (b) The codes that exist in code; each task adds its codes; a process test reports a code named in a section Errors and missing from the code | R23, AC21 | T5 builds the table and the process test; every later task adds its codes |
 | PQ7. How does the entry point keep the order of R40? | (a) One entry point: the input as a value, a text or an input that could not be read with its reason; the ledger as the result of its load with its errors; the core decides the whole order | R14, R20; ADR 0028, amendment of 2026-12-13 | D6; T2, T4 and T7 follow it and wait for nothing |
 | PQ8. Does `init` write the configuration through `genesis`? | (a) Yes: #5 depends on SPEC-0002 T6a and #50 | Section Reading this specification (the row of #5) | SPEC-0001 T20 depends on SPEC-0004 T1 to T4, SPEC-0002 T6a and #50 |
-| PQ9. Does Windows run the binary cases of a `person_only` command? | (b) with a fallback: `portable-pty` (MIT) as a dev-dependency on Unix and Windows, if it passes the security review and builds with Rust 1.85 under resolver 3; otherwise (a), on Windows through the entry point only, the exception written in the README of the runner | R37 | D10; T10 records which rule applied |
+| PQ9. Does Windows run the binary cases of a `person_only` command? | (b) with a fallback: `portable-pty` (MIT) as a dev-dependency on Unix and Windows, if it passes the security review and builds with Rust 1.89 (the minimum supported version raised from 1.85: #50, decided by the maintainer on 2026-12-20) under resolver 3; otherwise (a), on Windows through the entry point only, the exception written in the README of the runner | R37 | D10; T10 records which rule applied |

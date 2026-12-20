@@ -222,7 +222,7 @@ fn named(reference: &str, stdout: &[u8]) -> Result<String, BaseError> {
 
 /// Git, run in the folder `root`, without the variables of [`LOCAL_GIT_VARIABLES`] and with no
 /// prompt.
-fn git(root: &Path) -> Command {
+pub(crate) fn git(root: &Path) -> Command {
     let mut command = Command::new("git");
     without_local_git(&mut command)
         .arg("-C")
@@ -253,10 +253,10 @@ fn listed(root: &Path, commit: &str, shown: &str) -> Result<Vec<Listed>, BaseErr
             break;
         }
         let record = record.map_err(|e| failed(shown, &e))?;
-        if let Some((path, object, size)) = file_of(&record) {
-            if locations::is_stored(&path) {
-                objects.insert(path, (object, size));
-            }
+        if let Some((path, object, size)) = file_of(&record)
+            && locations::is_stored(&path)
+        {
+            objects.insert(path, (object, size));
         }
     }
     finish(child, shown, objects.len() < MAX_LISTED)?;

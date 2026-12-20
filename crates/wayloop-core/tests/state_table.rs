@@ -838,10 +838,10 @@ fn result_head_mismatch_is_the_code_of_the_guards_of_i10_and_i44_only() {
     let mut rows = BTreeSet::new();
     for row in TRANSITIONS {
         for guard in row.guards() {
-            if let Guard::Check(guard) | Guard::ForInput(_, guard) = guard {
-                if guard.code().id() == RESULT_HEAD_MISMATCH.code().id() {
-                    rows.insert(row.id);
-                }
+            if let Guard::Check(guard) | Guard::ForInput(_, guard) = guard
+                && guard.code().id() == RESULT_HEAD_MISMATCH.code().id()
+            {
+                rows.insert(row.id);
             }
         }
     }

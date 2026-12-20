@@ -107,8 +107,7 @@ const ROUND: [u32; 64] = [
 #[must_use]
 pub fn sha256(message: &[u8]) -> [u8; DIGEST_LEN] {
     let mut state = INITIAL;
-    let blocks = message.chunks_exact(BLOCK_LEN);
-    let rest = blocks.remainder();
+    let (blocks, rest) = message.as_chunks::<BLOCK_LEN>();
     for block in blocks {
         compress(&mut state, block);
     }
@@ -135,12 +134,17 @@ pub fn sha256(message: &[u8]) -> [u8; DIGEST_LEN] {
             *to = *from;
         }
     }
-    for block in tail.chunks_exact(BLOCK_LEN).take(tail_len / BLOCK_LEN) {
+    for block in tail
+        .as_chunks::<BLOCK_LEN>()
+        .0
+        .iter()
+        .take(tail_len / BLOCK_LEN)
+    {
         compress(&mut state, block);
     }
 
     let mut digest = [0u8; DIGEST_LEN];
-    for (bytes, word) in digest.chunks_exact_mut(4).zip(state) {
+    for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(state) {
         for (to, from) in bytes.iter_mut().zip(word.to_be_bytes()) {
             *to = from;
         }
@@ -157,7 +161,7 @@ fn compress(state: &mut [u32; 8], block: &[u8]) {
     // The message schedule is kept as a window of its last sixteen words: before round t,
     // window[0] is W[t]; window[1], window[9] and window[14] give W[t+16] with it.
     let mut window = [0u32; 16];
-    for (word, bytes) in window.iter_mut().zip(block.chunks_exact(4)) {
+    for (word, bytes) in window.iter_mut().zip(block.as_chunks::<4>().0) {
         *word = bytes
             .iter()
             .fold(0u32, |word, byte| (word << 8) | u32::from(*byte));

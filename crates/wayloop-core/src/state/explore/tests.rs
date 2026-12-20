@@ -570,10 +570,10 @@ fn falsify(guard: GuardId, issue: &mut IssueView, input: &mut InputView) -> bool
         }),
         GuardId::RefutationAdmitted => {
             for (at, answer) in &input.checklist.answers {
-                if *answer == Answer::Refute {
-                    if let Some(item) = issue.items.get_mut(*at) {
-                        item.checked_by = Some(AGENT);
-                    }
+                if *answer == Answer::Refute
+                    && let Some(item) = issue.items.get_mut(*at)
+                {
+                    item.checked_by = Some(AGENT);
                 }
             }
         }

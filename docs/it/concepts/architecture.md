@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 0897ef6ddb91
+source_hash: 2de45e4eb8bd
 ---
 # Architettura
 
@@ -14,7 +14,7 @@ nell'[ADR 0001](https://salvo8519.github.io/wayloop/project/adr/0001-rust-engine
 | --- | --- | --- |
 | Schemi | `crates/wayloop-schemas` | Libreria Rust senza I/O, sede dei tipi dei contratti che rispecchiano gli schemi JSON: il report degli errori ([sotto](#gli-errori-sono-valori)), l'envelope con i suoi codici di uscita ([sotto](#lenvelope)), il brief e l'input e i dati di `validate`, l'intestazione degli eventi del ledger con il payload di ogni tipo che il motore registra, e il risultato del passo `pull_request`, con un tipo per ogni forma di valore (identificativi, percorsi del progetto, tag di lingua, numeri da 1, commit). Ognuno deriva il proprio JSON Schema dentro il sottoinsieme del core ([sotto](#schemi-derivati-dai-tipi-dei-contratti)). |
 | Core | `crates/wayloop-core` | Libreria Rust senza I/O. Fissa il vocabolario del ciclo di un'issue: i nove passi in ordine, i loro identificativi stabili e quale passo è uno stato di approvazione. Riesporta l'errore di ogni rifiuto e l'envelope, e calcola l'hash di un input dal suo JSON canonico ([sotto](#lenvelope)). Legge gli schemi JSON dei contratti con un proprio interprete ([sotto](#linterprete-degli-schemi)). Il suo punto di ingresso esegue il comando `validate`, che controlla i brief rispetto al loro schema ([riferimento](../reference/validate.md)). Contiene come dati la tabella delle transizioni del ciclo di un'issue, e riduce gli eventi del ledger nello stato del motore con `apply` ([sotto](#lo-stato-e-apply)). |
-| Runtime | `crates/wayloop-runtime` | Libreria Rust che esegue il lavoro deciso dal core ([sotto](#core-sincrono-runtime-asincrono)). Oggi legge gli artefatti salvati di un progetto nell'input canonico di `validate` ([sotto](#lettura-degli-artefatti-salvati)). |
+| Runtime | `crates/wayloop-runtime` | Libreria Rust che esegue il lavoro deciso dal core ([sotto](#core-sincrono-runtime-asincrono)). Oggi legge gli artefatti salvati di un progetto nell'input canonico di `validate` ([sotto](#lettura-degli-artefatti-salvati)), e scrive il ledger attraverso un solo scrittore con lock dietro un'interfaccia di storage ([sotto](#lo-scrittore-del-ledger)). |
 | Riga di comando | `crates/wayloop-cli` | Il binario `wayloop`, solo un adattatore: legge gli argomenti, chiama il core e stampa JSON. Comandi: `version` e `steps` ([riferimento](../reference/index.md)), e `validate`, che legge gli artefatti del progetto con il runtime, oppure un input canonico in JSON, e stampa l'envelope del punto di ingresso ([riferimento](../reference/validate.md)). |
 | Generatore degli schemi | `crates/wayloop-schemagen` | Uno strumento del repository, non pubblicato: stampa gli snapshot dei contratti, che `uv run just generate` scrive in `schemas/` ([sotto](#snapshot-dei-contratti)). |
 | Contenuti per agenti | `.agents/` | Ruoli e skill nel formato aperto Agent Skills, con mirror generati per Claude Code. Servono a costruire Wayloop stesso. |
@@ -233,6 +233,43 @@ i file è I/O, quindi lo fa il runtime (piano di SPEC-0001, D1).
   error i caratteri di controllo e i caratteri di formato invisibili (a larghezza zero e di
   direzione). Il parser resta fuori dai crate puri, le cui allowlist non cambiano.
 
+### Lo scrittore del ledger
+
+Ogni evento entra nel ledger attraverso un solo scrittore (SPEC-0003, One writer and
+concurrency). Il core decide ciò che lo scrittore gli chiede; il runtime tiene il lock, legge,
+scrive e svuota i buffer su disco.
+
+- **Il core legge il ledger e ne fissa i tempi.** `wayloop_core::ledger::layout` scrive i nomi
+  dei file sotto `<git common dir>/wayloop/`: i segmenti `ledger/<seq>.jsonl`, con il nome dato
+  dal `seq` del loro primo evento in dodici cifre, il lock `ledger.lock` e la quarantena.
+  `ledger::load` verifica le righe aggiunte dopo l'ultimo `seq` noto, da qualunque processo, e
+  applica allo stato con `apply` ogni evento verificato, così che una riga sia letta una volta
+  sola. Prepara anche la riparazione di una coda troncata: i suoi byte vanno in
+  `quarantine/torn-<seq>-<sha256>.bin`, e un `torn_tail_discarded` ne registra dimensione e hash.
+  `ledger::clock` decide l'ora degli eventi a partire dall'ora data allo scrittore: l'ora stessa,
+  oppure l'ora dell'ultimo evento quando l'ora data è precedente, e il rifiuto `clock_behind`
+  quando è precedente di più del lease di una sessione, 120 minuti prima del primo `limits_set`.
+  `ledger::retry` risponde a un comando che il ledger registra già con gli eventi che ha causato;
+  un rinnovo del lease non è mai un nuovo tentativo.
+- **Il runtime tiene il lock e tocca i file.** `wayloop_runtime::ledger` esegue ogni operazione
+  sui file attraverso una sola interfaccia di storage, `Storage`: lock, elenco, lettura,
+  creazione, aggiunta, svuotamento su disco, troncamento e rinomina, così che i test
+  inseriscano un guasto a qualunque operazione e un'interruzione a qualunque byte di
+  un'aggiunta. A ogni scrittura lo scrittore prende il lock esclusivo di `ledger.lock`, `flock`
+  su Linux e macOS e `LockFileEx` su Windows, che il sistema operativo rilascia quando un
+  processo termina; poi legge e applica ciò che altri processi hanno aggiunto, ripara una coda
+  troncata, aggiunge gli eventi scaduti, risponde a un comando ripetuto, controlla la revisione
+  attesa di un comando, aggiunge gli eventi dell'input e li svuota su disco (`fsync`,
+  `F_FULLFSYNC` su macOS, `FlushFileBuffers` su Windows) prima di confermarli. Uno scrittore che
+  attende oltre il suo timeout fallisce con `ledger_locked`, e un comando che non trova il
+  ledger fallisce con `ledger_missing` senza creare nulla. La decisione sull'input, gli eventi
+  scaduti e il controllo della revisione sono funzioni del core che lo scrittore chiama.
+- **Nulla resta scritto a metà.** L'evento di genesi e ogni file derivato sono scritti in un
+  file temporaneo nella stessa cartella, svuotati su disco e rinominati sopra il loro
+  obiettivo, così che un lettore veda il file vecchio o quello nuovo. Un crash durante la
+  riparazione di una coda troncata lascia la riga troncata nel segmento o la sua copia in
+  quarantena, e la scrittura successiva completa la riparazione.
+
 ## Contratti
 
 Ogni ingresso e ogni uscita che attraversano il confine del motore sono JSON con uno schema
@@ -293,8 +330,10 @@ Ogni identificativo nell'envelope (un controllo, una reason, un codice di errore
 non conoscono (ADR 0009, C5).
 
 `Envelope::exit_code()` dà il codice di uscita dell'ADR 0009 C7: 0 per un risultato con `data`,
-1 per un input rifiutato, 2 per un canale non usato come documentato (codice `usage`), 3 per un
-input che non è stato possibile leggere (codice `input_unreadable`), 5 per un errore interno del
+1 per un input rifiutato, 2 per un canale non usato come documentato (codice `usage`), 3 per un errore
+dell'ambiente: un input che non è stato possibile leggere (codice `input_unreadable`), oppure un
+ledger mancante, bloccato o il cui storage ha fallito (`ledger_missing`, `ledger_locked`,
+`storage_failed`), l'unica tabella `ENVIRONMENT`, 5 per un errore interno del
 motore; restituisce
 `Outcome::exit_code()`, l'unico punto in cui un esito diventa un codice di uscita. Un errore interno è scritto in `error` come un rifiuto; i suoi
 errori hanno la reason `internal`, che distingue i due casi nel JSON. L'envelope non contiene nulla che dipenda dalla macchina o
@@ -304,8 +343,8 @@ Un esito si costruisce solo con costruttori che rifiutano, restituendo `None`, c
 contratto non definisce: `Outcome::success` rifiuta dati scritti come null (null significa non
 fornito, ADR 0009 C2) o senza forma JSON, `Outcome::refused` un report con un errore di reason
 `internal`, `Outcome::failed` un report con un errore di qualsiasi altra reason,
-`Outcome::unusable` e `Outcome::environment` un report i cui errori non hanno tutti i codici
-`usage` e `input_unreadable`. `Outcome::internal` costruisce sempre un fallimento, per chi deve
+`Outcome::unusable` e `Outcome::environment` un report i cui errori non hanno tutti,
+rispettivamente, il codice `usage` o un codice della tabella `ENVIRONMENT`. `Outcome::internal` costruisce sempre un fallimento, per chi deve
 dare un esito quando nessun altro si può costruire. Ogni envelope
 che il motore può costruire è quindi uno che il suo lettore accetta. Il lettore rifiuta gli
 stessi casi, e un documento con sia `data` sia `error`, o con nessuno dei due. Lo schema

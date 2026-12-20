@@ -694,7 +694,10 @@ unsupported.
   (SPEC-0006 R5).
 - Between processes, such as two `wayloop` commands in two worktrees, the MCP server and an
   unattended run, the writer takes an exclusive whole-file lock on `ledger.lock` for each write:
-  `flock` on Linux and macOS, `LockFileEx` on Windows. Record locks of `fcntl` are not used,
+  `flock` on Linux and macOS, `LockFileEx` on Windows, taken with `File::try_lock` of the Rust
+  standard library, tried again with growing pauses until `lock_timeout_seconds` has passed,
+  which needs Rust 1.89, the minimum supported version (#50, decided by the
+  maintainer on 2026-12-20). Record locks of `fcntl` are not used,
   because a process loses them when it closes any descriptor of the file. Under the lock the
   writer reads the tail, repairs a torn tail (R20), verifies and folds every event appended
   since its last known `seq`, by any process (R18, counter-review item 76), appends the due
@@ -1064,6 +1067,7 @@ not ready (SPEC-0002 R19).
 | R48 | `checkout_not_held` | `state` | refusal |
 | R49, R50 | `ledger_regressed` | `conflict` | refusal of every append |
 | R51 | `ledger_storage_unsupported` | `state` | refusal, exit code 3 |
+| R62 | `storage_failed` | `state` | refusal, exit code 3: an operation of the storage interface that the file system refused, named in `message` with its file (#50, decided by the maintainer on 2026-12-20) |
 
 R40 uses the codes of SPEC-0020. R52 returns the recorded result, not an error. The member
 `found` of the error (section Contracts of the ledger) has these shapes, one per code, and no

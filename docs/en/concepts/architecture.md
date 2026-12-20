@@ -10,7 +10,7 @@ write the state by hand. The rule is recorded in
 | --- | --- | --- |
 | Schemas | `crates/wayloop-schemas` | Rust library with no I/O, home of the contract types that mirror the JSON schemas: the error report ([below](#errors-are-values)), the envelope with its exit codes ([below](#the-envelope)), the brief and the input and data of `validate`, the header of the ledger events with the payload of each kind the engine registers, and the result of the step `pull_request`, with one type per value form (identifiers, project paths, language tags, numbers from 1, commits). Each derives its JSON Schema inside the subset of the core ([below](#schemas-derived-from-the-contract-types)). |
 | Core | `crates/wayloop-core` | Rust library with no I/O. It fixes the vocabulary of the issue cycle: the nine steps in order, their stable identifiers, and which step is an approval state. It re-exports the error of every refusal and the envelope, and computes the hash of an input from its canonical JSON ([below](#the-envelope)). It reads the JSON schemas of the contracts with its own interpreter ([below](#the-schema-interpreter)). Its entry point runs the command `validate`, which checks briefs against their schema ([reference](../reference/validate.md)). It holds the transition table of the issue cycle as data, and folds the events of the ledger into the state of the engine with `apply` ([below](#the-state-and-apply)). |
-| Runtime | `crates/wayloop-runtime` | Rust library that runs the work the core decides ([below](#synchronous-core-asynchronous-runtime)). Today it reads the stored artifacts of a project into the canonical input of `validate` ([below](#reading-stored-artifacts)). |
+| Runtime | `crates/wayloop-runtime` | Rust library that runs the work the core decides ([below](#synchronous-core-asynchronous-runtime)). Today it reads the stored artifacts of a project into the canonical input of `validate` ([below](#reading-stored-artifacts)), and writes the ledger through one locked writer behind a storage interface ([below](#the-ledger-writer)). |
 | Command line | `crates/wayloop-cli` | The `wayloop` binary, an adapter only: it parses arguments, calls the core and prints JSON. Commands: `version` and `steps` ([reference](../reference/index.md)), and `validate`, which reads the artifacts of the project with the runtime, or a canonical input as JSON, and prints the envelope of the entry point ([reference](../reference/validate.md)). |
 | Schema generator | `crates/wayloop-schemagen` | A tool of the repository, not published: it prints the snapshots of the contracts, which `uv run just generate` writes under `schemas/` ([below](#snapshots-of-the-contracts)). |
 | Agent content | `.agents/` | Roles and skills in the open Agent Skills format, with generated mirrors for Claude Code. They are used to build Wayloop itself. |
@@ -217,6 +217,39 @@ files is I/O, so the runtime does it (plan of SPEC-0001, D1).
   invisible format characters (zero-width and direction marks) on standard error. The parser stays out of the pure crates, whose allowlists are
   unchanged.
 
+### The ledger writer
+
+Every event enters the ledger through one writer (SPEC-0003, One writer and concurrency). The
+core decides what the writer asks of it; the runtime holds the lock, reads, writes and flushes.
+
+- **The core reads and times the ledger.** `wayloop_core::ledger::layout` spells the files under
+  `<git common dir>/wayloop/`: the segments `ledger/<seq>.jsonl`, named by the `seq` of their
+  first event in twelve digits, the lock `ledger.lock` and the quarantine. `ledger::load` verifies
+  the lines appended since the last known `seq`, by any process, and folds each verified event
+  into the state with `apply`, so that a line is parsed once. It also drafts the repair of a torn
+  tail: its bytes go to `quarantine/torn-<seq>-<sha256>.bin`, and a `torn_tail_discarded`
+  records their size and hash. `ledger::clock` decides the time of the events from the time given
+  to the writer: the time itself, or the time of the last event when the given time is earlier,
+  and the refusal `clock_behind` when it is earlier by more than the lease of a session, 120
+  minutes before the first `limits_set`. `ledger::retry` answers a command that the ledger
+  already records from the events it caused; a lease renewal is never a retry.
+- **The runtime holds the lock and touches the files.** `wayloop_runtime::ledger` performs every
+  file operation through one storage interface, `Storage`: lock, list, read, create, append,
+  flush, truncate and rename, so that the tests inject a failure at any operation and an
+  interruption at any byte of an append. For each write the writer takes the exclusive lock of
+  `ledger.lock`, `flock` on Linux and macOS and `LockFileEx` on Windows, which the operating
+  system releases when a process ends; it then reads and folds what other processes appended,
+  repairs a torn tail, appends the events due, answers a retried command, checks the expected
+  revision of a command, appends the events of the input and flushes them (`fsync`,
+  `F_FULLFSYNC` on macOS, `FlushFileBuffers` on Windows) before it acknowledges them. A writer
+  that waits longer than its timeout fails with `ledger_locked`, and a command that finds no
+  ledger fails with `ledger_missing` without creating anything. The decision of the input, the
+  events due and the check of the revision are functions of the core that the writer calls.
+- **Nothing is half written.** The genesis event and every derived file are written to a
+  temporary file in the same folder, flushed and renamed over their target, so that a reader
+  sees the old file or the new one. A crash during the repair of a torn tail leaves the torn
+  line in the segment or its copy in the quarantine, and the next write completes the repair.
+
 ## Contracts
 
 Every input and output crossing the engine boundary is JSON with a versioned schema. An
@@ -276,8 +309,8 @@ value, documented with the command that writes it; clients accept values they do
 (ADR 0009, C5).
 
 `Envelope::exit_code()` gives the exit code of ADR 0009 C7: 0 for a result with `data`, 1 for a
-refused input, 2 for a channel not used as documented (code `usage`), 3 for an input that could
-not be read (code `input_unreadable`), 5 for an internal error of the engine; it returns `Outcome::exit_code()`, the one
+refused input, 2 for a channel not used as documented (code `usage`), 3 for an error of the environment: an input that could
+not be read (code `input_unreadable`), or a ledger that is missing, locked or whose storage failed (`ledger_missing`, `ledger_locked`, `storage_failed`), the one table `ENVIRONMENT`, 5 for an internal error of the engine; it returns `Outcome::exit_code()`, the one
 place where an outcome is mapped to an exit code. An internal error is written in `error` as a refusal is; its errors have
 the reason `internal`, which tells the two apart in the JSON. The envelope holds nothing that depends on the machine or the
 moment: no clock time, host name or absolute path.
@@ -286,8 +319,8 @@ An outcome is built only through constructors that refuse, by returning `None`, 
 contract does not define: `Outcome::success` refuses data written as null (null means not
 given, ADR 0009 C2) or with no JSON form, `Outcome::refused` a report with an error of reason
 `internal`, `Outcome::failed` a report with an error of any other reason, `Outcome::unusable`
-and `Outcome::environment` a report whose errors are not all of the codes `usage` and
-`input_unreadable`. `Outcome::internal` always builds a failure, for a caller that must give
+and `Outcome::environment` a report whose errors are not all of the code `usage`, or of the
+table `ENVIRONMENT`, respectively. `Outcome::internal` always builds a failure, for a caller that must give
 an outcome when no other can be built. Every envelope the
 engine can build is therefore one its reader accepts. The reader refuses the same cases, and a
 document with both `data` and `error`, or with neither. The schema requires `error` when
