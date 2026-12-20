@@ -370,7 +370,7 @@ states.
   - Covers: R14, R15, R16, R17, R20 (parity for one loaded ledger), R37, R38 (the runner fails
     on a missing case); section Contract runner; AC10, AC11, AC12, AC13, AC17, AC35, AC36 (the
     runner clause; the examples clause is T1); the pseudo-terminal of R37 through `portable-pty`
-    on Unix and Windows, or, if it fails the security review or does not build with Rust 1.85
+    on Unix and Windows, or, if it fails the security review or does not build with Rust 1.89 (the minimum supported version raised from 1.85: #50, decided by the maintainer on 2026-12-20)
     under resolver 3, through the entry point only on Windows, the task recording which rule
     applied (PQ9); plan D9, D10. AC14 is verified by #222 (PQ2). Issue: `Closes #221`.
   - Files: `crates/wayloop-contract-runner/` (new crate: `Cargo.toml`, `src/{lib,case,channels,checks}.rs`,
@@ -396,7 +396,7 @@ states.
     `maximal.json` fails naming the command and the case (AC36).
   - Verification: contract test.
   - Depends on: T8 (`status`, for AC17 and AC11); D10; the security-reviewer role on
-    `portable-pty` and a build with Rust 1.85, which decide the rule of PQ9. Parallel with T9
+    `portable-pty` and a build with Rust 1.89, which decide the rule of PQ9. Parallel with T9
     (disjoint files).
   - Size: M. Maintainer (crates).
 

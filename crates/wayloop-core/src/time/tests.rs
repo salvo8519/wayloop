@@ -83,7 +83,7 @@ fn the_first_months_of_the_year_0000_are_instants_of_the_form() {
 /// `0000-01-01` by walking the years and the months one by one.
 mod oracle {
     pub(super) fn leap(year: u64) -> bool {
-        year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
     }
 
     pub(super) fn month_days(year: u64, month: u64) -> u64 {

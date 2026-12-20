@@ -303,7 +303,7 @@ impl Dim {
             Self::Coverage => issue.no_coverage_unit = on,
             Self::MergeClass => {
                 issue.person_gates.clone_from(&PERSON_GATES[v / 2]);
-                issue.tier = if v % 2 == 0 {
+                issue.tier = if v.is_multiple_of(2) {
                     RiskTier::Small
                 } else {
                     RiskTier::Substantial
@@ -432,10 +432,8 @@ fn items(one_unconfirmed: bool) -> Vec<ItemView> {
         item(CyclePhase::Development, EvidenceKind::Test),
         item(CyclePhase::Review, EvidenceKind::Requirement),
     ];
-    if one_unconfirmed {
-        if let Some(first) = items.first_mut() {
-            first.state = ItemState::Checked;
-        }
+    if one_unconfirmed && let Some(first) = items.first_mut() {
+        first.state = ItemState::Checked;
     }
     items
 }

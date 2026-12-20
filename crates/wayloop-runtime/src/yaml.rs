@@ -300,8 +300,7 @@ impl Builder {
             bytes: text.len(),
         };
         self.count(cost, at)?;
-        // The line of the first, when the key is given already; no let chain, for the minimum
-        // supported Rust version.
+        // The line of the first, when the key is given already.
         let given = match self.frames.last() {
             Some(Frame {
                 content: Content::Mapping { map, .. },

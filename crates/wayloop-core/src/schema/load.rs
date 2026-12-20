@@ -441,13 +441,13 @@ impl Loader {
                 ));
             }
         }
-        if let Some(dialect) = map.get("$schema") {
-            if dialect.as_str() != Some(DIALECT) {
-                return Err(invalid(
-                    &pointer.join("$schema"),
-                    "the dialect is JSON Schema draft 2020-12",
-                ));
-            }
+        if let Some(dialect) = map.get("$schema")
+            && dialect.as_str() != Some(DIALECT)
+        {
+            return Err(invalid(
+                &pointer.join("$schema"),
+                "the dialect is JSON Schema draft 2020-12",
+            ));
         }
         if map.get("$id").is_some_and(|id| !id.is_string()) {
             return Err(invalid(&pointer.join("$id"), "`$id` is a string"));

@@ -520,11 +520,11 @@ impl Run {
         if self.defect == Defect::NothingPushed && r.id == TransitionId::I31 {
             view.dispatch_open = false;
         }
-        if let Some(i12) = row(TransitionId::I12) {
-            if r.fails_at_the_limits(self.state, on, &view, input) {
-                self.apply(i12, Some(r), on, input, by, chained);
-                return TransitionId::I12;
-            }
+        if let Some(i12) = row(TransitionId::I12)
+            && r.fails_at_the_limits(self.state, on, &view, input)
+        {
+            self.apply(i12, Some(r), on, input, by, chained);
+            return TransitionId::I12;
         }
         self.apply(r, selected.failing, on, input, by, chained);
         r.id
@@ -597,10 +597,8 @@ impl Run {
             at,
         };
         self.walk(r, r.records, &pass);
-        if after_selected {
-            if let Some(entry) = self.applied.get_mut(at) {
-                entry.after = self.state;
-            }
+        if after_selected && let Some(entry) = self.applied.get_mut(at) {
+            entry.after = self.state;
         }
     }
 
@@ -609,10 +607,10 @@ impl Run {
     /// one other target.
     fn target(&mut self, r: &Transition, ctx: &Ctx<'_>) -> Resolved {
         for t in r.to {
-            if let Target::When(clause, state) = t {
-                if self.before_row(*clause, ctx) {
-                    return Resolved::State(Source::Issue(*state));
-                }
+            if let Target::When(clause, state) = t
+                && self.before_row(*clause, ctx)
+            {
+                return Resolved::State(Source::Issue(*state));
             }
         }
         if r.to.contains(&Target::RefutedStep) {
@@ -644,10 +642,10 @@ impl Run {
     fn removal_target(&mut self, to: &[Target], ctx: &Ctx<'_>) -> Option<Source> {
         let view = self.model.clone();
         for t in to {
-            if let Target::When(clause, state) = t {
-                if self.clause(ctx.id, *clause, self.state, ctx.on, &view, ctx.input, true) {
-                    return Some(Source::Issue(*state));
-                }
+            if let Target::When(clause, state) = t
+                && self.clause(ctx.id, *clause, self.state, ctx.on, &view, ctx.input, true)
+            {
+                return Some(Source::Issue(*state));
             }
         }
         to.iter().find_map(|t| resolve(*t, self.state))
@@ -780,10 +778,10 @@ impl Run {
                 }
             }
             Effect::ChecksUpdated => {
-                if let Some(head) = v.recorded_head() {
-                    if input.is_check_run_at(head) {
-                        v.checks = after_run(&v.checks, &input.run).collect();
-                    }
+                if let Some(head) = v.recorded_head()
+                    && input.is_check_run_at(head)
+                {
+                    v.checks = after_run(&v.checks, &input.run).collect();
                 }
             }
             Effect::PendingChecksKept | Effect::SeenChecksKept => {
@@ -986,10 +984,10 @@ impl Run {
                     }
                 }
                 Record::Chain(TransitionId::I39) => {
-                    if let Some(entry) = self.applied.get_mut(pass.at) {
-                        if r.to.contains(&Target::HoldsTarget) {
-                            entry.after = self.state;
-                        }
+                    if let Some(entry) = self.applied.get_mut(pass.at)
+                        && r.to.contains(&Target::HoldsTarget)
+                    {
+                        entry.after = self.state;
                     }
                     self.shared_move(Some(r.id));
                 }
@@ -1303,10 +1301,10 @@ fn complete(found: &Step, problems: &mut Vec<String>) {
     if unheld && lists && events.last().is_none_or(|k| **k != unblocked) {
         problems.push("the last hold removed without issue_unblocked last".to_owned());
     }
-    if let Some(p) = events.iter().position(|k| **k == unblocked) {
-        if p + 1 != events.len() {
-            problems.push("issue_unblocked is not the last event".to_owned());
-        }
+    if let Some(p) = events.iter().position(|k| **k == unblocked)
+        && p + 1 != events.len()
+    {
+        problems.push("issue_unblocked is not the last event".to_owned());
     }
 }
 
@@ -1397,10 +1395,10 @@ pub(crate) fn check(found: &Step) -> Vec<String> {
                 };
                 let limit = r.records.iter().position(|e| holds(e, &event));
                 let position = r.records.iter().position(|e| holds(e, leaf.record));
-                if let (Some(limit), Some(position)) = (limit, position) {
-                    if position > limit {
-                        problems.push(format!("{:?} records past attempt_failed", leaf.from));
-                    }
+                if let (Some(limit), Some(position)) = (limit, position)
+                    && position > limit
+                {
+                    problems.push(format!("{:?} records past attempt_failed", leaf.from));
                 }
             }
         }

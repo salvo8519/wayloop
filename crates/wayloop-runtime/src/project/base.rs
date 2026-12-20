@@ -253,10 +253,10 @@ fn listed(root: &Path, commit: &str, shown: &str) -> Result<Vec<Listed>, BaseErr
             break;
         }
         let record = record.map_err(|e| failed(shown, &e))?;
-        if let Some((path, object, size)) = file_of(&record) {
-            if locations::is_stored(&path) {
-                objects.insert(path, (object, size));
-            }
+        if let Some((path, object, size)) = file_of(&record)
+            && locations::is_stored(&path)
+        {
+            objects.insert(path, (object, size));
         }
     }
     finish(child, shown, objects.len() < MAX_LISTED)?;

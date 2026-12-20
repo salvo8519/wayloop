@@ -3,13 +3,11 @@
 //! releases when the process ends, so that a crash never leaves a stale lock. Record locks of
 //! `fcntl` are not used: a process loses them when it closes any descriptor of the file.
 //!
-//! The lock is `File::try_lock` of the standard library, stable since Rust 1.89, which is
-//! `flock` on Unix and `LockFileEx` on Windows. The minimum supported Rust version of the
-//! workspace is 1.85, so the build script enables it only on a compiler that has it; on an older
-//! compiler the crate builds and the lock fails with [`io::ErrorKind::Unsupported`], and the
-//! writer refuses to write (#50, question of the lock, open for the maintainer).
+//! The lock is `File::try_lock` of the standard library, `flock` on Unix and `LockFileEx` on
+//! Windows, stable since Rust 1.89, the minimum supported version of the workspace (#50, decided
+//! by the maintainer on 2026-12-20): no crate and no unsafe code.
 
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io;
 use std::time::{Duration, Instant};
 
@@ -28,7 +26,7 @@ const MOST_PAUSE: Duration = Duration::from_millis(50);
 ///
 /// # Errors
 ///
-/// The error of the operating system, or `Unsupported` on a compiler without the lock.
+/// The error of the operating system.
 pub fn exclusive(file: File, timeout: Duration) -> io::Result<Option<Held>> {
     let start = Instant::now();
     let mut pause = Duration::from_millis(1);
@@ -46,24 +44,10 @@ pub fn exclusive(file: File, timeout: Duration) -> io::Result<Option<Held>> {
 }
 
 /// Whether the exclusive lock of `file` is taken now; `false` when another holds it.
-#[cfg(wayloop_file_lock)]
-#[allow(
-    clippy::incompatible_msrv,
-    reason = "enabled by the build script only on a compiler that has File::try_lock (1.89)"
-)]
 fn try_lock(file: &File) -> io::Result<bool> {
     match file.try_lock() {
         Ok(()) => Ok(true),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
-        Err(std::fs::TryLockError::Error(error)) => Err(error),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(error)) => Err(error),
     }
-}
-
-/// Without the lock of the standard library, the writer cannot lock: it refuses to write.
-#[cfg(not(wayloop_file_lock))]
-fn try_lock(_file: &File) -> io::Result<bool> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "this build has no file lock: build Wayloop with Rust 1.89 or later",
-    ))
 }
