@@ -21,19 +21,19 @@ use wayloop_schemas::event::machine::{
     ArtifactStatusChanged, InputName, IssueBlocked, StepStarted,
 };
 use wayloop_schemas::event::values::{Attempts, Lens, SortedSet};
-use wayloop_schemas::event::{Actor, ActorKind, Cause, Event, EventKind, EventPayload, Payload};
+use wayloop_schemas::event::{Actor, Cause, Event, EventKind, EventPayload, Payload};
 use wayloop_schemas::hash::{DispatchRef, Revision, Sha256};
 use wayloop_schemas::state::{EvidenceKind, IssueState, Step};
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::validate::Status;
 use wayloop_schemas::value::{
-    ActorId, ArtifactId, ExternalId, IssueNumber, PolicyName, SessionId, ToolName,
+    ArtifactId, ExternalId, IssueNumber, PolicyName, SessionId, ToolName,
 };
 use wayloop_schemas::{CheckoutHolder, IssueStep};
 
 use super::apply::apply;
 use super::codes;
-use super::config::{ENGINE_ACTOR, finished, header, internal};
+use super::config::{engine_actor, finished, header, internal};
 use super::guards::{GuardId, LEVEL_ONE};
 use super::model::{Issue, State};
 use super::revision;
@@ -111,32 +111,6 @@ fn at(member: &str) -> Pointer {
 
 /// R4: the class of `input` and its cause, or the first error of its members.
 fn cause_of(input: &Input) -> Result<Cause, Box<Error>> {
-    let class = class(input.name);
-    let (required, forbidden): (&str, &[(&str, bool)]) = match class {
-        InputClass::Command => (
-            "input_hash",
-            &[
-                ("dispatch", input.dispatch.is_some()),
-                ("external_id", input.external_id.is_some()),
-            ],
-        ),
-        InputClass::Result => (
-            "dispatch",
-            &[
-                ("input_hash", input.input_hash.is_some()),
-                ("expected_revision", input.expected_revision.is_some()),
-                ("external_id", input.external_id.is_some()),
-            ],
-        ),
-        InputClass::Observation => (
-            "external_id",
-            &[
-                ("input_hash", input.input_hash.is_some()),
-                ("expected_revision", input.expected_revision.is_some()),
-                ("dispatch", input.dispatch.is_some()),
-            ],
-        ),
-    };
     let refuse = |member: &str, reason: Reason| {
         let error = Error::new(
             codes::INPUT_CLASS,
@@ -150,20 +124,45 @@ fn cause_of(input: &Input) -> Result<Cause, Box<Error>> {
             error
         })
     };
-    let cause = match class {
-        InputClass::Command => input
-            .input_hash
-            .clone()
-            .map(|input_hash| Cause::Command { input_hash }),
-        InputClass::Result => input
-            .dispatch
-            .clone()
-            .map(|dispatch| Cause::Result { dispatch }),
-        InputClass::Observation => input
-            .external_id
-            .clone()
-            .map(|external_id| Cause::Observation { external_id }),
-    };
+    // The member the class requires, as the cause it gives, and the members it forbids.
+    let (required, cause, forbidden): (&str, Option<Cause>, Vec<(&str, bool)>) =
+        match class(input.name) {
+            InputClass::Command => (
+                "input_hash",
+                input
+                    .input_hash
+                    .clone()
+                    .map(|input_hash| Cause::Command { input_hash }),
+                vec![
+                    ("dispatch", input.dispatch.is_some()),
+                    ("external_id", input.external_id.is_some()),
+                ],
+            ),
+            InputClass::Result => (
+                "dispatch",
+                input
+                    .dispatch
+                    .clone()
+                    .map(|dispatch| Cause::Result { dispatch }),
+                vec![
+                    ("input_hash", input.input_hash.is_some()),
+                    ("expected_revision", input.expected_revision.is_some()),
+                    ("external_id", input.external_id.is_some()),
+                ],
+            ),
+            InputClass::Observation => (
+                "external_id",
+                input
+                    .external_id
+                    .clone()
+                    .map(|external_id| Cause::Observation { external_id }),
+                vec![
+                    ("input_hash", input.input_hash.is_some()),
+                    ("expected_revision", input.expected_revision.is_some()),
+                    ("dispatch", input.dispatch.is_some()),
+                ],
+            ),
+        };
     let Some(cause) = cause else {
         return Err(refuse(required, Reason::Missing));
     };
@@ -171,11 +170,6 @@ fn cause_of(input: &Input) -> Result<Cause, Box<Error>> {
         Some((member, _)) => Err(refuse(member, Reason::UnknownField)),
         None => Ok(cause),
     }
-}
-
-/// The kind of input of the table that `input` is, for the rows of T6a.
-const fn kind_of(input: &Input) -> InputKind {
-    InputKind::Input(input.name)
 }
 
 /// What `decide` reads once (plan, Order inside `decide`, step 0).
@@ -237,7 +231,7 @@ pub fn decide(
         number,
         issue: &issue,
         source: Source::Issue(view.state),
-        on: kind_of(input),
+        on: InputKind::Input(input.name),
         view,
         input_view,
         cause,
@@ -592,14 +586,6 @@ fn drafts_of(
     Ok(())
 }
 
-/// The engine as an actor.
-fn engine() -> Actor {
-    Actor {
-        kind: ActorKind::Engine,
-        id: ActorId::new(ENGINE_ACTOR),
-    }
-}
-
 /// The draft of an event of the issue of the input, caused by it.
 fn draft<P: Payload + serde::Serialize>(
     context: &Context<'_>,
@@ -639,7 +625,7 @@ fn event_of(
             reason: ReleaseReason::Held,
             lease_ended_at: None,
         };
-        return Ok(vec![draft(context, &engine(), at, &released)]);
+        return Ok(vec![draft(context, &engine_actor(), at, &released)]);
     }
     if *kind == StepStarted::KIND {
         let started = step_started(context, taken)?;
@@ -651,7 +637,7 @@ fn event_of(
             return Err(internal("A row records issue_blocked without a hold."));
         };
         let blocked = IssueBlocked { reason, gate: None };
-        return Ok(vec![draft(context, &engine(), at, &blocked)]);
+        return Ok(vec![draft(context, &engine_actor(), at, &blocked)]);
     }
     Err(internal(&format!(
         "The event {} of the row {} is built by a later task.",
@@ -778,7 +764,7 @@ fn artifact_transitions(
                 by: None,
                 waiver: None,
             };
-            draft(context, &engine(), at, &changed)
+            draft(context, &engine_actor(), at, &changed)
         })
         .collect()
 }

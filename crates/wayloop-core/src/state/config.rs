@@ -42,6 +42,9 @@ use wayloop_schemas::Format;
 /// version 1 of SPEC-0023 widens it; no configuration, flag or recorded event changes it.
 pub const ENABLED_AUTONOMY_PROFILES: &[AutonomyProfile] = &[AutonomyProfile::Supervised];
 
+/// The project file of ADR 0010, which `security_sensitive_paths` always holds (R52, B3).
+pub const PROJECT_FILE: &str = "wayloop.toml";
+
 /// The default security-sensitive paths that `genesis` records when the person gives none (section
 /// Autonomy profiles; #372, decided by the maintainer on 2026-11-29, review of #375, Q-B), each a
 /// prefix in M1, sorted by code point.
@@ -63,17 +66,22 @@ pub const DEFAULT_SECURITY_SENSITIVE_PATHS: [&str; 18] = [
     "ruff.toml",
     "rustfmt.toml",
     "scripts/",
-    "wayloop.toml",
+    PROJECT_FILE,
 ];
-
-/// The project file of ADR 0010, which `security_sensitive_paths` always holds (R52, B3).
-pub const PROJECT_FILE: &str = "wayloop.toml";
 
 /// The reason of a default of `wayloop init` in `meta.defaults_applied` (R53; ADR 0009 C2).
 pub const ENGINE_DEFAULT: DefaultReason = DefaultReason::new("engine_default");
 
 /// The identifier of the engine as the actor of `ledger_created`.
 pub const ENGINE_ACTOR: &str = "wayloop";
+
+/// The engine as the actor of the events it decides on its own (SPEC-0003, Common fields).
+pub(crate) fn engine_actor() -> Actor {
+    Actor {
+        kind: ActorKind::Engine,
+        id: ActorId::new(ENGINE_ACTOR),
+    }
+}
 
 /// The fewest size tokens of a budget of the ledger (SPEC-0003 R37).
 pub const LEDGER_BUDGET_MIN: u64 = 256;
@@ -849,10 +857,7 @@ pub fn genesis(
         kind: ActorKind::Person,
         id: ActorId::new(configuration.run_by.as_str()),
     };
-    let engine = Actor {
-        kind: ActorKind::Engine,
-        id: ActorId::new(ENGINE_ACTOR),
-    };
+    let engine = engine_actor();
     let created = LedgerCreated {
         ledger_id,
         format_version: FormatVersion::new(nonzero(FORMAT_VERSION)),
@@ -930,8 +935,15 @@ pub(crate) fn header(
     at: &Timestamp,
     payload: &Value,
 ) -> Map<String, Value> {
+    // The version of the registered contract of the kind; a kind the registry does not hold has
+    // none, and its draft is refused when it is read back.
+    let version = wayloop_schemas::contract::EVENTS
+        .iter()
+        .find(|c| c.name == kind)
+        .map(|c| c.version.get());
     let mut event = json!({
-        "kind": kind, "schema_version": 1, "recorded_at": at, "actor": actor, "payload": payload,
+        "kind": kind, "schema_version": version, "recorded_at": at, "actor": actor,
+        "payload": payload,
     });
     if let Some(session) = session {
         set(&mut event, "session", json!(session));

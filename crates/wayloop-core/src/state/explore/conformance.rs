@@ -131,7 +131,7 @@ fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input>
 /// the model records once, and a group the model does not hold (the artifact transitions) as any
 /// number of `artifact_status_changed`.
 fn same_events(expected: &[super::step::Leaf], found: &[EventKind]) -> bool {
-    let changed = EventKind::new("artifact_status_changed");
+    let changed = <wayloop_schemas::event::machine::ArtifactStatusChanged as wayloop_schemas::event::Payload>::KIND;
     let mut rest = found;
     for leaf in expected {
         match &leaf.event {
@@ -609,7 +609,9 @@ fn realise_heads(
     heads.extend(v.verified_head);
     heads.extend(v.changed_paths_at);
     let pull_request = |pr: &super::super::view::PullRequestView| PullRequest {
-        number: serde_json::from_value(serde_json::json!(31)).unwrap_or_else(|_| unreachable_pr()),
+        number: wayloop_schemas::value::PullRequestNumber::new(
+            core::num::NonZeroU64::MIN.saturating_add(30),
+        ),
         head: pr.head,
         heads: pr.heads.iter().copied().collect(),
         head_pending: pr.head_pending,
@@ -633,11 +635,6 @@ fn realise_heads(
             let _head = issue.head_of(&sha);
         }
     }
-}
-
-/// A pull request number of the tests that does not read is a defect of the test.
-fn unreachable_pr() -> wayloop_schemas::value::PullRequestNumber {
-    panic!("31 is a pull request number")
 }
 
 /// What the conformance on the explored worlds found.
