@@ -16,7 +16,6 @@ use std::env;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
-use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use wayloop_core::ErrorReport;
@@ -49,12 +48,6 @@ const LANES: [(&str, &str, u64); 2] = [
     ("session-5b0c7a1e-2027-01-16-01", "agent-lane-1", 13),
     ("session-5b0c7a1e-2027-01-16-02", "agent-lane-2", 14),
 ];
-
-fn options() -> Options {
-    Options {
-        lock_timeout: Duration::from_secs(120),
-    }
-}
 
 /// An engine that records the drafts it is given, once each write, and no event due.
 struct Script {
@@ -137,7 +130,7 @@ fn set_up(storage: &Files) -> usize {
             }),
         ));
     }
-    let mut writer = Writer::new(storage.clone(), schemas(), options());
+    let mut writer = Writer::new(storage.clone(), schemas(), Options::default());
     let written = writer
         .write(
             &Timestamp::parse(NOW).unwrap(),
@@ -185,7 +178,7 @@ fn ac13_child() {
     };
     let lane = LANES[lane.to_str().unwrap().parse::<usize>().unwrap()];
     let storage = Files::new(root(Path::new(&worktree)).unwrap());
-    let mut writer = Writer::new(storage, schemas(), options());
+    let mut writer = Writer::new(storage, schemas(), Options::default());
     let now = Timestamp::parse(NOW).unwrap();
     let engine = renewal(lane);
     for _ in 0..RENEWALS {

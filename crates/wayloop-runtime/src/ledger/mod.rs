@@ -17,9 +17,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use wayloop_core::ErrorReport;
 use wayloop_core::ledger::verify::Stopped;
 use wayloop_core::ledger::{layout, storage_failed};
+use wayloop_core::{Error, ErrorReport};
 
 pub mod loader;
 pub mod lock;
@@ -49,6 +49,12 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// The refusal with the one error `error`.
+    #[must_use]
+    pub fn refused(error: Error) -> Self {
+        Self::Refused(Box::new(ErrorReport::single(error)))
+    }
+
     /// The error report of the failure, which an adapter writes in the envelope: the report of
     /// a refusal or of the line that stopped the ledger, or `storage_failed` for an operation of
     /// the storage, exit code 3 (#50, decided by the maintainer on 2026-12-20).

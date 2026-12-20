@@ -47,14 +47,8 @@ fn hash(n: u8) -> Sha256 {
     Sha256::from_digest(&[n; 32])
 }
 
-fn options() -> Options {
-    Options {
-        lock_timeout: Duration::ZERO,
-    }
-}
-
 fn writer(memory: &Memory) -> Writer<'static, Memory> {
-    Writer::new(memory.clone(), schemas(), options())
+    Writer::new(memory.clone(), schemas(), Options::default())
 }
 
 /// The ledger of the valid fixture, in memory.
@@ -624,7 +618,7 @@ fn ac64_no_ledger_is_refused_with_ledger_missing_and_nothing_is_created() {
     // The same on the file system: no folder `wayloop` is created.
     let project = TempProject::new("ledger-missing", &[]);
     let root = project.root().join(layout::ROOT);
-    let mut files = Writer::new(Files::new(&root), schemas(), options());
+    let mut files = Writer::new(Files::new(&root), schemas(), Options::default());
     let failure = files.write(&ts(NOW), &end(1, None)).unwrap_err();
     assert_eq!(
         codes(refusal_of(&failure)),
@@ -817,6 +811,27 @@ fn a_writer_that_waits_past_its_timeout_fails_with_ledger_locked() {
         [("ledger_locked", Reason::State)]
     );
     assert_eq!(ledger_files(&memory), before);
+    // The default wait is `lock_timeout_seconds`, 10 seconds; a wait with a fraction of a second
+    // is named by the whole seconds above it.
+    assert_eq!(Options::default().lock_timeout, Duration::from_secs(10));
+    assert!(
+        refusal_of(&failure)
+            .first()
+            .message()
+            .contains(" 10 seconds")
+    );
+    let short = Options {
+        lock_timeout: Duration::from_millis(1_500),
+    };
+    let failure = Writer::new(memory.clone(), schemas(), short)
+        .write(&ts(NOW), &end(1, None))
+        .unwrap_err();
+    assert!(
+        refusal_of(&failure)
+            .first()
+            .message()
+            .contains(" 2 seconds")
+    );
     drop(held);
     writer(&memory).write(&ts(NOW), &end(1, None)).unwrap();
 }

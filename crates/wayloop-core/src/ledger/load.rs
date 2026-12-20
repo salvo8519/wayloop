@@ -112,6 +112,66 @@ impl<'s> Loaded<'s> {
         }
         outcome
     }
+
+    /// Checks `bytes`, whole lines about to be appended to the segment `segment` from its line
+    /// `first`, as a reader will read them, without changing the ledger: the chain after them and
+    /// their events, which [`Loaded::adopt`] makes part of the ledger once they are written and
+    /// flushed. Each line is verified and read once, here (R1, R59).
+    ///
+    /// # Errors
+    ///
+    /// The [`Stopped`] of the first line that fails, or a failure of the engine for a line
+    /// without its line feed or an event that cannot be read into its type.
+    pub fn check(
+        &self,
+        segment: &CommonDirPath,
+        bytes: &[u8],
+        first: Line,
+    ) -> Result<Checked<'s>, Box<Stopped>> {
+        if let Some(failed) = &self.failed {
+            return Err(failed.clone());
+        }
+        let mut chain = self.chain.clone();
+        let mut events = Vec::new();
+        let mut unread: Option<String> = None;
+        let torn =
+            chain.segment_from(
+                segment,
+                bytes,
+                true,
+                first,
+                &mut |event| match EventPayload::read(event) {
+                    Ok(event) => events.push(event),
+                    Err(error) => unread = unread.take().or(Some(error.to_string())),
+                },
+            )?;
+        if let Some(error) = unread {
+            return Err(Stopped::internal(&format!(
+                "A verified event cannot be read into its type: {error}."
+            )));
+        }
+        if torn.is_some() {
+            return Err(Stopped::internal("A line to append has no line feed."));
+        }
+        Ok(Checked { chain, events })
+    }
+
+    /// Makes the lines of `checked`, now written and flushed, part of the ledger: their chain,
+    /// and their events folded into the state, without verifying them again.
+    pub fn adopt(&mut self, checked: Checked<'s>) {
+        self.chain = checked.chain;
+        for event in &checked.events {
+            self.state.apply(event);
+        }
+    }
+}
+
+/// Lines checked by [`Loaded::check`] before they are appended: the chain after them and their
+/// events.
+#[derive(Debug, Clone)]
+pub struct Checked<'s> {
+    chain: Chain<'s>,
+    events: Vec<Event<EventPayload>>,
 }
 
 /// The repair of a torn tail (R20): the file of the quarantine that keeps its bytes, the draft

@@ -8,11 +8,11 @@
 
 use core::num::NonZeroU64;
 
+use wayloop_core::Error;
 use wayloop_core::ledger::layout;
-use wayloop_core::ledger::load::Loaded;
+use wayloop_core::ledger::load::{Checked, Loaded};
 use wayloop_core::ledger::missing;
 use wayloop_core::ledger::verify::{EventSchemas, TornTail};
-use wayloop_core::{Error, ErrorReport};
 use wayloop_schemas::event::Seq;
 use wayloop_schemas::value::Line;
 
@@ -94,14 +94,14 @@ impl<'s> Loader<'s> {
             .collect();
         seqs.sort_unstable();
         if seqs.is_empty() {
-            return Err(Failure::Refused(Box::new(ErrorReport::single(missing()))));
+            return Err(Failure::refused(missing()));
         }
         let start = match self.segment {
             None => 0,
             Some(current) => seqs.binary_search(&current).map_err(|_| {
-                Failure::Refused(Box::new(ErrorReport::single(Error::internal(
+                Failure::refused(Error::internal(
                     "The segment the writer read last no longer exists.",
-                ))))
+                ))
             })?,
         };
         let count = seqs.len();
@@ -131,25 +131,38 @@ impl<'s> Loader<'s> {
         Ok(None)
     }
 
-    /// Verifies and folds `lines`, whole lines the writer appended to the segment read last
-    /// and flushed.
+    /// Checks `lines`, whole lines about to be appended to the segment read last, as a reader
+    /// will read them, without changing the ledger (R59).
     ///
     /// # Errors
     ///
-    /// [`Failure::Stopped`] when a line fails, which the writer checked before it appended it.
-    pub(crate) fn appended(&mut self, lines: &[u8]) -> Result<(), Failure> {
-        let path = self
-            .segment()
-            .unwrap_or_else(|| layout::segment(Seq::new(0)));
-        match self.verify(&path, lines, true)? {
-            None => {
-                self.advance(lines);
-                Ok(())
-            }
-            Some(_) => Err(Failure::Refused(Box::new(ErrorReport::single(
-                Error::internal("The writer appended a line without its line feed."),
-            )))),
-        }
+    /// [`Failure::Refused`] when no segment was read, or with a failure of the engine that names
+    /// the first error of a line that fails, since the engine drafted it.
+    pub(crate) fn check(&self, lines: &[u8]) -> Result<(String, Checked<'s>), Failure> {
+        let path = self.segment().ok_or_else(|| {
+            Failure::refused(Error::internal("No segment was read to append to."))
+        })?;
+        let checked = self
+            .loaded
+            .check(&layout::common_dir_path(&path), lines, Line::new(self.line))
+            .map_err(|stopped| {
+                let first = stopped.report().first();
+                Failure::refused(Error::internal(format!(
+                    "The engine drafted an event that a reader of the ledger refuses: {} at {}: \
+                     {}",
+                    first.code().id(),
+                    first.pointer().as_str(),
+                    first.message()
+                )))
+            })?;
+        Ok((path, checked))
+    }
+
+    /// Makes `lines`, checked as `checked`, written to the segment read last and flushed, part
+    /// of the ledger: each line is verified once, by [`Loader::check`].
+    pub(crate) fn appended(&mut self, lines: &[u8], checked: Checked<'s>) {
+        self.loaded.adopt(checked);
+        self.advance(lines);
     }
 
     /// Verifies `bytes` of the segment `path` from the next line, folding each event.

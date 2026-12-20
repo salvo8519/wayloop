@@ -17,7 +17,7 @@ use wayloop_schemas::event::kinds::{Canonicalization, HashAlgorithm, LedgerCreat
 use wayloop_schemas::event::machine::{
     GateOverride, LimitsSet, PathTier, PolicyArea, PolicyRules, PolicySet, TierSkip,
 };
-use wayloop_schemas::event::values::{ByteLimit, FormatVersion, SortedSet};
+use wayloop_schemas::event::values::{FormatVersion, SortedSet};
 use wayloop_schemas::event::{Actor, ActorKind, Cause, Event, EventPayload, Payload};
 use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::state::{AutonomyProfile, GateKind, RiskTier};
@@ -31,7 +31,7 @@ use super::codes;
 use super::profiles::{FLOOR, GateClass, effective_set, names};
 use crate::canonical::canonical_json;
 use crate::ledger::encode::{Last, finish};
-use crate::ledger::{FORMAT_VERSION, LINE_LIMIT_BYTES};
+use crate::ledger::{FORMAT_VERSION, LINE_LIMIT};
 use crate::naming::branch::{EMPTY_SLUG, SLUG_MAX_WORDS, slug};
 use crate::schema::format::accepts;
 use crate::sha256::sha256;
@@ -864,7 +864,7 @@ pub fn genesis(
         format_version: FormatVersion::new(nonzero(FORMAT_VERSION)),
         hash_algorithm: HashAlgorithm::Sha256,
         canonicalization: Canonicalization::Rfc8785,
-        line_limit_bytes: ByteLimit::new(nonzero(LINE_LIMIT_BYTES)),
+        line_limit_bytes: LINE_LIMIT,
         min_engine_version: EngineVersion::new(crate::VERSION),
         previous_ledger: None,
     };
@@ -970,7 +970,7 @@ pub(crate) fn finished(
     drafts: Vec<Map<String, Value>>,
     last: Option<&Last>,
 ) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
-    let limit = ByteLimit::new(nonzero(LINE_LIMIT_BYTES));
+    let limit = LINE_LIMIT;
     let lines = finish(drafts, last, limit)?;
     lines
         .iter()

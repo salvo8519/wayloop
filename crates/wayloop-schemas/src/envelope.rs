@@ -57,7 +57,8 @@ pub const STORAGE_FAILED: Code = Code::new("storage_failed");
 
 /// The codes of an error of the environment, the one table of exit code 3 (ADR 0009 C7): the
 /// input could not be read, or the ledger is missing, locked or its storage failed. A code of
-/// this table is never a refusal of the input.
+/// this table is never a refusal of the input. `ledger_storage_unsupported` (SPEC-0003 R51, exit
+/// code 3) joins it when R51 is built.
 pub const ENVIRONMENT: [&Code; 4] = [
     &INPUT_UNREADABLE,
     &LEDGER_MISSING,

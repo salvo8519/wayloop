@@ -21,7 +21,10 @@
 //! `wayloop-schemas` (SPEC-0003, Errors; ADR 0030 G1), re-exported here; the runtime reads,
 //! writes and flushes the files, and decides nothing (ADR 0006).
 
+use core::num::NonZeroU64;
+
 use wayloop_schemas::event::kinds::LINE_LIMIT_MIN_BYTES;
+use wayloop_schemas::event::values::ByteLimit;
 pub use wayloop_schemas::{
     BROKEN_CHAIN, BrokenLine, EVENT_KIND_UNKNOWN, EVENT_SCHEMA, EVENT_TOO_LARGE,
     EVENT_VERSION_UNKNOWN, LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS,
@@ -103,10 +106,14 @@ pub fn locked(seconds: u64) -> Error {
 pub const FORMAT_VERSION: u64 = 1;
 
 /// The line limit of a ledger that this engine creates, in bytes, the final line feed included:
-/// the `line_limit_bytes` that `wayloop init` writes in the genesis event (SPEC-0003 Q5, AC12).
-/// A ledger keeps the limit of its genesis event; this value is never read for a ledger that
-/// exists.
-pub const LINE_LIMIT_BYTES: u64 = 65_536;
+/// the `line_limit_bytes` that `wayloop init` writes in the genesis event (SPEC-0003 Q5, AC12),
+/// 65,536 bytes. A ledger keeps the limit of its genesis event; this value is never read for a
+/// ledger that exists, nor for the genesis event itself, which is measured against
+/// `LINE_LIMIT_MIN_BYTES` ([`line_limit`]).
+pub const LINE_LIMIT: ByteLimit = ByteLimit::new(NonZeroU64::MIN.saturating_add(65_535));
+
+/// [`LINE_LIMIT`] as a number, for the genesis event that records it.
+pub const LINE_LIMIT_BYTES: u64 = LINE_LIMIT.get().get();
 
 /// The members of an event that finishing writes and verification reads, spelt as `Event`,
 /// `LedgerCreated` and `MinEngineVersionRaised` of `wayloop-schemas` serialise them; a test of

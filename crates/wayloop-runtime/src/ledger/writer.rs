@@ -23,7 +23,7 @@ use wayloop_core::ledger::encode::{Finished, finish};
 use wayloop_core::ledger::layout;
 use wayloop_core::ledger::load::repair;
 use wayloop_core::ledger::verify::{Chain, EventSchemas, TornTail};
-use wayloop_core::ledger::{LINE_LIMIT_BYTES, clock, locked, missing, retry};
+use wayloop_core::ledger::{LINE_LIMIT, LOCK_TIMEOUT_SECONDS, clock, locked, missing, retry};
 use wayloop_core::state::model::{Caused, State};
 use wayloop_core::state::revision;
 use wayloop_core::{Error, ErrorReport};
@@ -113,6 +113,16 @@ pub struct Options {
     /// How long the writer waits for the lock before it fails with `ledger_locked`
     /// (`lock_timeout_seconds`).
     pub lock_timeout: Duration,
+}
+
+impl Default for Options {
+    /// The wait for the lock of `lock_timeout_seconds` when `wayloop.toml` does not set it
+    /// (SPEC-0003, Budgets).
+    fn default() -> Self {
+        Self {
+            lock_timeout: Duration::from_secs(LOCK_TIMEOUT_SECONDS),
+        }
+    }
 }
 
 /// The first and the last event of one append.
@@ -208,7 +218,7 @@ impl<'s, S: Storage> Writer<'s, S> {
                 .list(layout::LEDGER)
                 .map_err(Failure::storage(Operation::List, layout::LEDGER))?;
             if !names.iter().any(|name| layout::segment_seq(name).is_some()) {
-                return Err(Failure::Refused(Box::new(ErrorReport::single(missing()))));
+                return Err(Failure::refused(missing()));
             }
         }
         let _lock = hold(&self.storage, self.options.lock_timeout)?;
@@ -282,50 +292,34 @@ impl<'s, S: Storage> Writer<'s, S> {
             .line_limit()
             .and_then(NonZeroU64::new)
             .map(ByteLimit::new)
-            .ok_or_else(|| internal("The ledger has no genesis event to append after."))?;
+            .ok_or_else(|| {
+                Failure::refused(Error::internal(
+                    "The ledger has no genesis event to append after.",
+                ))
+            })?;
         let finished = match finish(drafts, chain.last(), limit) {
             Ok(finished) => finished,
             Err(report) => return Ok(Err(report)),
         };
         let (Some(first), Some(last)) = (finished.first(), finished.last()) else {
-            return Err(internal("An append of no event."));
+            return Err(Failure::refused(Error::internal("An append of no event.")));
         };
         let appended = Appended {
             first: first.last().seq,
             last: last.last().seq,
         };
         let lines: String = finished.iter().map(Finished::line).collect();
-        let segment = self
-            .loader
-            .segment()
-            .ok_or_else(|| internal("The ledger has no segment to append to."))?;
-        // The lines are verified as a reader will read them before they are written, so that an
-        // event its contract refuses never enters the ledger.
-        let mut probe: Chain<'_> = chain.clone();
-        let checked = probe.segment_from(
-            &layout::common_dir_path(&segment),
-            lines.as_bytes(),
-            true,
-            self.loader.line(),
-            &mut |_| {},
-        );
-        if let Err(stopped) = checked {
-            let first = Error::internal(
-                "The engine drafted an event that its contract or the chain refuses.",
-            );
-            let errors = core::iter::once(first).chain(stopped.report().errors().cloned());
-            let report = ErrorReport::from_errors(errors).ok_or_else(|| {
-                internal("The engine drafted an event that its contract or the chain refuses.")
-            })?;
-            return Ok(Err(Box::new(report)));
-        }
+        // The lines are checked as a reader will read them before they are written, so that an
+        // event its contract refuses never enters the ledger; once flushed they are adopted
+        // without being verified again.
+        let (segment, checked) = self.loader.check(lines.as_bytes())?;
         self.storage
             .append(&segment, lines.as_bytes())
             .map_err(Failure::storage(Operation::Append, &segment))?;
         self.storage
             .flush(&segment)
             .map_err(Failure::storage(Operation::Flush, &segment))?;
-        self.loader.appended(lines.as_bytes())?;
+        self.loader.appended(lines.as_bytes(), checked);
         Ok(Ok(appended))
     }
 
@@ -422,8 +416,9 @@ pub fn create<S: Storage>(
     if names.iter().any(|name| layout::segment_seq(name).is_some()) {
         return Ok(Created::Exists);
     }
-    let limit = ByteLimit::new(NonZeroU64::new(LINE_LIMIT_BYTES).unwrap_or(NonZeroU64::MIN));
-    let finished = finish(vec![genesis], None, limit).map_err(Failure::Refused)?;
+    // The genesis event is measured against the least line limit of any ledger; the limit
+    // given here is not read for it (`wayloop_core::ledger::line_limit`).
+    let finished = finish(vec![genesis], None, LINE_LIMIT).map_err(Failure::Refused)?;
     let line: String = finished.iter().map(Finished::line).collect();
     let target = layout::segment(Seq::new(0));
     let mut chain = Chain::new(schemas);
@@ -471,12 +466,14 @@ fn hold<S: Storage>(storage: &S, timeout: Duration) -> Result<S::Lock, Failure> 
     storage
         .lock(layout::LOCK, timeout)
         .map_err(Failure::storage(Operation::Lock, layout::LOCK))?
-        .ok_or_else(|| Failure::Refused(Box::new(ErrorReport::single(locked(timeout.as_secs())))))
+        .ok_or_else(|| Failure::refused(locked(whole_seconds(timeout))))
 }
 
-/// A failure of the engine with `message`.
-fn internal(message: &str) -> Failure {
-    Failure::Refused(Box::new(ErrorReport::single(Error::internal(message))))
+/// `timeout` in whole seconds, a fraction of a second rounded up, as `ledger_locked` names it.
+fn whole_seconds(timeout: Duration) -> u64 {
+    timeout
+        .as_secs()
+        .saturating_add(u64::from(timeout.subsec_nanos() > 0))
 }
 
 /// The write whose input is refused with `report`.
