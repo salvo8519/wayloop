@@ -428,7 +428,7 @@ fn drops_the_last_event(
 #[test]
 fn the_conformance_fails_on_a_planted_defect() {
     let report = conform(drops_the_last_event, DEPTH);
-    assert!(!report.failures.is_empty());
+    assert_ne!(report.failures, Vec::<String>::new());
 }
 
 #[test]
