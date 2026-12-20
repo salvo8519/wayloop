@@ -66,3 +66,84 @@ fn a_sum_past_the_last_instant_of_the_form_is_none_never_a_wrap() {
         Some("9999-12-31T23:59:59Z")
     );
 }
+
+#[test]
+fn the_first_months_of_the_year_0000_are_instants_of_the_form() {
+    assert_eq!(
+        plus("0000-01-01T00:00:00Z", 1).as_deref(),
+        Some("0000-01-01T00:01:00Z")
+    );
+    assert_eq!(
+        plus("0000-02-28T12:00:00Z", 1440).as_deref(),
+        Some("0000-02-29T12:00:00Z")
+    );
+}
+
+/// An oracle apart from the civil calendar of `time.rs`: the instant counted in days from
+/// `0000-01-01` by walking the years and the months one by one.
+mod oracle {
+    pub(super) fn leap(year: u64) -> bool {
+        year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    }
+
+    pub(super) fn month_days(year: u64, month: u64) -> u64 {
+        match month {
+            2 if leap(year) => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            _ => 31,
+        }
+    }
+
+    /// The seconds since `0000-01-01T00:00:00Z`.
+    pub(super) fn seconds(y: u64, mo: u64, d: u64, h: u64, mi: u64, s: u64) -> u64 {
+        let mut days = 0;
+        for year in 0..y {
+            days += if leap(year) { 366 } else { 365 };
+        }
+        for month in 1..mo {
+            days += month_days(y, month);
+        }
+        days += d - 1;
+        days * 86_400 + h * 3_600 + mi * 60 + s
+    }
+
+    /// The text of the instant `seconds` after `0000-01-01T00:00:00Z`.
+    pub(super) fn text(seconds: u64) -> String {
+        let (mut days, rest) = (seconds / 86_400, seconds % 86_400);
+        let mut year = 0;
+        while days >= if leap(year) { 366 } else { 365 } {
+            days -= if leap(year) { 366 } else { 365 };
+            year += 1;
+        }
+        let mut month = 1;
+        while days >= month_days(year, month) {
+            days -= month_days(year, month);
+            month += 1;
+        }
+        format!(
+            "{year:04}-{month:02}-{:02}T{:02}:{:02}:{:02}Z",
+            days + 1,
+            rest / 3_600,
+            rest % 3_600 / 60,
+            rest % 60
+        )
+    }
+}
+
+#[test]
+fn plus_minutes_agrees_with_an_oracle_that_walks_the_calendar() {
+    let mut random = crate::test_support::SplitMix64(0x7a3e);
+    for _ in 0..2_000 {
+        let year = random.next() % 10_000;
+        let month = random.next() % 12 + 1;
+        let day = random.next() % oracle::month_days(year, month) + 1;
+        let (h, mi, s) = (random.next() % 24, random.next() % 60, random.next() % 60);
+        let minutes = random.next() % 5_000_000;
+        let text = format!("{year:04}-{month:02}-{day:02}T{h:02}:{mi:02}:{s:02}Z");
+        let sum = oracle::seconds(year, month, day, h, mi, s) + minutes * 60;
+        let expected = oracle::text(sum);
+        let expected = (expected.len() == 20).then_some(expected);
+        assert_eq!(plus(&text, minutes), expected, "{text} + {minutes}");
+    }
+}

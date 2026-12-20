@@ -19,7 +19,7 @@ fn number(text: &str, from: usize, digits: usize) -> Option<u64> {
     text.get(from..from.checked_add(digits)?)?.parse().ok()
 }
 
-/// The seconds since `0000-03-01T00:00:00Z` of a timestamp, the epoch of the civil calendar
+/// The seconds since `-0400-03-01T00:00:00Z` of a timestamp, the epoch of the civil calendar
 /// below, so that every count is a natural number.
 fn seconds_of(text: &str) -> Option<u64> {
     let (year, month, day) = (
@@ -37,9 +37,14 @@ fn seconds_of(text: &str) -> Option<u64> {
         .checked_add(hour * 3_600 + minute * 60 + second)
 }
 
-/// The days of the date since `0000-03-01` in the proleptic Gregorian calendar (the years begin
+/// The years the calendar is shifted by, one era of 400 years, so that the months of January and
+/// February of the year 0000 have a year before them; the shift keeps every leap year.
+const SHIFT_YEARS: u64 = 400;
+
+/// The days of the date since `-0400-03-01` in the proleptic Gregorian calendar (the years begin
 /// in March, so that the leap day is the last day of a year).
 fn days_of(year: u64, month: u64, day: u64) -> Option<u64> {
+    let year = year + SHIFT_YEARS;
     let year = if month <= 2 {
         year.checked_sub(1)?
     } else {
@@ -53,7 +58,7 @@ fn days_of(year: u64, month: u64, day: u64) -> Option<u64> {
     Some(era * 146_097 + day_of_era)
 }
 
-/// The timestamp of `seconds` since `0000-03-01T00:00:00Z`; none past the year 9999.
+/// The timestamp of `seconds` since `-0400-03-01T00:00:00Z`; none past the year 9999.
 fn text_of(seconds: u64) -> Option<String> {
     let (days, rest) = (seconds / 86_400, seconds % 86_400);
     let era = days / 146_097;
@@ -68,7 +73,7 @@ fn text_of(seconds: u64) -> Option<String> {
     } else {
         month_from_march - 9
     };
-    let year = era * 400 + year_of_era + u64::from(month <= 2);
+    let year = (era * 400 + year_of_era + u64::from(month <= 2)).checked_sub(SHIFT_YEARS)?;
     (year <= 9_999).then(|| {
         format!(
             "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
