@@ -266,20 +266,25 @@ impl JsonSchema for Lines {
 }
 
 /// The line of the value at `pointer` in `lines`, or of the closest value above it that has
-/// one, looking at most `levels` values up from `pointer`, itself included: a document nests at
-/// most so many levels, so no value further up a longer pointer has a line of its own, and the
-/// walk over a pointer from the input stays linear in its length. The one search of a line, for
-/// the documents of `validate` and the files of the configuration (review of #56, B1).
+/// one. A document nests at most `levels` levels, so `pointer` is first cut to its first
+/// `levels` tokens, beyond which no value has a line of its own, then walked up one token at a
+/// time: the result is exact, and the work over a pointer from the input stays linear in its
+/// length. The one search of a line, for the documents of `validate` and the files of the
+/// configuration (review of #56, B1 and N-1).
 #[must_use]
 pub fn line_of(lines: &BTreeMap<Pointer, Line>, pointer: &str, levels: usize) -> Option<Line> {
-    let mut current = pointer;
-    for _ in 0..levels {
+    // The `/` that starts the token after the first `levels`, if any, ends the cut.
+    let end = pointer
+        .match_indices('/')
+        .nth(levels)
+        .map_or(pointer.len(), |(at, _)| at);
+    let mut current = pointer.get(..end)?;
+    loop {
         if let Some(line) = lines.get(current) {
             return Some(*line);
         }
         current = current.get(..current.rfind('/')?)?;
     }
-    None
 }
 
 /// One stored artifact or input. `format` chooses which other members are given: `document`
@@ -468,9 +473,10 @@ pub struct ValidateData {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_line_of_a_value_is_found_within_a_bounded_number_of_levels() {
-        // Review of #56, B1: the walk up a pointer from the input stops after `levels` values,
-        // so that a pointer of many tokens costs its length, not its length squared.
+    fn the_line_of_a_value_is_the_line_of_its_closest_value_within_the_levels() {
+        // Review of #56, B1 and N-1: the pointer is cut to its first `levels` tokens, the deepest
+        // a document nests, then walked up: the result is exact and the work linear in the
+        // length of the pointer.
         use core::num::NonZeroU64;
         use std::collections::BTreeMap;
         let line = |n: u64| super::Line::new(NonZeroU64::new(n).unwrap());
@@ -483,11 +489,13 @@ mod tests {
         assert_eq!(super::line_of(&lines, "/a/b/c/d", 64), Some(line(2)));
         assert_eq!(super::line_of(&lines, "/a/x", 64), Some(line(1)));
         assert_eq!(super::line_of(&lines, "/z", 64), None);
-        assert_eq!(super::line_of(&lines, "/a/b/c/d", 2), None);
-        // A million tokens: at most 64 lookups, each bounded by the length of the pointer.
+        assert_eq!(super::line_of(&lines, "/a/b/c/d", 2), Some(line(2)));
+        assert_eq!(super::line_of(&lines, "/a/b/c/d", 1), Some(line(1)));
+        assert_eq!(super::line_of(&lines, "/a/b", 0), None);
+        // A million tokens: cut to 64, then at most 64 lookups of a pointer of 64 tokens.
         let deep = "/a".repeat(1_000_000);
-        assert_eq!(super::line_of(&lines, &deep, 64), None);
-        let near = format!("/a/b{}", "/c".repeat(62));
+        assert_eq!(super::line_of(&lines, &deep, 64), Some(line(1)));
+        let near = format!("/a/b{}", "/c".repeat(1_000_000));
         assert_eq!(super::line_of(&lines, &near, 64), Some(line(2)));
     }
 
