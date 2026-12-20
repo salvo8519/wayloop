@@ -338,3 +338,19 @@ fn an_absolute_minimum_is_checked_on_every_layer_and_a_relative_one_on_the_value
         ]
     );
 }
+
+#[test]
+fn the_rules_of_an_entry_count_only_the_errors_of_that_entry() {
+    // Review of #56, S3: errors counted beyond the report for the project file do not stop the
+    // checks of the user file, whose error is counted too.
+    let unknown: serde_json::Map<String, Value> =
+        (0..120).map(|i| (format!("x{i}"), json!(1))).collect();
+    let input = json!({
+        "project": {"format": "document", "document": unknown},
+        "user": {"format": "document", "document": {"channelz": {}}},
+    });
+    let error = refused(&input, &Schemas::embedded().unwrap());
+    let kept = error["errors"].as_array().map_or(0, Vec::len);
+    assert_eq!(kept, wayloop_schemas::contract::rules::REPORT_ERRORS_MAX);
+    assert_eq!(error["errors_omitted"], json!(121 - kept));
+}

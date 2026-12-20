@@ -203,7 +203,8 @@ fn file(which: File, entry: &ConfigFile, schemas: &Schemas, errors: &mut KeptErr
 /// `lines` in the user file, and no format `absent` for the project file. Whether the entry
 /// passed them.
 fn entry_rules(which: File, entry: &ConfigFile, at: &Pointer, errors: &mut KeptErrors) -> bool {
-    let before = errors.kept().len();
+    // The errors of this entry only: those of the layers before it, kept or counted, do not count.
+    let before = (errors.kept().len(), errors.counted());
     if which == File::Project && entry.format == ConfigFileFormat::Absent {
         let expected = [ConfigFileFormat::Document, ConfigFileFormat::Unreadable];
         errors.push(
@@ -241,7 +242,7 @@ fn entry_rules(which: File, entry: &ConfigFile, at: &Pointer, errors: &mut KeptE
             );
         }
     }
-    errors.kept().len() == before && errors.counted() == 0
+    (errors.kept().len(), errors.counted()) == before
 }
 
 /// The error of a file that did not parse (`syntax`, with its line) or is beyond a bound of
