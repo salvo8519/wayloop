@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: a11fadac44a6
+source_hash: 2de45e4eb8bd
 ---
 # Architettura
 
@@ -330,8 +330,10 @@ Ogni identificativo nell'envelope (un controllo, una reason, un codice di errore
 non conoscono (ADR 0009, C5).
 
 `Envelope::exit_code()` dà il codice di uscita dell'ADR 0009 C7: 0 per un risultato con `data`,
-1 per un input rifiutato, 2 per un canale non usato come documentato (codice `usage`), 3 per un
-input che non è stato possibile leggere (codice `input_unreadable`), 5 per un errore interno del
+1 per un input rifiutato, 2 per un canale non usato come documentato (codice `usage`), 3 per un errore
+dell'ambiente: un input che non è stato possibile leggere (codice `input_unreadable`), oppure un
+ledger mancante, bloccato o il cui storage ha fallito (`ledger_missing`, `ledger_locked`,
+`storage_failed`), l'unica tabella `ENVIRONMENT`, 5 per un errore interno del
 motore; restituisce
 `Outcome::exit_code()`, l'unico punto in cui un esito diventa un codice di uscita. Un errore interno è scritto in `error` come un rifiuto; i suoi
 errori hanno la reason `internal`, che distingue i due casi nel JSON. L'envelope non contiene nulla che dipenda dalla macchina o
@@ -341,8 +343,8 @@ Un esito si costruisce solo con costruttori che rifiutano, restituendo `None`, c
 contratto non definisce: `Outcome::success` rifiuta dati scritti come null (null significa non
 fornito, ADR 0009 C2) o senza forma JSON, `Outcome::refused` un report con un errore di reason
 `internal`, `Outcome::failed` un report con un errore di qualsiasi altra reason,
-`Outcome::unusable` e `Outcome::environment` un report i cui errori non hanno tutti i codici
-`usage` e `input_unreadable`. `Outcome::internal` costruisce sempre un fallimento, per chi deve
+`Outcome::unusable` e `Outcome::environment` un report i cui errori non hanno tutti,
+rispettivamente, il codice `usage` o un codice della tabella `ENVIRONMENT`. `Outcome::internal` costruisce sempre un fallimento, per chi deve
 dare un esito quando nessun altro si può costruire. Ogni envelope
 che il motore può costruire è quindi uno che il suo lettore accetta. Il lettore rifiuta gli
 stessi casi, e un documento con sia `data` sia `error`, o con nessuno dei due. Lo schema

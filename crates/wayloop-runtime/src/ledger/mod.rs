@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use wayloop_core::ErrorReport;
-use wayloop_core::ledger::layout;
 use wayloop_core::ledger::verify::Stopped;
+use wayloop_core::ledger::{layout, storage_failed};
 
 pub mod loader;
 pub mod lock;
@@ -49,6 +49,22 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// The error report of the failure, which an adapter writes in the envelope: the report of
+    /// a refusal or of the line that stopped the ledger, or `storage_failed` for an operation of
+    /// the storage, exit code 3 (#50, decided by the maintainer on 2026-12-20).
+    #[must_use]
+    pub fn report(&self) -> ErrorReport {
+        match self {
+            Self::Refused(report) => (**report).clone(),
+            Self::Stopped(stopped) => stopped.report().clone(),
+            Self::Storage {
+                operation,
+                path,
+                error,
+            } => ErrorReport::single(storage_failed(operation.id(), path, &error.to_string())),
+        }
+    }
+
     /// The failure of `operation` on `path`, for `map_err`.
     pub(crate) fn storage(operation: Operation, path: &str) -> impl FnOnce(io::Error) -> Self {
         let path = path.to_owned();

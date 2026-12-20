@@ -34,6 +34,23 @@ pub enum Operation {
     Rename,
 }
 
+impl Operation {
+    /// The name of the operation, as an error names it.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Lock => "lock",
+            Self::List => "list",
+            Self::Read => "read",
+            Self::Create => "create",
+            Self::Append => "append",
+            Self::Flush => "flush",
+            Self::Truncate => "truncate",
+            Self::Rename => "rename",
+        }
+    }
+}
+
 /// The operations of the writer on the files of the ledger (R62). Every method is one
 /// operation; a failure leaves the files as the operation left them, and the writer stops.
 pub trait Storage {

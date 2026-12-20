@@ -29,6 +29,9 @@ pub use wayloop_schemas::{
     UNSUPPORTED,
 };
 use wayloop_schemas::{Code, Error, Pointer, Reason};
+/// The codes of the environment of the ledger, exit code 3, in the one table of exit codes of the
+/// envelope (`wayloop_schemas::ENVIRONMENT`).
+pub use wayloop_schemas::{LEDGER_LOCKED, LEDGER_MISSING, STORAGE_FAILED};
 
 pub mod checklist;
 pub mod clock;
@@ -37,15 +40,6 @@ pub mod layout;
 pub mod load;
 pub mod retry;
 pub mod verify;
-
-/// The code of a command that reads or writes the ledger and finds none under
-/// `<git common dir>/wayloop/`, with the reason `missing` (SPEC-0003 R63, Errors); exit code 3.
-pub const LEDGER_MISSING: Code = Code::new("ledger_missing");
-
-/// The code of a writer that waited longer than `lock_timeout_seconds` for the lock of the
-/// ledger, with the reason `state` (SPEC-0003 R18, section One writer and concurrency, Errors);
-/// exit code 3.
-pub const LEDGER_LOCKED: Code = Code::new("ledger_locked");
 
 /// The code of the warning of a torn tail repaired by the writer, with the reason `syntax`
 /// (SPEC-0003 R20, Errors).
@@ -69,6 +63,23 @@ pub fn missing() -> Error {
          creates it.",
         Pointer::root(),
         Reason::Missing,
+    )
+}
+
+/// The error of an `operation` of the storage of the ledger on `path`, relative to the folder
+/// `wayloop`, that the file system refused with `detail` (SPEC-0003 R62;
+/// #50, decided by the maintainer on 2026-12-20).
+#[must_use]
+pub fn storage_failed(operation: &str, path: &str, detail: &str) -> Error {
+    Error::new(
+        STORAGE_FAILED,
+        format!(
+            "The storage of the ledger refused the operation {operation} on {}: {detail}. What \
+             was not flushed is not recorded; run the command again once the cause is removed.",
+            layout::common_dir_path(path).as_str()
+        ),
+        Pointer::root(),
+        Reason::State,
     )
 }
 

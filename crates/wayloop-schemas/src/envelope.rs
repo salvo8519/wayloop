@@ -42,6 +42,29 @@ pub const USAGE: Code = Code::new("usage");
 /// A code of the envelope, not of one command: the exit code of an envelope depends on it.
 pub const INPUT_UNREADABLE: Code = Code::new("input_unreadable");
 
+/// A command that reads or writes the ledger and finds none under `<git common dir>/wayloop/`,
+/// with the reason `missing` (SPEC-0003 R63, Errors): exit code 3.
+pub const LEDGER_MISSING: Code = Code::new("ledger_missing");
+
+/// A writer that waited longer than `lock_timeout_seconds` for the lock of the ledger, with the
+/// reason `state` (SPEC-0003 R18, Errors): exit code 3.
+pub const LEDGER_LOCKED: Code = Code::new("ledger_locked");
+
+/// An operation of the storage of the ledger (SPEC-0003 R62: lock, list, read, create, append,
+/// flush, truncate, rename) that the file system refused, with the reason `state`; what was not
+/// flushed is not acknowledged: exit code 3 (#50, decided by the maintainer on 2026-12-20).
+pub const STORAGE_FAILED: Code = Code::new("storage_failed");
+
+/// The codes of an error of the environment, the one table of exit code 3 (ADR 0009 C7): the
+/// input could not be read, or the ledger is missing, locked or its storage failed. A code of
+/// this table is never a refusal of the input.
+pub const ENVIRONMENT: [&Code; 4] = [
+    &INPUT_UNREADABLE,
+    &LEDGER_MISSING,
+    &LEDGER_LOCKED,
+    &STORAGE_FAILED,
+];
+
 /// The engine could not compute the result; the input may be valid. Its errors have the reason
 /// `internal` and the command exits with code 5 (ADR 0009 C3, C7). A code of the envelope, not
 /// of one command, built by [`Error::internal`].
@@ -271,9 +294,15 @@ fn is_internal(error: &Error) -> bool {
     error.reason() == Reason::Internal
 }
 
-/// Whether `error` stops the command before it ran: a usage error or an unreadable input.
+/// Whether `error` stops the command before or outside its decision: a usage error or an error
+/// of the environment.
 fn is_stop(error: &Error) -> bool {
-    *error.code() == USAGE || *error.code() == INPUT_UNREADABLE
+    *error.code() == USAGE || of_environment(error)
+}
+
+/// Whether the code of `error` is in the table [`ENVIRONMENT`].
+fn of_environment(error: &Error) -> bool {
+    ENVIRONMENT.contains(&error.code())
 }
 
 /// Whether every error of `report` has the code `code`.
@@ -310,11 +339,13 @@ impl<D> Outcome<D> {
         all_coded(&report, &USAGE).then(|| Self(Kind::Unusable(report)))
     }
 
-    /// The channel could not read the input: exit code 3. `None` unless every error of
-    /// `report` has the code [`INPUT_UNREADABLE`].
+    /// The environment stopped the command: the channel could not read the input, or the
+    /// ledger is missing, locked or its storage failed: exit code 3. `None` unless every error
+    /// of `report` has a code of [`ENVIRONMENT`].
     #[must_use]
     pub fn environment(report: ErrorReport) -> Option<Self> {
-        all_coded(&report, &INPUT_UNREADABLE).then(|| Self(Kind::Environment(report)))
+        let all = report.errors().all(of_environment);
+        all.then(|| Self(Kind::Environment(report)))
     }
 
     /// The engine could not compute the result: exit code 5. `None` unless every error of
@@ -331,7 +362,7 @@ impl<D> Outcome<D> {
     fn of_report(report: ErrorReport) -> Option<Self> {
         if all_coded(&report, &USAGE) {
             Self::unusable(report)
-        } else if all_coded(&report, &INPUT_UNREADABLE) {
+        } else if report.errors().all(of_environment) {
             Self::environment(report)
         } else if report.errors().all(is_internal) {
             Self::failed(report)
@@ -678,7 +709,7 @@ impl<'de, D: Deserialize<'de> + Serialize> Deserialize<'de> for Envelope<D> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Check, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, Envelope,
+        Check, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, ENVIRONMENT, Envelope,
         EnvelopeForm, ExitCode, INTERNAL_ERROR, Meta, NotDone, NotDoneReason, Outcome,
     };
     use crate::fixtures::{Counted, INVALID_INPUT, at, unknown_then_missing};
@@ -756,6 +787,29 @@ mod tests {
             Pointer::root(),
             reason,
         ))
+    }
+
+    #[test]
+    fn the_codes_of_the_environment_exit_with_code_3() {
+        // SPEC-0003, Errors: a ledger that is missing or locked, and a failure of the storage
+        // (#50, decided by the maintainer on 2026-12-20), are errors of the environment.
+        for (code, reason) in [
+            ("input_unreadable", Reason::Missing),
+            ("ledger_missing", Reason::Missing),
+            ("ledger_locked", Reason::State),
+            ("storage_failed", Reason::State),
+        ] {
+            let report = coded(code, reason);
+            let outcome: Outcome<Value> = Outcome::environment(report.clone()).unwrap();
+            assert_eq!(outcome.exit_code(), ExitCode::EnvironmentError, "{code}");
+            assert_eq!(
+                Outcome::<Value>::of_report(report.clone()).map(|o| o.exit_code()),
+                Some(ExitCode::EnvironmentError),
+                "{code}"
+            );
+            assert_eq!(Outcome::<Value>::refused(report), None, "{code}");
+        }
+        assert_eq!(ENVIRONMENT.len(), 4);
     }
 
     #[test]

@@ -309,8 +309,8 @@ value, documented with the command that writes it; clients accept values they do
 (ADR 0009, C5).
 
 `Envelope::exit_code()` gives the exit code of ADR 0009 C7: 0 for a result with `data`, 1 for a
-refused input, 2 for a channel not used as documented (code `usage`), 3 for an input that could
-not be read (code `input_unreadable`), 5 for an internal error of the engine; it returns `Outcome::exit_code()`, the one
+refused input, 2 for a channel not used as documented (code `usage`), 3 for an error of the environment: an input that could
+not be read (code `input_unreadable`), or a ledger that is missing, locked or whose storage failed (`ledger_missing`, `ledger_locked`, `storage_failed`), the one table `ENVIRONMENT`, 5 for an internal error of the engine; it returns `Outcome::exit_code()`, the one
 place where an outcome is mapped to an exit code. An internal error is written in `error` as a refusal is; its errors have
 the reason `internal`, which tells the two apart in the JSON. The envelope holds nothing that depends on the machine or the
 moment: no clock time, host name or absolute path.
@@ -319,8 +319,8 @@ An outcome is built only through constructors that refuse, by returning `None`, 
 contract does not define: `Outcome::success` refuses data written as null (null means not
 given, ADR 0009 C2) or with no JSON form, `Outcome::refused` a report with an error of reason
 `internal`, `Outcome::failed` a report with an error of any other reason, `Outcome::unusable`
-and `Outcome::environment` a report whose errors are not all of the codes `usage` and
-`input_unreadable`. `Outcome::internal` always builds a failure, for a caller that must give
+and `Outcome::environment` a report whose errors are not all of the code `usage`, or of the
+table `ENVIRONMENT`, respectively. `Outcome::internal` always builds a failure, for a caller that must give
 an outcome when no other can be built. Every envelope the
 engine can build is therefore one its reader accepts. The reader refuses the same cases, and a
 document with both `data` and `error`, or with neither. The schema requires `error` when

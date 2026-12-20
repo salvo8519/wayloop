@@ -448,6 +448,11 @@ fn ac48_an_append_interrupted_at_every_byte_leaves_every_event_once_after_its_re
             ),
             "{bytes}: {failure:?}"
         );
+        // A failure of the storage is reported with `storage_failed`, exit code 3.
+        assert_eq!(
+            codes(&failure.report()),
+            [("storage_failed", Reason::State)]
+        );
         memory.revive();
         let retried = writer(&memory).write(&ts(NOW), &end(1, None)).unwrap();
         assert_eq!(caused_by(&memory, 1), 1, "{bytes}");

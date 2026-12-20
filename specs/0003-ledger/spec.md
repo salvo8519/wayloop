@@ -1066,6 +1066,7 @@ not ready (SPEC-0002 R19).
 | R48 | `checkout_not_held` | `state` | refusal |
 | R49, R50 | `ledger_regressed` | `conflict` | refusal of every append |
 | R51 | `ledger_storage_unsupported` | `state` | refusal, exit code 3 |
+| R62 | `storage_failed` | `state` | refusal, exit code 3: an operation of the storage interface that the file system refused, named in `message` with its file (#50, decided by the maintainer on 2026-12-20) |
 
 R40 uses the codes of SPEC-0020. R52 returns the recorded result, not an error. The member
 `found` of the error (section Contracts of the ledger) has these shapes, one per code, and no
