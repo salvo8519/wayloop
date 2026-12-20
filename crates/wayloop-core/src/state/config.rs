@@ -292,19 +292,44 @@ fn at(tokens: &[&str]) -> Pointer {
 }
 
 /// The members of the policy that `genesis` sets when the person gives none, with their
-/// defaults under `enabled`, in byte order of their names (R53): the defaults that `config show`
-/// lists with the source `default` (SPEC-0004 R33).
-pub(crate) fn policy_defaults(enabled: &[AutonomyProfile]) -> [(&'static str, Value); 4] {
-    let (profile, waived) = autonomy_defaults(enabled);
-    [
-        ("autonomy_profile", json!(profile)),
-        ("kept_gates", json!([])),
-        (
-            "security_sensitive_paths",
-            json!(DEFAULT_SECURITY_SENSITIVE_PATHS),
-        ),
-        ("waived_gates", json!(waived)),
-    ]
+/// defaults under `enabled` (R53): the one source of those defaults, read by `genesis` and by
+/// `config show`, which lists them with the source `default` (SPEC-0004 R33; review of #56, S5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PolicyDefaults {
+    /// The autonomy profile.
+    pub profile: AutonomyProfile,
+    /// The overrides that waive gate classes.
+    pub waived: Vec<GateOverride>,
+    /// The overrides that keep gate classes: none.
+    pub kept: Vec<GateOverride>,
+    /// The security-sensitive paths, [`DEFAULT_SECURITY_SENSITIVE_PATHS`].
+    pub sensitive: Vec<PathPrefix>,
+}
+
+impl PolicyDefaults {
+    /// The defaults under `enabled`.
+    pub(crate) fn of(enabled: &[AutonomyProfile]) -> Self {
+        let (profile, waived) = autonomy_defaults(enabled);
+        Self {
+            profile,
+            waived,
+            kept: Vec::new(),
+            sensitive: DEFAULT_SECURITY_SENSITIVE_PATHS
+                .iter()
+                .map(|p| PathPrefix::new(*p))
+                .collect(),
+        }
+    }
+
+    /// Each default as the member of the policy it fills, in byte order of the members.
+    pub(crate) fn members(&self) -> [(&'static str, Value); 4] {
+        [
+            ("autonomy_profile", json!(self.profile)),
+            ("kept_gates", json!(self.kept)),
+            ("security_sensitive_paths", json!(self.sensitive)),
+            ("waived_gates", json!(self.waived)),
+        ]
+    }
 }
 
 /// The members of the autonomy and their defaults under `enabled` (R53): `supervised` with the
@@ -797,7 +822,7 @@ fn policy(
     errors: &mut Vec<Error>,
 ) -> Value {
     let p = &configuration.policy;
-    let (default_profile, default_waived) = autonomy_defaults(enabled);
+    let fallback = PolicyDefaults::of(enabled);
     let mut default = |key: &str, value: Value| {
         defaults.extend(DefaultApplied::new(
             at(&["policy", key]),
@@ -806,24 +831,20 @@ fn policy(
         ));
     };
     let profile = p.autonomy_profile.unwrap_or_else(|| {
-        default("autonomy_profile", json!(default_profile));
-        default_profile
+        default("autonomy_profile", json!(fallback.profile));
+        fallback.profile
     });
     let waived = p.waived_gates.clone().unwrap_or_else(|| {
-        default("waived_gates", json!(default_waived));
-        default_waived
+        default("waived_gates", json!(fallback.waived));
+        fallback.waived.clone()
     });
     let kept = p.kept_gates.clone().unwrap_or_else(|| {
-        default("kept_gates", json!([]));
-        Vec::new()
+        default("kept_gates", json!(fallback.kept));
+        fallback.kept.clone()
     });
     let sensitive = p.security_sensitive_paths.clone().unwrap_or_else(|| {
-        let paths: Vec<PathPrefix> = DEFAULT_SECURITY_SENSITIVE_PATHS
-            .iter()
-            .map(|p| PathPrefix::new(*p))
-            .collect();
-        default("security_sensitive_paths", json!(paths));
-        paths
+        default("security_sensitive_paths", json!(fallback.sensitive));
+        fallback.sensitive.clone()
     });
     errors.extend(policy_errors(
         p, profile, &waived, &kept, &sensitive, enabled,

@@ -354,3 +354,19 @@ fn the_rules_of_an_entry_count_only_the_errors_of_that_entry() {
     assert_eq!(kept, wayloop_schemas::contract::rules::REPORT_ERRORS_MAX);
     assert_eq!(error["errors_omitted"], json!(121 - kept));
 }
+
+#[test]
+fn config_show_lists_the_policy_defaults_that_genesis_applies() {
+    // Review of #56, S5: one source of the defaults of the policy, read by `genesis` and by
+    // `config show`; the defaults `genesis` lists in `meta.defaults_applied` are the values
+    // `config show` lists with the source `default`.
+    use crate::state::config::{ENABLED_AUTONOMY_PROFILES, PolicyDefaults};
+    let resolution = resolved(&json!({}));
+    for (member, value) in PolicyDefaults::of(ENABLED_AUTONOMY_PROFILES).members() {
+        let listed = entry(&resolution, &format!("policy.{member}"));
+        assert_eq!(
+            (&listed.value, listed.source),
+            (&value, ConfigSource::Default)
+        );
+    }
+}

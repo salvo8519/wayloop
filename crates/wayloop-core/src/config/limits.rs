@@ -13,7 +13,7 @@ use super::environment::Key;
 use super::{DEFAULT_OUTPUT_BUDGET, MIN_OUTPUT_BUDGET};
 use crate::state::config::{
     BUDGET_MIN, ENABLED_AUTONOMY_PROFILES, LEDGER_BUDGET_MIN, LedgerBudgetKey, LimitKey,
-    below_minimum, ledger_minimum, policy_defaults,
+    PolicyDefaults, below_minimum, ledger_minimum,
 };
 use crate::{Error, Pointer};
 
@@ -43,7 +43,8 @@ pub(super) fn default_of(key: &Key) -> Option<Value> {
             "read_only" => Some(json!(false)),
             _ => None,
         },
-        POLICY => policy_defaults(ENABLED_AUTONOMY_PROFILES)
+        POLICY => PolicyDefaults::of(ENABLED_AUTONOMY_PROFILES)
+            .members()
             .into_iter()
             .find(|(name, _)| *name == member)
             .map(|(_, value)| value),
