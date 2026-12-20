@@ -390,6 +390,11 @@ impl State {
             Some(Cause::Observation { external_id }) => {
                 self.external_ids.insert(external_id.clone());
             }
+            // A lease renewal repeats its content, so its `input_hash`, at every heartbeat: it is
+            // never a retry, and it is not entered, so that renewals neither overwrite an entry
+            // nor grow the map (SPEC-0003 R52; second counter-review B8 and check N-S4).
+            Some(Cause::Command { .. })
+                if matches!(event.payload, EventPayload::LeaseRenewed(_)) => {}
             Some(Cause::Command { input_hash }) => {
                 self.commands
                     .entry(input_hash.clone())
