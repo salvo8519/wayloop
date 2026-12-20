@@ -1597,7 +1597,7 @@ fn a_task_item_of_the_plan_carries_its_title() {
     assert_eq!(errors(&contract, &document), [], "{document}");
     let read = (contract.files[0].registered.reread)(&document);
     assert!(read.is_ok(), "{read:?}");
-    // The title is required for a task (#48, decided by the orchestrator on 2026-12-20, pending
+    // The title is required for a task (#48, decided by the orchestrator on 2026-12-20, approved by the maintainer on 2026-12-20, pending
     // the maintainer's approval of the pull request): a tracker task always has one.
     let mut untitled = document.clone();
     if let Some(item) = untitled["payload"]["items"][0].as_object_mut() {
