@@ -424,7 +424,7 @@ fn environment(
         };
         texts.push((index, pointer, text.as_str()));
     }
-    typed(&mut layer, texts, schemas, errors);
+    typed(&mut layer, &at, texts, schemas, errors);
     layer
 }
 
@@ -444,9 +444,10 @@ fn unknown_variable(name: &str, keys: &Keys, pointer: Pointer) -> Error {
 
 /// The values of `texts`, each `(key, pointer, text)`, read as the types of their keys: one
 /// document of their keys checked by the schema of `config/project`, each error written at the
-/// pointer of the text that gave the key.
+/// pointer of the text that gave the key, or at `layer_at`, the layer, when no key holds it.
 fn typed(
     layer: &mut Layer,
+    layer_at: &Pointer,
     texts: Vec<(usize, Pointer, &str)>,
     schemas: &Schemas,
     errors: &mut KeptErrors,
@@ -482,20 +483,23 @@ fn typed(
         let text = index
             .and_then(|i| schemas.keys.get(i))
             .is_some_and(|k| k.text);
-        let Some(place) = place else {
-            errors.push(error);
-            continue;
-        };
         // The message of the schema may quote the value, which is never quoted (R21, R35): a
-        // fixed message of the reason takes its place, `expected` is kept.
+        // fixed message of the reason takes its place, `expected` is kept. An error whose key is
+        // not found, which the document built from the keys never gives, points to the layer.
         let message = format!(
             "The text does not read as a value its key accepts (reason `{}`).",
             error.reason()
         );
-        let moved = error.moved_to(place.clone()).with_message(message);
+        let moved = error
+            .moved_to(place.unwrap_or(layer_at).clone())
+            .with_message(message);
         // A value read as the text itself is the text: its fix can be written there. A value
         // read as JSON text has no fix that is the text to write (AGENTS.md, `fix`).
-        errors.push(if text { moved } else { moved.without_fix() });
+        errors.push(if text && place.is_some() {
+            moved
+        } else {
+            moved.without_fix()
+        });
     }
     let _ = errors.omit(counted);
 }
@@ -568,6 +572,6 @@ fn flags(
         }
         texts.push((index, place.join("value"), flag.value.as_str()));
     }
-    typed(&mut layer, texts, schemas, errors);
+    typed(&mut layer, &at, texts, schemas, errors);
     layer
 }
