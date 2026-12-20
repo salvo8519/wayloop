@@ -656,7 +656,7 @@ impl super::model::State {
 }
 
 /// The order of the lenses of `review` (R49).
-const LENS_ORDER: [wayloop_schemas::event::values::Lens; 3] = [
+pub(crate) const LENS_ORDER: [wayloop_schemas::event::values::Lens; 3] = [
     wayloop_schemas::event::values::Lens::Presence,
     wayloop_schemas::event::values::Lens::Behaviour,
     wayloop_schemas::event::values::Lens::Proof,

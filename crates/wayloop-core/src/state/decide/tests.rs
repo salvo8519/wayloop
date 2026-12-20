@@ -911,3 +911,90 @@ fn ac93_a_replay_keeps_the_recorded_policy_whatever_the_enabled_profiles() {
     let replayed = ledger.events.iter().fold(State::default(), apply);
     assert_eq!(replayed.policy, ledger.state.policy);
 }
+
+#[test]
+fn b1_checkout_not_held_names_the_holder_of_the_other_session() {
+    let mut ledger = ready();
+    let first = claim(&mut ledger, SESSION_A);
+    accepted(&mut ledger, &first);
+    ledger.session(SESSION_B, "agent-2", "codex");
+    let request = Request {
+        step: Some(IssueStep::Claim),
+        ..Request::default()
+    };
+    let input = command(&mut ledger, InputName::StepRequested, SESSION_B, request);
+    let errors = refusal(&ledger, &input);
+    assert_eq!(errors[0]["code"], "checkout_not_held");
+    assert_eq!(errors[0]["found"], "agent-1");
+}
+
+/// The ledger at `review` with `verified_head` at a commit whose changed paths are not recorded,
+/// and a request of the lens `lens`.
+fn at_review_without_paths(lens: wayloop_schemas::event::values::Lens) -> (Ledger, Input) {
+    let mut ledger = at_counter_review(&[]);
+    let sha = wayloop_schemas::hash::CommitSha::parse(&"a".repeat(40)).unwrap();
+    if let Some(issue) = ledger.state.issues.get_mut(&number(ISSUE)) {
+        issue.enter(IssueState::Step(IssueStep::Review));
+        let head = issue.head_of(&sha);
+        issue.verified_head = Some(head);
+    }
+    let request = Request {
+        step: Some(IssueStep::Review),
+        verifier: Some(AgentIdentity {
+            executor: wayloop_schemas::value::ExecutorName::new("codex"),
+            holder: ActorId::new("agent-7"),
+        }),
+        lens: Some(lens),
+        ..Request::default()
+    };
+    let input = command(&mut ledger, InputName::StepRequested, SESSION_A, request);
+    (ledger, input)
+}
+
+#[test]
+fn b1_head_not_observed_expects_the_verified_head() {
+    let (ledger, input) = at_review_without_paths(wayloop_schemas::event::values::Lens::Presence);
+    let errors = refusal(&ledger, &input);
+    let error = errors
+        .iter()
+        .find(|e| e["code"] == "head_not_observed")
+        .unwrap();
+    assert_eq!(error["expected"], json!(["a".repeat(40)]));
+}
+
+#[test]
+fn b1_lens_not_expected_expects_the_next_lens() {
+    let (ledger, input) = at_review_without_paths(wayloop_schemas::event::values::Lens::Proof);
+    let errors = refusal(&ledger, &input);
+    let error = errors
+        .iter()
+        .find(|e| e["code"] == "lens_not_expected")
+        .unwrap();
+    assert_eq!(error["expected"], json!(["presence"]));
+}
+
+#[test]
+fn b1_lane_busy_names_the_issue_that_occupies_the_awaited_lane() {
+    let mut ledger = ready();
+    // The issue 13 alone in the lane `docs`, claimed; the issue 12 awaits that lane (R85).
+    if let Some(sprint) = ledger.state.plan.sprint.as_mut() {
+        for lane in &mut sprint.lanes {
+            lane.issues.retain(|n| *n != number(13));
+        }
+        let mut docs = sprint.lanes[0].clone();
+        docs.name = wayloop_schemas::value::ToolName::new("docs");
+        docs.issues = vec![number(13)];
+        sprint.lanes.push(docs);
+    }
+    ledger.session(SESSION_B, "agent-2", "codex");
+    let mut other = claim(&mut ledger, SESSION_B);
+    other.issue = Some(number(13));
+    accepted(&mut ledger, &other);
+    if let Some(issue) = ledger.state.issues.get_mut(&number(ISSUE)) {
+        issue.awaited_lane = Some(wayloop_schemas::value::ToolName::new("docs"));
+    }
+    let input = claim(&mut ledger, SESSION_A);
+    let errors = refusal(&ledger, &input);
+    assert_eq!(errors[0]["code"], "lane_busy");
+    assert_eq!(errors[0]["found"], 13);
+}

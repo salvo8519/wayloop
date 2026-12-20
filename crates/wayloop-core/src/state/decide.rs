@@ -271,7 +271,7 @@ pub fn decide(
                 .unwrap_or_default(),
                 _ => Vec::new(),
             };
-            Err(Box::new(refusal(&context, &guards, &codes)))
+            Err(Box::new(refusal(&context, &guards, &codes)?))
         }
         Outcome::Row(id) => Err(internal(&format!(
             "The row {} is decided by a later task of SPEC-0002 and is not built yet.",
@@ -291,15 +291,21 @@ pub fn decide(
 
 /// The refusal of a command: the failing guards of its row in the two levels of R6, or, with no
 /// row selected, the codes of the selection (`transition_not_allowed`, `step_mismatch`, R18).
-fn refusal(context: &Context<'_>, guards: &[GuardId], codes: &[crate::Code]) -> ErrorReport {
+fn refusal(
+    context: &Context<'_>,
+    guards: &[GuardId],
+    codes: &[crate::Code],
+) -> Result<ErrorReport, Box<ErrorReport>> {
     let level_one = guards.iter().find(|g| LEVEL_ONE.contains(g));
     let errors: Vec<Error> = match (level_one, guards.is_empty()) {
-        (Some(first), _) => vec![guard_error(context, *first)],
-        (None, false) => guards.iter().map(|g| guard_error(context, *g)).collect(),
+        (Some(first), _) => vec![guard_error(context, *first)?],
+        (None, false) => guards
+            .iter()
+            .map(|g| guard_error(context, *g))
+            .collect::<Result<_, _>>()?,
         (None, true) => codes.iter().map(|c| code_error(context, c)).collect(),
     };
-    ErrorReport::from_errors(errors)
-        .unwrap_or_else(|| ErrorReport::single(Error::internal("A refusal with no code.")))
+    ErrorReport::from_errors(errors).ok_or_else(|| internal("A refusal with no code."))
 }
 
 /// The error of a code of the selection with no row (R18).
@@ -352,7 +358,7 @@ const AT_VERIFIER: [GuardId; 2] = [
 
 /// The error of a failing guard, with its pointer, its reason and the members its row of the
 /// table Errors gives (section Errors); `state` at `/issue` unless a list above says otherwise.
-fn guard_error(context: &Context<'_>, guard: GuardId) -> Error {
+fn guard_error(context: &Context<'_>, guard: GuardId) -> Result<Error, Box<ErrorReport>> {
     let message = format!(
         "The guard {} of the input {} does not hold.",
         guard.id(),
@@ -378,12 +384,12 @@ fn guard_error(context: &Context<'_>, guard: GuardId) -> Error {
     } else {
         Reason::State
     };
-    if let Some(found) = with_found(context, guard, &message, &pointer, reason) {
-        return found;
+    if let Some(found) = with_found(context, guard, &message, &pointer, reason)? {
+        return Ok(found);
     }
     let error = Error::new(guard.code(), message, pointer, reason);
     let approved = [Status::Approved.id(), Status::Implementing.id()];
-    if guard == GuardId::StepIsCurrent {
+    Ok(if guard == GuardId::StepIsCurrent {
         error.with_expected([context.view.state.id()])
     } else if guard == GuardId::TaskApproved || guard == GuardId::PlanApproved {
         error.with_expected(approved)
@@ -396,11 +402,21 @@ fn guard_error(context: &Context<'_>, guard: GuardId) -> Error {
             .map(|task| entry_checklist_missing(context.state, task))
             .unwrap_or_default();
         error.with_expected(missing)
+    } else if guard == GuardId::PathsAtVerifiedHead {
+        let sha = context
+            .view
+            .verified_head
+            .and_then(|h| context.issue.shas.get(usize::try_from(h.0).ok()?))
+            .ok_or_else(|| internal("head_not_observed with no verified head."))?;
+        error.with_expected([sha.as_str()])
+    } else if guard == GuardId::LensExpected {
+        let next = super::view::LENS_ORDER.get(context.issue.verifiers.len());
+        error.with_expected(next.map(|l| l.id()))
     } else if guard == GuardId::CounterReviewerIndependent {
         error.with_pointers([Pointer::root().join(IssueStep::Reanalysis.id())])
     } else {
         error
-    }
+    })
 }
 
 /// The error of a guard whose code carries `found` (section Errors), when the state holds it:
@@ -412,33 +428,61 @@ fn with_found(
     message: &str,
     pointer: &Pointer,
     reason: Reason,
-) -> Option<Error> {
+) -> Result<Option<Error>, Box<ErrorReport>> {
     let p = pointer.clone();
+    let missing = |what: &str| internal(&format!("The guard {} failed with {what}.", guard.id()));
     if guard == GuardId::NoCheckout {
-        let checkout = context.issue.stage.checkout()?;
-        let session = context.state.sessions.get(checkout.session.as_ref()?)?;
+        let checkout = context
+            .issue
+            .stage
+            .checkout()
+            .ok_or_else(|| missing("no checkout"))?;
+        let session = checkout
+            .session
+            .as_ref()
+            .and_then(|s| context.state.sessions.get(s))
+            .ok_or_else(|| missing("no session of the checkout"))?;
         let minutes = context
             .state
             .settings
-            .as_ref()?
+            .as_ref()
+            .ok_or_else(|| missing("no recorded limits"))?
             .limits
             .lease_minutes
             .get()
             .get();
+        let lease_ends_at = crate::time::plus_minutes(&session.lease_from, minutes)
+            .ok_or_else(|| missing("a lease end past the last instant"))?;
         let holder = CheckoutHolder {
             holder: checkout.holder.clone(),
-            lease_ends_at: crate::time::plus_minutes(&session.lease_from, minutes)?,
+            lease_ends_at,
         };
-        return Some(codes::CHECKOUT_HELD.error(message, p, reason, &holder));
+        return Ok(Some(
+            codes::CHECKOUT_HELD.error(message, p, reason, &holder),
+        ));
+    }
+    if guard == GuardId::SenderHoldsCheckout {
+        // SPEC-0003 R48: the holder of the checkout of another session; none when the issue is
+        // not checked out, which has no holder to name.
+        return Ok(context.issue.stage.checkout().map(|checkout| {
+            codes::CHECKOUT_NOT_HELD.error(message, p.clone(), reason, &checkout.holder)
+        }));
     }
     if guard == GuardId::LaneFree {
-        return Some(codes::LANE_BUSY.error(message, p, reason, &occupant(context)?));
+        let other = occupant(context).ok_or_else(|| missing("no issue in its lanes"))?;
+        return Ok(Some(codes::LANE_BUSY.error(message, p, reason, &other)));
     }
     if guard == GuardId::NoOpenDispatch {
-        let open = context.issue.stage.dispatch()?;
-        return Some(codes::DISPATCH_OPEN.error(message, p, reason, &open.at));
+        let open = context
+            .issue
+            .stage
+            .dispatch()
+            .ok_or_else(|| missing("no dispatch"))?;
+        return Ok(Some(
+            codes::DISPATCH_OPEN.error(message, p, reason, &open.at),
+        ));
     }
-    None
+    Ok(None)
 }
 
 /// The task of the issue in the plan.
@@ -449,22 +493,25 @@ fn task_of<'s>(context: &Context<'s>) -> Option<&'s wayloop_schemas::event::mach
         .and_then(|id| plan.items.get(id))
 }
 
-/// The issue that occupies the lane of the issue, for `found` of `lane_busy`.
+/// The issue that occupies the lane of the issue or the lane it awaits (R85), for `found` of
+/// `lane_busy`.
 fn occupant(context: &Context<'_>) -> Option<IssueNumber> {
     let state = context.state;
-    let lane = state
+    let awaited = context.issue.awaited_lane.as_ref();
+    state
         .plan
         .sprint
         .iter()
         .flat_map(|s| s.lanes.iter())
-        .find(|lane| lane.issues.contains(&context.number))?;
-    lane.issues.iter().copied().find(|other| {
-        *other != context.number
-            && state
-                .issues
-                .get(other)
-                .is_some_and(super::view::occupies_lane)
-    })
+        .filter(|lane| lane.issues.contains(&context.number) || Some(&lane.name) == awaited)
+        .flat_map(|lane| lane.issues.iter().copied())
+        .find(|other| {
+            *other != context.number
+                && state
+                    .issues
+                    .get(other)
+                    .is_some_and(super::view::occupies_lane)
+        })
 }
 
 /// Whether the effects of `taken` hold `wanted`, at its top or under a clause that holds for the
