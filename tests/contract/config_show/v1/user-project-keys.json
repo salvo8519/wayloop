@@ -11,7 +11,7 @@
       "format": "document",
       "document": {
         "approvers": [
-          "alice"
+          "@alice"
         ],
         "channel": {
           "read_only": true
@@ -42,7 +42,7 @@
       "/error/errors/2/reason": "conflict",
       "/error/errors/2/pointer": "/user/document/project",
       "/error/errors_omitted": 0,
-      "/meta/input_hash": "5057b5b647512b9ea923555cdaed1219488535dbd262fc506f33d244ea28c99b"
+      "/meta/input_hash": "871dc11f344703339d257d69c2a5cb310ac81f4d30f0a6d1937716e595a5b76a"
     },
     "absent": [
       "/data",

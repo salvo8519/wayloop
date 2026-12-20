@@ -291,6 +291,22 @@ fn at(tokens: &[&str]) -> Pointer {
     tokens.iter().fold(Pointer::root(), |p, t| p.join(t))
 }
 
+/// The members of the policy that `genesis` sets when the person gives none, with their
+/// defaults under `enabled`, in byte order of their names (R53): the defaults that `config show`
+/// lists with the source `default` (SPEC-0004 R33).
+pub(crate) fn policy_defaults(enabled: &[AutonomyProfile]) -> [(&'static str, Value); 4] {
+    let (profile, waived) = autonomy_defaults(enabled);
+    [
+        ("autonomy_profile", json!(profile)),
+        ("kept_gates", json!([])),
+        (
+            "security_sensitive_paths",
+            json!(DEFAULT_SECURITY_SENSITIVE_PATHS),
+        ),
+        ("waived_gates", json!(waived)),
+    ]
+}
+
 /// The members of the autonomy and their defaults under `enabled` (R53): `supervised` with the
 /// merge of the tier `small` waived while only `supervised` is enabled, `delegated` with nothing
 /// waived once the three profiles are.
@@ -655,14 +671,21 @@ fn bounded(
     };
     if value < minimum {
         let found = i64::try_from(value).unwrap_or(i64::MAX);
-        errors.push(codes::LIMIT_RANGE.error(
-            format!("The value is below the minimum of {minimum}."),
-            pointer,
-            Reason::Range,
-            &found,
-        ));
+        errors.push(below_minimum(found, minimum, pointer));
     }
     Some(value)
+}
+
+/// The refusal of a limit or a budget `found` below its `minimum`, at `pointer`: one condition,
+/// one code, whether `genesis` or the resolution of the configuration finds it (SPEC-0004,
+/// section Configuration).
+pub(crate) fn below_minimum(found: i64, minimum: u64, pointer: Pointer) -> Error {
+    codes::LIMIT_RANGE.error(
+        format!("The value is below the minimum of {minimum}."),
+        pointer,
+        Reason::Range,
+        &found,
+    )
 }
 
 /// The settings of the first `limits_set` as JSON, with the defaults it applied and its errors
@@ -753,7 +776,7 @@ fn settings(
 /// tokens, and for the session and the issue budget the hand-over budget plus 256, for the
 /// milestone budget the issue budget, each read only when that budget is itself valid (`valid`),
 /// so that one wrong value gives one error.
-fn ledger_minimum(key: LedgerBudgetKey, valid: &BTreeMap<LedgerBudgetKey, u64>) -> u64 {
+pub(crate) fn ledger_minimum(key: LedgerBudgetKey, valid: &BTreeMap<LedgerBudgetKey, u64>) -> u64 {
     let of = |k: LedgerBudgetKey| valid.get(&k).copied();
     let floor = match key {
         LedgerBudgetKey::Handover => None,

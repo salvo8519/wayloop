@@ -6,7 +6,7 @@
   ],
   "input": {
     "environment": {
-      "WAYLOOP_APPROVERS": "[\"alice\"]",
+      "WAYLOOP_APPROVERS": "[\"@alice\"]",
       "WAYLOOP_LIMITS_TURNS_PER_ISSUE": "30",
       "WAYLOOP_PROJECT_NAME": "demo"
     }
@@ -20,7 +20,7 @@
       "/meta/dry_run": false,
       "/data/values/0/key": "approvers",
       "/data/values/0/value": [
-        "alice"
+        "@alice"
       ],
       "/data/values/0/source": "environment",
       "/data/values/14/key": "limits.turns_per_issue",

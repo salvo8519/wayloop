@@ -1,0 +1,247 @@
+// A test stops at the line that failed.
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
+
+use serde_json::{Value, json};
+use wayloop_schemas::commands::{ConfigSource, ConfigValue};
+
+use super::{Collision, Keys, Layers, Resolution, Schemas, resolve};
+use crate::artifacts::locations::{MAX_DOCUMENT_BYTES, VALUE_COST_BYTES};
+use crate::{Command, Context};
+
+/// The layers written as JSON, read into their type.
+fn layers(value: &Value) -> Layers {
+    serde_json::from_value(value.clone()).unwrap()
+}
+
+/// The resolution of `value` under the embedded schemas, which must succeed.
+fn resolved(value: &Value) -> Resolution {
+    let schemas = Schemas::embedded().unwrap();
+    resolve(&layers(value), &schemas).unwrap_or_else(|r| panic!("{:?}", r.report))
+}
+
+/// The value and the source of `key` in `resolution`.
+fn entry<'a>(resolution: &'a Resolution, key: &str) -> &'a ConfigValue {
+    resolution
+        .data
+        .values
+        .iter()
+        .find(|v| v.key == key)
+        .unwrap_or_else(|| panic!("{key} has no value"))
+}
+
+/// The first error of `value` under `schemas`, written as JSON.
+fn refused(value: &Value, schemas: &Schemas) -> Value {
+    let refusal = resolve(&layers(value), schemas).unwrap_err();
+    serde_json::to_value(&refusal.report).unwrap()
+}
+
+#[test]
+fn every_key_of_the_project_contract_has_one_variable() {
+    // AC33: given the schema of every section, every generated variable name is unique; the
+    // root key `approvers` maps to WAYLOOP_APPROVERS and `project.name` to
+    // WAYLOOP_PROJECT_NAME (R35).
+    let schemas = Schemas::embedded().unwrap();
+    let keys = schemas.keys();
+    let variables: Vec<&str> = keys.variables().collect();
+    for expected in [
+        "WAYLOOP_APPROVERS",
+        "WAYLOOP_CHANNEL_OUTPUT_BUDGET_TOKENS",
+        "WAYLOOP_LIMITS_TURNS_PER_ISSUE",
+        "WAYLOOP_PROJECT_NAME",
+    ] {
+        assert!(variables.contains(&expected), "{expected}");
+    }
+    assert_eq!(variables.len(), keys.all().len());
+    let name = &keys.all()[keys.by_variable("WAYLOOP_PROJECT_NAME").unwrap()];
+    assert_eq!((name.name.as_str(), name.text), ("project.name", true));
+    let approvers = &keys.all()[keys.by_name("approvers").unwrap()];
+    assert_eq!(
+        (approvers.section.as_deref(), approvers.text),
+        (None, false)
+    );
+}
+
+#[test]
+fn the_generator_refuses_a_root_key_that_starts_with_a_section_and_a_repeated_variable() {
+    // AC33: a test schema with a root key `limits_extra` fails, naming the key and the
+    // section `limits`; two keys of one variable fail too (R35).
+    let integer = json!({"type": "integer"});
+    let root = json!({"properties": {
+        "limits": {"properties": {"attempts": integer}},
+        "limits_extra": integer,
+    }});
+    let collision = Keys::from_schema(&root).unwrap_err();
+    assert_eq!(
+        collision,
+        Collision::RootKey {
+            key: "limits_extra".to_owned(),
+            section: "limits".to_owned()
+        }
+    );
+    let text = collision.to_string();
+    assert!(
+        text.contains("limits_extra") && text.contains("section limits"),
+        "{text}"
+    );
+    let twice = json!({"properties": {
+        "a": {"properties": {"b_c": integer}},
+        "a_b": {"properties": {"c": integer}},
+    }});
+    assert!(matches!(
+        Keys::from_schema(&twice),
+        Err(Collision::Variable { variable, .. }) if variable == "WAYLOOP_A_B_C"
+    ));
+    assert_eq!(Keys::from_schema(&json!(1)), Err(Collision::NotAnObject));
+}
+
+#[test]
+fn a_list_key_is_replaced_whole_by_a_higher_layer() {
+    // AC34, first clause: lists are never merged (R36).
+    let resolution = resolved(&json!({
+        "project": {"format": "document", "document": {"approvers": ["@ann", "@bob"]}},
+        "environment": {"WAYLOOP_APPROVERS": "[\"@cid\"]"},
+    }));
+    let approvers = entry(&resolution, "approvers");
+    assert_eq!(approvers.value, json!(["@cid"]));
+    assert_eq!(approvers.source, ConfigSource::Environment);
+}
+
+#[test]
+fn each_layer_wins_in_turn_as_the_higher_ones_are_removed() {
+    // AC34, second clause: flags, environment, user file, project file, default (R36).
+    let document = |n: u64| json!({"format": "document", "document": {"channel": {"output_budget_tokens": n}}});
+    let mut all = json!({
+        "project": document(1000),
+        "user": document(2000),
+        "environment": {"WAYLOOP_CHANNEL_OUTPUT_BUDGET_TOKENS": "3000"},
+        "flags": [{"key": "channel.output_budget_tokens", "value": "4000"}],
+    });
+    let expected = [
+        ("flags", 4000, ConfigSource::Flag),
+        ("environment", 3000, ConfigSource::Environment),
+        ("user", 2000, ConfigSource::UserFile),
+        ("project", 1000, ConfigSource::ProjectFile),
+        ("", super::DEFAULT_OUTPUT_BUDGET, ConfigSource::Default),
+    ];
+    for (layer, value, source) in expected {
+        let resolution = resolved(&all);
+        let budget = entry(&resolution, "channel.output_budget_tokens");
+        assert_eq!(
+            (&budget.value, budget.source),
+            (&json!(value), source),
+            "{layer}"
+        );
+        if let Some(members) = all.as_object_mut() {
+            members.remove(layer);
+        }
+    }
+}
+
+/// Schemas of a test whose section `tracker` has the key `token_env`, a secret named by its
+/// variable (AC45).
+fn schemas_with_a_secret() -> Schemas {
+    let project = json!({"type": "object", "additionalProperties": false, "properties": {
+        "tracker": {"type": "object", "additionalProperties": false, "properties": {
+            "token_env": {"type": "string"}
+        }}
+    }});
+    let user = json!({"type": "object", "additionalProperties": false, "properties": {}});
+    Schemas::new(&project, &user).unwrap()
+}
+
+#[test]
+fn a_secret_shows_the_name_of_its_variable_and_never_one_of_wayloop() {
+    // AC31 (the clause on `<name>_env`) and AC45, first clause (R33, R34).
+    let schemas = schemas_with_a_secret();
+    let with = |name: &str| json!({"project": {"format": "document", "document": {"tracker": {"token_env": name}}}});
+    let resolution = resolve(&layers(&with("MY_TOKEN")), &schemas).unwrap();
+    assert_eq!(
+        resolution.data.values,
+        [ConfigValue {
+            key: "tracker.token_env".to_owned(),
+            value: json!("MY_TOKEN"),
+            source: ConfigSource::ProjectFile,
+        }]
+    );
+    let error = refused(&with("WAYLOOP_TOKEN"), &schemas);
+    assert_eq!(error["code"], "config_schema");
+    assert_eq!(error["reason"], "syntax");
+    assert_eq!(error["pointer"], "/project/document/tracker/token_env");
+    assert_eq!(error["source"], json!({"file": "wayloop.toml"}));
+}
+
+#[test]
+fn a_layer_of_text_beyond_the_counted_bytes_of_a_document_is_refused() {
+    // AC32, the last clause, and the bound of the flags (R34): each pair counts its two
+    // values and their bytes.
+    let many = MAX_DOCUMENT_BYTES / (2 * VALUE_COST_BYTES) + 1;
+    let variables: serde_json::Map<String, Value> = (0..many)
+        .map(|i| (format!("WAYLOOP_X{i}"), json!("")))
+        .collect();
+    let flags: Vec<Value> = (0..many)
+        .map(|i| json!({"key": format!("x{i}"), "value": ""}))
+        .collect();
+    let schemas = Schemas::embedded().unwrap();
+    for (input, at) in [
+        (json!({"environment": variables}), "/environment"),
+        (json!({"flags": flags}), "/flags"),
+    ] {
+        let refusal = resolve(&layers(&input), &schemas).unwrap_err();
+        let error = serde_json::to_value(&refusal.report).unwrap();
+        assert_eq!(
+            (&error["code"], &error["reason"], &error["pointer"]),
+            (&json!("config_schema"), &json!("length"), &json!(at))
+        );
+        assert_eq!(error["errors"].as_array().map(Vec::len), Some(1));
+        assert_eq!(refusal.warnings, []);
+    }
+}
+
+#[test]
+fn the_warning_of_an_absent_user_file_names_the_missing_variables() {
+    // R36: the message names the missing variable.
+    let resolution = resolved(&json!({"user": {"format": "absent", "reason": "no_home"}}));
+    let message = resolution.warnings[0].message();
+    for variable in ["XDG_CONFIG_HOME", "HOME", "APPDATA"] {
+        assert!(message.contains(variable), "{message}");
+    }
+}
+
+#[test]
+fn the_input_hash_of_config_show_never_depends_on_the_value_of_a_variable() {
+    // AC43 (R41), and the value of a variable appears nowhere in the envelope (AC33).
+    let run = |environment: Value| {
+        let input = json!({"environment": environment});
+        let envelope = crate::run(Command::ConfigShow, &input, &Context::default());
+        crate::envelope_json(&envelope).unwrap()
+    };
+    let hash = |text: &str| {
+        let written: Value = serde_json::from_str(text).unwrap();
+        written["meta"]["input_hash"].clone()
+    };
+    let four = run(json!({"WAYLOOP_LIMITS_ATTEMPTS": "4"}));
+    let seven = run(json!({"WAYLOOP_LIMITS_ATTEMPTS": "7"}));
+    let other = run(json!({"WAYLOOP_LIMITS_SAME_FAILURE": "4"}));
+    assert_eq!(hash(&four), hash(&seven));
+    assert_ne!(hash(&four), hash(&other));
+    let secret = run(json!({"WAYLOOP_LIMITS_TURNZ_PER_ISSUE": "x9secret"}));
+    assert!(!secret.contains("x9secret"), "{secret}");
+    assert!(secret.contains("config_variable_unknown"), "{secret}");
+    // Another command hashes its input as given.
+    let given = json!({"environment": {"A": "b"}});
+    let unchanged = crate::command::hashed(Command::Version, &given);
+    assert_eq!(unchanged.as_ref(), &given);
+}
+
+#[test]
+fn a_budget_of_the_ledger_is_compared_with_the_default_it_depends_on() {
+    // SPEC-0003 R37, as `genesis` compares them: the session budget is at least the default
+    // hand-over budget plus 256.
+    let schemas = Schemas::embedded().unwrap();
+    let input = json!({"project": {"format": "document",
+        "document": {"ledger_budgets": {"session": 300}}}});
+    let error = refused(&input, &schemas);
+    assert_eq!(error["code"], "limit_range");
+    assert_eq!(error["pointer"], "/project/document/ledger_budgets/session");
+    assert_eq!(error["found"], 300);
+}

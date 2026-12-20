@@ -12,7 +12,8 @@
 //! command, with the exit codes of C7; the artifacts of SPEC-0001 built on one common type
 //! ([`artifact`]), with the steps of the issue cycle that the hand-over records ([`IssueStep`]);
 //! the inputs pull request and commit ([`input`]); the input and the data of the command
-//! `validate` ([`validate`]) and of the other commands ([`commands`]); and the value
+//! `validate` ([`validate`]) and of the other commands ([`commands`]); the configuration of a
+//! project and its layers ([`config`]); and the value
 //! forms they share, one type each ([`value`]), with numbers read by value ([`number`]); the
 //! digests ([`hash`]), the time of the ledger ([`time`]) and the two units of tokens
 //! ([`tokens`]); the header of the ledger events ([`event`]) and the contract enums of the state
@@ -35,6 +36,7 @@
 
 pub mod artifact;
 pub mod commands;
+pub mod config;
 pub mod contract;
 mod cycle;
 mod envelope;

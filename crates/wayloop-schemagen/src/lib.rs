@@ -19,6 +19,9 @@
 //! ]}]}
 //! ```
 //!
+//! For the contract `config/project`, the generator also checks the environment variables of the
+//! keys of the configuration ([`variables`], SPEC-0004 R35) and fails naming the collision.
+//!
 //! `every_change_is_a_version` is the rule of the area of the contract
 //! (`Area::every_change_is_a_version`): true for the areas `events` and `ledger`, whose released
 //! versions never change, additively or not (SPEC-0003 R61). The script reads it from here, so
@@ -30,8 +33,9 @@ use core::fmt;
 use core::num::NonZeroU32;
 
 use serde_json::{Value, json};
+use wayloop_core::config::{Collision, Keys};
 use wayloop_core::schema::{ContractFault, contract_schema};
-use wayloop_schemas::contract::{CONTRACTS, Contract, Part, snapshot};
+use wayloop_schemas::contract::{CONFIG_PROJECT, CONTRACTS, Contract, Part, snapshot};
 
 /// Why a snapshot could not be generated, and of which file.
 #[derive(Debug)]
@@ -42,6 +46,13 @@ pub enum Fault {
         path: String,
         /// What the core refused.
         fault: ContractFault,
+    },
+    /// The keys of the configuration have no unique environment variables (SPEC-0004 R35).
+    Variables {
+        /// The path of the file under `schemas/`.
+        path: String,
+        /// The collision.
+        collision: Collision,
     },
     /// The text of the snapshot could not be written.
     Text {
@@ -56,6 +67,7 @@ impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Fault::Contract { path, fault } => write!(f, "{path}: {fault}"),
+            Fault::Variables { path, collision } => write!(f, "{path}: {collision}"),
             Fault::Text { path, error } => write!(f, "{path}: {error}"),
         }
     }
@@ -76,6 +88,12 @@ pub fn contract(contract: &Contract) -> Result<Value, Fault> {
             Ok(schema) => schema,
             Err(fault) => return Err(Fault::Contract { path, fault }),
         };
+        if contract.folder() == CONFIG_PROJECT.folder() {
+            variables(&schema).map_err(|collision| Fault::Variables {
+                path: path.clone(),
+                collision,
+            })?;
+        }
         let text = match snapshot(schema, &path) {
             Ok(text) => text,
             Err(error) => return Err(Fault::Text { path, error }),
@@ -94,6 +112,17 @@ pub fn contract(contract: &Contract) -> Result<Value, Fault> {
         "every_change_is_a_version": contract.area.every_change_is_a_version(),
         "files": files,
     }))
+}
+
+/// The check of the generator on the schema of `config/project` (SPEC-0004 R35; plan, D7):
+/// every key has one environment variable, unique, and no root key starts with the name of a
+/// section followed by `_`. The map is built by the core, from the schema, as the engine builds it.
+///
+/// # Errors
+///
+/// The first [`Collision`].
+pub fn variables(schema: &Value) -> Result<(), Collision> {
+    Keys::from_schema(schema).map(|_| ())
 }
 
 /// Every part a contract may have, with the name of its file at version 1.
@@ -228,6 +257,23 @@ mod tests {
                 "{folder}"
             );
         }
+    }
+
+    #[test]
+    fn the_generator_checks_the_variables_of_the_configuration() {
+        // SPEC-0004 AC33: the schema of every section gives unique variables, and a test schema
+        // with the root key `limits_extra` fails naming the key and the section.
+        assert!(contract(&wayloop_schemas::contract::CONFIG_PROJECT).is_ok());
+        let integer = json!({"type": "integer"});
+        let schema = json!({"properties": {
+            "limits": {"properties": {"attempts": integer}},
+            "limits_extra": integer,
+        }});
+        let fault = super::variables(&schema).unwrap_err().to_string();
+        assert!(
+            fault.contains("limits_extra") && fault.contains("limits followed"),
+            "{fault}"
+        );
     }
 
     #[test]

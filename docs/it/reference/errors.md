@@ -1,8 +1,8 @@
 ---
 source: reference/errors.md
-source_hash: db5ee4117a54
+source_hash: 91de18bc1e4c
 ---
-# Codici di errore del ledger e della macchina a stati
+# Codici di errore del ledger, della macchina a stati e della configurazione
 
 Alcuni codici del report degli errori dell'[ADR 0009](https://salvo8519.github.io/wayloop/project/adr/0009-contract-guidelines/)
 (C3) sono portati da un evento del ledger anziché dall'envelope di un comando: un risultato o
@@ -124,3 +124,20 @@ Che cosa registra ciascun evento di un errore:
 Il risultato del passo `pull_request` richiede la sua head, `head_sha`, nel suo contratto
 `schemas/results/pull_request/`: un risultato senza di essa non è valido rispetto allo schema del
 suo passo.
+
+## Codici della configurazione
+
+`wayloop config show` risolve la configurazione dai suoi livelli: i flag, l'ambiente, il file
+utente, il file di progetto `wayloop.toml` e i valori predefiniti (SPEC-0004 da R33 a R36). Gli
+errori di un livello puntano nei livelli, come `/project/document/limit` o
+`/environment/WAYLOOP_LIMITS_ATTEMPTS`; un errore del file di progetto porta
+`source` `{file: "wayloop.toml", line}`, e un errore del file utente o dell'ambiente non porta
+`source`. Un messaggio non cita mai il valore di una variabile o di un flag. Un limite o un
+budget sotto il suo minimo è `limit_range`, come sopra, qualunque livello lo fornisca.
+
+| Codice | Motivo | Gravità | Puntatore | Significato |
+| --- | --- | --- | --- | --- |
+| `config_schema` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range` | errore | Il valore rifiutato | Un livello viola il suo schema: un file che non è stato analizzato (`syntax`, sulla voce, con la sua riga) o che supera un limite di dimensione (`length`, senza riga); una chiave `<name>_env` la cui variabile inizia con `WAYLOOP_` (`syntax`); un livello di ambiente o di flag oltre 8 MiB di byte contati (`length`, su `/environment` o `/flags`); una sezione, una chiave o una chiave di flag sconosciuta (`unknown_field`, il nome più vicino in `fix`); un valore di un altro tipo, compresi una data o un'ora TOML e un valore senza forma JSON, o un testo che non si legge come il tipo della sua chiave (`type`); un budget di output sotto 256 token di dimensione (`range`); una chiave data due volte nei flag (`duplicate`, sulla chiave della seconda) |
+| `config_not_personal` | `conflict` | errore | La chiave | Il file utente imposta una chiave del progetto, alla radice o in una sezione; nessun `fix` |
+| `config_variable_unknown` | `unknown_field` | avviso | `/environment/<name>` | Una variabile che inizia con `WAYLOOP_` non nomina alcuna chiave; `fix` è il nome più vicino, e il valore non è mai citato |
+| `user_config_absent` | `missing` | avviso | `/user` | Il canale non ha trovato un posto per il file utente e ha passato il livello utente come assente; il messaggio nomina le variabili mancanti |

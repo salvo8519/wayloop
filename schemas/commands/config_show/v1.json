@@ -1,0 +1,243 @@
+{
+  "$defs": {
+    "AbsentReason": {
+      "description": "Why the channel passed no user file.\n\n- `no_home`: `$XDG_CONFIG_HOME` holds no absolute path and no home folder is set (section Configuration).",
+      "enum": [
+        "no_home"
+      ],
+      "type": "string"
+    },
+    "ConfigFile": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "format": {
+                "const": "document"
+              }
+            },
+            "required": [
+              "format"
+            ]
+          },
+          "then": {
+            "required": [
+              "document"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "format": {
+                "const": "unreadable"
+              }
+            },
+            "required": [
+              "format"
+            ]
+          },
+          "then": {
+            "required": [
+              "error"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "format": {
+                "const": "absent"
+              }
+            },
+            "required": [
+              "format"
+            ]
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        }
+      ],
+      "description": "The entry of a configuration file (R34): `format` chooses which other members are given: `document` (with `lines` for the project file, and `foreign_values`), `unreadable` (with `error`) or, for the user file only, `absent` (with `reason`).",
+      "properties": {
+        "document": {
+          "$ref": "#/$defs/FreeDocument",
+          "description": "With the format `document`: the document, checked by the contract of its file."
+        },
+        "error": {
+          "$ref": "#/$defs/ParseError",
+          "description": "With the format `unreadable`: what the parser reported."
+        },
+        "foreign_values": {
+          "description": "With the format `document`: the values without a JSON form; absent or `[]`: none.",
+          "items": {
+            "$ref": "#/$defs/ForeignValue"
+          },
+          "type": "array"
+        },
+        "format": {
+          "$ref": "#/$defs/ConfigFileFormat",
+          "description": "What the entry holds."
+        },
+        "lines": {
+          "$ref": "#/$defs/Lines",
+          "description": "With the format `document`, for the project file only: where each value is in the file."
+        },
+        "reason": {
+          "$ref": "#/$defs/AbsentReason",
+          "description": "With the format `absent`: why the channel passed no file."
+        }
+      },
+      "required": [
+        "format"
+      ],
+      "type": "object"
+    },
+    "ConfigFileFormat": {
+      "description": "What the entry of a configuration file holds; it chooses which other members are given.\n\n- `document`: The file parsed: its JSON value in `document`, with `lines` for the project file and `foreign_values` for the values without a JSON form.\n- `unreadable`: The file did not parse, or is beyond a bound of size: what the parser reported, in `error`.\n- `absent`: The user file only: the channel found no place for it, the reason in `reason` (R36).",
+      "enum": [
+        "document",
+        "unreadable",
+        "absent"
+      ],
+      "type": "string"
+    },
+    "Flag": {
+      "additionalProperties": false,
+      "description": "One `--set <key>=<value>` of the command line, both as text (R39).",
+      "properties": {
+        "key": {
+          "description": "The key, `<section>.<key>` or a key at the root.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value, read as the text itself for a key of type string and as JSON text for every other type (R35).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ForeignValue": {
+      "additionalProperties": false,
+      "description": "A value of a file without a JSON form, which the runtime passes without deciding on it and the core refuses with `config_schema` and the reason `type` at its pointer (R34).",
+      "properties": {
+        "pointer": {
+          "$ref": "#/$defs/Pointer",
+          "description": "The RFC 6901 pointer of the value in the document."
+        },
+        "toml_type": {
+          "$ref": "#/$defs/TomlType",
+          "description": "Its TOML type."
+        }
+      },
+      "required": [
+        "pointer",
+        "toml_type"
+      ],
+      "type": "object"
+    },
+    "FreeDocument": {
+      "description": "A document in the normalised form of its type, checked by the schema of its kind.",
+      "type": "object"
+    },
+    "Lines": {
+      "additionalProperties": {
+        "description": "Line of a file, counted from 1.",
+        "minimum": 1,
+        "type": "integer"
+      },
+      "description": "The line, from 1, of each value of the document, keyed by its RFC 6901 pointer into the document.",
+      "propertyNames": {
+        "$ref": "#/$defs/Pointer"
+      },
+      "type": "object"
+    },
+    "ParseError": {
+      "additionalProperties": false,
+      "description": "What the parser of a file reported when it could not read it.",
+      "properties": {
+        "bound": {
+          "$ref": "#/$defs/ReadBound",
+          "description": "The bound of size the file was not loaded for; absent when the fault is of its text (#416)."
+        },
+        "line": {
+          "description": "Line of the fault, counted from 1.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "message": {
+          "description": "Message of the parser, for a person.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "message"
+      ],
+      "type": "object"
+    },
+    "Pointer": {
+      "description": "An RFC 6901 JSON pointer; its root is stated where it is used. Empty for the whole value, or a sequence of `/`-prefixed reference tokens in which `~` is written `~0` and `/` is written `~1`. It serialises as its string.",
+      "format": "json-pointer",
+      "type": "string"
+    },
+    "ReadBound": {
+      "description": "The bound of size of the runtime that a file of the set was not loaded for (#416).\n\n- `file`: The file is larger than the bound of one file.\n- `document`: Its document would take more than the counted bytes of one document.\n- `set`: The files read before it took the counted bytes of the set, or a file before it was refused for them, so it was not loaded.",
+      "enum": [
+        "file",
+        "document",
+        "set"
+      ],
+      "type": "string"
+    },
+    "TomlType": {
+      "description": "The TOML type of a value that has no JSON form (R34).\n\n- `offset_date_time`: A date-time with an offset.\n- `local_date_time`: A date-time without an offset.\n- `local_date`: A date.\n- `local_time`: A time of day.\n- `float`: A float without a JSON form: `nan` or `inf`, with or without a sign.",
+      "enum": [
+        "offset_date_time",
+        "local_date_time",
+        "local_date",
+        "local_time",
+        "float"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://salvo8519.github.io/wayloop/schemas/commands/config_show/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The layers of the configuration (R36), in the form of the input of `config show`, version 1: what the channel read, each layer absent when there is none.",
+  "properties": {
+    "environment": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "The variables whose name starts with `WAYLOOP_`, from the name to its text (R35); absent or `{}`: none.",
+      "type": "object"
+    },
+    "flags": {
+      "description": "The values of `--set`, in the order given; absent or `[]`: none.",
+      "items": {
+        "$ref": "#/$defs/Flag"
+      },
+      "type": "array"
+    },
+    "project": {
+      "$ref": "#/$defs/ConfigFile",
+      "description": "The project file `wayloop.toml`; absent: there is no project file."
+    },
+    "user": {
+      "$ref": "#/$defs/ConfigFile",
+      "description": "The user file, without `lines`; absent: there is no user file."
+    }
+  },
+  "title": "Layers",
+  "type": "object"
+}

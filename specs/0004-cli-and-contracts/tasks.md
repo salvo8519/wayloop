@@ -75,7 +75,7 @@ states.
   - Depends on: the approval of this plan.
   - Size: M. Maintainer (crates, contract change).
 
-- [ ] **T2 Resolve the configuration in the core and add `config show` through the entry point**
+- [x] **T2 Resolve the configuration in the core and add `config show` through the entry point**
   - Covers: R7 (the user file accepts personal keys only), R13, R33, R34 (the checks of the
     core: contracts, `foreign_values`, `<name>_env`, the bounds of the environment and flag
     layers), R35 (the map of variables and the checks of the generator), R36 (resolution,
@@ -128,6 +128,13 @@ states.
   - Depends on: T1; D6, D7.
   - Size: M; if it is larger, the layers argument and class 2 move into T3 (plan, Risks).
     Maintainer (crates, contract change).
+  - Split applied (#56, by the size rule above, on 2026-12-20): T2 delivered the contracts
+    `config/project`, `config/user` and `commands/config_show`, the resolution in the core, the
+    check of R35 in the generator and the contract cases of `config show`. The input argument as a
+    value, a text or an unreadable input, the layers as the fifth argument of the entry point,
+    class 2 of R40 (`user_config_ignored` for `version`, `steps` and `validate`, the refusal of
+    every other command) and the member `config` of the cases moved into T3, with their tests of
+    this task and `docs/en/concepts/architecture.md`.
 
 - [ ] **T3 Read the configuration files and the environment on the command line**
   - Covers: R7 (the places of the files), R34 (the runtime: TOML within `MAX_FILE_BYTES`,
@@ -164,6 +171,12 @@ states.
     config show of `spec.md` keeps the links T2 wrote, with no hand-written input
     (R38; #54, decided by the maintainer on 2026-12-17).
   - Verification: contract test, end-to-end.
+  - Moved from T2 (split of 2026-12-20): the input argument as a value, a text or an
+    unreadable input with its reason, and the layers as the fifth argument of the entry point (plan
+    D6), class 2 of R40, the member `config` of the cases sent to the entry point only, and their
+    tests of T2: a refused user layer gives `version`, `steps` and `validate` one warning
+    `user_config_ignored` with `found` and the reason of the first error, while every other
+    command is refused; a case with `config` is sent to the entry point and not to the binary.
   - Depends on: T2; D8; the security-reviewer role on `toml_parser`. Not parallel with T4 (both
     change `crates/wayloop-cli/src/main.rs`); either may go first.
   - Size: M. Maintainer (crates); security review (dependency).

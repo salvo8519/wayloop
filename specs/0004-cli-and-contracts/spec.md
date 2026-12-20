@@ -271,17 +271,7 @@ Data: `{total, groups, page}`. `total` and each group hold the cost totals `{tok
 | `environment` | object from a variable name to its text | no | The variables whose name starts with `WAYLOOP_` (R35); absent or `{}`: none |
 | `flags` | list of `{key, value}`, both text | no | The values of `--set`, in the order given; a key given twice is refused with `config_schema`, reason `duplicate` |
 
-Data: `{values, unset}` (R33). On the command line the input is gathered by the channel (R39): it reads the two files, the variables that start with `WAYLOOP_` and the `--set` flags; `--input` sends it whole. `meta.input_hash` leaves out the values of the variables (R41).
-
-```json
-{}
-```
-
-```json
-{"project": {"format": "document", "document": {"limits": {"turns_per_issue": 30}}, "lines": {"/limits": 1, "/limits/turns_per_issue": 2}},
- "user": {"format": "document", "document": {"channel": {"output_budget_tokens": 6000}}},
- "environment": {"WAYLOOP_LIMITS_ATTEMPTS": "4"}, "flags": [{"key": "channel.read_only", "value": "true"}]}
-```
+Data: `{values, unset}` (R33). On the command line the input is gathered by the channel (R39): it reads the two files, the variables that start with `WAYLOOP_` and the `--set` flags; `--input` sends it whole. `meta.input_hash` leaves out the values of the variables (R41). Minimal and maximal inputs: the inputs of the cases `minimal.json` and `maximal.json` of [`tests/contract/config_show/v1/`](../../tests/contract/config_show/v1/) (R38; #54, decided by the maintainer on 2026-12-17).
 
 ### version and steps
 

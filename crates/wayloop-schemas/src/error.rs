@@ -598,6 +598,32 @@ impl Error {
         self
     }
 
+    /// The error of a part of the input found by a check of that part alone: `pointer` and
+    /// `pointers`, written from the root of the part, are written from the root of the input,
+    /// under `prefix`, the pointer of the part (SPEC-0004 R36: the errors of a configuration
+    /// file point into the layers, as `/project/document/limit`).
+    #[must_use]
+    pub fn under(mut self, prefix: &Pointer) -> Self {
+        let rebased = |p: &Pointer| Pointer(format!("{}{}", prefix.0, p.0));
+        self.pointer = rebased(&self.pointer);
+        if let Some(pointers) = &mut self.pointers {
+            for p in pointers.iter_mut() {
+                *p = rebased(p);
+            }
+        }
+        self
+    }
+
+    /// The error at `pointer` in place of its own, with no other pointer: the place of a value
+    /// the check could only find inside a text the input holds, such as the value of an
+    /// environment variable read as JSON (SPEC-0004 R35), whose error points to the variable.
+    #[must_use]
+    pub fn moved_to(mut self, pointer: Pointer) -> Self {
+        self.pointer = pointer;
+        self.pointers = None;
+        self
+    }
+
     /// The error with the other places of its condition, each in another document; none
     /// leaves `related` out, since it is never empty.
     #[must_use]
@@ -1629,6 +1655,22 @@ mod tests {
                 "source": {"file": "specs/0001-artifact-model/spec.md", "line": 42},
             })
         );
+    }
+
+    #[test]
+    fn an_error_of_a_part_is_written_from_the_root_of_the_input() {
+        // SPEC-0004 R36: the errors of a layer point into the layers.
+        let at = |text: &str| Pointer::parse(text).unwrap();
+        let error = Error::new(Code::new("x"), "m", at("/limit"), Reason::UnknownField)
+            .with_pointers([at("/a")])
+            .with_fix("limits")
+            .under(&at("/project/document"));
+        assert_eq!(error.pointer().as_str(), "/project/document/limit");
+        assert_eq!(error.pointers().unwrap(), [at("/project/document/a")]);
+        let moved = error.moved_to(at("/environment/WAYLOOP_X"));
+        assert_eq!(moved.pointer().as_str(), "/environment/WAYLOOP_X");
+        assert_eq!(moved.pointers(), None);
+        assert_eq!(moved.fix(), Some(&serde_json::json!("limits")));
     }
 
     #[test]

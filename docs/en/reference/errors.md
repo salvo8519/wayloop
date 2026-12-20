@@ -1,4 +1,4 @@
-# Error codes of the ledger and the state machine
+# Error codes of the ledger, the state machine and the configuration
 
 Some codes of the error report of
 [ADR 0009](../project/adr/0009-contract-guidelines.md) (C3) are carried by an event of the
@@ -120,3 +120,20 @@ What each event records of an error:
 The result of the step `pull_request` requires its head, `head_sha`, in its contract
 `schemas/results/pull_request/`: a result without it does not validate against the schema of its
 step.
+
+## Codes of the configuration
+
+`wayloop config show` resolves the configuration from its layers: the flags, the environment,
+the user file, the project file `wayloop.toml` and the defaults (SPEC-0004 R33 to R36). The
+errors of a layer point into the layers, as `/project/document/limit` or
+`/environment/WAYLOOP_LIMITS_ATTEMPTS`; an error of the project file carries
+`source` `{file: "wayloop.toml", line}`, and an error of the user file or of the environment
+carries no `source`. A message never quotes the value of a variable or of a flag. A limit or a
+budget below its minimum is `limit_range`, as above, whichever layer gives it.
+
+| Code | Reason | Severity | Pointer | Meaning |
+| --- | --- | --- | --- | --- |
+| `config_schema` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range` | error | The refused value | A layer breaks its schema: a file that did not parse (`syntax`, at the entry, with its line) or is beyond a bound of size (`length`, without a line); a key `<name>_env` whose variable starts with `WAYLOOP_` (`syntax`); an environment or flags layer beyond 8 MiB counted bytes (`length`, at `/environment` or `/flags`); an unknown section, key or flag key (`unknown_field`, the closest name in `fix`); a value of another type, a TOML date or time and a value without a JSON form included, or a text that does not read as the type of its key (`type`); an output budget below 256 size tokens (`range`); a key given twice in the flags (`duplicate`, at the key of the second) |
+| `config_not_personal` | `conflict` | error | The key | The user file sets a key of the project, at the root or in a section; no `fix` |
+| `config_variable_unknown` | `unknown_field` | warning | `/environment/<name>` | A variable that starts with `WAYLOOP_` names no key; `fix` is the closest name, and the value is never quoted |
+| `user_config_absent` | `missing` | warning | `/user` | The channel found no place for the user file and passed the user layer as absent; the message names the missing variables |

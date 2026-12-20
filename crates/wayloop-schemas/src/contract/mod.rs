@@ -58,7 +58,13 @@ use crate::artifact::{
     Ruling, SpecCriterion, SpecReference, Specification, SpecificationStatus, Story,
     StoryCriterion, Task, Verification,
 };
-use crate::commands::{EmptyInput, StepsData, VersionData};
+use crate::commands::{
+    ConfigShowData, ConfigSource, ConfigValue, EmptyInput, StepsData, VersionData,
+};
+use crate::config::{
+    AbsentReason, ChannelSection, ConfigFile, ConfigFileFormat, Configuration, EmptySection, Flag,
+    ForeignValue, Layers, PolicySection, ProjectSection, TomlType,
+};
 use crate::event::{Actor, ActorKind, EventKind};
 use crate::input::{Commit, PullRequest};
 use crate::result::PullRequestResult;
@@ -274,6 +280,19 @@ const VALIDATE_OUTPUT: Registered = registered!(Envelope<ValidateData> as "Envel
 /// The output of the command `version`, the file `v<N>.output.json` of `commands/version`.
 const VERSION_OUTPUT: Registered = registered!(Envelope<VersionData> as "Envelope<VersionData>");
 
+/// The output of the command `config show`, the file `v<N>.output.json` of
+/// `commands/config_show`.
+const CONFIG_SHOW_OUTPUT: Registered =
+    registered!(Envelope<ConfigShowData> as "Envelope<ConfigShowData>");
+
+/// The contract type of `config/user`: the one type of the configuration with the personal
+/// sections only ([`crate::config::user_schema`]), read back into that type.
+const USER_CONFIGURATION_TYPE: Registered = Registered {
+    name: crate::config::USER_CONFIGURATION,
+    schema: crate::config::user_schema,
+    reread: reread::<Configuration>,
+};
+
 /// The output of the command `steps`, the file `v<N>.output.json` of `commands/steps`.
 const STEPS_OUTPUT: Registered = registered!(Envelope<StepsData> as "Envelope<StepsData>");
 
@@ -284,10 +303,11 @@ mod registry;
 pub use embedded::EMBEDDED;
 pub use events::{EVENT_COUNT, EVENTS, EventPayload};
 pub use registry::{
-    Area, BRIEF, CHANGE, COMMANDS, COMMIT, CONTRACTS, COUNCIL_REPORT, Changed, CommandEntry,
-    CommandStatus, Contract, ContractFile, EPIC, EXAMPLE_CASES, Embedded, GATE, HANDOVER,
-    MILESTONE, PULL_REQUEST, PULL_REQUEST_RESULT, Part, SPECIFICATION, STEPS, STEPS_ENTRY, STORY,
-    TASK, VALIDATE, VALIDATE_ENTRY, VERSION, VERSION_ENTRY, case_path,
+    Area, BRIEF, CHANGE, COMMANDS, COMMIT, CONFIG_PROJECT, CONFIG_SHOW, CONFIG_SHOW_ENTRY,
+    CONFIG_USER, CONTRACTS, COUNCIL_REPORT, Changed, CommandEntry, CommandStatus, Contract,
+    ContractFile, EPIC, EXAMPLE_CASES, Embedded, GATE, HANDOVER, MILESTONE, PULL_REQUEST,
+    PULL_REQUEST_RESULT, Part, SPECIFICATION, STEPS, STEPS_ENTRY, STORY, TASK, VALIDATE,
+    VALIDATE_ENTRY, VERSION, VERSION_ENTRY, case_path,
 };
 
 /// `parts` joined in their order into one array of `N` elements, for the lists of the registry
@@ -328,7 +348,8 @@ pub const TYPES: [Registered; TYPES_BEFORE_EVENTS.len() + EVENT_COUNT + TYPES_AF
     );
 
 /// The types of [`TYPES`] whose names sort before the headers of the events.
-const TYPES_BEFORE_EVENTS: [Registered; 35] = [
+const TYPES_BEFORE_EVENTS: [Registered; 45] = [
+    registered!(AbsentReason),
     registered!(ActionKind),
     registered!(Actor),
     registered!(ActorKind),
@@ -340,9 +361,16 @@ const TYPES_BEFORE_EVENTS: [Registered; 35] = [
     registered!(BrokenLine),
     registered!(Change),
     registered!(ChangeStatus),
+    registered!(ChannelSection),
     registered!(Check),
     registered!(Code),
     registered!(Commit),
+    registered!(ConfigFile),
+    registered!(ConfigFileFormat),
+    registered!(ConfigShowData),
+    registered!(ConfigSource),
+    registered!(ConfigValue),
+    registered!(Configuration),
     registered!(CouncilMode),
     registered!(CouncilQuestion),
     registered!(CouncilReport),
@@ -355,8 +383,10 @@ const TYPES_BEFORE_EVENTS: [Registered; 35] = [
     registered!(DocumentEntry),
     registered!(DocumentSummary),
     registered!(EmptyInput),
+    registered!(EmptySection),
     registered!(EntryFormat),
     ENVELOPE,
+    CONFIG_SHOW_OUTPUT,
     STEPS_OUTPUT,
     VALIDATE_OUTPUT,
     VERSION_OUTPUT,
@@ -367,8 +397,10 @@ const TYPES_BEFORE_EVENTS: [Registered; 35] = [
 ];
 
 /// The types of [`TYPES`] whose names sort after the headers of the events.
-const TYPES_AFTER_EVENTS: [Registered; 59] = [
+const TYPES_AFTER_EVENTS: [Registered; 66] = [
     registered!(ExtraSection),
+    registered!(Flag),
+    registered!(ForeignValue),
     registered!(Gate),
     registered!(GateKind),
     registered!(GateState),
@@ -381,6 +413,7 @@ const TYPES_AFTER_EVENTS: [Registered; 59] = [
     registered!(Integrity),
     registered!(IssueState),
     registered!(IssueStep),
+    registered!(Layers),
     registered!(Meta),
     registered!(Milestone),
     registered!(MinimumEngineVersion),
@@ -395,6 +428,8 @@ const TYPES_AFTER_EVENTS: [Registered; 59] = [
     registered!(PlanItemStatus),
     registered!(Pointer),
     registered!(Policy),
+    registered!(PolicySection),
+    registered!(ProjectSection),
     registered!(ProjectStep),
     registered!(PullRequest),
     registered!(PullRequestResult),
@@ -421,6 +456,8 @@ const TYPES_AFTER_EVENTS: [Registered; 59] = [
     registered!(Story),
     registered!(StoryCriterion),
     registered!(Task),
+    registered!(TomlType),
+    USER_CONFIGURATION_TYPE,
     registered!(ValidateData),
     registered!(ValidateInput),
     registered!(Verification),

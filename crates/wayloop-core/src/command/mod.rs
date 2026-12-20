@@ -6,6 +6,7 @@
 //! input of every command and the reading of an input sent as JSON text are in [`bounds`].
 
 pub mod bounds;
+mod config_show;
 mod steps;
 mod version;
 
@@ -19,6 +20,7 @@ use wayloop_schemas::contract::{Contract, Part};
 use crate::{Code, DefaultApplied, DefaultReason, Diagnostics, Error, ErrorReport, Outcome};
 
 pub use bounds::parse_json;
+pub(crate) use config_show::hashed;
 
 /// The input of a command is refused: it is not JSON, repeats a key, or breaks the input
 /// schema of the command or one of the rules of its input. No other check runs.
@@ -159,6 +161,7 @@ pub(crate) fn ran(command: Command, version: NonZeroU32, input: &Value) -> Ran {
             let (outcome, diagnostics, defaults) = crate::artifacts::run(input, version);
             (crate::as_value(outcome), diagnostics, defaults)
         }
+        Command::ConfigShow => config_show::ran(version, input),
         Command::Version => with_input(command, version, input, version::data),
         Command::Steps => with_input(command, version, input, steps::data),
     }
@@ -211,7 +214,7 @@ mod tests {
     fn a_command_has_an_identifier_and_a_version() {
         assert_eq!(
             Command::ALL.map(Command::id),
-            ["steps", "validate", "version"]
+            ["config_show", "steps", "validate", "version"]
         );
         assert_eq!(Command::Validate.to_string(), "validate");
         assert_eq!(Command::Validate.version().get(), 1);

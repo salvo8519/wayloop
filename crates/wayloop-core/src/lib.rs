@@ -6,8 +6,8 @@
 //! canonical input and context in, envelope out) is [`run`], at the root of this crate, and
 //! every channel calls it, or [`run_json`] for an input sent as JSON text. Its commands are the
 //! entries of the registry of `wayloop-schemas` ([`Command`]): [`Command::Validate`], which
-//! validates artifacts against their schemas ([`artifacts`]), [`Command::Version`] and
-//! [`Command::Steps`].
+//! validates artifacts against their schemas ([`artifacts`]), [`Command::ConfigShow`], which
+//! resolves the configuration ([`config`]), [`Command::Version`] and [`Command::Steps`].
 //! `wayloop-runtime` executes the work this crate decides (ADR 0006).
 //!
 //! The crate may depend only on the crates of its reviewed allowlist (`wayloop-schemas`, and
@@ -41,6 +41,7 @@
 pub mod artifacts;
 pub mod canonical;
 pub mod command;
+pub mod config;
 pub mod envelope;
 pub mod ledger;
 mod naming;
@@ -108,7 +109,8 @@ pub fn run(command: Command, input: &Value, context: &Context) -> Envelope<Value
                 (outcome, diagnostics, version, defaults)
             }
         };
-    let meta = envelope::meta(version, input, context.dry_run(), defaults_applied);
+    let hashed = command::hashed(command, input);
+    let meta = envelope::meta(version, &hashed, context.dry_run(), defaults_applied);
     Envelope::new(command.id(), outcome, diagnostics, meta)
 }
 
