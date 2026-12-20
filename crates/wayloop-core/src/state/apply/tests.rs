@@ -1304,7 +1304,7 @@ fn a_lease_renewal_is_not_entered_in_the_map_of_commands() {
     for seq in 0..3 {
         state.apply(&event(seq, "lease_renewed", true, &renewal, &json!({})));
     }
-    assert!(state.commands.is_empty(), "{:?}", state.commands);
+    assert_eq!(state.commands.len(), 0, "{:?}", state.commands);
     let ended = json!({"input_hash": hash(8)});
     state.apply(&event(
         3,

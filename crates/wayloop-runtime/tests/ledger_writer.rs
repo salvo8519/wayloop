@@ -570,7 +570,7 @@ fn ac64_no_ledger_is_refused_with_ledger_missing_and_nothing_is_created() {
         codes(refusal_of(&failure)),
         [("ledger_missing", Reason::Missing)]
     );
-    assert!(memory.files().is_empty(), "{:?}", memory.files().keys());
+    assert_eq!(memory.files().len(), 0, "{:?}", memory.files().keys());
     // The same on the file system: no folder `wayloop` is created.
     let project = TempProject::new("ledger-missing", &[]);
     let root = project.root().join(layout::ROOT);
