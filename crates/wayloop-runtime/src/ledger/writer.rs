@@ -65,7 +65,7 @@ pub struct Command {
 /// finds the same answer on the same state and costs two lookups in maps built once; the writer
 /// keeps its own call so that the order of SPEC-0003, One writer and concurrency (the retry, then
 /// the revision, then the decision) is visible here and does not depend on the internals of
-/// `decide` (#50, decided by the maintainer on 2026-12-20).
+/// `decide` (#50, decided by the orchestrator on 2026-12-20).
 fn stale(state: &State, command: &Command) -> Option<Error> {
     revision::stale(
         state,

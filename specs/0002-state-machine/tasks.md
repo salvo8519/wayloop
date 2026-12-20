@@ -260,7 +260,7 @@ request of each task (plan rule 8; #471).
   - Files: `crates/wayloop-core/src/state/{next,due,lanes}.rs`, `crates/wayloop-schemas/src/event/machine.rs`, `crates/wayloop-schemas/src/contract/events.rs` and the snapshots of `pull_request_checks_requested` under `crates/wayloop-schemas/snapshots/` and `schemas/events/`, `tests/process/test_event_kinds.py`, `changes/`.
   - Tests first: one test per AC of T8; AC3 and AC20 as property tests, AC20 with the runtime model of the specification; `next_steps` has no time parameter, with `Integrity::Broken` returns only `ledger_broken`, and with `Integrity::Unsupported` only `ledger_unsupported` (#441, decided by the maintainer on 2026-12-06).
   - Verification: TDD, property test.
-  - Also (#50, decided by the orchestrator on 2026-12-20): the clause of SPEC-0003 AC13 that no event was appended by `due_events` is verified here, with the real `due_events`; T9 runs AC13 with an engine whose events due are none, where the clause holds by construction.
+  - Also (#50, decided by the orchestrator on 2026-12-20, approved by the maintainer on 2026-12-20): the clause of SPEC-0003 AC13 that no event was appended by `due_events` is verified here, with the real `due_events`; T9 runs AC13 with an engine whose events due are none, where the clause holds by construction.
   - Depends on: T7c.
   - Size: M. Maintainer (crates, contract change: the kind `pull_request_checks_requested`).
 
@@ -271,7 +271,7 @@ request of each task (plan rule 8; #471).
   - Files: `crates/wayloop-runtime/src/ledger/{mod,storage,lock,writer,loader}.rs`, `Cargo.toml` (the minimum supported Rust version 1.89, for the lock `File::try_lock` of the standard library, tried again until `lock_timeout_seconds` has passed, with no crate; #50, decided by the maintainer on 2026-12-20), `crates/wayloop-runtime/tests/`, `.github/workflows/ci.yml` (AC13 on Linux, macOS and Windows), `docs/en/concepts/architecture.md` and its Italian edition, `changes/`.
   - Tests first: one test per AC of T9; the test storage injects a failure at every operation and an interruption at every byte of an append (AC48, AC65); AC13 with the test binary and the append path it names.
   - Verification: TDD, property test, end-to-end (AC13).
-  - Depends on: T6a for the revision check of R41; T8 is not a predecessor (#50, decided by the maintainer on 2026-12-19). Security review if a dependency is added.
+  - Depends on: T6a for the revision check of R41; T8 is not a predecessor (#50, decided by the orchestrator on 2026-12-19, approved by the maintainer on 2026-12-20). Security review if a dependency is added.
   - Size: M. Maintainer (crates).
 
 ## Step 8: replay, projection and a golden ledger (#51, part 1)
