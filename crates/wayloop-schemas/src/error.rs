@@ -182,6 +182,14 @@ impl Pointer {
         self.0.truncate(start);
     }
 
+    /// This pointer, written from the root of a part of a document, written from the root of
+    /// the document, under `prefix`, the pointer of the part: their tokens joined. Both are in
+    /// the form of RFC 6901, so their concatenation is too, and no fallback is needed.
+    #[must_use]
+    pub fn under(&self, prefix: &Pointer) -> Self {
+        Self(format!("{}{}", prefix.0, self.0))
+    }
+
     /// The pointer as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -604,11 +612,10 @@ impl Error {
     /// file point into the layers, as `/project/document/limit`).
     #[must_use]
     pub fn under(mut self, prefix: &Pointer) -> Self {
-        let rebased = |p: &Pointer| Pointer(format!("{}{}", prefix.0, p.0));
-        self.pointer = rebased(&self.pointer);
+        self.pointer = self.pointer.under(prefix);
         if let Some(pointers) = &mut self.pointers {
             for p in pointers.iter_mut() {
-                *p = rebased(p);
+                *p = p.under(prefix);
             }
         }
         self
@@ -1676,6 +1683,8 @@ mod tests {
             .under(&at("/project/document"));
         assert_eq!(error.pointer().as_str(), "/project/document/limit");
         assert_eq!(error.pointers().unwrap(), [at("/project/document/a")]);
+        assert_eq!(at("").under(&at("/x")), at("/x"));
+        assert_eq!(at("/a~1b").under(&at("")), at("/a~1b"));
         let moved = error.moved_to(at("/environment/WAYLOOP_X"));
         assert_eq!(moved.pointer().as_str(), "/environment/WAYLOOP_X");
         assert_eq!(moved.pointers(), None);

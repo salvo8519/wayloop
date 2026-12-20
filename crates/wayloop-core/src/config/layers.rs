@@ -190,7 +190,7 @@ fn file(which: File, entry: &ConfigFile, schemas: &Schemas, errors: &mut KeptErr
                         Given {
                             value: value.clone(),
                             location: located(&pointer),
-                            pointer: under_of(&under, &pointer),
+                            pointer: pointer.under(&under),
                         },
                     );
                 }
@@ -327,11 +327,6 @@ fn located_error(error: Error, location: Option<Source>, under: &Pointer) -> Err
 /// The line of the value at `pointer` of the document, or of the closest value above it.
 fn line_of(lines: Option<&Lines>, pointer: &Pointer) -> Option<Line> {
     wayloop_schemas::validate::line_of(&lines?.0, pointer.as_str(), MAX_NESTING)
-}
-
-/// `pointer` written from `under`.
-fn under_of(under: &Pointer, pointer: &Pointer) -> Pointer {
-    Pointer::parse(&format!("{under}{pointer}")).unwrap_or_else(|| under.clone())
 }
 
 /// The value of `key` in `document`, if given and not null.
