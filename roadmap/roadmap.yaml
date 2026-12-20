@@ -77,7 +77,7 @@ milestones:
           - { issue: 143, title: "Claude Code hooks for documentation impact and formatting", status: done }
           - { issue: 144, title: "Documentation kept in sync with the project by a deterministic check", status: done }
           - { issue: 145, title: "Automated review of pull requests and documentation", status: done }
-          - { issue: 146, title: "Decide on a GitHub Projects board for the roadmap", tags: [maintainer, needs-decision], status: open }
+          - { issue: 146, title: "Decide on a GitHub Projects board for the roadmap", tags: [maintainer, needs-decision], status: done }
           - { issue: 158, title: "Traceability rules of the project template written down and checked", status: done }
           - { issue: 224, title: "Session briefing proposes only issues that can start now", status: done }
           - { issue: 226, title: "Defects found during any work are fixed in the same change or filed at once", status: done }
