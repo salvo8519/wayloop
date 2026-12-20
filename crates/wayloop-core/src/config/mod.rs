@@ -23,6 +23,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use wayloop_schemas::commands::ConfigShowData;
 use wayloop_schemas::contract::{CONFIG_PROJECT, CONFIG_USER, Contract, Part};
+use wayloop_schemas::tokens::SizeTokens;
 
 use crate::schema::Schema;
 use crate::{Code, Error, ErrorReport};
@@ -31,10 +32,10 @@ pub use environment::{Collision, Key, Keys};
 pub use wayloop_schemas::config::Layers;
 
 /// The output budget when neither the context nor a layer gives one, in size tokens (R27).
-pub const DEFAULT_OUTPUT_BUDGET: u64 = 8_000;
+pub const DEFAULT_OUTPUT_BUDGET: SizeTokens = SizeTokens::new(8_000);
 
 /// The smallest output budget, in size tokens (R27): the engine checks it, not the schema.
-pub const MIN_OUTPUT_BUDGET: u64 = 256;
+pub const MIN_OUTPUT_BUDGET: SizeTokens = SizeTokens::new(256);
 
 /// A layer of the configuration breaks its schema (section Errors).
 pub const CONFIG_SCHEMA: Code = Code::new("config_schema");

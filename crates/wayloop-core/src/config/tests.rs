@@ -121,7 +121,11 @@ fn each_layer_wins_in_turn_as_the_higher_ones_are_removed() {
         ("environment", 3000, ConfigSource::Environment),
         ("user", 2000, ConfigSource::UserFile),
         ("project", 1000, ConfigSource::ProjectFile),
-        ("", super::DEFAULT_OUTPUT_BUDGET, ConfigSource::Default),
+        (
+            "",
+            super::DEFAULT_OUTPUT_BUDGET.get(),
+            ConfigSource::Default,
+        ),
     ];
     for (layer, value, source) in expected {
         let resolution = resolved(&all);
@@ -278,5 +282,59 @@ fn an_error_of_a_variable_or_a_flag_never_quotes_its_value() {
     assert!(
         error["expected"].as_array().is_some_and(|e| !e.is_empty()),
         "{error}"
+    );
+}
+
+#[test]
+fn an_absolute_minimum_is_checked_on_every_layer_and_a_relative_one_on_the_value_in_force() {
+    // Decided by the maintainer on 2026-12-20 (#56): one reviewed file gives the same result on
+    // every machine, so a value below its absolute minimum is refused in any layer, even when a
+    // higher layer replaces it; the minimums of the ledger budgets that depend on another budget
+    // are checked on the values in force.
+    let schemas = Schemas::embedded().unwrap();
+    let overridden = json!({
+        "project": {"format": "document", "document": {"limits": {"attempts": 0}}},
+        "environment": {"WAYLOOP_LIMITS_ATTEMPTS": "4"},
+    });
+    let error = refused(&overridden, &schemas);
+    assert_eq!(error["code"], "limit_range");
+    assert_eq!(error["pointer"], "/project/document/limits/attempts");
+    let relative = json!({
+        "project": {"format": "document",
+            "document": {"ledger_budgets": {"handover": 1000, "session": 300}}},
+        "environment": {"WAYLOOP_LEDGER_BUDGETS_SESSION": "1100"},
+    });
+    let error = refused(&relative, &schemas);
+    assert_eq!(error["code"], "limit_range");
+    assert_eq!(
+        error["pointer"],
+        "/environment/WAYLOOP_LEDGER_BUDGETS_SESSION"
+    );
+    assert_eq!(error["errors"].as_array().map(Vec::len), Some(1), "{error}");
+    let in_force = json!({
+        "project": {"format": "document",
+            "document": {"ledger_budgets": {"handover": 1000, "session": 300}}},
+        "environment": {"WAYLOOP_LEDGER_BUDGETS_SESSION": "5000"},
+    });
+    let resolution = resolved(&in_force);
+    assert_eq!(
+        entry(&resolution, "ledger_budgets.session").value,
+        json!(5000)
+    );
+    let budget = json!({"flags": [{"key": "channel.output_budget_tokens", "value": "100"}],
+        "project": {"format": "document", "document": {"channel": {"output_budget_tokens": 10}}}});
+    let error = refused(&budget, &schemas);
+    let pointers: Vec<&str> = error["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["pointer"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        pointers,
+        [
+            "/project/document/channel/output_budget_tokens",
+            "/flags/0/value"
+        ]
     );
 }

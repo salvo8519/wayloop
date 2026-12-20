@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 91de18bc1e4c
+source_hash: 5df7af449a67
 ---
 # Codici di errore del ledger, della macchina a stati e della configurazione
 
@@ -133,7 +133,10 @@ errori di un livello puntano nei livelli, come `/project/document/limit` o
 `/environment/WAYLOOP_LIMITS_ATTEMPTS`; un errore del file di progetto porta
 `source` `{file: "wayloop.toml", line}`, e un errore del file utente o dell'ambiente non porta
 `source`. Un messaggio non cita mai il valore di una variabile o di un flag. Un limite o un
-budget sotto il suo minimo è `limit_range`, come sopra, qualunque livello lo fornisca.
+budget sotto il suo minimo è `limit_range`, come sopra. Un minimo assoluto è controllato su
+ogni livello che fornisce un valore, anche se un livello superiore lo sostituisce, così che un
+file revisionato dia lo stesso risultato su ogni macchina; il minimo di un budget del ledger
+che dipende da un altro budget è controllato sul valore in vigore.
 
 | Codice | Motivo | Gravità | Puntatore | Significato |
 | --- | --- | --- | --- | --- |

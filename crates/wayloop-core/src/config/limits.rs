@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use super::environment::Key;
 use super::{DEFAULT_OUTPUT_BUDGET, MIN_OUTPUT_BUDGET};
 use crate::state::config::{
-    BUDGET_MIN, ENABLED_AUTONOMY_PROFILES, LedgerBudgetKey, LimitKey, below_minimum,
-    ledger_minimum, policy_defaults,
+    BUDGET_MIN, ENABLED_AUTONOMY_PROFILES, LEDGER_BUDGET_MIN, LedgerBudgetKey, LimitKey,
+    below_minimum, ledger_minimum, policy_defaults,
 };
 use crate::{Error, Pointer};
 
@@ -22,7 +22,7 @@ const LIMITS: &str = "limits";
 /// The section of the token budgets.
 const BUDGETS: &str = "budgets";
 /// The section of the budgets of the ledger.
-const LEDGER_BUDGETS: &str = "ledger_budgets";
+pub(super) const LEDGER_BUDGETS: &str = "ledger_budgets";
 /// The section of the settings of the channel.
 const CHANNEL: &str = "channel";
 /// The section of the policy.
@@ -51,55 +51,62 @@ pub(super) fn default_of(key: &Key) -> Option<Value> {
     }
 }
 
-/// A value in force with the pointer of the layer that gave it; none for a default.
-pub(super) type InForce<'a> = (&'a Key, &'a Value, Option<&'a Pointer>);
+/// The error of `value`, given by a layer for `key` at `pointer`, below the absolute minimum of
+/// its key, a negative value included (section Configuration; R27): `limit_range` for a limit
+/// or a budget, `config_schema` with `range` for an output budget below [`MIN_OUTPUT_BUDGET`].
+/// Checked on every layer, so that one reviewed file gives the same result on every machine
+/// (#56, decided by the maintainer on 2026-12-20).
+pub(super) fn below_absolute(key: &Key, value: &Value, pointer: &Pointer) -> Option<Error> {
+    let section = key.section.as_deref()?;
+    let minimum = match section {
+        LIMITS => LimitKey::from_id(&key.member)?.bounds().1,
+        BUDGETS => BUDGET_MIN,
+        LEDGER_BUDGETS => LEDGER_BUDGET_MIN,
+        CHANNEL if key.member == OUTPUT_BUDGET => {
+            return value
+                .as_u64()
+                .is_some_and(|v| v < MIN_OUTPUT_BUDGET.get())
+                .then(|| output_budget_below(pointer.clone()));
+        }
+        _ => return None,
+    };
+    below(value, minimum).map(|found| below_minimum(found, minimum, pointer.clone()))
+}
 
-/// The errors of the minimums of the values in force, in the order of their keys (section
-/// Configuration; R27): `limit_range` for a limit or a budget below its minimum, a negative one
-/// included, and `config_schema` with `range` for an output budget below
-/// [`MIN_OUTPUT_BUDGET`]. A budget of the ledger whose minimum depends on another is compared
-/// with that other only when it is valid, as `genesis` compares them, a default included; a
-/// default is never refused here, since no layer gave it.
-pub(super) fn minimum_errors(in_force: &[InForce<'_>]) -> Vec<Error> {
+/// The value found when `value` is below `minimum`, as `limit_range` reports it.
+fn below(value: &Value, minimum: u64) -> Option<i64> {
+    match (value.as_u64(), value.as_i64()) {
+        (Some(v), _) if v >= minimum => None,
+        (Some(v), _) => Some(i64::try_from(v).unwrap_or(i64::MAX)),
+        (None, negative) => negative,
+    }
+}
+
+/// The value of a budget of the ledger in force, with the pointer of the layer that gave it;
+/// none for a default.
+pub(super) type LedgerInForce<'a> = (LedgerBudgetKey, &'a Value, Option<&'a Pointer>);
+
+/// The errors of the budgets of the ledger in force below the minimum that depends on another
+/// budget (SPEC-0003 R37), in the order of [`LedgerBudgetKey::ALL`], as `genesis` compares them:
+/// each budget is compared with another only when that one is valid, a default included, and a
+/// default is never refused here, since no layer gave it. A value below the absolute minimum is
+/// refused on its layer already, so only the relative minimum is checked here (#56, decided by
+/// the maintainer on 2026-12-20).
+pub(super) fn below_relative(in_force: &[LedgerInForce<'_>]) -> Vec<Error> {
     let mut errors = Vec::new();
-    let mut ledger: BTreeMap<LedgerBudgetKey, u64> = BTreeMap::new();
-    for (key, value, pointer) in in_force {
-        let Some(section) = key.section.as_deref() else {
+    let mut valid: BTreeMap<LedgerBudgetKey, u64> = BTreeMap::new();
+    for key in LedgerBudgetKey::ALL {
+        let Some((_, value, pointer)) = in_force.iter().find(|(k, _, _)| *k == key) else {
             continue;
         };
-        let minimum = match section {
-            LIMITS => LimitKey::from_id(&key.member).map(|k| k.bounds().1),
-            BUDGETS => Some(BUDGET_MIN),
-            LEDGER_BUDGETS => {
-                LedgerBudgetKey::from_id(&key.member).map(|k| ledger_minimum(k, &ledger))
-            }
-            CHANNEL if key.member == OUTPUT_BUDGET => {
-                if let Some(pointer) =
-                    pointer.filter(|_| value.as_u64().is_some_and(|v| v < MIN_OUTPUT_BUDGET))
-                {
-                    errors.push(output_budget_below(pointer.clone()));
-                }
-                None
-            }
-            _ => None,
-        };
-        let Some(minimum) = minimum else {
+        let Some(v) = value.as_u64().filter(|v| *v >= LEDGER_BUDGET_MIN) else {
             continue;
         };
-        let below = match (value.as_u64(), value.as_i64()) {
-            (Some(v), _) if v >= minimum => {
-                if let Some(k) =
-                    LedgerBudgetKey::from_id(&key.member).filter(|_| section == LEDGER_BUDGETS)
-                {
-                    ledger.insert(k, v);
-                }
-                None
-            }
-            (Some(v), _) => Some(i64::try_from(v).unwrap_or(i64::MAX)),
-            (None, Some(negative)) => Some(negative),
-            (None, None) => None,
-        };
-        if let (Some(found), Some(pointer)) = (below, pointer) {
+        let minimum = ledger_minimum(key, &valid);
+        if v >= minimum {
+            valid.insert(key, v);
+        } else if let Some(pointer) = pointer {
+            let found = i64::try_from(v).unwrap_or(i64::MAX);
             errors.push(below_minimum(found, minimum, (*pointer).clone()));
         }
     }

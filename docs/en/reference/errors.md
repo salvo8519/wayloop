@@ -129,7 +129,10 @@ errors of a layer point into the layers, as `/project/document/limit` or
 `/environment/WAYLOOP_LIMITS_ATTEMPTS`; an error of the project file carries
 `source` `{file: "wayloop.toml", line}`, and an error of the user file or of the environment
 carries no `source`. A message never quotes the value of a variable or of a flag. A limit or a
-budget below its minimum is `limit_range`, as above, whichever layer gives it.
+budget below its minimum is `limit_range`, as above. An absolute minimum is checked on every
+layer that gives a value, even one a higher layer replaces, so that one reviewed file gives the
+same result on every machine; the minimum of a budget of the ledger that depends on another
+budget is checked on the value in force.
 
 | Code | Reason | Severity | Pointer | Meaning |
 | --- | --- | --- | --- | --- |
