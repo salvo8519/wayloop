@@ -72,7 +72,7 @@ impl Ledger {
     }
 
     /// Appends an event of `kind` with `payload`, about `issue`, in `session`, caused by `cause`.
-    fn push(
+    pub(crate) fn push(
         &mut self,
         kind: &str,
         issue: Option<u64>,
@@ -152,7 +152,7 @@ impl Ledger {
         );
     }
 
-    fn revision(&self) -> Revision {
+    pub(crate) fn revision(&self) -> Revision {
         Revision::new(self.state.last.as_ref().unwrap().hash.clone())
     }
 }
