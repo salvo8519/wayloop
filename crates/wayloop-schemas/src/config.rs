@@ -142,12 +142,10 @@ pub struct ChannelSection {
 
 /// The section `policy`: the members of the policy that SPEC-0002 defines, each as a person
 /// writes it, checked by `wayloop init` (SPEC-0002 R52, R53).
-///
-/// A deliberate copy of the members of [`PolicyRulesChange`](crate::event::machine::PolicyRulesChange)
-/// without `project_name`: that member is only recorded by the first `policy_set`, never a key
-/// of a file (SPEC-0004 Q28), and the recorded lists are sorted sets, while a person writes
-/// plain lists that `genesis` checks. The test
-/// `the_policy_section_has_the_members_of_the_recorded_policy` keeps the members equal.
+// A deliberate copy of the members of `PolicyRulesChange` without `project_name`: that member is
+// only recorded by the first `policy_set`, never a key of a file (SPEC-0004 Q28), and the
+// recorded lists are sorted sets, while a person writes plain lists that `genesis` checks. The
+// test `the_policy_section_has_the_members_of_the_recorded_policy` keeps the members equal.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PolicySection {
     /// The areas of the project, with their paths and tiers.
