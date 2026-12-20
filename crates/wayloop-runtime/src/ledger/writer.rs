@@ -1,0 +1,469 @@
+//! The one writer of the ledger (SPEC-0003 R1, R18 to R20, R27, R28, R52, R62, R63; SPEC-0002
+//! R41, R59; section One writer and concurrency).
+//!
+//! For each write the writer takes the exclusive lock of `ledger.lock`, then, in this order:
+//! reads, verifies and folds every line appended since its last known `seq`, by any process;
+//! asks the core for the time of the events (R27); repairs a torn tail (R20); appends the events
+//! due at that time (R28); answers a retried command from its recorded events (R52); checks the
+//! expected revision of a command (R19, R41); appends the events of the input; and flushes each
+//! append to stable storage before it acknowledges it. It releases the lock when the write ends,
+//! and the operating system releases it when the process ends. Every file operation goes through
+//! the [`Storage`] it is given (R62).
+//!
+//! The writer decides nothing (ADR 0006): every rule is a function of `wayloop-core`, and the
+//! decision of the input is asked of the [`Engine`] it is given.
+
+use std::time::Duration;
+
+use core::num::NonZeroU64;
+
+use serde_json::{Map, Value};
+
+use wayloop_core::ledger::encode::{Finished, finish};
+use wayloop_core::ledger::layout;
+use wayloop_core::ledger::load::repair;
+use wayloop_core::ledger::verify::{Chain, EventSchemas, TornTail};
+use wayloop_core::ledger::{LINE_LIMIT_BYTES, clock, locked, missing, retry};
+use wayloop_core::state::model::{Caused, State};
+use wayloop_core::{Error, ErrorReport};
+use wayloop_schemas::event::Seq;
+use wayloop_schemas::event::machine::InputName;
+use wayloop_schemas::event::values::ByteLimit;
+use wayloop_schemas::hash::{Revision, Sha256};
+use wayloop_schemas::time::Timestamp;
+use wayloop_schemas::value::{IssueNumber, SessionId};
+
+use super::Failure;
+use super::loader::{Loader, Torn};
+use super::storage::{Operation, Storage};
+
+/// What the writer reads of a command that changes state, for the checks it makes under its
+/// lock before the command is decided: the retry of R52 and the expected revision of R19.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    /// The input of the command.
+    pub name: InputName,
+    /// The `input_hash` of the command.
+    pub input_hash: Sha256,
+    /// The issue the command names.
+    pub issue: Option<IssueNumber>,
+    /// The session of the command.
+    pub session: Option<SessionId>,
+    /// The revision the sender read.
+    pub expected_revision: Option<Revision>,
+}
+
+/// The check of the expected revision of a command under the lock (R19; SPEC-0002 R41, section
+/// Revisions): the refusal `revision_stale` of a stale revision, none otherwise. It is one
+/// function of the core, `wayloop_core::state::revision::stale`, which task T6a (#48) adds; the
+/// writer calls it once, after the retry check and before the command is decided.
+pub type RevisionCheck = fn(&State, &Command) -> Option<Error>;
+
+/// The decisions of the core that the writer asks under its lock, for one input.
+pub trait Engine {
+    /// The command, when the input is one: the writer checks its retry and its revision before
+    /// it asks for its decision; `None` for a result or an observation.
+    fn command(&self) -> Option<&Command>;
+
+    /// The drafts of the events due at `at` (R28; `due_events` of SPEC-0002), which the writer
+    /// appends before the input is decided.
+    ///
+    /// # Errors
+    ///
+    /// A failure of the engine.
+    fn due(
+        &self,
+        state: &State,
+        at: &Timestamp,
+    ) -> Result<Vec<Map<String, Value>>, Box<ErrorReport>>;
+
+    /// The drafts of the events of the input decided on `state` at `at`, without `seq`,
+    /// `prev_hash` and `hash`, which the writer finishes.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of the input: nothing is appended.
+    fn decide(
+        &self,
+        state: &State,
+        at: &Timestamp,
+    ) -> Result<Vec<Map<String, Value>>, Box<ErrorReport>>;
+}
+
+/// The settings of a writer.
+#[derive(Debug, Clone, Copy)]
+pub struct Options {
+    /// How long the writer waits for the lock before it fails with `ledger_locked`
+    /// (`lock_timeout_seconds`).
+    pub lock_timeout: Duration,
+    /// The check of the expected revision (R19).
+    pub revision: RevisionCheck,
+}
+
+/// The first and the last event of one append.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Appended {
+    /// The first event appended.
+    pub first: Seq,
+    /// The last event appended.
+    pub last: Seq,
+}
+
+/// What a write did with its input.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// The events of the input were appended and acknowledged.
+    Appended(Appended),
+    /// The input was decided with no event.
+    Unchanged,
+    /// The command was already recorded: nothing was appended, and these are its events (R52).
+    Retried(Caused),
+    /// The input was refused: nothing of it was appended.
+    Refused(Box<ErrorReport>),
+}
+
+/// The result of a write: what it did with its input, the events due it appended before, and
+/// its warnings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Written {
+    /// What the write did with its input.
+    pub outcome: Outcome,
+    /// The events due appended before the input (R28), when there were any.
+    pub due: Option<Appended>,
+    /// The warnings of the write, such as `ledger_torn_tail`.
+    pub warnings: Vec<Error>,
+}
+
+/// Whether the genesis event was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Created {
+    /// The first segment now holds the genesis event.
+    Created,
+    /// A segment exists already: nothing was written.
+    Exists,
+}
+
+/// The one writer of a ledger.
+#[derive(Debug)]
+pub struct Writer<'s, S: Storage> {
+    storage: S,
+    loader: Loader<'s>,
+    options: Options,
+}
+
+impl<'s, S: Storage> Writer<'s, S> {
+    /// The writer of the ledger in `storage`, whose events are checked against `schemas`; it
+    /// reads the ledger at its first write.
+    #[must_use]
+    pub fn new(storage: S, schemas: &'s EventSchemas, options: Options) -> Self {
+        Self {
+            storage,
+            loader: Loader::new(schemas),
+            options,
+        }
+    }
+
+    /// The ledger as far as the writer has read and written it.
+    #[must_use]
+    pub const fn loader(&self) -> &Loader<'s> {
+        &self.loader
+    }
+
+    /// The storage of the writer.
+    #[must_use]
+    pub const fn storage(&self) -> &S {
+        &self.storage
+    }
+
+    /// Writes the input that `engine` decides, at the time `now` given by the clock of the
+    /// runtime, under the lock of the ledger.
+    ///
+    /// # Errors
+    ///
+    /// [`Failure::Refused`] with `ledger_locked` or `ledger_missing`; [`Failure::Stopped`] when the
+    /// ledger is broken or unsupported, which refuses every append (R4, R22, R23);
+    /// [`Failure::Storage`] when an operation fails, after which the events not flushed are not
+    /// acknowledged.
+    pub fn write(&mut self, now: &Timestamp, engine: &dyn Engine) -> Result<Written, Failure> {
+        // A command that finds no ledger is refused before it takes the lock, which would
+        // create the folder of the ledger (R63); under the lock the loader checks again.
+        if self.loader.segment().is_none() {
+            let names = self
+                .storage
+                .list(layout::LEDGER)
+                .map_err(Failure::storage(Operation::List, layout::LEDGER))?;
+            if !names.iter().any(|name| layout::segment_seq(name).is_some()) {
+                return Err(Failure::Refused(Box::new(ErrorReport::single(missing()))));
+            }
+        }
+        let _lock = hold(&self.storage, self.options.lock_timeout)?;
+        let mut warnings = Vec::new();
+        let torn = self.loader.catch_up(&self.storage)?;
+        let loaded = self.loader.loaded();
+        let last_time = loaded.chain().recorded_at();
+        let lease = clock::lease_minutes(loaded.state());
+        let at = match clock::recorded_at(last_time, now, lease) {
+            Ok(at) => at,
+            Err(error) => return Ok(refused(ErrorReport::single(*error), None, warnings)),
+        };
+        match torn {
+            Some(torn) => self.repair(&torn, &at, &mut warnings)?,
+            None => self.pending_repair(&at, &mut warnings)?,
+        }
+        let due = match engine.due(self.loader.loaded().state(), &at) {
+            Ok(drafts) if drafts.is_empty() => None,
+            Ok(drafts) => match self.append(drafts)? {
+                Ok(appended) => Some(appended),
+                Err(report) => return Ok(refused(*report, None, warnings)),
+            },
+            Err(report) => return Ok(refused(*report, None, warnings)),
+        };
+        let state = self.loader.loaded().state();
+        if let Some(command) = engine.command() {
+            if let Some(caused) = retry::recorded(state, command.name, &command.input_hash) {
+                return Ok(Written {
+                    outcome: Outcome::Retried(caused),
+                    due,
+                    warnings,
+                });
+            }
+            if let Some(stale) = (self.options.revision)(state, command) {
+                return Ok(refused(ErrorReport::single(stale), due, warnings));
+            }
+        }
+        let drafts = match engine.decide(state, &at) {
+            Ok(drafts) => drafts,
+            Err(report) => return Ok(refused(*report, due, warnings)),
+        };
+        let outcome = if drafts.is_empty() {
+            Outcome::Unchanged
+        } else {
+            match self.append(drafts)? {
+                Ok(appended) => Outcome::Appended(appended),
+                Err(report) => Outcome::Refused(report),
+            }
+        };
+        Ok(Written {
+            outcome,
+            due,
+            warnings,
+        })
+    }
+
+    /// Finishes `drafts` after the last event, checks their lines as a reader will, appends
+    /// them to the last segment, flushes it, and folds them (R1, R18, R59). The refusal of the
+    /// core when a draft cannot be finished; nothing is then appended.
+    fn append(
+        &mut self,
+        drafts: Vec<Map<String, Value>>,
+    ) -> Result<Result<Appended, Box<ErrorReport>>, Failure> {
+        let chain = self.loader.loaded().chain();
+        let limit = chain
+            .line_limit()
+            .and_then(NonZeroU64::new)
+            .map(ByteLimit::new)
+            .ok_or_else(|| internal("The ledger has no genesis event to append after."))?;
+        let finished = match finish(drafts, chain.last(), limit) {
+            Ok(finished) => finished,
+            Err(report) => return Ok(Err(report)),
+        };
+        let (Some(first), Some(last)) = (finished.first(), finished.last()) else {
+            return Err(internal("An append of no event."));
+        };
+        let appended = Appended {
+            first: first.last().seq,
+            last: last.last().seq,
+        };
+        let lines: String = finished.iter().map(Finished::line).collect();
+        let segment = self
+            .loader
+            .segment()
+            .ok_or_else(|| internal("The ledger has no segment to append to."))?;
+        // The lines are verified as a reader will read them before they are written, so that an
+        // event its contract refuses never enters the ledger.
+        let mut probe: Chain<'_> = chain.clone();
+        let checked = probe.segment_from(
+            &layout::common_dir_path(&segment),
+            lines.as_bytes(),
+            true,
+            self.loader.line(),
+            &mut |_| {},
+        );
+        if let Err(stopped) = checked {
+            let first = Error::internal(
+                "The engine drafted an event that its contract or the chain refuses.",
+            );
+            let errors = core::iter::once(first).chain(stopped.report().errors().cloned());
+            let report = ErrorReport::from_errors(errors).ok_or_else(|| {
+                internal("The engine drafted an event that its contract or the chain refuses.")
+            })?;
+            return Ok(Err(Box::new(report)));
+        }
+        self.storage
+            .append(&segment, lines.as_bytes())
+            .map_err(Failure::storage(Operation::Append, &segment))?;
+        self.storage
+            .flush(&segment)
+            .map_err(Failure::storage(Operation::Flush, &segment))?;
+        self.loader.appended(lines.as_bytes())?;
+        Ok(Ok(appended))
+    }
+
+    /// Repairs the torn tail `torn` at `at` (R20), in this order, each step flushed before the
+    /// next: its bytes to the quarantine, the segment cut before it, and `torn_tail_discarded`
+    /// appended; a crash at any point leaves the torn line or its quarantined copy.
+    fn repair(
+        &mut self,
+        torn: &Torn,
+        at: &Timestamp,
+        warnings: &mut Vec<Error>,
+    ) -> Result<(), Failure> {
+        let fix = repair(&torn.tail, &torn.bytes, at).map_err(Failure::Refused)?;
+        write_new(&self.storage, &fix.file, &torn.bytes)?;
+        self.storage
+            .flush_folder(layout::QUARANTINE)
+            .map_err(Failure::storage(Operation::Flush, layout::QUARANTINE))?;
+        self.storage
+            .truncate(&torn.segment, torn.offset)
+            .map_err(Failure::storage(Operation::Truncate, &torn.segment))?;
+        self.storage
+            .flush(&torn.segment)
+            .map_err(Failure::storage(Operation::Flush, &torn.segment))?;
+        self.record(fix.draft, fix.warning, warnings)
+    }
+
+    /// Records the repair of a torn tail that a crash interrupted after the segment was cut and
+    /// before its event was appended: a file `torn-<seq>-<sha256>.bin` of the quarantine named
+    /// by the `seq` of the next event and by the hash of its bytes (R20, AC65).
+    fn pending_repair(&mut self, at: &Timestamp, warnings: &mut Vec<Error>) -> Result<(), Failure> {
+        let Some(next) = self.loader.loaded().next_seq() else {
+            return Ok(());
+        };
+        let names = self
+            .storage
+            .list(layout::QUARANTINE)
+            .map_err(Failure::storage(Operation::List, layout::QUARANTINE))?;
+        let Some(name) = names
+            .into_iter()
+            .find(|name| layout::torn_of(name).is_some_and(|(seq, _)| seq == next))
+        else {
+            return Ok(());
+        };
+        let file = format!("{}/{name}", layout::QUARANTINE);
+        let bytes = self
+            .storage
+            .read(&file, 0)
+            .map_err(Failure::storage(Operation::Read, &file))?;
+        let tail = TornTail {
+            line: self.loader.line(),
+            offset: 0,
+            seq: next,
+        };
+        let fix = repair(&tail, &bytes, at).map_err(Failure::Refused)?;
+        // A file whose bytes do not match its name is not the copy of a torn tail.
+        if fix.file != file {
+            return Ok(());
+        }
+        self.record(fix.draft, fix.warning, warnings)
+    }
+
+    /// Appends the `torn_tail_discarded` of a repair and keeps its warning.
+    fn record(
+        &mut self,
+        draft: Map<String, Value>,
+        warning: Error,
+        warnings: &mut Vec<Error>,
+    ) -> Result<(), Failure> {
+        self.append(vec![draft])?.map_err(Failure::Refused)?;
+        warnings.push(warning);
+        Ok(())
+    }
+}
+
+/// Writes the genesis event `genesis`, a draft without `seq`, `prev_hash` and `hash`, as the
+/// first segment of the ledger in `storage`, under its lock (R57, R63): to a temporary file,
+/// flushed and renamed to the first segment, so that a torn genesis never exists. Nothing is
+/// written when a segment exists.
+///
+/// # Errors
+///
+/// [`Failure::Refused`] with `ledger_locked`, or with the refusal of the genesis event;
+/// [`Failure::Storage`] when an operation fails, after which no segment exists.
+pub fn create<S: Storage>(
+    storage: &S,
+    schemas: &EventSchemas,
+    genesis: Map<String, Value>,
+    lock_timeout: Duration,
+) -> Result<Created, Failure> {
+    let _lock = hold(storage, lock_timeout)?;
+    let names = storage
+        .list(layout::LEDGER)
+        .map_err(Failure::storage(Operation::List, layout::LEDGER))?;
+    if names.iter().any(|name| layout::segment_seq(name).is_some()) {
+        return Ok(Created::Exists);
+    }
+    let limit = ByteLimit::new(NonZeroU64::new(LINE_LIMIT_BYTES).unwrap_or(NonZeroU64::MIN));
+    let finished = finish(vec![genesis], None, limit).map_err(Failure::Refused)?;
+    let line: String = finished.iter().map(Finished::line).collect();
+    let target = layout::segment(Seq::new(0));
+    let mut chain = Chain::new(schemas);
+    chain
+        .segment(&layout::common_dir_path(&target), line.as_bytes(), true)
+        .map_err(|stopped| Failure::Refused(Box::new(stopped.report().clone())))?;
+    replace(storage, &target, line.as_bytes())?;
+    Ok(Created::Created)
+}
+
+/// Writes `bytes` as the derived file `path` (section Storage): to a temporary file in the same
+/// folder, flushed and renamed over `path`, so that a reader sees the old file or the new one.
+///
+/// # Errors
+///
+/// [`Failure::Storage`] when an operation fails; `path` is then unchanged.
+pub fn replace<S: Storage>(storage: &S, path: &str, bytes: &[u8]) -> Result<(), Failure> {
+    let temporary = layout::temporary(path);
+    write_new(storage, &temporary, bytes)?;
+    storage
+        .rename(&temporary, path)
+        .map_err(Failure::storage(Operation::Rename, path))?;
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    storage
+        .flush_folder(folder)
+        .map_err(Failure::storage(Operation::Flush, folder))
+}
+
+/// Writes `bytes` as the file `path`, created or emptied first, and flushes it; each operation
+/// runs only when the one before it succeeded.
+fn write_new<S: Storage>(storage: &S, path: &str, bytes: &[u8]) -> Result<(), Failure> {
+    storage
+        .create(path)
+        .map_err(Failure::storage(Operation::Create, path))?;
+    storage
+        .append(path, bytes)
+        .map_err(Failure::storage(Operation::Append, path))?;
+    storage
+        .flush(path)
+        .map_err(Failure::storage(Operation::Flush, path))
+}
+
+/// The lock of the ledger in `storage`, waited for at most `timeout` (R18).
+fn hold<S: Storage>(storage: &S, timeout: Duration) -> Result<S::Lock, Failure> {
+    storage
+        .lock(layout::LOCK, timeout)
+        .map_err(Failure::storage(Operation::Lock, layout::LOCK))?
+        .ok_or_else(|| Failure::Refused(Box::new(ErrorReport::single(locked(timeout.as_secs())))))
+}
+
+/// A failure of the engine with `message`.
+fn internal(message: &str) -> Failure {
+    Failure::Refused(Box::new(ErrorReport::single(Error::internal(message))))
+}
+
+/// The write whose input is refused with `report`.
+fn refused(report: ErrorReport, due: Option<Appended>, warnings: Vec<Error>) -> Written {
+    Written {
+        outcome: Outcome::Refused(Box::new(report)),
+        due,
+        warnings,
+    }
+}

@@ -222,7 +222,7 @@ fn named(reference: &str, stdout: &[u8]) -> Result<String, BaseError> {
 
 /// Git, run in the folder `root`, without the variables of [`LOCAL_GIT_VARIABLES`] and with no
 /// prompt.
-fn git(root: &Path) -> Command {
+pub(crate) fn git(root: &Path) -> Command {
     let mut command = Command::new("git");
     without_local_git(&mut command)
         .arg("-C")

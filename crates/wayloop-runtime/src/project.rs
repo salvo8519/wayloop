@@ -73,6 +73,8 @@ use crate::yaml;
 
 mod base;
 // Only the test support runs git from outside this module, so the re-export follows its gate.
+/// Git in a folder, for the location of the ledger (`crate::ledger::root`).
+pub(crate) use base::git;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use base::without_local_git;
 pub use base::{BaseError, base};

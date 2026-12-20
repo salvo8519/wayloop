@@ -1,0 +1,770 @@
+//! The writer of the ledger over the storage interface (SPEC-0002 T9): one test per acceptance
+//! criterion of T9 but AC13, which runs two processes (`tests/two_writers.rs`). The storage in
+//! memory of the test support records every call and injects a failure at any operation and an
+//! interruption at any byte of an append (SPEC-0003 R62).
+// A test stops at the line that failed: the restriction lints of the shipped code do not apply.
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+use wayloop_core::ledger::layout;
+use wayloop_core::state::codes::REVISION_STALE;
+use wayloop_core::state::model::State;
+use wayloop_core::{Error, ErrorReport, Pointer, Reason};
+use wayloop_runtime::ledger::loader::load;
+use wayloop_runtime::ledger::writer::{
+    Command, Created, Engine, Options, Outcome, Writer, Written, create, replace,
+};
+use wayloop_runtime::ledger::{Failure, Files, Operation, Storage};
+use wayloop_runtime::test_support::TempProject;
+use wayloop_runtime::test_support::ledger::{Fault, Memory, object, schemas};
+use wayloop_schemas::event::Seq;
+use wayloop_schemas::event::machine::InputName;
+use wayloop_schemas::hash::{Revision, Sha256};
+use wayloop_schemas::state::Integrity;
+use wayloop_schemas::time::Timestamp;
+use wayloop_schemas::value::SessionId;
+
+const VALID: &[u8] = include_bytes!("../../../specs/0003-ledger/examples/ledger.valid.jsonl");
+const TORN: &[u8] =
+    include_bytes!("../../../specs/0003-ledger/examples/ledger.torn-tail.invalid.jsonl");
+const EDITED: &[u8] =
+    include_bytes!("../../../specs/0003-ledger/examples/ledger.edited-line.invalid.jsonl");
+
+/// The first segment, relative to the folder `wayloop`.
+const SEGMENT: &str = "ledger/000000000000.jsonl";
+
+/// A time after the last event of the fixtures, recorded at `2027-01-16T09:45:00Z`.
+const NOW: &str = "2027-01-16T10:00:00Z";
+
+const SESSION: &str = "session-5b0c7a1e-2027-01-15-01";
+
+fn ts(text: &str) -> Timestamp {
+    Timestamp::parse(text).unwrap()
+}
+
+fn hash(n: u8) -> Sha256 {
+    Sha256::from_digest(&[n; 32])
+}
+
+/// A test double of the revision check of T6a (`wayloop_core::state::revision::stale`): a
+/// revision other than the last is stale. The rule of the subjects is the core's, tested by
+/// T6a; the writer is tested here for where and when it calls the check.
+fn latest_only(state: &State, command: &Command) -> Option<Error> {
+    let current = state.last.as_ref().map(|last| &last.hash);
+    let expected = command.expected_revision.as_ref()?;
+    (Some(expected.sha256()) != current).then(|| {
+        Error::new(
+            REVISION_STALE,
+            "stale",
+            Pointer::root().join("expected_revision"),
+            Reason::Stale,
+        )
+    })
+}
+
+fn options() -> Options {
+    Options {
+        lock_timeout: Duration::ZERO,
+        revision: latest_only,
+    }
+}
+
+fn writer(memory: &Memory) -> Writer<'static, Memory> {
+    Writer::new(memory.clone(), schemas(), options())
+}
+
+/// The ledger of the valid fixture, in memory.
+fn valid() -> Memory {
+    let memory = Memory::new();
+    memory.put(SEGMENT, VALID);
+    memory
+}
+
+/// An engine of the tests: a command, the events due and the events of the input, each recorded
+/// at the time the writer gives.
+#[derive(Default)]
+struct Fake {
+    command: Option<Command>,
+    due: Vec<Map<String, Value>>,
+    events: Vec<Map<String, Value>>,
+}
+
+fn stamped(drafts: &[Map<String, Value>], at: &Timestamp) -> Vec<Map<String, Value>> {
+    drafts
+        .iter()
+        .map(|draft| {
+            let mut draft = draft.clone();
+            draft.insert("recorded_at".to_owned(), at.as_str().into());
+            draft
+        })
+        .collect()
+}
+
+impl Engine for Fake {
+    fn command(&self) -> Option<&Command> {
+        self.command.as_ref()
+    }
+
+    fn due(&self, _: &State, at: &Timestamp) -> Result<Vec<Map<String, Value>>, Box<ErrorReport>> {
+        Ok(stamped(&self.due, at))
+    }
+
+    fn decide(
+        &self,
+        _: &State,
+        at: &Timestamp,
+    ) -> Result<Vec<Map<String, Value>>, Box<ErrorReport>> {
+        Ok(stamped(&self.events, at))
+    }
+}
+
+/// The draft of a `session_ended` caused by the command of `input_hash`.
+fn ended(input_hash: &Sha256) -> Map<String, Value> {
+    object(json!({
+        "kind": "session_ended", "schema_version": 1,
+        "actor": {"kind": "agent", "id": "agent-lane-1"}, "session": SESSION,
+        "input_hash": input_hash.as_str(), "payload": {"outcome": "completed"}
+    }))
+}
+
+/// The draft of a `lease_renewed` caused by the renewal of `input_hash`.
+fn renewed(input_hash: &Sha256) -> Map<String, Value> {
+    object(json!({
+        "kind": "lease_renewed", "schema_version": 1,
+        "actor": {"kind": "agent", "id": "agent-lane-1"}, "session": SESSION, "issue": 12,
+        "input_hash": input_hash.as_str(), "payload": {}
+    }))
+}
+
+/// A command of `name` with `input_hash` that read `expected`.
+fn command(name: InputName, input_hash: &Sha256, expected: Option<&Sha256>) -> Command {
+    Command {
+        name,
+        input_hash: input_hash.clone(),
+        issue: None,
+        session: Some(SessionId::new(SESSION)),
+        expected_revision: expected.map(|e| Revision::new(e.clone())),
+    }
+}
+
+/// The command `session_end_requested` of `n` that read `expected`, and its event.
+fn end(n: u8, expected: Option<&Sha256>) -> Fake {
+    Fake {
+        command: Some(command(InputName::SessionEndRequested, &hash(n), expected)),
+        events: vec![ended(&hash(n))],
+        ..Fake::default()
+    }
+}
+
+/// The renewal of `n`.
+fn renewal(n: u8) -> Fake {
+    Fake {
+        command: Some(command(InputName::LeaseRenewalRequested, &hash(n), None)),
+        events: vec![renewed(&hash(n))],
+        ..Fake::default()
+    }
+}
+
+/// The files of the ledger but the lock, which taking the lock creates.
+fn ledger_files(memory: &Memory) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut files = memory.files();
+    files.remove(layout::LOCK);
+    files
+}
+
+/// The events of the first segment.
+fn events(memory: &Memory) -> Vec<Value> {
+    let bytes = memory.file(SEGMENT).unwrap();
+    bytes
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .collect()
+}
+
+/// The events whose `input_hash` is that of `n`.
+fn caused_by(memory: &Memory, n: u8) -> usize {
+    events(memory)
+        .iter()
+        .filter(|e| e["input_hash"] == hash(n).as_str())
+        .count()
+}
+
+/// The revision of the ledger in `memory`, read by a reader.
+fn revision(memory: &Memory) -> Sha256 {
+    let loader = load(memory, schemas()).unwrap();
+    loader.loaded().chain().last().unwrap().hash.clone()
+}
+
+/// Whether the ledger in `memory` is one valid chain without a torn tail.
+fn valid_chain(memory: &Memory) -> bool {
+    let mut loader = wayloop_runtime::ledger::loader::Loader::new(schemas());
+    matches!(loader.catch_up(memory), Ok(None))
+}
+
+fn refused(written: &Written) -> &ErrorReport {
+    match &written.outcome {
+        Outcome::Refused(report) => report,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+fn codes(report: &ErrorReport) -> Vec<(&str, Reason)> {
+    report
+        .errors()
+        .map(|e| (e.code().id(), e.reason()))
+        .collect()
+}
+
+fn refusal_of(failure: &Failure) -> &ErrorReport {
+    match failure {
+        Failure::Refused(report) => report,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+#[test]
+fn an_input_is_appended_flushed_and_folded() {
+    let memory = valid();
+    let mut w = writer(&memory);
+    let written = w.write(&ts(NOW), &end(1, None)).unwrap();
+    assert_eq!(
+        written.outcome,
+        Outcome::Appended(wayloop_runtime::ledger::writer::Appended {
+            first: Seq::new(24),
+            last: Seq::new(24)
+        })
+    );
+    let appended = memory.calls();
+    let append = appended
+        .iter()
+        .position(|c| *c == (Operation::Append, SEGMENT.to_owned()))
+        .unwrap();
+    assert_eq!(appended[append + 1], (Operation::Flush, SEGMENT.to_owned()));
+    assert_eq!(caused_by(&memory, 1), 1);
+    assert!(valid_chain(&memory));
+    assert_eq!(
+        w.loader()
+            .loaded()
+            .state()
+            .commands
+            .get(&hash(1))
+            .map(|c| c.first),
+        Some(Seq::new(24))
+    );
+}
+
+#[test]
+fn ac14_a_retry_is_answered_before_its_revision_and_a_stale_revision_appends_nothing() {
+    let memory = valid();
+    let mut w = writer(&memory);
+    let read = revision(&memory);
+    assert!(matches!(
+        w.write(&ts(NOW), &end(1, Some(&read))).unwrap().outcome,
+        Outcome::Appended(_)
+    ));
+    // An event after the revision the command read makes it stale.
+    assert!(matches!(
+        w.write(&ts(NOW), &end(2, None)).unwrap().outcome,
+        Outcome::Appended(_)
+    ));
+    let before = ledger_files(&memory);
+    // The retry of the first command is answered from its events, with no `revision_stale`.
+    let retried = w.write(&ts(NOW), &end(1, Some(&read))).unwrap();
+    assert!(
+        matches!(retried.outcome, Outcome::Retried(c) if c.first == Seq::new(24)),
+        "{retried:?}"
+    );
+    assert_eq!(ledger_files(&memory), before);
+    // A new command on the stale revision is refused and nothing is appended.
+    let stale = w.write(&ts(NOW), &end(3, Some(&read))).unwrap();
+    assert_eq!(codes(refused(&stale)), [("revision_stale", Reason::Stale)]);
+    assert_eq!(ledger_files(&memory), before);
+    // Two renewals with one `input_hash` record two `lease_renewed`.
+    for _ in 0..2 {
+        let written = w.write(&ts(NOW), &renewal(9)).unwrap();
+        assert!(
+            matches!(written.outcome, Outcome::Appended(_)),
+            "{written:?}"
+        );
+    }
+    assert_eq!(caused_by(&memory, 9), 2);
+}
+
+#[test]
+fn ac15_a_reader_ignores_a_torn_tail_and_the_writer_quarantines_it() {
+    let memory = Memory::new();
+    memory.put(SEGMENT, TORN);
+    let before = ledger_files(&memory);
+    let loader = load(&memory, schemas()).unwrap();
+    assert_eq!(loader.loaded().chain().last().unwrap().seq, Seq::new(22));
+    assert_eq!(ledger_files(&memory), before, "a reader moves nothing");
+    let cut = TORN.iter().rposition(|b| *b == b'\n').unwrap() + 1;
+    let torn = &TORN[cut..];
+    let written = writer(&memory).write(&ts(NOW), &Fake::default()).unwrap();
+    assert_eq!(written.outcome, Outcome::Unchanged);
+    let warnings: Vec<_> = written
+        .warnings
+        .iter()
+        .map(|w| (w.code().id(), w.reason()))
+        .collect();
+    assert_eq!(warnings, [("ledger_torn_tail", Reason::Syntax)]);
+    let lines = events(&memory);
+    assert_eq!(lines.len(), 24);
+    let repair = &lines[23];
+    assert_eq!(repair["kind"], "torn_tail_discarded");
+    assert_eq!(repair["seq"], 23);
+    let file = repair["payload"]["file"].as_str().unwrap();
+    let quarantined = file.strip_prefix("wayloop/").unwrap();
+    assert!(quarantined.starts_with("quarantine/torn-000000000023-"));
+    assert_eq!(memory.file(quarantined).unwrap(), torn);
+    assert_eq!(repair["payload"]["bytes"], torn.len());
+    assert!(valid_chain(&memory));
+}
+
+#[test]
+fn ac15_a_malformed_line_that_is_not_the_last_is_reported_and_nothing_moves() {
+    let mut text = VALID.to_vec();
+    let fifth = text
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| **b == b'\n')
+        .nth(3)
+        .unwrap()
+        .0
+        + 1;
+    text.splice(fifth..fifth, b"not json\n".iter().copied());
+    let memory = Memory::new();
+    memory.put(SEGMENT, &text);
+    let before = ledger_files(&memory);
+    let failure = writer(&memory).write(&ts(NOW), &end(1, None)).unwrap_err();
+    let Failure::Stopped(stopped) = failure else {
+        panic!("not stopped: {failure:?}");
+    };
+    assert_eq!(stopped.integrity(), Some(Integrity::Broken));
+    assert_eq!(
+        codes(stopped.report()),
+        [("ledger_line_malformed", Reason::Syntax)]
+    );
+    assert_eq!(ledger_files(&memory), before);
+}
+
+#[test]
+fn a_broken_ledger_refuses_every_append() {
+    let memory = Memory::new();
+    memory.put(SEGMENT, EDITED);
+    let before = ledger_files(&memory);
+    let failure = writer(&memory).write(&ts(NOW), &end(1, None)).unwrap_err();
+    assert!(
+        matches!(&failure, Failure::Stopped(s) if s.integrity() == Some(Integrity::Broken)),
+        "{failure:?}"
+    );
+    assert_eq!(ledger_files(&memory), before);
+}
+
+#[test]
+fn ac22_a_derived_file_is_the_previous_or_the_new_one_whatever_operation_fails() {
+    const PATH: &str = "state.yaml";
+    for at in 0.. {
+        let memory = Memory::new();
+        memory.put(PATH, b"old\n");
+        memory.inject(Fault::Fail(at));
+        let outcome = replace(&memory, PATH, b"new\n");
+        let file = memory.file(PATH).unwrap();
+        assert!(file == b"old\n" || file == b"new\n", "{at}: {file:?}");
+        if !memory.died() {
+            outcome.unwrap();
+            assert_eq!(file, b"new\n");
+            break;
+        }
+        assert!(outcome.is_err());
+    }
+}
+
+#[test]
+fn ac24_the_time_of_an_event_never_goes_back_and_a_clock_hours_behind_is_refused() {
+    let memory = valid();
+    let mut w = writer(&memory);
+    // The last event of the fixture was recorded at 09:45: 30 minutes back is 09:15.
+    w.write(&ts("2027-01-16T09:15:00Z"), &end(1, None)).unwrap();
+    let last = events(&memory).pop().unwrap();
+    assert_eq!(last["recorded_at"], "2027-01-16T09:45:00Z");
+    let before = ledger_files(&memory);
+    let behind = w.write(&ts("2027-01-16T06:45:00Z"), &end(2, None)).unwrap();
+    assert_eq!(codes(refused(&behind)), [("clock_behind", Reason::Range)]);
+    assert_eq!(ledger_files(&memory), before);
+    for event in events(&memory) {
+        let at = event["recorded_at"].as_str().unwrap();
+        assert!(Timestamp::accepts(at), "{at}");
+    }
+}
+
+/// The index of the first append to the segment in a write of `engine` on the valid ledger, and
+/// the length of what it appends: a run without a fault, whose operations a run with a fault
+/// repeats in the same order.
+fn first_append(engine: &Fake) -> (usize, usize) {
+    let memory = valid();
+    memory.inject(Fault::Fail(usize::MAX));
+    writer(&memory).write(&ts(NOW), engine).unwrap();
+    let calls = memory.calls();
+    let at = calls
+        .iter()
+        .position(|c| *c == (Operation::Append, SEGMENT.to_owned()))
+        .unwrap();
+    (at, memory.file(SEGMENT).unwrap().len() - VALID.len())
+}
+
+#[test]
+fn ac48_an_append_interrupted_at_every_byte_leaves_every_event_once_after_its_retry() {
+    let (at, length) = first_append(&end(1, None));
+    for bytes in 0..=length {
+        let memory = valid();
+        memory.inject(Fault::Cut { at, bytes });
+        let failure = writer(&memory).write(&ts(NOW), &end(1, None)).unwrap_err();
+        assert!(
+            matches!(
+                failure,
+                Failure::Storage {
+                    operation: Operation::Append,
+                    ..
+                }
+            ),
+            "{bytes}: {failure:?}"
+        );
+        memory.revive();
+        let retried = writer(&memory).write(&ts(NOW), &end(1, None)).unwrap();
+        assert_eq!(caused_by(&memory, 1), 1, "{bytes}");
+        assert!(valid_chain(&memory), "{bytes}");
+        let quarantined = memory
+            .files()
+            .keys()
+            .filter(|p| p.starts_with("quarantine/"))
+            .count();
+        if bytes == length {
+            // The line and its line feed were written, not flushed: the retry finds it.
+            assert!(
+                matches!(retried.outcome, Outcome::Retried(_)),
+                "{retried:?}"
+            );
+            assert_eq!(quarantined, 0);
+        } else if bytes == 0 {
+            assert!(matches!(retried.outcome, Outcome::Appended(_)));
+            assert_eq!(quarantined, 0);
+        } else {
+            // The partial line is quarantined and the event appended once after its repair.
+            assert!(matches!(retried.outcome, Outcome::Appended(a) if a.first == Seq::new(25)));
+            assert_eq!(retried.warnings.len(), 1);
+            assert_eq!(quarantined, 1);
+        }
+    }
+}
+
+#[test]
+fn ac48_a_failure_at_every_operation_leaves_every_event_once_after_its_retry() {
+    for at in 0.. {
+        let memory = valid();
+        memory.inject(Fault::Fail(at));
+        let first = writer(&memory).write(&ts(NOW), &end(1, None));
+        if !memory.died() {
+            assert!(matches!(first.unwrap().outcome, Outcome::Appended(_)));
+            assert!(at > 3, "the write has several operations");
+            break;
+        }
+        assert!(first.is_err(), "{at}");
+        memory.revive();
+        writer(&memory).write(&ts(NOW), &end(1, None)).unwrap();
+        assert_eq!(caused_by(&memory, 1), 1, "{at}");
+        assert!(valid_chain(&memory), "{at}");
+    }
+}
+
+/// The paths of the layout that the writer may touch, relative to the folder `wayloop`.
+fn of_the_layout(path: &str) -> bool {
+    // The empty path is the folder `wayloop` itself, flushed after a derived file is renamed.
+    path.is_empty()
+        || path == layout::LOCK
+        || path == layout::LEDGER
+        || path == layout::QUARANTINE
+        || path.starts_with("state.yaml")
+        || path.starts_with(&format!("{}/", layout::LEDGER))
+        || path.starts_with(&format!("{}/", layout::QUARANTINE))
+}
+
+#[test]
+fn ac63_every_file_operation_of_the_writer_goes_through_the_storage() {
+    let memory = Memory::new();
+    let genesis = events(&valid()).remove(0);
+    let mut draft = object(genesis);
+    for name in ["seq", "prev_hash", "hash"] {
+        draft.remove(name);
+    }
+    assert_eq!(
+        create(&memory, schemas(), draft, Duration::ZERO).unwrap(),
+        Created::Created
+    );
+    let torn = Memory::new();
+    torn.put(SEGMENT, TORN);
+    writer(&torn).write(&ts(NOW), &end(1, None)).unwrap();
+    replace(&torn, "state.yaml", b"{}\n").unwrap();
+    let calls: Vec<_> = memory.calls().into_iter().chain(torn.calls()).collect();
+    let seen: BTreeSet<String> = calls.iter().map(|(op, _)| format!("{op:?}")).collect();
+    for operation in [
+        Operation::Lock,
+        Operation::List,
+        Operation::Read,
+        Operation::Create,
+        Operation::Append,
+        Operation::Flush,
+        Operation::Truncate,
+        Operation::Rename,
+    ] {
+        assert!(seen.contains(&format!("{operation:?}")), "{operation:?}");
+    }
+    for (operation, path) in &calls {
+        assert!(of_the_layout(path), "{operation:?} {path}");
+    }
+    // The writer and the loader name no file operation of their own: each goes through the
+    // storage (a structural check of the sources).
+    for (name, source) in [
+        ("writer.rs", include_str!("../src/ledger/writer.rs")),
+        ("loader.rs", include_str!("../src/ledger/loader.rs")),
+    ] {
+        for forbidden in ["std::fs", "fs::", "File", "OpenOptions"] {
+            assert!(!source.contains(forbidden), "{name} names {forbidden}");
+        }
+    }
+}
+
+#[test]
+fn ac64_no_ledger_is_refused_with_ledger_missing_and_nothing_is_created() {
+    let memory = Memory::new();
+    let failure = writer(&memory).write(&ts(NOW), &end(1, None)).unwrap_err();
+    assert_eq!(
+        codes(refusal_of(&failure)),
+        [("ledger_missing", Reason::Missing)]
+    );
+    let failure = load(&memory, schemas()).unwrap_err();
+    assert_eq!(
+        codes(refusal_of(&failure)),
+        [("ledger_missing", Reason::Missing)]
+    );
+    assert!(memory.files().is_empty(), "{:?}", memory.files().keys());
+    // The same on the file system: no folder `wayloop` is created.
+    let project = TempProject::new("ledger-missing", &[]);
+    let root = project.root().join(layout::ROOT);
+    let mut files = Writer::new(Files::new(&root), schemas(), options());
+    let failure = files.write(&ts(NOW), &end(1, None)).unwrap_err();
+    assert_eq!(
+        codes(refusal_of(&failure)),
+        [("ledger_missing", Reason::Missing)]
+    );
+    assert!(!root.exists());
+}
+
+#[test]
+fn ac64_an_empty_last_segment_is_valid() {
+    let memory = valid();
+    memory.put(&layout::segment(Seq::new(24)), b"");
+    let loader = load(&memory, schemas()).unwrap();
+    assert_eq!(loader.loaded().chain().last().unwrap().seq, Seq::new(23));
+    assert_eq!(loader.segment().unwrap(), layout::segment(Seq::new(24)));
+}
+
+#[test]
+fn ac64_an_interrupted_genesis_leaves_no_segment_and_a_second_one_succeeds() {
+    let genesis = || {
+        let mut draft = object(events(&valid()).remove(0));
+        for name in ["seq", "prev_hash", "hash"] {
+            draft.remove(name);
+        }
+        draft
+    };
+    for at in 0.. {
+        let memory = Memory::new();
+        memory.inject(Fault::Fail(at));
+        let first = create(&memory, schemas(), genesis(), Duration::ZERO);
+        if !memory.died() {
+            assert_eq!(first.unwrap(), Created::Created);
+            break;
+        }
+        memory.revive();
+        let segments = memory
+            .files()
+            .keys()
+            .filter_map(|p| p.strip_prefix("ledger/"))
+            .filter(|name| layout::segment_seq(name).is_some())
+            .count();
+        // A failure before the rename leaves no segment; at the flush of the folder after it,
+        // the segment is whole.
+        if segments == 0 {
+            assert!(load(&memory, schemas()).is_err(), "{at}");
+        }
+        let second = create(&memory, schemas(), genesis(), Duration::ZERO).unwrap();
+        assert_eq!(
+            second,
+            if segments == 0 {
+                Created::Created
+            } else {
+                Created::Exists
+            }
+        );
+        let loader = load(&memory, schemas()).unwrap();
+        assert_eq!(loader.loaded().chain().last().unwrap().seq, Seq::new(0));
+    }
+}
+
+/// The torn bytes of the torn fixture.
+fn torn_bytes() -> &'static [u8] {
+    let cut = TORN.iter().rposition(|b| *b == b'\n').unwrap() + 1;
+    &TORN[cut..]
+}
+
+#[test]
+fn ac65_a_repair_interrupted_after_any_operation_keeps_the_torn_bytes_and_ends_recorded() {
+    for at in 0.. {
+        let memory = Memory::new();
+        memory.put(SEGMENT, TORN);
+        memory.inject(Fault::Fail(at));
+        let first = writer(&memory).write(&ts(NOW), &Fake::default());
+        if !memory.died() {
+            first.unwrap();
+            break;
+        }
+        // The bytes of the torn line are in the segment or in the quarantine.
+        let files = memory.files();
+        let in_segment = files[SEGMENT].ends_with(torn_bytes());
+        let in_quarantine = files
+            .iter()
+            .any(|(p, b)| p.starts_with("quarantine/torn-") && b == torn_bytes());
+        assert!(in_segment || in_quarantine, "{at}");
+        memory.revive();
+        writer(&memory).write(&ts(NOW), &Fake::default()).unwrap();
+        let lines = events(&memory);
+        assert_eq!(lines.last().unwrap()["kind"], "torn_tail_discarded", "{at}");
+        let repairs = lines
+            .iter()
+            .filter(|e| e["kind"] == "torn_tail_discarded")
+            .count();
+        assert_eq!(repairs, 1, "{at}");
+        assert!(valid_chain(&memory), "{at}");
+    }
+}
+
+#[test]
+fn ac65_a_line_without_a_line_feed_before_the_last_segment_is_malformed() {
+    let cut = VALID
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| **b == b'\n')
+        .nth(9)
+        .unwrap()
+        .0;
+    let memory = Memory::new();
+    memory.put(SEGMENT, &VALID[..cut]);
+    memory.put(&layout::segment(Seq::new(10)), &VALID[cut + 1..]);
+    let Failure::Stopped(stopped) = load(&memory, schemas()).unwrap_err() else {
+        panic!("not stopped");
+    };
+    assert_eq!(
+        codes(stopped.report()),
+        [("ledger_line_malformed", Reason::Syntax)]
+    );
+}
+
+#[test]
+fn ac68_a_writer_reads_the_events_of_another_before_it_decides() {
+    let memory = valid();
+    let mut first = writer(&memory);
+    first.write(&ts(NOW), &end(1, None)).unwrap();
+    let read = revision(&memory);
+    let mut other = writer(&memory);
+    for n in 2..5 {
+        other.write(&ts(NOW), &end(n, None)).unwrap();
+    }
+    let stale = first.write(&ts(NOW), &end(5, Some(&read))).unwrap();
+    assert_eq!(codes(refused(&stale)), [("revision_stale", Reason::Stale)]);
+    let current = revision(&memory);
+    let written = first.write(&ts(NOW), &end(6, Some(&current))).unwrap();
+    assert!(
+        matches!(written.outcome, Outcome::Appended(a) if a.first == Seq::new(28)),
+        "{written:?}"
+    );
+}
+
+#[test]
+fn ac71_the_default_lease_bounds_the_clock_before_the_first_limits_set() {
+    // A ledger of the genesis event alone, at 12:00, has no `limits_set`.
+    let memory = Memory::new();
+    let mut genesis = object(events(&valid()).remove(0));
+    for name in ["seq", "prev_hash", "hash"] {
+        genesis.remove(name);
+    }
+    genesis.insert("recorded_at".to_owned(), "2027-01-15T12:00:00Z".into());
+    create(&memory, schemas(), genesis, Duration::ZERO).unwrap();
+    let mut w = writer(&memory);
+    let behind = w.write(&ts("2027-01-15T09:59:00Z"), &end(1, None)).unwrap();
+    assert_eq!(codes(refused(&behind)), [("clock_behind", Reason::Range)]);
+    w.write(&ts("2027-01-15T10:01:00Z"), &end(1, None)).unwrap();
+    assert_eq!(
+        events(&memory).pop().unwrap()["recorded_at"],
+        "2027-01-15T12:00:00Z"
+    );
+}
+
+#[test]
+fn spec_0002_ac61_the_due_events_are_recorded_first_at_the_last_time() {
+    let memory = valid();
+    let engine = Fake {
+        due: vec![renewed(&hash(7))],
+        ..end(1, None)
+    };
+    // The clock is ten minutes behind the last event, 09:45.
+    let written = writer(&memory)
+        .write(&ts("2027-01-16T09:35:00Z"), &engine)
+        .unwrap();
+    let due = written.due.unwrap();
+    let Outcome::Appended(input) = written.outcome else {
+        panic!("not appended");
+    };
+    assert!(due.last < input.first);
+    let lines = events(&memory);
+    let (due_event, input_event) = (&lines[24], &lines[25]);
+    assert_eq!(due_event["kind"], "lease_renewed");
+    assert_eq!(input_event["kind"], "session_ended");
+    assert_eq!(due_event["recorded_at"], "2027-01-16T09:45:00Z");
+}
+
+#[test]
+fn a_writer_that_waits_past_its_timeout_fails_with_ledger_locked() {
+    let memory = valid();
+    let held = memory.lock(layout::LOCK, Duration::ZERO).unwrap().unwrap();
+    let before = ledger_files(&memory);
+    let failure = writer(&memory).write(&ts(NOW), &end(1, None)).unwrap_err();
+    assert_eq!(
+        codes(refusal_of(&failure)),
+        [("ledger_locked", Reason::State)]
+    );
+    assert_eq!(ledger_files(&memory), before);
+    drop(held);
+    writer(&memory).write(&ts(NOW), &end(1, None)).unwrap();
+}
+
+#[test]
+fn the_lock_of_the_file_system_excludes_a_second_holder_until_it_is_released() {
+    let project = TempProject::new("ledger-lock", &[]);
+    let one = Files::new(project.root());
+    let two = Files::new(project.root());
+    let held = one.lock(layout::LOCK, Duration::ZERO).unwrap();
+    assert!(held.is_some());
+    let waited = two.lock(layout::LOCK, Duration::from_millis(30)).unwrap();
+    assert!(waited.is_none(), "a second holder while the first holds it");
+    drop(held);
+    assert!(
+        two.lock(layout::LOCK, Duration::from_millis(30))
+            .unwrap()
+            .is_some()
+    );
+}

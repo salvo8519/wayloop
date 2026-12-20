@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::project::without_local_git;
 
+pub mod ledger;
+
 /// The number of the next temporary project of this process. Tests run in parallel, and two of
 /// them may give the same name (a shared helper does): the number keeps their folders apart, so
 /// that one never removes the folder another is reading.
