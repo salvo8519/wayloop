@@ -653,8 +653,9 @@ struct Breadth {
     report: Report,
     /// The configurations of genesis compared.
     geneses: usize,
-    /// The claims of a task without a coverage unit, which R73 refuses and the model accepts.
-    claims_not_compared: usize,
+    /// The claims of a task without a coverage unit, which R73 refuses and the model accepts,
+    /// compared with R73 (#485).
+    claims_by_r73: usize,
 }
 
 /// The conformance on the worlds of the breadth-first search of the explorer, to `depth`, under
@@ -697,8 +698,10 @@ fn check_world(base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) 
         return;
     };
     // A task without a coverage unit is not ready under R73, while the model keeps the readiness
-    // of the plan apart from it: such a world is compared without its readiness, and its claims,
-    // which readiness decides, are not compared (counted in `claims_not_compared`).
+    // of the plan apart from it (#485: the model will make the loss of the units a fact after the
+    // claim): such a world is compared without its readiness, and its claims, which readiness
+    // decides, are compared with R73: `decide` refuses each with `entry_checklist_incomplete`
+    // (counted in `claims_by_r73`).
     let masked = |v: &IssueView| {
         let mut v = v.clone();
         if world.model.no_coverage_unit {
@@ -718,7 +721,18 @@ fn check_world(base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) 
             continue;
         };
         if world.model.no_coverage_unit && input.name == InputName::ClaimRequested {
-            out.claims_not_compared += 1;
+            out.claims_by_r73 += 1;
+            let codes: Vec<String> = match decide(&ledger.state, &input, &at()) {
+                Ok(_) => Vec::new(),
+                Err(report) => report.errors().map(|e| e.code().id().to_owned()).collect(),
+            };
+            if !codes.iter().any(|c| c == "entry_checklist_incomplete") {
+                note(
+                    &mut out.report,
+                    &path,
+                    &format!("a claim of a task without a coverage unit gave {codes:?}"),
+                );
+            }
             continue;
         }
         let _reached = check(decide, &ledger, &input, action, &mut out.report, &path);
@@ -758,7 +772,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
             found.realised,
             found.report.checked,
             found.report.refusals,
-            found.claims_not_compared,
+            found.claims_by_r73,
             format!("{:?}", found.unrealisable),
         ),
         // Measured on 2026-12-20: 34.5 seconds in a release build at depth 8, 74.6 at depth 9.

@@ -208,7 +208,7 @@ request of each task (plan rule 8; #471).
     the limits and budgets is one table of the core; whichever of this task and SPEC-0004 T2
     lands first defines it, and the other imports it, never writing its own.
   - Moved to T6b (#48, decided by the orchestrator on 2026-12-19): the lenses that R8 and R11 require by tier for `lens_not_expected`, and the verification reserve of a dispatch of `review` (R29, AC79), with the review rows.
-  - Done on the branch of #48 (T6a), 2026-12-20: the conformance test runs on the worlds of the breadth-first search of the explorer under the 32 configurations, to depth 8 (145,184 worlds, 1,435,120 inputs compared, 34.5 seconds in a release build); the claims of a task without a coverage unit, which R73 refuses and the model accepts, are counted apart. The work exceeded size M.
+  - Done on the branch of #48 (T6a), 2026-12-20: the conformance test runs on the worlds of the breadth-first search of the explorer under the 32 configurations, to depth 8 (145,184 worlds, 1,435,120 inputs compared, 34.5 seconds in a release build); the claims of a task without a coverage unit, which R73 refuses and the model accepts, are compared with R73 (each refused with `entry_checklist_incomplete`) until #485 models the loss of the units after the claim. The work exceeded size M.
   - Size: M. Maintainer (crates).
 
 - [ ] **T6b Decide the steps, their results and their retries**
