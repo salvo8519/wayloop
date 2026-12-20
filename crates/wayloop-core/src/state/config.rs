@@ -670,17 +670,20 @@ fn settings(
         );
     }
     let mut ledger = Map::new();
-    let mut values: BTreeMap<LedgerBudgetKey, u64> = BTreeMap::new();
+    let mut valid: BTreeMap<LedgerBudgetKey, u64> = BTreeMap::new();
     for key in LedgerBudgetKey::ALL {
         let pointer = at(&["ledger_budgets", key.id()]);
         let given = configuration.ledger_budgets.get(&key).copied();
         let default = Some(key.default_tokens());
-        if let Some(v) = bounded(given, default, LEDGER_BUDGET_MIN, pointer, defaults, errors) {
+        let minimum = ledger_minimum(key, &valid);
+        let before = errors.len();
+        if let Some(v) = bounded(given, default, minimum, pointer, defaults, errors) {
             ledger.insert(key.id().to_owned(), v.into());
-            values.insert(key, v);
+            if errors.len() == before {
+                valid.insert(key, v);
+            }
         }
     }
-    ledger_bounds(&values, errors);
     json!({
         "approvers": configuration.approvers.iter().collect::<BTreeSet<_>>(),
         "limits": limits,
@@ -689,26 +692,20 @@ fn settings(
     })
 }
 
-/// SPEC-0003 R37: the session and the issue budget at least the hand-over budget plus 256, the
-/// milestone budget at least the issue budget.
-fn ledger_bounds(values: &BTreeMap<LedgerBudgetKey, u64>, errors: &mut Vec<Error>) {
-    let get = |k: LedgerBudgetKey| values.get(&k).copied().unwrap_or(0);
-    let floor = get(LedgerBudgetKey::Handover).saturating_add(LEDGER_BUDGET_MIN);
-    let mut check = |key: LedgerBudgetKey, minimum: u64| {
-        let value = get(key);
-        if value < minimum {
-            let found = i64::try_from(value).unwrap_or(i64::MAX);
-            errors.push(codes::LIMIT_RANGE.error(
-                format!("The value is below the minimum of {minimum}."),
-                at(&["ledger_budgets", key.id()]),
-                Reason::Range,
-                &found,
-            ));
+/// The minimum of a budget of the ledger (SPEC-0003 R37), one bound for each key: 256 size
+/// tokens, and for the session and the issue budget the hand-over budget plus 256, for the
+/// milestone budget the issue budget, each read only when that budget is itself valid (`valid`),
+/// so that one wrong value gives one error.
+fn ledger_minimum(key: LedgerBudgetKey, valid: &BTreeMap<LedgerBudgetKey, u64>) -> u64 {
+    let of = |k: LedgerBudgetKey| valid.get(&k).copied();
+    let floor = match key {
+        LedgerBudgetKey::Handover => None,
+        LedgerBudgetKey::Session | LedgerBudgetKey::Issue => {
+            of(LedgerBudgetKey::Handover).map(|h| h.saturating_add(LEDGER_BUDGET_MIN))
         }
+        LedgerBudgetKey::Milestone => of(LedgerBudgetKey::Issue),
     };
-    check(LedgerBudgetKey::Session, floor);
-    check(LedgerBudgetKey::Issue, floor);
-    check(LedgerBudgetKey::Milestone, get(LedgerBudgetKey::Issue));
+    floor.map_or(LEDGER_BUDGET_MIN, |f| f.max(LEDGER_BUDGET_MIN))
 }
 
 /// The policy of the first `policy_set` as JSON, with the defaults of its autonomy and its

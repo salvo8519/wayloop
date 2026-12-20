@@ -453,3 +453,37 @@ fn ac52_every_error_is_reported_in_one_pass() {
         ]
     );
 }
+
+#[test]
+fn r37_of_spec_0003_a_session_budget_below_the_hand_over_plus_256_is_one_error() {
+    let mut c = valid();
+    c.ledger_budgets.insert(LedgerBudgetKey::Handover, 1_200);
+    c.ledger_budgets.insert(LedgerBudgetKey::Session, 1_300);
+    let errors = report_of(run(&c));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["code"], "limit_range");
+    assert_eq!(errors[0]["pointer"], "/ledger_budgets/session");
+    assert_eq!(errors[0]["found"], 1300);
+}
+
+#[test]
+fn r37_of_spec_0003_the_milestone_budget_is_not_compared_with_an_invalid_issue_budget() {
+    let mut c = valid();
+    c.ledger_budgets.insert(LedgerBudgetKey::Issue, 100);
+    c.ledger_budgets.insert(LedgerBudgetKey::Milestone, 300);
+    let pointers: Vec<String> = refused(run(&c)).into_iter().map(|e| e.2).collect();
+    assert_eq!(pointers, ["/ledger_budgets/issue"]);
+    let mut c = valid();
+    c.ledger_budgets.insert(LedgerBudgetKey::Issue, 3_000);
+    c.ledger_budgets.insert(LedgerBudgetKey::Milestone, 2_500);
+    let pointers: Vec<String> = refused(run(&c)).into_iter().map(|e| e.2).collect();
+    assert_eq!(pointers, ["/ledger_budgets/milestone"]);
+}
+
+#[test]
+fn r37_of_spec_0003_a_budget_below_256_tokens_is_refused() {
+    let mut c = valid();
+    c.ledger_budgets.insert(LedgerBudgetKey::Handover, 255);
+    let pointers: Vec<String> = refused(run(&c)).into_iter().map(|e| e.2).collect();
+    assert_eq!(pointers, ["/ledger_budgets/handover"]);
+}
