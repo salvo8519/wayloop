@@ -1,0 +1,33 @@
+{
+  "description": "The case environment-attempts-4 with another variable of the same value: the name of a variable enters the input hash, so the two hashes differ.",
+  "covers": [
+    "SPEC-0004 R41",
+    "SPEC-0004 AC43"
+  ],
+  "input": {
+    "environment": {
+      "WAYLOOP_LIMITS_SAME_FAILURE": "4"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/data/values/12/key": "limits.same_failure",
+      "/data/values/12/value": 4,
+      "/data/values/12/source": "environment",
+      "/meta/input_hash": "1994bcfdb588c3ecf40d3e69914e8b4cd09149da55e49b1c7e816f9887728f2d"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/values": 19,
+      "/data/unset": 12,
+      "/diagnostics/warnings": 0
+    }
+  }
+}

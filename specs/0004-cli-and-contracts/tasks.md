@@ -79,9 +79,10 @@ states.
   - Covers: R7 (the user file accepts personal keys only), R13, R33, R34 (the checks of the
     core: contracts, `foreign_values`, `<name>_env`, the bounds of the environment and flag
     layers), R35 (the map of variables and the checks of the generator), R36 (resolution,
-    precedence, the layers argument, the warnings), R40 class 2, R41; section Configuration;
-    AC8, AC31, AC33; AC9 through the entry point; AC32 for the clauses on the document; AC43
-    and the `<name>_env` clause of AC45, ticked by #56 (PQ5); plan D6, D7. Issue: `Refs #56`.
+    precedence, the warning `user_config_absent`), R41; section Configuration; AC8, AC31, AC33;
+    AC9 through the entry point; AC32 for the clauses on the document; AC43 and the
+    `<name>_env` clause of AC45, ticked by #56 (PQ5); plan D7. The layers argument of R36, class
+    2 of R40 and plan D6 moved into T3 (split below). Issue: `Refs #56`.
   - Interim behaviour: until T3, the command line passes empty layers, so every command runs on
     the defaults only and `wayloop config show` lists every key with the source `default`; the
     reference pages and the release fragment of the configuration come with T3.
@@ -177,6 +178,12 @@ states.
     tests of T2: a refused user layer gives `version`, `steps` and `validate` one warning
     `user_config_ignored` with `found` and the reason of the first error, while every other
     command is refused; a case with `config` is sent to the entry point and not to the binary.
+  - To decide in this task (review of #56, 2026-12-20): the form in which the layers carry a
+    configuration file the runtime could not open (`input_unreadable` with the reason `state`:
+    a symbolic link for `wayloop.toml`, a file that is not regular), since the entry of a file
+    has the formats `document`, `unreadable` and `absent` only; and `Schemas::embedded()` of
+    `wayloop_core::config`, which loads the two schemas and rebuilds the index of keys at each
+    call, built once for the process, as an index of identifiers is (AGENTS.md, one source).
   - Depends on: T2; D8; the security-reviewer role on `toml_parser`. Not parallel with T4 (both
     change `crates/wayloop-cli/src/main.rs`); either may go first.
   - Size: M. Maintainer (crates); security review (dependency).
@@ -282,7 +289,9 @@ states.
   - Covers: R6, R12 (set by the commands that read state), R20 (the ledger argument, the result
     of the load with its errors, plan D6; the command line loads the ledger when the entry reads it), R27 (`Page`,
     `BYTES_PER_SIZE_TOKEN`, `DEFAULT_OUTPUT_BUDGET`, `MIN_OUTPUT_BUDGET`, the context member
-    `output_budget`, the minimum from the context and from a layer at class 2,
+    `output_budget`, the minimum from the context and from a layer at class 2; T7 imports
+    `DEFAULT_OUTPUT_BUDGET` and `MIN_OUTPUT_BUDGET` from `wayloop_core::config`, where T2 defined
+    them with the values of R27 as `SizeTokens`, and its measure confirms them or stops,
     `output_truncated`, `default_output_budget`), R30; the measure of the empty page (plan,
     Measure of the empty page); AC4, AC28; AC25 except its `status` clause; AC37 for `history`
     (PQ4); plan D6. Issue: `Refs #57`.

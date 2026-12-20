@@ -428,6 +428,35 @@ fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
         hash("environment-attempts-7")
     );
     assert_ne!(hash("environment-attempts-4"), hash("minimal"));
+    // Review of #56, S9: the cases differ only in the name of the variable, which is hashed.
+    let names = |name: &str| -> Vec<String> {
+        config[name]["input"]["environment"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    };
+    let values = |name: &str| {
+        config[name]["input"]["environment"]
+            .as_object()
+            .unwrap()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_ne!(
+        names("environment-attempts-4"),
+        names("environment-other-variable")
+    );
+    assert_eq!(
+        values("environment-attempts-4"),
+        values("environment-other-variable")
+    );
+    assert_ne!(
+        hash("environment-attempts-4"),
+        hash("environment-other-variable")
+    );
 }
 
 /// The input whose canonical JSON a case of `command` hashes: the input itself, except for

@@ -206,6 +206,12 @@ Prerequisites outside this specification:
     genesis event names the same project, and refuse otherwise. Recommended: (b), since the
     tests of this task already ask that a second run change nothing, and a run of `init` in a
     second clone or after an interruption must not stop the loop; it adds no code.
+  - One type of the configuration (review of #56, 2026-12-20; SPEC-0004 plan D7): `genesis`
+    takes its own `state::config::Configuration`, a type of the same name as
+    `wayloop_schemas::config::Configuration`, the type of `wayloop.toml` that SPEC-0004 T2
+    defined. When `init` reads `wayloop.toml` it passes that one type to `genesis`, with the
+    person who runs the command, and the type of the core is removed; the change touches
+    `genesis`, its tests and SPEC-0002 T6a, too large for #56.
   - Size: M. Maintainer (crates, contract change).
 
 - [x] **T21 [P] Document the artifact model**
