@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 0897ef6ddb91
+source_hash: 973777a74fb3
 ---
 # Architettura
 
@@ -232,6 +232,25 @@ i file è I/O, quindi lo fa il runtime (piano di SPEC-0001, D1).
   80 caratteri di una chiave o di un valore, e la riga di comando rende visibili sullo standard
   error i caratteri di controllo e i caratteri di formato invisibili (a larghezza zero e di
   direzione). Il parser resta fuori dai crate puri, le cui allowlist non cambiano.
+
+### Lo scrittore del ledger
+
+Ogni evento entra nel ledger attraverso un solo scrittore (SPEC-0003, One writer and
+concurrency). Il core decide ciò che lo scrittore gli chiede; il runtime tiene il lock, legge,
+scrive e svuota i buffer su disco.
+
+- **Il core legge il ledger e ne fissa i tempi.** `wayloop_core::ledger::layout` scrive i nomi
+  dei file sotto `<git common dir>/wayloop/`: i segmenti `ledger/<seq>.jsonl`, con il nome dato
+  dal `seq` del loro primo evento in dodici cifre, il lock `ledger.lock` e la quarantena.
+  `ledger::load` verifica le righe aggiunte dopo l'ultimo `seq` noto, da qualunque processo, e
+  applica allo stato con `apply` ogni evento verificato, così che una riga sia letta una volta
+  sola. Prepara anche la riparazione di una coda troncata: i suoi byte vanno in
+  `quarantine/torn-<seq>-<sha256>.bin`, e un `torn_tail_discarded` ne registra dimensione e hash.
+  `ledger::clock` decide l'ora degli eventi a partire dall'ora data allo scrittore: l'ora stessa,
+  oppure l'ora dell'ultimo evento quando l'ora data è precedente, e il rifiuto `clock_behind`
+  quando è precedente di più del lease di una sessione, 120 minuti prima del primo `limits_set`.
+  `ledger::retry` risponde a un comando che il ledger registra già con gli eventi che ha causato;
+  un rinnovo del lease non è mai un nuovo tentativo.
 
 ## Contratti
 

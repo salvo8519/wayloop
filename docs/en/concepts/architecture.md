@@ -217,6 +217,23 @@ files is I/O, so the runtime does it (plan of SPEC-0001, D1).
   invisible format characters (zero-width and direction marks) on standard error. The parser stays out of the pure crates, whose allowlists are
   unchanged.
 
+### The ledger writer
+
+Every event enters the ledger through one writer (SPEC-0003, One writer and concurrency). The
+core decides what the writer asks of it; the runtime holds the lock, reads, writes and flushes.
+
+- **The core reads and times the ledger.** `wayloop_core::ledger::layout` spells the files under
+  `<git common dir>/wayloop/`: the segments `ledger/<seq>.jsonl`, named by the `seq` of their
+  first event in twelve digits, the lock `ledger.lock` and the quarantine. `ledger::load` verifies
+  the lines appended since the last known `seq`, by any process, and folds each verified event
+  into the state with `apply`, so that a line is parsed once. It also drafts the repair of a torn
+  tail: its bytes go to `quarantine/torn-<seq>-<sha256>.bin`, and a `torn_tail_discarded`
+  records their size and hash. `ledger::clock` decides the time of the events from the time given
+  to the writer: the time itself, or the time of the last event when the given time is earlier,
+  and the refusal `clock_behind` when it is earlier by more than the lease of a session, 120
+  minutes before the first `limits_set`. `ledger::retry` answers a command that the ledger
+  already records from the events it caused; a lease renewal is never a retry.
+
 ## Contracts
 
 Every input and output crossing the engine boundary is JSON with a versioned schema. An

@@ -10,6 +10,13 @@
 //!   type reads one event; the loader reports its refusals with the code [`EVENT_SCHEMA`] and
 //!   the reason `conflict`, as it reports a refusal of `Rules` of `wayloop-schemas`.
 //!
+//! - [`layout`] spells the folders and files of the ledger under `<git common dir>/wayloop/`
+//!   (R24, section Storage).
+//! - [`load`] folds the verified events into the state as the writer reads them, and drafts the
+//!   repair of a torn tail (R18, R20).
+//! - [`retry`] answers a command already recorded (R52).
+//! - [`clock`] decides the time an event is recorded at from the time given to the writer (R27).
+//!
 //! The codes of the ledger and the shape of their `found` are contract values of
 //! `wayloop-schemas` (SPEC-0003, Errors; ADR 0030 G1), re-exported here; the runtime reads,
 //! writes and flushes the files, and decides nothing (ADR 0006).
@@ -21,10 +28,63 @@ pub use wayloop_schemas::{
     LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LEDGER_TIME_ORDER,
     UNSUPPORTED,
 };
+use wayloop_schemas::{Code, Error, Pointer, Reason};
 
 pub mod checklist;
+pub mod clock;
 pub mod encode;
+pub mod layout;
+pub mod load;
+pub mod retry;
 pub mod verify;
+
+/// The code of a command that reads or writes the ledger and finds none under
+/// `<git common dir>/wayloop/`, with the reason `missing` (SPEC-0003 R63, Errors); exit code 3.
+pub const LEDGER_MISSING: Code = Code::new("ledger_missing");
+
+/// The code of a writer that waited longer than `lock_timeout_seconds` for the lock of the
+/// ledger, with the reason `state` (SPEC-0003 R18, section One writer and concurrency, Errors);
+/// exit code 3.
+pub const LEDGER_LOCKED: Code = Code::new("ledger_locked");
+
+/// The code of the warning of a torn tail repaired by the writer, with the reason `syntax`
+/// (SPEC-0003 R20, Errors).
+pub const LEDGER_TORN_TAIL: Code = Code::new("ledger_torn_tail");
+
+/// The code of a write whose given time is earlier than the last event by more than the lease of
+/// a session, with the reason `range` (SPEC-0003 R27, Errors).
+pub const CLOCK_BEHIND: Code = Code::new("clock_behind");
+
+/// The seconds a writer waits for the lock of the ledger before it fails with
+/// [`LEDGER_LOCKED`], unless `lock_timeout_seconds` of `[ledger]` in `wayloop.toml` says
+/// otherwise (SPEC-0003, Budgets).
+pub const LOCK_TIMEOUT_SECONDS: u64 = 10;
+
+/// The error of a command that finds no ledger (R63).
+#[must_use]
+pub fn missing() -> Error {
+    Error::new(
+        LEDGER_MISSING,
+        "No ledger exists under the folder wayloop of the git common directory; `wayloop init` \
+         creates it.",
+        Pointer::root(),
+        Reason::Missing,
+    )
+}
+
+/// The error of a writer that waited `seconds` for the lock of the ledger (R18).
+#[must_use]
+pub fn locked(seconds: u64) -> Error {
+    Error::new(
+        LEDGER_LOCKED,
+        format!(
+            "Another writer held the lock of the ledger for more than {seconds} seconds, the \
+             value of lock_timeout_seconds."
+        ),
+        Pointer::root(),
+        Reason::State,
+    )
+}
 
 /// The version of the format of the lines that this engine writes and reads: the
 /// `format_version` of the genesis event (SPEC-0003 R23). A ledger of another version is
