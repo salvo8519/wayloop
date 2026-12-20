@@ -126,16 +126,17 @@ step.
 `wayloop config show` resolves the configuration from its layers: the flags, the environment,
 the user file, the project file `wayloop.toml` and the defaults (SPEC-0004 R33 to R36). The
 errors of a layer point into the layers, as `/project/document/limit` or
-`/environment/WAYLOOP_LIMITS_ATTEMPTS`; an error of the project file carries
-`source` `{file: "wayloop.toml", line}`, and an error of the user file or of the environment
-carries no `source`. A message never quotes the value of a variable or of a flag. The name of every
+`/environment/WAYLOOP_LIMITS_ATTEMPTS`; an error of the project file carries `source` `{file:
+"wayloop.toml", line}`, and an error of the user file or of the environment carries no `source`.
+No value of a variable or of a flag appears in any field of an error, `found` included: an error
+at `/environment/<name>` or `/flags/<i>/value` keeps its pointer and `expected`, has a fixed
+message and no `found` (#56, decided by the maintainer on 2026-12-20). The name of every
 variable of the environment layer starts with `WAYLOOP_` (the named format `wayloop-variable`):
 another name is refused as the input of `config show`, with `command_input` and the reason
-`syntax`. A limit or a
-budget below its minimum is `limit_range`, as above. An absolute minimum is checked on every
-layer that gives a value, even one a higher layer replaces, so that one reviewed file gives the
-same result on every machine; the minimum of a budget of the ledger that depends on another
-budget is checked on the value in force.
+`syntax`. A limit or a budget below its minimum is `limit_range`, as above. An absolute minimum
+is checked on every layer that gives a value, even one a higher layer replaces, so that one
+reviewed file gives the same result on every machine; the minimum of a budget of the ledger that
+depends on another budget is checked on the value in force.
 
 | Code | Reason | Severity | Pointer | Meaning |
 | --- | --- | --- | --- | --- |

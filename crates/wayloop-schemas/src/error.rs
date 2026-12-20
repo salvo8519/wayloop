@@ -629,6 +629,13 @@ impl Error {
     pub fn moved_to(mut self, pointer: Pointer) -> Self {
         self.pointer = pointer;
         self.pointers = None;
+        self.without_found()
+    }
+
+    /// The error without the values its condition found: for a value the input holds that is
+    /// never quoted, such as the value of an environment variable or a flag (SPEC-0004 R35).
+    #[must_use]
+    pub fn without_found(mut self) -> Self {
         self.found = None;
         self
     }

@@ -20,10 +20,27 @@ fn in_force(layers: &[Layer], index: usize) -> Option<(ConfigSource, &Given)> {
         .find_map(|layer| layer.given.get(&index).map(|given| (layer.source, given)))
 }
 
+/// `error`, found on a value that `layer` gave at `given`, with the place of that value in the
+/// project; for a value of a variable or a flag, without `found`: no value of a variable or a
+/// flag appears in any field of an error (R35; #56, decided by the maintainer on 2026-12-20).
+/// The one place of that rule for the checks of the values of the layers.
+fn placed(error: Error, layer: ConfigSource, given: &Given) -> Error {
+    let error = match &given.location {
+        Some(location) => error.with_location(location.clone()),
+        None => error,
+    };
+    match layer {
+        ConfigSource::Environment | ConfigSource::Flag => error.without_found(),
+        ConfigSource::UserFile | ConfigSource::ProjectFile | ConfigSource::Default => error,
+    }
+}
+
 /// The checks of the values of layers that each passed their own checks, appended to `errors`:
 /// a key `<name>_env` of any layer whose variable starts with `WAYLOOP_` (R34), then the
-/// minimums of the values in force (section Configuration; R27).
+/// absolute minimums on every layer and the relative minimums of the ledger budgets on the
+/// values in force (section Configuration; R27; #56, decided by the maintainer on 2026-12-20).
 pub(super) fn check(layers: &[Layer], keys: &Keys, errors: &mut KeptErrors) {
+    // In the order of the layers: project, user, environment, flags.
     for layer in layers.iter().rev() {
         for (index, given) in &layer.given {
             let secret = keys.get(*index).is_some_and(super::Key::is_secret);
@@ -39,68 +56,43 @@ pub(super) fn check(layers: &[Layer], keys: &Keys, errors: &mut KeptErrors) {
                     given.pointer.clone(),
                     Reason::Syntax,
                 );
-                errors.push(match &given.location {
-                    Some(location) => error.with_location(location.clone()),
-                    None => error,
-                });
+                errors.push(placed(error, layer.source, given));
             }
         }
     }
-    // Absolute minimums on every layer, in the order of the layers (project, user, environment,
-    // flags), then the relative minimums of the ledger budgets on the values in force.
     for layer in layers.iter().rev() {
         for (index, given) in &layer.given {
-            let Some(key) = keys.get(*index) else {
-                continue;
-            };
-            if let Some(error) = below_absolute(key, &given.value, &given.pointer) {
-                errors.push(match &given.location {
-                    Some(location) => error.with_location(location.clone()),
-                    None => error,
-                });
+            let below = keys
+                .get(*index)
+                .and_then(|key| below_absolute(key, &given.value, &given.pointer));
+            if let Some(error) = below {
+                errors.push(placed(error, layer.source, given));
             }
         }
     }
     if !errors.is_empty() {
         return;
     }
-    let defaults: Vec<(usize, LedgerBudgetKey, Option<serde_json::Value>)> = keys
-        .all()
-        .iter()
-        .enumerate()
-        .filter(|(_, key)| key.section.as_deref() == Some(LEDGER_BUDGETS))
-        .filter_map(|(index, key)| {
-            let ledger = LedgerBudgetKey::from_id(&key.member)?;
-            let default = in_force(layers, index)
-                .is_none()
-                .then(|| default_of(key))
-                .flatten();
-            Some((index, ledger, default))
-        })
-        .collect();
-    let ledger: Vec<LedgerInForce<'_>> = defaults
-        .iter()
-        .filter_map(|(index, ledger, default)| match in_force(layers, *index) {
-            Some((_, given)) => Some((*ledger, &given.value, Some(&given.pointer))),
-            None => default.as_ref().map(|value| (*ledger, value, None)),
-        })
-        .collect();
-    // The errors are at most one per key: the search of each place is bounded by the keys.
-    for error in below_relative(&ledger) {
-        errors.push(match located(layers, error.pointer()) {
-            Some(location) => error.with_location(location),
-            None => error,
-        });
+    // One pass over the keys of the ledger budgets: the value in force with its layer, or the
+    // default, which no layer gave.
+    let mut ledger: Vec<LedgerInForce<'_>> = Vec::new();
+    for (index, key) in keys.all().iter().enumerate() {
+        if key.section.as_deref() != Some(LEDGER_BUDGETS) {
+            continue;
+        }
+        let Some(budget) = LedgerBudgetKey::from_id(&key.member) else {
+            continue;
+        };
+        match in_force(layers, index) {
+            Some((layer, given)) => {
+                ledger.push((budget, given.value.clone(), Some((layer, given))));
+            }
+            None => ledger.extend(default_of(key).map(|value| (budget, value, None))),
+        }
     }
-}
-
-/// The place in the project of the value at `pointer` of the layers, for the project file.
-fn located(layers: &[Layer], pointer: &crate::Pointer) -> Option<crate::Source> {
-    layers
-        .iter()
-        .flat_map(|layer| layer.given.values())
-        .find(|given| &given.pointer == pointer)
-        .and_then(|given| given.location.clone())
+    for (error, (layer, given)) in below_relative(&ledger) {
+        errors.push(placed(error, layer, given));
+    }
 }
 
 /// The data of `config show`: every key with a value, in the byte order of the keys, and the

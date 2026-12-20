@@ -9,7 +9,10 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
+use wayloop_schemas::commands::ConfigSource;
+
 use super::environment::Key;
+use super::layers::Given;
 use super::{DEFAULT_OUTPUT_BUDGET, MIN_OUTPUT_BUDGET};
 use crate::state::config::{
     BUDGET_MIN, ENABLED_AUTONOMY_PROFILES, LEDGER_BUDGET_MIN, LedgerBudgetKey, LimitKey,
@@ -85,21 +88,23 @@ fn below(value: &Value, minimum: u64) -> Option<i64> {
     }
 }
 
-/// The value of a budget of the ledger in force, with the pointer of the layer that gave it;
-/// none for a default.
-pub(super) type LedgerInForce<'a> = (LedgerBudgetKey, &'a Value, Option<&'a Pointer>);
+/// The value of a budget of the ledger in force, with the layer and the place that gave it; none
+/// for a default.
+pub(super) type LedgerInForce<'a> = (LedgerBudgetKey, Value, Option<(ConfigSource, &'a Given)>);
 
 /// The errors of the budgets of the ledger in force below the minimum that depends on another
-/// budget (SPEC-0003 R37), in the order of [`LedgerBudgetKey::ALL`], as `genesis` compares them:
-/// each budget is compared with another only when that one is valid, a default included, and a
-/// default is never refused here, since no layer gave it. A value below the absolute minimum is
-/// refused on its layer already, so only the relative minimum is checked here (#56, decided by
-/// the maintainer on 2026-12-20).
-pub(super) fn below_relative(in_force: &[LedgerInForce<'_>]) -> Vec<Error> {
+/// budget (SPEC-0003 R37), in the order of [`LedgerBudgetKey::ALL`], as `genesis` compares them,
+/// each with the layer and the place of the value refused: each budget is compared with another
+/// only when that one is valid, a default included, and a default is never refused here, since no
+/// layer gave it. A value below the absolute minimum is refused on its layer already, so only
+/// the relative minimum is checked here (#56, decided by the maintainer on 2026-12-20).
+pub(super) fn below_relative<'a>(
+    in_force: &[LedgerInForce<'a>],
+) -> Vec<(Error, (ConfigSource, &'a Given))> {
     let mut errors = Vec::new();
     let mut valid: BTreeMap<LedgerBudgetKey, u64> = BTreeMap::new();
     for key in LedgerBudgetKey::ALL {
-        let Some((_, value, pointer)) = in_force.iter().find(|(k, _, _)| *k == key) else {
+        let Some((_, value, place)) = in_force.iter().find(|(k, _, _)| *k == key) else {
             continue;
         };
         let Some(v) = value.as_u64().filter(|v| *v >= LEDGER_BUDGET_MIN) else {
@@ -108,9 +113,10 @@ pub(super) fn below_relative(in_force: &[LedgerInForce<'_>]) -> Vec<Error> {
         let minimum = ledger_minimum(key, &valid);
         if v >= minimum {
             valid.insert(key, v);
-        } else if let Some(pointer) = pointer {
+        } else if let Some((layer, given)) = place {
             let found = i64::try_from(v).unwrap_or(i64::MAX);
-            errors.push(below_minimum(found, minimum, (*pointer).clone()));
+            let error = below_minimum(found, minimum, given.pointer.clone());
+            errors.push((error, (*layer, *given)));
         }
     }
     errors
