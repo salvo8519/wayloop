@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 use wayloop_schemas::KeptErrors;
 use wayloop_schemas::commands::ConfigSource;
-use wayloop_schemas::config::{ConfigFile, ConfigFileFormat, Layers, PERSONAL_SECTIONS};
+use wayloop_schemas::config::{
+    ConfigFile, ConfigFileFormat, Environment, Layers, PERSONAL_SECTIONS,
+};
 use wayloop_schemas::validate::Lines;
 use wayloop_schemas::value::{Line, ProjectPath};
 
@@ -383,7 +385,7 @@ fn counted<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -> usize {
 /// The values the variables give, each read under the schema of `config/project` as a document
 /// of their keys; a variable that names no key is a warning (R35).
 fn environment(
-    variables: &BTreeMap<String, String>,
+    variables: &Environment,
     schemas: &Schemas,
     errors: &mut KeptErrors,
     warnings: &mut Vec<Error>,
@@ -393,12 +395,14 @@ fn environment(
         source: ConfigSource::Environment,
         given: BTreeMap::new(),
     };
+    let variables = &variables.0;
     if counted(variables.iter().map(|(k, v)| (k.as_str(), v.as_str()))) > MAX_DOCUMENT_BYTES {
         errors.push(oversized(at));
         return layer;
     }
     let mut texts = Vec::new();
     for (name, text) in variables {
+        let name = name.as_str();
         let pointer = at.join(name);
         let Some(index) = schemas.keys.by_variable(name) else {
             warnings.push(unknown_variable(name, &schemas.keys, pointer));

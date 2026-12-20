@@ -7,7 +7,7 @@
       "introduced_in": "unreleased",
       "output_file": "commands/config_show/v1.output.json",
       "output_sha256": "c0c127b61c93d9e1355eae8c774be295bd7558bb60ceea85b280a83376e667c6",
-      "sha256": "8fd07415af294a4a2e1c9b6547759123d34d5a054676e0039861d8d1be7af422"
+      "sha256": "82cb9e81eb0c263c514ecc7e07328bc49d3b8bb44d83c3400d7ed0fa2e87d254"
     }
   }
 }

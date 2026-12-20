@@ -106,6 +106,18 @@
       ],
       "type": "string"
     },
+    "Environment": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "The variables whose name starts with `WAYLOOP_`, from the name to its text (R35).",
+      "propertyNames": {
+        "description": "The name of an environment variable of the configuration: `WAYLOOP_` and any further characters (R35).",
+        "format": "wayloop-variable",
+        "type": "string"
+      },
+      "type": "object"
+    },
     "Flag": {
       "additionalProperties": false,
       "description": "One `--set <key>=<value>` of the command line, both as text (R39).",
@@ -216,11 +228,8 @@
   "description": "The layers of the configuration (R36), in the form of the input of `config show`, version 1: what the channel read, each layer absent when there is none.",
   "properties": {
     "environment": {
-      "additionalProperties": {
-        "type": "string"
-      },
-      "description": "The variables whose name starts with `WAYLOOP_`, from the name to its text (R35); absent or `{}`: none.",
-      "type": "object"
+      "$ref": "#/$defs/Environment",
+      "description": "The variables whose name starts with `WAYLOOP_`, from the name to its text (R35); absent or `{}`: none."
     },
     "flags": {
       "description": "The values of `--set`, in the order given; absent or `[]`: none.",

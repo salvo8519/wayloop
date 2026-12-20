@@ -19,7 +19,6 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Pointer;
 use crate::contract::rules;
 use crate::contract::{ContractError, Direction, schema_for};
 use crate::event::machine::{
@@ -29,11 +28,41 @@ use crate::state::AutonomyProfile;
 use crate::tokens::SizeTokens;
 use crate::validate::{FreeDocument, Lines, ParseError};
 use crate::value::{PathPrefix, ToolName, TrackerHandle};
+use crate::{Format, Pointer};
 
 /// The sections that the user file may hold, in byte order: the settings of a person, not of
 /// the project (section Configuration; ADR 0010). Every other section, and every key at the
 /// root, is a project key, refused in the user file with `config_not_personal`.
 pub const PERSONAL_SECTIONS: [&str; 4] = ["channel", "executors", "notifications", "routing"];
+
+/// The prefix of every environment variable of the configuration (R35), the form of the format
+/// `wayloop-variable`.
+pub const VARIABLE_PREFIX: &str = "WAYLOOP_";
+
+crate::formatted_text! {
+    /// The name of an environment variable of the configuration: `WAYLOOP_` and any further
+    /// characters (R35).
+    pub struct VariableName = Format::WayloopVariable;
+}
+
+/// The variables of the environment layer, from the name to its text: the schema checks every
+/// name by the format `wayloop-variable` (review of #56, S4).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Environment(pub BTreeMap<VariableName, String>);
+
+impl JsonSchema for Environment {
+    fn schema_name() -> Cow<'static, str> {
+        "Environment".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        rules::map::<VariableName, String>(
+            generator,
+            "The variables whose name starts with `WAYLOOP_`, from the name to its text (R35).",
+        )
+    }
+}
 
 /// The name of the type of the contract `config/user`, the title of its schema.
 pub const USER_CONFIGURATION: &str = "UserConfiguration";
@@ -376,7 +405,7 @@ pub struct Layers {
     /// The variables whose name starts with `WAYLOOP_`, from the name to its text (R35);
     /// absent or `{}`: none.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub environment: Option<BTreeMap<String, String>>,
+    pub environment: Option<Environment>,
     /// The values of `--set`, in the order given; absent or `[]`: none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flags: Option<Vec<Flag>>,

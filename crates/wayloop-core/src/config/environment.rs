@@ -11,8 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::Pointer;
 
-/// The prefix of every variable of the configuration (R35).
-pub const VARIABLE_PREFIX: &str = "WAYLOOP_";
+pub use wayloop_schemas::config::VARIABLE_PREFIX;
 
 /// The suffix of a key that names a secret: it holds the name of the variable that holds the
 /// secret, never the secret (R34; ADR 0010).

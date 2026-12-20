@@ -128,7 +128,10 @@ the user file, the project file `wayloop.toml` and the defaults (SPEC-0004 R33 t
 errors of a layer point into the layers, as `/project/document/limit` or
 `/environment/WAYLOOP_LIMITS_ATTEMPTS`; an error of the project file carries
 `source` `{file: "wayloop.toml", line}`, and an error of the user file or of the environment
-carries no `source`. A message never quotes the value of a variable or of a flag. A limit or a
+carries no `source`. A message never quotes the value of a variable or of a flag. The name of every
+variable of the environment layer starts with `WAYLOOP_` (the named format `wayloop-variable`):
+another name is refused as the input of `config show`, with `command_input` and the reason
+`syntax`. A limit or a
 budget below its minimum is `limit_range`, as above. An absolute minimum is checked on every
 layer that gives a value, even one a higher layer replaces, so that one reviewed file gives the
 same result on every machine; the minimum of a budget of the ledger that depends on another

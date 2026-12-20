@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 5df7af449a67
+source_hash: 0894b20ee823
 ---
 # Codici di errore del ledger, della macchina a stati e della configurazione
 
@@ -132,7 +132,10 @@ utente, il file di progetto `wayloop.toml` e i valori predefiniti (SPEC-0004 da 
 errori di un livello puntano nei livelli, come `/project/document/limit` o
 `/environment/WAYLOOP_LIMITS_ATTEMPTS`; un errore del file di progetto porta
 `source` `{file: "wayloop.toml", line}`, e un errore del file utente o dell'ambiente non porta
-`source`. Un messaggio non cita mai il valore di una variabile o di un flag. Un limite o un
+`source`. Un messaggio non cita mai il valore di una variabile o di un flag. Il nome di ogni
+variabile del livello di ambiente inizia con `WAYLOOP_` (il formato con nome
+`wayloop-variable`): un altro nome è rifiutato come input di `config show`, con
+`command_input` e il motivo `syntax`. Un limite o un
 budget sotto il suo minimo è `limit_range`, come sopra. Un minimo assoluto è controllato su
 ogni livello che fornisce un valore, anche se un livello superiore lo sostituisce, così che un
 file revisionato dia lo stesso risultato su ogni macchina; il minimo di un budget del ledger

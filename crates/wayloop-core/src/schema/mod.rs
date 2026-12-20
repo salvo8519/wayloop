@@ -86,6 +86,7 @@
 //! | `subject-id` | An `artifact-id`, or the word `configuration` | as for `artifact-id` |
 //! | `item-id` | `C` then a number from 1 to 4294967295 (the greatest `u32`) without a leading zero: the identifier of an item of a checklist, read as `ItemId::accepts` of `wayloop-schemas` reads it (#393) | `C` in upper case, separator and leading zeros removed; none beyond the bound |
 //! | `requirement-ref` | `<spec>/R<k>`, a whole requirement, or `<spec>/R<k>/AC<k>`, one of its acceptance criteria in the form of `coverage-unit`: what an item of a checklist meets (#393) | the sequence padded to four digits without `SPEC-`, `R` and `AC` in upper case, leading zeros removed |
+//! | `wayloop-variable` | The name of an environment variable of the configuration: `WAYLOOP_` and any further characters (SPEC-0004 R35) | the name in upper case, when it then starts with `WAYLOOP_` |
 //! | `semantic-version` | A version of Semantic Versioning 2.0.0: `MAJOR.MINOR.PATCH`, each `0` or without a leading zero, then optionally `-` and dot-separated pre-release identifiers of ASCII letters, digits and hyphens (a numeric one without a leading zero), then optionally `+` and dot-separated build identifiers of the same characters | none |
 //!
 //! # Order of the errors
