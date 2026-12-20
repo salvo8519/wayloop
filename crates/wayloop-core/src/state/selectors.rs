@@ -146,6 +146,10 @@ wayloop_schemas::closed_enum! {
         /// without a pull request, recorded or kept in `closed_pull_request`, and it is at
         /// `build` or a later state (I2).
         ResumesFromBase = "resumes_from_base",
+        /// The issue has no pull request, recorded or kept in `closed_pull_request` (R88, I4).
+        /// `pull_request_step_completed`, which R88 also reads, is not a fact of the view: an
+        /// issue whose step `pull_request` completed has its pull request recorded or kept.
+        WithoutPullRequest = "without_pull_request",
         /// The tier of the issue skips `counter_review` (R25, I6).
         CounterReviewSkipped = "counter_review_skipped",
         /// `verify` moves the issue to `pull_request`: the changed paths are recorded at the head
@@ -268,6 +272,7 @@ impl SelectorId {
             | Self::CounterReviewRecorded
             | Self::MergeWaivable
             | Self::ResumesFromBase
+            | Self::WithoutPullRequest
             | Self::CounterReviewSkipped
             | Self::ReviewSkipped
             | Self::AtMerge
@@ -392,9 +397,11 @@ impl SelectorId {
                 .is_some_and(|gate| gate.kind() != GateKind::Merge || merge_waivable(issue)),
             Self::ResumesFromBase => {
                 issue.base_moved
-                    && issue.pull_request.is_none()
-                    && issue.closed_pull_request.is_none()
+                    && Self::WithoutPullRequest.holds(issue, input)
                     && at_build_or_later(issue)
+            }
+            Self::WithoutPullRequest => {
+                issue.pull_request.is_none() && issue.closed_pull_request.is_none()
             }
             Self::CounterReviewSkipped => issue.counter_review_skipped,
             // R25: the tier at the head that `verify` passed, from the changed paths recorded

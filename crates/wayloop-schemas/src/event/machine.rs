@@ -391,6 +391,12 @@ pub struct PlanItem {
     /// For a task, the story it serves; absent for the other types.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub story: Option<StoryId>,
+    /// For a task, its title as the tracker gives it, from which the engine derives the branch
+    /// of its claim (SPEC-0002, Names of a checkout; #48, decided by the maintainer on
+    /// 2026-12-19); required for a task, which the tracker always titles (#48, decided by the
+    /// orchestrator on 2026-12-20), absent for the other types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<Text>,
     /// For a task, the specifications and requirements it cites, as the task records them;
     /// `[]` means none; required for a task, absent for the other types.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -410,14 +416,14 @@ pub struct PlanItem {
     pub units: Option<SortedSet<CoverageUnit>>,
 }
 
-/// The rules of a plan item: the lists of a task and of a specification are required, so that
-/// none has one spelling, `[]`.
+/// The rules of a plan item: the title and the lists of a task and the units of a specification
+/// are required, so that a list has one spelling, `[]`, and every task names its branch.
 fn plan_item_rules(schema: &mut Schema) {
     rules::require_if_equals(
         schema,
         "type",
         ArtifactKind::Task.id(),
-        &["specification", "depends_on"],
+        &["title", "specification", "depends_on"],
     );
     rules::require_if_equals(schema, "type", ArtifactKind::Specification.id(), &["units"]);
 }
@@ -427,7 +433,7 @@ impl PlanItem {
     /// only, whether it is given, the types it applies to, and the rule it breaks otherwise.
     fn check(&self) -> Result<(), &'static str> {
         use ArtifactKind::{CouncilReport, Epic, Gate, Milestone, Specification, Story, Task};
-        let typed: [(bool, &[ArtifactKind], &'static str); 10] = [
+        let typed: [(bool, &[ArtifactKind], &'static str); 11] = [
             (
                 self.brief.is_some(),
                 &[CouncilReport],
@@ -459,6 +465,11 @@ impl PlanItem {
                 "story is given only for a task",
             ),
             (
+                self.title.is_some(),
+                &[Task],
+                "title is given only for a task",
+            ),
+            (
                 self.specification.is_some(),
                 &[Task],
                 "specification is given only for a task",
@@ -481,7 +492,11 @@ impl PlanItem {
         ];
         typed
             .into_iter()
-            .try_for_each(|(given, kinds, why)| rule(!given || kinds.contains(&self.kind), why))
+            .try_for_each(|(given, kinds, why)| rule(!given || kinds.contains(&self.kind), why))?;
+        rule(
+            self.kind != Task || self.title.is_some(),
+            "title is required for a task",
+        )
     }
 }
 

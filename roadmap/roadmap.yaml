@@ -213,6 +213,7 @@ milestones:
           - { issue: 396, title: "Partial removal of holds is recorded", spec: "0002", status: done }
           - { issue: 415, title: "Contracts of the autonomy profiles", spec: "0002", status: done }
           - { issue: 426, title: "Remaining contract parts of verifiable checklists", spec: "0002", status: open }
+          - { issue: 485, title: "Explore the loss of coverage units after a claim", spec: "0002", status: open }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]

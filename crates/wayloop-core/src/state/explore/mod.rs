@@ -17,6 +17,9 @@
 //! a release build (`uv run just explore`), as the search of plan rule 10 does. The search of T16
 //! runs there too, at the depth the budget allows (`search`).
 
+#[cfg(test)]
+mod conformance;
+
 mod environment;
 
 pub(super) mod model;

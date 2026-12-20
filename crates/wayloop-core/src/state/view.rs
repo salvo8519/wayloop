@@ -655,7 +655,89 @@ impl super::model::State {
     }
 }
 
-pub(super) use projection::{lane_occupied, occupies_lane};
+/// The statuses of an artifact that is approved and not yet done (R19): of a task, an epic and a
+/// milestone that readiness accepts.
+pub(crate) const APPROVED: [wayloop_schemas::validate::Status; 2] = [
+    wayloop_schemas::validate::Status::Approved,
+    wayloop_schemas::validate::Status::Implementing,
+];
+/// The statuses of a cited specification that readiness accepts (R19).
+pub(crate) const SPECIFIED: [wayloop_schemas::validate::Status; 3] = [
+    wayloop_schemas::validate::Status::Approved,
+    wayloop_schemas::validate::Status::Implementing,
+    wayloop_schemas::validate::Status::Done,
+];
+/// The status of a dependency that readiness accepts (R19).
+pub(crate) const DONE: [wayloop_schemas::validate::Status; 1] =
+    [wayloop_schemas::validate::Status::Done];
+
+/// The order of the lenses of `review` (R49).
+pub(crate) const LENS_ORDER: [wayloop_schemas::event::values::Lens; 3] = [
+    wayloop_schemas::event::values::Lens::Presence,
+    wayloop_schemas::event::values::Lens::Behaviour,
+    wayloop_schemas::event::values::Lens::Proof,
+];
+
+/// The executor steps of an issue other than `review`, whose agents may not verify a lens of it
+/// (R49).
+const OTHER_EXECUTOR_STEPS: [IssueStep; 4] = [
+    IssueStep::Reanalysis,
+    IssueStep::CounterReview,
+    IssueStep::Checklist,
+    IssueStep::Build,
+];
+
+/// The projection of an input to its view (plan rule 10; task T6a): the facts of the input that
+/// the predicates of the rows I0 to I4 read, each computed here once from the input and the
+/// state. `issue` is the issue of the input in `state`.
+#[must_use]
+pub fn project_input(
+    state: &super::model::State,
+    input: &super::decide::Input,
+    issue: &super::model::Issue,
+) -> InputView {
+    let request = &input.request;
+    let mut out = InputView::new(input.name);
+    out.external_id_recorded = input
+        .external_id
+        .as_ref()
+        .is_some_and(|id| state.external_ids.contains(id));
+    out.step = request.step;
+    out.session_open = input
+        .session
+        .as_ref()
+        .and_then(|s| state.sessions.get(s))
+        .is_some_and(|s| s.open);
+    out.sender_holds_checkout = issue
+        .stage
+        .checkout()
+        .is_some_and(|c| c.session.is_some() && c.session == input.session);
+    let agent = request
+        .verifier
+        .as_ref()
+        .and_then(|v| state.agent_index.get(v).copied());
+    out.agent = agent;
+    let ran = |step: IssueStep| {
+        agent.is_some_and(|a| issue.ran.get(&step).is_some_and(|set| set.contains(&a)))
+    };
+    out.verifier_independent = request.verifier.is_some()
+        && match request.step {
+            Some(IssueStep::CounterReview) => !ran(IssueStep::Reanalysis),
+            Some(IssueStep::Review) => {
+                !OTHER_EXECUTOR_STEPS.iter().any(|s| ran(*s))
+                    && !agent.is_some_and(|a| issue.verifiers.contains(&a))
+            }
+            Some(_) | None => true,
+        };
+    // R49: the next lens of the current review step, one lens per verifier dispatched in it.
+    out.lens_expected =
+        request.lens.is_some() && LENS_ORDER.get(issue.verifiers.len()).copied() == request.lens;
+    out
+}
+
+pub(super) use projection::{
+    entry_checklist_missing, lane_occupied, lanes, occupies_lane, view_of,
+};
 
 /// The computations of the projection.
 mod projection {
@@ -674,12 +756,19 @@ mod projection {
         Readiness,
     };
 
-    /// The statuses of an artifact that is approved and not yet done (R19).
-    const APPROVED: [Status; 2] = [Status::Approved, Status::Implementing];
+    use super::{APPROVED, DONE, SPECIFIED};
 
     /// The view of the issue `number` of `state`.
     pub(super) fn view(state: &State, number: IssueNumber) -> Option<IssueView> {
-        let issue = state.issues.get(&number)?;
+        Some(view_of(state, number, state.issues.get(&number)?))
+    }
+
+    /// The view of `issue`, the issue `number` of `state`, or an issue the state does not know.
+    pub(in super::super) fn view_of(
+        state: &State,
+        number: IssueNumber,
+        issue: &Issue,
+    ) -> IssueView {
         let required = state.required_checks();
         let conclusions = |checks: &Checks| conclusions(&required, checks);
         let rules = state.policy.as_ref().map(|p| &p.rules);
@@ -705,7 +794,7 @@ mod projection {
             .filter(|(reason, _)| *reason == HoldReason::Question)
             .filter_map(|(_, gate)| gate.as_ref().and_then(|g| state.question_of(g)))
             .collect();
-        Some(IssueView {
+        IssueView {
             state: issue.state(),
             checked_out: issue.stage.checkout().is_some(),
             dispatch_open: issue.stage.dispatch().is_some(),
@@ -753,7 +842,7 @@ mod projection {
             counters: counters(state, issue),
             budget_available: budget_available(state, task),
             readiness: readiness(state, number, task),
-        })
+        }
     }
 
     /// The conclusion of each required check, in the order of the policy, in `checks`.
@@ -923,18 +1012,14 @@ mod projection {
             .milestone
             .as_ref()
             .map(wayloop_schemas::value::MilestoneId::as_str);
-        let specifications_approved = task.specification.iter().flatten().all(|cited| {
-            status_in(
-                state,
-                cited.spec.as_str(),
-                &[Status::Approved, Status::Implementing, Status::Done],
-            )
-        });
-        let lanes: Vec<_> = state
-            .plan
-            .sprint
+        let specifications_approved = task
+            .specification
             .iter()
-            .flat_map(|s| s.lanes.iter())
+            .flatten()
+            .all(|cited| status_in(state, cited.spec.as_str(), &SPECIFIED));
+        let all = lanes(state);
+        let lanes: Vec<_> = all
+            .iter()
             .filter(|lane| lane.issues.contains(&number))
             .collect();
         let area_known = state
@@ -950,16 +1035,10 @@ mod projection {
             .issues
             .get(&number)
             .and_then(|i| i.awaited_lane.as_ref());
-        let awaited_free = awaited.is_none_or(|name| {
-            state
-                .plan
-                .sprint
-                .iter()
-                .flat_map(|s| s.lanes.iter())
-                .filter(|lane| lane.name == *name)
-                .all(free)
-        });
-        let lane_free = lanes.first().is_some_and(|lane| free(lane)) && awaited_free;
+        let awaited_free =
+            awaited.is_none_or(|name| all.iter().filter(|lane| lane.name == *name).all(free));
+        // An issue in no lane is reported by `not_in_lane` alone, never as busy.
+        let lane_free = lanes.iter().all(|lane| free(lane)) && awaited_free;
         Readiness {
             task_approved: APPROVED.contains(&task.status),
             plan_approved: epic.is_none_or(|e| status_in(state, e, &APPROVED))
@@ -969,13 +1048,75 @@ mod projection {
                 .depends_on
                 .iter()
                 .flatten()
-                .all(|d| status_in(state, d.as_str(), &[Status::Done])),
+                .all(|d| status_in(state, d.as_str(), &DONE)),
             lane_free,
             in_one_lane: lanes.len() == 1 && area_known,
-            entry_checklist_complete: specifications_approved
-                && task.depends_on.is_some()
-                && has_coverage_unit(state, task),
+            entry_checklist_complete: entry_checklist_missing(state, task).is_empty(),
         }
+    }
+
+    /// The members of the entry checklist of `task` that are missing (R73), in the order of
+    /// the code `entry_checklist_incomplete`: `requirements` when the task cites no requirement,
+    /// `coverage_planned` when no coverage unit of a cited requirement is planned, `depends_on`
+    /// when the task declares no dependencies. The approval of the cited specifications and the
+    /// area are reported by their own conditions (R73).
+    pub(in super::super) fn entry_checklist_missing(
+        state: &State,
+        task: &PlanItem,
+    ) -> Vec<&'static str> {
+        let cites = task
+            .specification
+            .iter()
+            .flatten()
+            .any(|cited| !cited.requirements.is_empty());
+        let mut missing = Vec::new();
+        if !cites {
+            missing.push("requirements");
+        }
+        if !has_coverage_unit(state, task) {
+            missing.push("coverage_planned");
+        }
+        if task.depends_on.is_none() {
+            missing.push("depends_on");
+        }
+        missing
+    }
+
+    /// The lanes of the plan (section Ready work and lanes): the lanes of the active sprint, or,
+    /// with no active sprint, one lane per area of the recorded policy, named after the area,
+    /// with its paths and the issues whose task names it (Q5, decided by the maintainer on
+    /// 2026-11-17), so that an issue is ready without a sprint. The one source of the lanes that
+    /// readiness, R85, R89 and invariant 5 read.
+    pub(in super::super) fn lanes(state: &State) -> Vec<wayloop_schemas::event::machine::Lane> {
+        if let Some(sprint) = &state.plan.sprint {
+            return sprint.lanes.clone();
+        }
+        let Some(policy) = state.policy.as_ref() else {
+            return Vec::new();
+        };
+        policy
+            .rules
+            .areas
+            .items()
+            .iter()
+            .map(|area| wayloop_schemas::event::machine::Lane {
+                name: ToolName::new(area.name.as_str()),
+                paths: area.paths.clone(),
+                issues: state
+                    .plan
+                    .tasks
+                    .iter()
+                    .filter(|(_, id)| {
+                        state
+                            .plan
+                            .items
+                            .get(*id)
+                            .is_some_and(|t| t.area.as_ref() == Some(&area.name))
+                    })
+                    .map(|(n, _)| *n)
+                    .collect(),
+            })
+            .collect()
     }
 
     /// Whether an issue of `lane` other than `except` occupies it (section Ready work and lanes):

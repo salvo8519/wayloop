@@ -1,0 +1,518 @@
+//! The tests of `genesis` and of the policy checks of R52 (task T6a, Tests first): AC52, AC53,
+//! AC62, AC63 (its `wayloop init` clause), AC64 (its `wayloop init` clauses), AC93 (its
+//! `genesis` clauses) and AC108 (its `wayloop init` clause). Expected values come from the
+//! specification.
+
+use serde_json::{Value, json};
+use wayloop_schemas::event::{Cause, EventPayload};
+use wayloop_schemas::state::{AutonomyProfile, GateKind, QuestionCategory, RiskTier};
+use wayloop_schemas::time::Timestamp;
+use wayloop_schemas::value::{LedgerId, PathPrefix, ToolName, TrackerHandle};
+
+use super::super::profiles::tests::{kind, merge, question};
+use super::{
+    BudgetKey, Configuration, DEFAULT_SECURITY_SENSITIVE_PATHS, ENABLED_AUTONOMY_PROFILES, Genesis,
+    LedgerBudgetKey, LimitKey, PolicyConfiguration, genesis,
+};
+use crate::ErrorReport;
+use crate::ledger::encode::genesis_prev_hash;
+
+/// Every profile, as the constant of R65 lists them once SPEC-0023 widens it.
+const ALL_PROFILES: &[AutonomyProfile] = &[
+    AutonomyProfile::Supervised,
+    AutonomyProfile::Critical,
+    AutonomyProfile::Delegated,
+];
+
+fn handle(text: &str) -> TrackerHandle {
+    serde_json::from_value(json!(text)).unwrap()
+}
+
+fn at() -> Timestamp {
+    serde_json::from_value(json!("2027-01-15T09:00:00Z")).unwrap()
+}
+
+fn ledger_id() -> LedgerId {
+    serde_json::from_value(json!("5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54")).unwrap()
+}
+
+/// A valid configuration: approvers, every budget, `verify_checks`, no limit and no member of
+/// the autonomy.
+pub(crate) fn valid() -> Configuration {
+    Configuration {
+        run_by: handle("@salvo8519"),
+        project_name: Some("wayloop".to_owned()),
+        approvers: vec![handle("@salvo8519")],
+        limits: std::collections::BTreeMap::new(),
+        budgets: BudgetKey::ALL.iter().map(|k| (*k, 1_000_000)).collect(),
+        ledger_budgets: std::collections::BTreeMap::new(),
+        policy: PolicyConfiguration {
+            verify_checks: vec![ToolName::new("rust")],
+            ..PolicyConfiguration::default()
+        },
+    }
+}
+
+fn run(c: &Configuration) -> Result<Genesis, Box<ErrorReport>> {
+    genesis(c, ledger_id(), &at(), ENABLED_AUTONOMY_PROFILES)
+}
+
+fn run_with(c: &Configuration, enabled: &[AutonomyProfile]) -> Result<Genesis, Box<ErrorReport>> {
+    genesis(c, ledger_id(), &at(), enabled)
+}
+
+/// The errors of a refusal as `(code, reason, pointer)`.
+fn refused(result: Result<Genesis, Box<ErrorReport>>) -> Vec<(String, String, String)> {
+    let report = result.expect_err("the configuration is refused");
+    let value = serde_json::to_value(&report).unwrap();
+    value["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["code"].as_str().unwrap().to_owned(),
+                e["reason"].as_str().unwrap().to_owned(),
+                e["pointer"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The errors of a refusal as JSON.
+fn report_of(result: Result<Genesis, Box<ErrorReport>>) -> Vec<Value> {
+    let report = result.expect_err("the configuration is refused");
+    serde_json::to_value(&report).unwrap()["errors"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn payload(g: &Genesis, index: usize) -> Value {
+    let event = &g.events[index];
+    serde_json::to_value(&event.payload).unwrap()
+}
+
+fn defaults(g: &Genesis) -> Vec<String> {
+    g.defaults_applied
+        .iter()
+        .map(|d| {
+            serde_json::to_value(d).unwrap()["pointer"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+fn with_policy(change: impl FnOnce(&mut PolicyConfiguration)) -> Configuration {
+    let mut c = valid();
+    change(&mut c.policy);
+    c
+}
+
+#[test]
+fn ac53_genesis_returns_three_chained_events_with_the_cause_of_the_configuration() {
+    let g = run(&valid()).unwrap();
+    let kinds: Vec<&str> = g.events.iter().map(|e| e.kind.id()).collect();
+    assert_eq!(kinds, ["ledger_created", "limits_set", "policy_set"]);
+    let seqs: Vec<u64> = g.events.iter().map(|e| e.seq.get()).collect();
+    assert_eq!(seqs, [0, 1, 2]);
+    assert_eq!(g.events[0].prev_hash, genesis_prev_hash());
+    assert_eq!(g.events[1].prev_hash, g.events[0].hash);
+    assert_eq!(g.events[2].prev_hash, g.events[1].hash);
+    let causes: Vec<&Option<Cause>> = g.events.iter().map(|e| &e.cause).collect();
+    assert!(matches!(causes[0], Some(Cause::Command { .. })));
+    assert!(causes.iter().all(|c| *c == causes[0]));
+    assert!(g.events.iter().all(|e| e.recorded_at == at()));
+    assert!(matches!(g.events[2].payload, EventPayload::PolicySet(_)));
+}
+
+#[test]
+fn ac53_every_limit_not_given_takes_its_default_and_is_listed() {
+    let g = run(&valid()).unwrap();
+    let limits = &payload(&g, 1)["limits"];
+    assert_eq!(
+        limits,
+        &json!({"turns_per_issue": 20, "attempts": 3, "same_failure": 2, "executor_retries": 2,
+            "lease_minutes": 120, "waived_roadmap_changes": 3, "questions_per_issue": 3,
+            "question_min_redo_turns": 3, "checks_wait_minutes": 60})
+    );
+    let listed = defaults(&g);
+    for key in LimitKey::ALL {
+        assert!(
+            listed.contains(&format!("/limits/{}", key.id())),
+            "{}",
+            key.id()
+        );
+    }
+}
+
+#[test]
+fn ac53_a_given_limit_is_recorded_and_not_listed() {
+    let mut c = valid();
+    c.limits.insert(LimitKey::TurnsPerIssue, 7);
+    let g = run(&c).unwrap();
+    assert_eq!(payload(&g, 1)["limits"]["turns_per_issue"], json!(7));
+    assert!(!defaults(&g).contains(&"/limits/turns_per_issue".to_owned()));
+}
+
+#[test]
+fn ac53_a_wait_for_checks_of_zero_is_refused_with_limit_range() {
+    let mut c = valid();
+    c.limits.insert(LimitKey::ChecksWaitMinutes, 0);
+    assert_eq!(
+        refused(run(&c)),
+        [(
+            "limit_range".into(),
+            "range".into(),
+            "/limits/checks_wait_minutes".into()
+        )]
+    );
+}
+
+#[test]
+fn ac53_a_budget_not_given_is_refused_with_budget_missing() {
+    let mut c = valid();
+    c.budgets.remove(&BudgetKey::Sprint);
+    let errors = report_of(run(&c));
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["code"], "budget_missing");
+    assert_eq!(errors[0]["reason"], "missing");
+    assert_eq!(errors[0]["pointer"], "/budgets/sprint");
+}
+
+#[test]
+fn ac62_a_limit_or_a_budget_below_its_minimum_is_refused_and_retries_of_zero_pass() {
+    for (key, pointer) in [
+        (LimitKey::Attempts, "/limits/attempts"),
+        (LimitKey::LeaseMinutes, "/limits/lease_minutes"),
+    ] {
+        let mut c = valid();
+        c.limits.insert(key, 0);
+        assert_eq!(
+            refused(run(&c)),
+            [("limit_range".into(), "range".into(), pointer.into())]
+        );
+    }
+    let mut c = valid();
+    c.budgets.insert(BudgetKey::Sprint, 0);
+    let errors = report_of(run(&c));
+    assert_eq!(errors[0]["code"], "limit_range");
+    assert_eq!(errors[0]["pointer"], "/budgets/sprint");
+    assert_eq!(errors[0]["found"], 0);
+    let mut c = valid();
+    c.limits.insert(LimitKey::ExecutorRetries, 0);
+    assert!(run(&c).is_ok());
+}
+
+#[test]
+fn ac60_of_spec_0003_the_budgets_of_the_ledger_take_their_defaults() {
+    let g = run(&valid()).unwrap();
+    assert_eq!(
+        payload(&g, 1)["ledger_budgets"],
+        json!({"handover": 1200, "session": 1500, "issue": 2000, "milestone": 4000})
+    );
+    let mut c = valid();
+    c.ledger_budgets.insert(LedgerBudgetKey::Issue, 3_000);
+    let g = run(&c).unwrap();
+    assert_eq!(payload(&g, 1)["ledger_budgets"]["issue"], json!(3000));
+    assert!(!defaults(&g).contains(&"/ledger_budgets/issue".to_owned()));
+}
+
+#[test]
+fn ac63_an_approver_given_twice_is_refused_with_approver_duplicate() {
+    let mut c = valid();
+    c.approvers = vec![handle("@maintainer"), handle("@maintainer")];
+    assert_eq!(
+        refused(run(&c)),
+        [(
+            "approver_duplicate".into(),
+            "duplicate".into(),
+            "/approvers/1".into()
+        )]
+    );
+}
+
+#[test]
+fn ac64_a_missing_or_invalid_project_name_is_refused_with_project_name_invalid() {
+    let mut c = valid();
+    c.project_name = None;
+    assert_eq!(
+        refused(run(&c)),
+        [(
+            "project_name_invalid".into(),
+            "missing".into(),
+            "/project_name".into()
+        )]
+    );
+    c.project_name = Some("Way Loop".to_owned());
+    let errors = report_of(run(&c));
+    assert_eq!(errors[0]["code"], "project_name_invalid");
+    assert_eq!(errors[0]["reason"], "syntax");
+    assert_eq!(errors[0]["fix"], "way-loop");
+    c.project_name = Some("---".to_owned());
+    let errors = report_of(run(&c));
+    assert_eq!(errors[0]["reason"], "syntax");
+    assert!(errors[0].get("fix").is_none());
+}
+
+#[test]
+fn ac64_the_project_name_is_recorded_by_the_first_policy_set() {
+    let g = run(&valid()).unwrap();
+    assert_eq!(payload(&g, 2)["project_name"], "wayloop");
+}
+
+#[test]
+fn ac108_a_policy_without_verify_checks_is_refused() {
+    let c = with_policy(|p| p.verify_checks.clear());
+    assert_eq!(
+        refused(run(&c)),
+        [(
+            "verify_checks_empty".into(),
+            "missing".into(),
+            "/policy/verify_checks".into()
+        )]
+    );
+}
+
+#[test]
+fn ac93_genesis_records_the_defaults_of_the_autonomy_of_supervised() {
+    let g = run(&valid()).unwrap();
+    let policy = payload(&g, 2);
+    assert_eq!(policy["autonomy_profile"], "supervised");
+    assert_eq!(
+        policy["waived_gates"],
+        json!([{"kind": "merge", "tiers": ["small"]}])
+    );
+    assert_eq!(policy["kept_gates"], json!([]));
+    let paths = policy["security_sensitive_paths"].as_array().unwrap();
+    for required in ["AGENTS.md", "Cargo.toml", "scripts/", "wayloop.toml"] {
+        assert!(paths.contains(&json!(required)), "{required}");
+    }
+    let listed = defaults(&g);
+    for pointer in [
+        "/policy/autonomy_profile",
+        "/policy/waived_gates",
+        "/policy/kept_gates",
+        "/policy/security_sensitive_paths",
+    ] {
+        assert_eq!(
+            listed.iter().filter(|p| *p == pointer).count(),
+            1,
+            "{pointer}"
+        );
+    }
+}
+
+#[test]
+fn ac93_the_profile_critical_is_refused_while_only_supervised_is_enabled() {
+    let c = with_policy(|p| p.autonomy_profile = Some(AutonomyProfile::Critical));
+    let errors = report_of(run(&c));
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["code"], "policy_waiver_not_allowed");
+    assert_eq!(errors[0]["pointer"], "/policy/autonomy_profile");
+}
+
+#[test]
+fn ac93_with_the_three_profiles_enabled_the_default_is_delegated_with_nothing_waived() {
+    let g = run_with(&valid(), ALL_PROFILES).unwrap();
+    let policy = payload(&g, 2);
+    assert_eq!(policy["autonomy_profile"], "delegated");
+    assert_eq!(policy["waived_gates"], json!([]));
+    assert!(defaults(&g).contains(&"/policy/autonomy_profile".to_owned()));
+}
+
+#[test]
+fn the_default_security_sensitive_paths_are_sorted_each_once_and_hold_the_project_file() {
+    assert!(
+        DEFAULT_SECURITY_SENSITIVE_PATHS
+            .windows(2)
+            .all(|w| w[0] < w[1])
+    );
+    assert!(DEFAULT_SECURITY_SENSITIVE_PATHS.contains(&super::PROJECT_FILE));
+}
+
+#[test]
+fn ac52_a_skip_of_review_is_refused_with_counter_review_expected() {
+    let c = with_policy(|p| {
+        p.skips = vec![
+            serde_json::from_value(json!({"tier": "substantial", "steps": ["review"]})).unwrap(),
+        ];
+    });
+    let errors = report_of(run(&c));
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["code"], "policy_skip_not_allowed");
+    assert_eq!(errors[0]["reason"], "enum");
+    assert_eq!(errors[0]["expected"], json!(["counter_review"]));
+}
+
+#[test]
+fn ac52_a_waiver_other_than_the_merge_of_small_is_refused_under_supervised_only() {
+    let c = with_policy(|p| p.waived_gates = Some(vec![merge(&[RiskTier::Substantial])]));
+    let errors = report_of(run(&c));
+    assert_eq!(errors[0]["code"], "policy_waiver_not_allowed");
+    assert_eq!(errors[0]["reason"], "enum");
+    assert_eq!(errors[0]["expected"], json!(["small"]));
+    let c = with_policy(|p| p.waived_gates = Some(vec![kind(GateKind::Specification)]));
+    assert_eq!(errors_of(&c)[0]["code"], "policy_waiver_not_allowed");
+    let c = with_policy(|p| p.autonomy_profile = Some(AutonomyProfile::Delegated));
+    assert_eq!(errors_of(&c)[0]["code"], "policy_waiver_not_allowed");
+}
+
+fn errors_of(c: &Configuration) -> Vec<Value> {
+    report_of(run(c))
+}
+
+#[test]
+fn ac52_a_waiver_of_the_floor_is_refused_with_the_waivable_classes_under_every_constant() {
+    for enabled in [ENABLED_AUTONOMY_PROFILES, ALL_PROFILES] {
+        let c = with_policy(|p| p.waived_gates = Some(vec![kind(GateKind::Configuration)]));
+        let errors = report_of(run_with(&c, enabled));
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0]["code"], "policy_floor_not_waivable");
+        assert_eq!(errors[0]["reason"], "enum");
+        assert_eq!(errors[0]["pointer"], "/policy/waived_gates/0/kind");
+        if enabled == ENABLED_AUTONOMY_PROFILES {
+            assert_eq!(errors[0]["expected"], json!(["merge"]));
+        }
+        let c = with_policy(|p| {
+            p.waived_gates = Some(vec![question(&[QuestionCategory::SecuritySensitiveAction])]);
+        });
+        let errors = report_of(run_with(&c, enabled));
+        assert_eq!(errors.len(), 1, "one error per entry, the floor first");
+        assert_eq!(errors[0]["code"], "policy_floor_not_waivable");
+        assert_eq!(errors[0]["pointer"], "/policy/waived_gates/0/categories/0");
+        if enabled == ENABLED_AUTONOMY_PROFILES {
+            assert!(errors[0].get("expected").is_none_or(|e| e == &json!([])));
+        }
+    }
+}
+
+#[test]
+fn ac52_accepted_overrides_and_conflicts() {
+    let c = with_policy(|p| {
+        p.waived_gates = Some(vec![question(&[QuestionCategory::NeedsValidation])]);
+    });
+    assert!(run_with(&c, ALL_PROFILES).is_ok());
+    let c = with_policy(|p| p.kept_gates = Some(vec![kind(GateKind::Configuration)]));
+    assert!(run(&c).is_ok());
+    let c = with_policy(|p| {
+        p.waived_gates = Some(vec![merge(&[RiskTier::Small])]);
+        p.kept_gates = Some(vec![merge(&[RiskTier::Small])]);
+    });
+    let errors = report_of(run(&c));
+    assert_eq!(errors[0]["code"], "policy_override_conflict");
+    assert_eq!(
+        errors[0]["pointers"],
+        json!(["/policy/waived_gates/0", "/policy/kept_gates/0"])
+    );
+}
+
+#[test]
+fn ac52_a_policy_without_the_project_file_in_the_sensitive_paths_is_refused() {
+    let c = with_policy(|p| p.security_sensitive_paths = Some(vec![PathPrefix::new(".github/")]));
+    let errors = report_of(run(&c));
+    assert_eq!(errors[0]["code"], "policy_floor_not_waivable");
+    assert_eq!(errors[0]["reason"], "missing");
+    assert_eq!(errors[0]["expected"], json!(["wayloop.toml"]));
+}
+
+#[test]
+fn ac52_merge_gates_out_of_the_order_of_tiers_are_refused() {
+    let c = with_policy(|p| {
+        p.autonomy_profile = Some(AutonomyProfile::Supervised);
+        p.waived_gates = Some(vec![merge(&[RiskTier::Contract])]);
+    });
+    let errors = report_of(run_with(&c, ALL_PROFILES));
+    assert_eq!(errors[0]["code"], "policy_merge_gates_unordered");
+    assert_eq!(errors[0]["reason"], "conflict");
+    let c = with_policy(|p| {
+        p.autonomy_profile = Some(AutonomyProfile::Delegated);
+        p.kept_gates = Some(vec![merge(&[RiskTier::Small])]);
+    });
+    let errors = report_of(run_with(&c, ALL_PROFILES));
+    assert_eq!(errors[0]["code"], "policy_merge_gates_unordered");
+    assert_eq!(errors[0]["pointers"], json!(["/policy/kept_gates/0"]));
+}
+
+#[test]
+fn ac52_every_error_is_reported_in_one_pass() {
+    let mut c = with_policy(|p| {
+        p.verify_checks.clear();
+        p.waived_gates = Some(vec![kind(GateKind::Configuration)]);
+    });
+    c.limits.insert(LimitKey::Attempts, 0);
+    let codes: Vec<String> = refused(run(&c)).into_iter().map(|e| e.0).collect();
+    assert_eq!(
+        codes,
+        [
+            "limit_range",
+            "policy_floor_not_waivable",
+            "verify_checks_empty"
+        ]
+    );
+}
+
+#[test]
+fn r37_of_spec_0003_a_session_budget_below_the_hand_over_plus_256_is_one_error() {
+    let mut c = valid();
+    c.ledger_budgets.insert(LedgerBudgetKey::Handover, 1_200);
+    c.ledger_budgets.insert(LedgerBudgetKey::Session, 1_300);
+    let errors = report_of(run(&c));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["code"], "limit_range");
+    assert_eq!(errors[0]["pointer"], "/ledger_budgets/session");
+    assert_eq!(errors[0]["found"], 1300);
+}
+
+#[test]
+fn r37_of_spec_0003_the_milestone_budget_is_not_compared_with_an_invalid_issue_budget() {
+    let mut c = valid();
+    c.ledger_budgets.insert(LedgerBudgetKey::Issue, 100);
+    c.ledger_budgets.insert(LedgerBudgetKey::Milestone, 300);
+    let pointers: Vec<String> = refused(run(&c)).into_iter().map(|e| e.2).collect();
+    assert_eq!(pointers, ["/ledger_budgets/issue"]);
+    let mut c = valid();
+    c.ledger_budgets.insert(LedgerBudgetKey::Issue, 3_000);
+    c.ledger_budgets.insert(LedgerBudgetKey::Milestone, 2_500);
+    let pointers: Vec<String> = refused(run(&c)).into_iter().map(|e| e.2).collect();
+    assert_eq!(pointers, ["/ledger_budgets/milestone"]);
+}
+
+#[test]
+fn r37_of_spec_0003_a_budget_below_256_tokens_is_refused() {
+    let mut c = valid();
+    c.ledger_budgets.insert(LedgerBudgetKey::Handover, 255);
+    let pointers: Vec<String> = refused(run(&c)).into_iter().map(|e| e.2).collect();
+    assert_eq!(pointers, ["/ledger_budgets/handover"]);
+}
+
+#[test]
+fn r19_two_areas_whose_paths_overlap_are_refused_with_area_paths_overlap() {
+    let area = |name: &str, paths: &[&str]| {
+        serde_json::from_value(json!({"name": name, "paths": paths, "tier": "small"})).unwrap()
+    };
+    let c = with_policy(|p| {
+        p.areas = vec![
+            area("core", &["src/", "tests/"]),
+            area("docs", &["docs/"]),
+            area("engine", &["src/state/"]),
+        ];
+    });
+    let errors = report_of(run(&c));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0]["code"], "area_paths_overlap");
+    assert_eq!(errors[0]["reason"], "conflict");
+    assert_eq!(
+        errors[0]["pointers"],
+        json!(["/policy/areas/0/paths/0", "/policy/areas/2/paths/0"])
+    );
+    let c = with_policy(|p| {
+        p.areas = vec![
+            area("core", &["src/", "src/state/"]),
+            area("docs", &["docs/"]),
+        ];
+    });
+    assert!(run(&c).is_ok(), "the paths of one area may nest");
+}

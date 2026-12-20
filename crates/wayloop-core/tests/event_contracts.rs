@@ -419,7 +419,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
                     {"id": "COUNCIL-0001", "type": "council_report", "status": "approved", "brief": "BRIEF-0001"},
                     {"id": "SPEC-0009", "type": "specification", "status": "approved", "units": ["0009/R6/AC3"]},
                     {
-                        "id": "TASK-0001", "type": "task", "status": "approved", "issue": 12,
+                        "id": "TASK-0001", "type": "task", "status": "approved", "issue": 12, "title": "Record a time entry",
                         "epic": "EPIC-0001", "milestone": "M1", "story": "STORY-0001",
                         "specification": [{"spec": "SPEC-0009", "requirements": ["R6"]}],
                         "depends_on": [], "area": "core"
@@ -1576,6 +1576,7 @@ fn plan_item_rule_cases() -> impl Iterator<Item = RuleCase> {
         ("depends_on", json!([])),
         ("area", json!("core")),
         ("units", json!([])),
+        ("title", json!("Record a time entry")),
     ];
     typed.into_iter().map(|(member, value)| {
         let mut item = json!({"id": "BRIEF-0001", "type": "brief", "status": "draft"});
@@ -1583,6 +1584,28 @@ fn plan_item_rule_cases() -> impl Iterator<Item = RuleCase> {
         let payload = json!({"plan_sha256": HASH, "part": 1, "parts": 1, "items": [item]});
         ("plan_observed", payload, true)
     })
+}
+
+#[test]
+fn a_task_item_of_the_plan_carries_its_title() {
+    // #48, decided by the maintainer on 2026-12-19: the branch of a claim derives from the plan.
+    let item = json!({"id": "TASK-0001", "type": "task", "status": "approved", "issue": 12,
+        "title": "Record a time entry", "specification": [], "depends_on": []});
+    let payload = json!({"plan_sha256": HASH, "part": 1, "parts": 1, "items": [item]});
+    let document = event_of_no_issue("plan_observed", payload);
+    let contract = contract("plan_observed");
+    assert_eq!(errors(&contract, &document), [], "{document}");
+    let read = (contract.files[0].registered.reread)(&document);
+    assert!(read.is_ok(), "{read:?}");
+    // The title is required for a task (#48, decided by the orchestrator on 2026-12-20, approved by the maintainer on 2026-12-20, pending
+    // the maintainer's approval of the pull request): a tracker task always has one.
+    let mut untitled = document.clone();
+    if let Some(item) = untitled["payload"]["items"][0].as_object_mut() {
+        item.remove("title");
+    }
+    let found = errors(&contract, &untitled);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].pointer().as_str(), "/payload/items/0/title");
 }
 
 #[test]

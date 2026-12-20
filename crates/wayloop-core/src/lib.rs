@@ -50,6 +50,7 @@ pub mod sha256;
 pub mod state;
 #[cfg(test)]
 mod test_support;
+pub mod time;
 
 use core::num::NonZeroU32;
 

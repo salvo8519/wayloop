@@ -55,7 +55,7 @@ use super::rules::Cycle;
 use super::selectors::SelectorId;
 use super::transitions::Effect;
 use super::view::{
-    Answer, AnswerOption, HeldQuestion, InputView, ItemState, ItemView, lane_occupied,
+    Answer, AnswerOption, HeldQuestion, InputView, ItemState, ItemView, lane_occupied, lanes,
 };
 
 /// Applies `event` to `state` (R1): the state after the event.
@@ -232,6 +232,12 @@ impl State {
                     attempt_failed(i, failed);
                 }
             }
+            EventPayload::HandoverRecorded(recorded) => {
+                // The latest hand-over of the issue, from which its next claim resumes (I2).
+                if let Some(i) = self.issue_mut(issue) {
+                    i.latest_handover = Some(recorded.record.identity.id.clone());
+                }
+            }
             EventPayload::IssueBlocked(blocked) => {
                 if let Some(i) = self.issue_mut(issue) {
                     issue_blocked(i, blocked);
@@ -342,13 +348,12 @@ impl State {
                 }
             }
             // Facts that no field of the state of section Machines and state holds: the ledger,
-            // its versions and its tail, the hand-overs, rulings and approvals (the resolution
+            // its versions and its tail, the rulings and approvals (the resolution
             // of a gate is its own event), the observations that a row records with no effect
             // of their own, the verdicts of coverage and the ignored inputs.
             EventPayload::LedgerCreated(_)
             | EventPayload::MinEngineVersionRaised(_)
             | EventPayload::TornTailDiscarded(_)
-            | EventPayload::HandoverRecorded(_)
             | EventPayload::RulingRecorded(_)
             | EventPayload::ApprovalRecorded(_)
             | EventPayload::GateBypassed(_)
@@ -370,6 +375,17 @@ impl State {
             hash: event.hash.clone(),
         });
         self.segment.insert(event.hash.clone(), event.seq);
+        if let Some(number) = event.issue {
+            self.issue_touched.insert(number, event.seq);
+        }
+        if super::revision::touches_project(&event.kind) {
+            self.project_touched = Some(event.seq);
+        }
+        if let Some(session) = &event.session {
+            if super::revision::touches_session(&event.kind) {
+                self.session_touched.insert(session.clone(), event.seq);
+            }
+        }
         match &event.cause {
             Some(Cause::Observation { external_id }) => {
                 self.external_ids.insert(external_id.clone());
@@ -540,6 +556,9 @@ impl State {
             branch: acquired.branch.clone(),
             worktree: acquired.worktree.clone(),
         }));
+        if issue.names.is_none() {
+            issue.names = Some((acquired.branch.clone(), acquired.worktree.clone()));
+        }
         issue.base_moved = false;
         issue.awaited_lane = None;
         if resumes {
@@ -571,6 +590,20 @@ impl State {
             return;
         };
         let verifier = started.verifier.as_ref().map(|v| self.agent_of(v));
+        // The agent of a dispatch without a verifier: its executor and the holder of its
+        // session (R49, R81).
+        let runner = started.verifier.clone().or_else(|| {
+            let holder = event
+                .session
+                .as_ref()
+                .and_then(|s| self.sessions.get(s))
+                .map(|s| s.holder.clone())?;
+            Some(wayloop_schemas::event::checklist::AgentIdentity {
+                executor: started.executor.clone()?,
+                holder,
+            })
+        });
+        let runner = runner.map(|r| self.agent_of(&r));
         let Some(issue) = self.issue_mut(event.issue) else {
             return;
         };
@@ -588,6 +621,7 @@ impl State {
         }
         issue.attempt = started.attempt.get().get();
         issue.verifiers.extend(verifier);
+        issue.ran.entry(step).or_default().extend(runner);
         issue.items_due = started
             .items_due
             .as_ref()
@@ -712,16 +746,13 @@ impl State {
         }
     }
 
-    /// R89: in each lane of the sprint that lists the issue, once no issue occupies the lane,
+    /// R89: in each lane (of the sprint, or of an area without one) that lists the issue, once no issue occupies the lane,
     /// `lane_yielded` of the first yielding issue of the lane, by issue number, is cleared. The
     /// scan reads every lane of the sprint once to find those that list the issue, then the
     /// issues of those lanes: linear in the size of the sprint, for each event of an issue.
     fn yielded_lanes_freed(&mut self, number: IssueNumber) {
-        let Some(sprint) = self.plan.sprint.as_ref() else {
-            return;
-        };
         let mut freed = Vec::new();
-        for lane in sprint.lanes.iter().filter(|l| l.issues.contains(&number)) {
+        for lane in lanes(self).iter().filter(|l| l.issues.contains(&number)) {
             let occupied = lane_occupied(self, lane, None);
             let first = lane
                 .issues

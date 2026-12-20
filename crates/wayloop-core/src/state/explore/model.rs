@@ -469,6 +469,7 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         | SelectorId::MergedAtRecordedHead
         | SelectorId::HeadNotInHeads
         | SelectorId::ResumesFromBase
+        | SelectorId::WithoutPullRequest
         | SelectorId::ReopensAtANewHead => &[Dim::Heads],
         SelectorId::DispatchIsOpen => &[Dim::Dispatch],
         SelectorId::AtPullRequest

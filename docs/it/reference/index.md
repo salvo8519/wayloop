@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 026d964bafea
+source_hash: 9395b7e6c779
 ---
 # Riferimento
 
@@ -89,6 +89,9 @@ Ogni modifica di una versione rilasciata di un contratto di evento è una nuova 
 quando è additiva, perché un motore precedente rifiuta un membro che non conosce. I codici di
 errore portati dagli eventi, e quelli delle guardie della macchina a stati, sono in
 [Codici di errore del ledger e della macchina a stati](errors.md).
+
+Un elemento di tipo task di `plan_observed` porta il suo `title`, obbligatorio, come lo dà il
+tracker: il motore ne deriva il branch del claim del task, mai dal claim.
 
 L'identificativo di una voce di una checklist è nel formato con nome `item-id`, `C` e un numero
 da 1 a 4294967295 senza zeri iniziali, e gli elenchi di identificativi sono ordinati per quel

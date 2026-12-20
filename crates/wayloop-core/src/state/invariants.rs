@@ -173,7 +173,7 @@ impl State {
                 }
             }
         }
-        for lane in self.plan.sprint.iter().flat_map(|s| s.lanes.iter()) {
+        for lane in &super::view::lanes(self) {
             let occupying = lane
                 .issues
                 .iter()

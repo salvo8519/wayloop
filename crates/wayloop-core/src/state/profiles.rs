@@ -144,7 +144,7 @@ pub fn classes() -> impl Iterator<Item = GateClass> {
 /// Whether the entry of an override names `class`: its kind, and for `merge` a tier of its
 /// `tiers`, for `question` a category of its `categories`. No entry names the question of a task
 /// with no coverage unit (I46), which an override naming `needs_validation` never names (R52).
-fn names(entry: &GateOverride, class: GateClass) -> bool {
+pub(crate) fn names(entry: &GateOverride, class: GateClass) -> bool {
     match class {
         GateClass::Kind(kind) => entry.kind == kind,
         GateClass::Merge(tier) => {
@@ -190,7 +190,7 @@ pub fn effective_set(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
 
     use wayloop_schemas::event::machine::GateOverride;
@@ -200,7 +200,7 @@ mod tests {
     use super::{Decision, FLOOR, GateClass, PROFILES, classes, effective_set};
     use crate::test_support::subset;
 
-    fn merge(tiers: &[RiskTier]) -> GateOverride {
+    pub(crate) fn merge(tiers: &[RiskTier]) -> GateOverride {
         GateOverride {
             kind: GateKind::Merge,
             tiers: Some(SortedSet::new(tiers.to_vec()).unwrap()),
@@ -208,7 +208,7 @@ mod tests {
         }
     }
 
-    fn question(categories: &[QuestionCategory]) -> GateOverride {
+    pub(crate) fn question(categories: &[QuestionCategory]) -> GateOverride {
         GateOverride {
             kind: GateKind::Question,
             tiers: None,
@@ -216,7 +216,7 @@ mod tests {
         }
     }
 
-    fn kind(kind: GateKind) -> GateOverride {
+    pub(crate) fn kind(kind: GateKind) -> GateOverride {
         GateOverride {
             kind,
             tiers: None,

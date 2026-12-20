@@ -1,0 +1,787 @@
+//! The conformance of `decide` and `apply` to the explored model (plan rule 10, Conformance;
+//! tasks T6a to T7c): on the sequences that the actors of the explorer produce, `decide` on the
+//! state, then `apply` of its events, then the projection of the state equals the view that the
+//! model step gives for the same input, and the events recorded are those of the model step.
+//!
+//! The search runs breadth first from seed states on the state of the engine, not on the model:
+//! at each state reached, every action of the environment of the explorer ([`actions`]) is
+//! realised as a concrete input and decided. An action whose row is not built yet ends its
+//! sequence; the rows built so far are those of [`BUILT`](super::super::decide::BUILT), and the
+//! tasks that follow extend the set. Two checks per action:
+//!
+//! - the realised input means what the action of the explorer means: the selection of the core
+//!   gives the same outcome on the projection of the realised input as on the view of the action;
+//! - for a row, `decide` then `apply` give the projection that the model step gives on the
+//!   projection of the state before, and the events in the order of the model step; for a
+//!   refusal, `decide` refuses with the codes of the selection, in order, and records nothing.
+//!
+//! The seeds are states that the rows of later tasks reach, recorded with the events those rows
+//! record: an issue released after its claim (I2), and an issue at `counter_review` after its
+//! `reanalysis`, below and at the limit of turns (I3, I4). Every observation of the environment is
+//! also realised with an `external_id` already recorded (I0).
+
+use std::collections::BTreeSet;
+
+use wayloop_schemas::IssueStep;
+use wayloop_schemas::event::machine::InputName;
+use wayloop_schemas::event::{Event, EventKind, EventPayload};
+use wayloop_schemas::time::Timestamp;
+use wayloop_schemas::value::{ActorId, IssueNumber};
+
+use super::super::apply::apply;
+use super::super::config::LimitKey;
+use super::super::decide::tests::{
+    ISSUE, Ledger, SESSION_A, SESSION_B, at, at_counter_review, claim, command, number, ready,
+    recorded_observation, release,
+};
+use super::super::decide::{BUILT, Input, Request, decide};
+use super::super::model::State;
+use super::super::selection::{Outcome, evaluate};
+use super::super::transitions::{InputClass, InputKind, Record, Source, TransitionId};
+use super::super::view::{IssueView, project_input, view_of};
+use super::environment::{Action, World, actions};
+use super::step::{Defect, step};
+use crate::ErrorReport;
+
+/// The decision under test: `decide`, or a decision with a planted defect.
+type Decider = fn(&State, &Input, &Timestamp) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>>;
+
+/// What the conformance search found.
+#[derive(Debug, Default)]
+struct Report {
+    /// The distinct states of the engine expanded.
+    states: usize,
+    /// The actions decided and compared.
+    checked: usize,
+    /// The rows taken, each once.
+    rows: BTreeSet<TransitionId>,
+    /// The refusals compared.
+    refusals: usize,
+    /// The differences, each with the sequence of inputs that reaches it.
+    failures: Vec<String>,
+}
+
+/// A seed: a ledger, and the session from which its commands are sent.
+struct Seed {
+    ledger: Ledger,
+    session: &'static str,
+}
+
+/// The seeds of the search.
+fn seeds() -> Vec<Seed> {
+    let mut released = ready();
+    let first = claim(&mut released, SESSION_A);
+    for event in decide(&released.state, &first, &at()).unwrap_or_default() {
+        released.state = apply(released.state.clone(), &event);
+        released.events.push(event);
+    }
+    release(&mut released);
+    released.session(SESSION_B, "agent-2", "codex");
+    vec![
+        Seed {
+            ledger: ready(),
+            session: SESSION_A,
+        },
+        Seed {
+            ledger: released,
+            session: SESSION_B,
+        },
+        Seed {
+            ledger: at_counter_review(&[]),
+            session: SESSION_A,
+        },
+        Seed {
+            ledger: at_counter_review(&[(LimitKey::TurnsPerIssue, 1)]),
+            session: SESSION_A,
+        },
+    ]
+}
+
+/// The concrete input of an action of the explorer in `ledger`, sent from `session`; none for an
+/// action that the rows built so far do not take as an input of its own name.
+fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input> {
+    let Action::Input(InputKind::Input(name), view) = action else {
+        return None;
+    };
+    match super::super::transitions::class(*name) {
+        InputClass::Command if *name == InputName::ClaimRequested => Some(claim(ledger, session)),
+        InputClass::Command if *name == InputName::StepRequested => {
+            let verifier = match view.step {
+                Some(IssueStep::CounterReview | IssueStep::Review) => {
+                    Some(wayloop_schemas::event::checklist::AgentIdentity {
+                        executor: wayloop_schemas::value::ExecutorName::new("codex"),
+                        holder: ActorId::new("agent-9"),
+                    })
+                }
+                Some(_) | None => None,
+            };
+            let request = Request {
+                step: view.step,
+                verifier,
+                ..Request::default()
+            };
+            Some(command(ledger, *name, session, request))
+        }
+        InputClass::Command | InputClass::Result => None,
+        InputClass::Observation => Some(recorded_observation(*name)),
+    }
+}
+
+/// Whether the kinds `found` are the events of the model step `expected`, in order: an event
+/// the model records once, and a group the model does not hold (the artifact transitions) as any
+/// number of `artifact_status_changed`.
+fn same_events(expected: &[super::step::Leaf], found: &[EventKind]) -> bool {
+    let changed = <wayloop_schemas::event::machine::ArtifactStatusChanged as wayloop_schemas::event::Payload>::KIND;
+    let mut rest = found;
+    for leaf in expected {
+        match &leaf.event {
+            Some(kind) => match rest.split_first() {
+                Some((first, tail)) if first == kind => rest = tail,
+                Some(_) | None => return false,
+            },
+            None if *leaf.record == Record::ArtifactTransitions => {
+                while let Some((first, tail)) = rest.split_first() {
+                    if *first != changed {
+                        break;
+                    }
+                    rest = tail;
+                }
+            }
+            None => return false,
+        }
+    }
+    rest.is_empty()
+}
+
+/// The view `found` with the counters of `model` where the model step leaves them to the search
+/// (plan rule 10, Model): a counter that the input grew, a turn of an executor step or a counter
+/// effect of the row, may stand at its limit or below it; every other counter is compared.
+fn counters_left_to_the_search(
+    mut found: IssueView,
+    model: &super::step::Step,
+    input: &Input,
+) -> IssueView {
+    use super::super::transitions::{Effect, counts_a_turn};
+    let turn = model.applied.iter().any(|a| a.row.id == TransitionId::I3)
+        && input.request.step.is_some_and(counts_a_turn);
+    let expected = model.model.counters;
+    let c = &mut found.counters;
+    if turn {
+        c.turns_at_limit = expected.turns_at_limit;
+    }
+    if model.counted.contains(&Effect::AttemptPlusOne) {
+        c.attempts_at_limit = expected.attempts_at_limit;
+    }
+    if model.counted.contains(&Effect::RetriesPlusOne) {
+        c.retries_at_limit = expected.retries_at_limit;
+    }
+    if model.counted.contains(&Effect::AgentQuestionsPlusOne) {
+        c.agent_questions_at_limit = expected.agent_questions_at_limit;
+    }
+    found
+}
+
+/// The counters of the issue that `decide` and `apply` grew otherwise than the model step counts
+/// them: one turn for a dispatch of an executor step, one attempt, retry or question for each
+/// counter effect of the row; none when they agree.
+fn counters_grown(
+    before: &super::super::model::Issue,
+    after: &super::super::model::Issue,
+    model: &super::step::Step,
+    input: &Input,
+) -> Option<String> {
+    use super::super::transitions::{Effect, counts_a_turn};
+    let turn = model.applied.iter().any(|a| a.row.id == TransitionId::I3)
+        && input.request.step.is_some_and(counts_a_turn);
+    let counted = |effect: Effect| u64::from(model.counted.contains(&effect));
+    let expected = [
+        ("turns", before.turns + u64::from(turn), after.turns),
+        (
+            "attempt",
+            before.attempt + counted(Effect::AttemptPlusOne),
+            after.attempt,
+        ),
+        (
+            "retries",
+            before.retries + counted(Effect::RetriesPlusOne),
+            after.retries,
+        ),
+        (
+            "agent_questions",
+            before.agent_questions + counted(Effect::AgentQuestionsPlusOne),
+            after.agent_questions,
+        ),
+    ];
+    expected
+        .iter()
+        .find(|(_, want, got)| want != got)
+        .map(|(name, want, got)| format!("{name} is {got}, the model counts {want}"))
+}
+
+/// The search of conformance from every seed, with `decider`, to `depth` inputs.
+fn conform(decider: Decider, depth: usize) -> Report {
+    let mut report = Report::default();
+    let mut seen: BTreeSet<IssueView> = BTreeSet::new();
+    for seed in seeds() {
+        let mut frontier: Vec<(Ledger, Vec<String>)> = vec![(seed.ledger, Vec::new())];
+        for _ in 0..depth {
+            let mut next = Vec::new();
+            for (mut ledger, path) in frontier {
+                let n = number(ISSUE);
+                let Some(view) = ledger.state.view(n) else {
+                    continue;
+                };
+                if !seen.insert(view.clone()) {
+                    continue;
+                }
+                report.states += 1;
+                let world = World {
+                    model: view.clone(),
+                    remote: None,
+                    ci_ran: BTreeSet::new(),
+                    reported: [None; 2],
+                };
+                for action in actions(&world, Defect::None) {
+                    let Some(input) = realise(&mut ledger, seed.session, &action) else {
+                        continue;
+                    };
+                    let mut path = path.clone();
+                    path.push(input.name.id().to_owned());
+                    if let Some(reached) =
+                        check(decider, &ledger, &input, &action, &mut report, &path)
+                    {
+                        next.push((reached, path));
+                    }
+                }
+            }
+            frontier = next;
+        }
+    }
+    report
+}
+
+/// The two checks of one action in `ledger`; the ledger reached when a built row applied.
+fn check(
+    decider: Decider,
+    ledger: &Ledger,
+    input: &Input,
+    action: &Action,
+    report: &mut Report,
+    path: &[String],
+) -> Option<Ledger> {
+    let n: IssueNumber = number(ISSUE);
+    let issue = ledger.state.issues.get(&n)?.clone();
+    let view = view_of(&ledger.state, n, &issue);
+    let realised = project_input(&ledger.state, input, &issue);
+    let source = Source::Issue(view.state);
+    let on = InputKind::Input(input.name);
+    let found = evaluate(source, on, &view, &realised);
+    let Action::Input(_, explored) = action else {
+        return None;
+    };
+    let mut explored = explored.clone();
+    explored.external_id_recorded = realised.external_id_recorded;
+    let meant = evaluate(source, on, &view, &explored);
+    if found != meant {
+        note(
+            report,
+            path,
+            &format!("the realised input selects {found:?}, the action {meant:?}"),
+        );
+        return None;
+    }
+    match found {
+        Outcome::Row(id) if BUILT.contains(&id) => {
+            let Some(model) = step(source, on, &view, &realised) else {
+                note(
+                    report,
+                    path,
+                    &format!("the model step takes no row for {id:?}"),
+                );
+                return None;
+            };
+            let events = match decider(&ledger.state, input, &at()) {
+                Ok(events) => events,
+                Err(refusal) => {
+                    note(
+                        report,
+                        path,
+                        &format!("decide refused the row {id:?}: {refusal:?}"),
+                    );
+                    return None;
+                }
+            };
+            report.checked += 1;
+            report.rows.insert(id);
+            let kinds: Vec<EventKind> = events.iter().map(|e| e.kind.clone()).collect();
+            if !same_events(&model.records, &kinds) {
+                note(
+                    report,
+                    path,
+                    &format!("{id:?} recorded {kinds:?}, the model {:?}", model.records),
+                );
+            }
+            let state = events.iter().fold(ledger.state.clone(), apply);
+            if let Some(grown) = counters_grown(&issue, state.issues.get(&n)?, &model, input) {
+                note(report, path, &format!("{id:?}: {grown}"));
+            }
+            let after = state.view(n)?;
+            if counters_left_to_the_search(after, &model, input) != model.model {
+                note(
+                    report,
+                    path,
+                    &format!("{id:?}: the projection after apply differs from the model step"),
+                );
+            }
+            let mut events_after = ledger.events.clone();
+            events_after.extend(events);
+            Some(Ledger {
+                state,
+                commands: ledger.commands,
+                events: events_after,
+            })
+        }
+        Outcome::Refused(codes)
+            if super::super::transitions::class(input.name) == InputClass::Command =>
+        {
+            check_refusal(decider, ledger, input, &codes, report, path);
+            None
+        }
+        Outcome::Row(_)
+        | Outcome::Refused(_)
+        | Outcome::Rejected { .. }
+        | Outcome::Ignored(_)
+        | Outcome::Reconciliation
+        | Outcome::Unselected
+        | Outcome::NotApplicable
+        | Outcome::Ambiguous(_) => None,
+    }
+}
+
+/// The check of a command that the table refuses: `decide` refuses it with the codes of the
+/// selection, in order.
+fn check_refusal(
+    decider: Decider,
+    ledger: &Ledger,
+    input: &Input,
+    codes: &[crate::Code],
+    report: &mut Report,
+    path: &[String],
+) {
+    report.checked += 1;
+    report.refusals += 1;
+    match decider(&ledger.state, input, &at()) {
+        Ok(_) => note(
+            report,
+            path,
+            &format!("decide accepted an input the table refuses with {codes:?}"),
+        ),
+        Err(refusal) => {
+            let given: Vec<_> = refusal.errors().map(|e| e.code().clone()).collect();
+            if given != codes {
+                note(
+                    report,
+                    path,
+                    &format!("decide refused with {given:?}, the table with {codes:?}"),
+                );
+            }
+        }
+    }
+}
+
+/// Records the difference `what` with the sequence `path` that reaches it.
+fn note(report: &mut Report, path: &[String], what: &str) {
+    report.failures.push(format!("{what} after {path:?}"));
+}
+
+/// The depth of the search: deep enough for every built row from every seed.
+const DEPTH: usize = 4;
+
+#[test]
+fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
+    let report = conform(decide, DEPTH);
+    assert_eq!(report.failures, Vec::<String>::new());
+    let built: BTreeSet<TransitionId> = BUILT.iter().copied().collect();
+    assert_eq!(report.rows, built, "every built row is taken");
+    assert!(report.refusals > 0);
+    // The measure of the search, kept here so that a change of the coverage is seen: the
+    // distinct states expanded, the inputs compared and the refusals among them.
+    assert_eq!(
+        (report.states, report.checked, report.refusals),
+        (8, 47, 10)
+    );
+}
+
+/// `decide` with a planted defect: the last event of a claim is not recorded.
+fn drops_the_last_event(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
+    let mut events = decide(state, input, at)?;
+    if input.name == InputName::ClaimRequested {
+        events.pop();
+    }
+    Ok(events)
+}
+
+#[test]
+fn the_conformance_fails_on_a_planted_defect() {
+    let report = conform(drops_the_last_event, DEPTH);
+    assert_ne!(report.failures, Vec::<String>::new());
+}
+
+#[test]
+fn the_genesis_conforms_to_the_initial_world_of_the_explorer() {
+    // The state after `genesis` of the default configuration, the plan and an open session: the
+    // facts of the initial world that the configuration and the plan give, under the effective
+    // set that the default of R53 records (the merge of the tier `small` waived).
+    let ledger = ready();
+    let Some(found) = ledger.state.view(number(ISSUE)) else {
+        panic!("the plan lists the issue of the tests");
+    };
+    let gates = super::model::PERSON_GATES
+        .iter()
+        .position(|set| *set == found.person_gates);
+    assert_eq!(
+        gates,
+        Some(1),
+        "the default of R53 is a configuration of plan rule 10"
+    );
+    let initial = super::search::Configuration {
+        gates: 1,
+        tier: found.tier,
+        checks: false,
+        no_coverage_unit: false,
+        security_sensitive: false,
+    }
+    .initial()
+    .model;
+    assert_eq!(found.state, initial.state);
+    assert_eq!(found.checked_out, initial.checked_out);
+    assert_eq!(found.dispatch_open, initial.dispatch_open);
+    assert_eq!(found.holds, initial.holds);
+    assert_eq!(found.counters, initial.counters);
+    assert_eq!(found.readiness, initial.readiness);
+    assert_eq!(found.budget_available, initial.budget_available);
+    assert_eq!(found.no_coverage_unit, initial.no_coverage_unit);
+}
+
+/// The facts of an issue that the rows built so far read or change, on which the realised state
+/// and the explored world are compared (plan rule 10, Conformance).
+fn facts(v: &IssueView) -> impl PartialEq + std::fmt::Debug {
+    (
+        (v.state, v.checked_out, v.dispatch_open, v.holds.clone()),
+        (
+            v.pull_request.is_some(),
+            v.closed_pull_request.is_some(),
+            v.verified_head,
+            v.changed_paths_at,
+        ),
+        (v.items.clone(), v.items_due.clone(), v.counters),
+        (v.base_moved, v.awaited_lane, v.no_coverage_unit),
+        (v.readiness, v.budget_available, v.person_gates.clone()),
+    )
+}
+
+/// The ledger of `configuration` of plan rule 10 at `open`: its policy (the effective set, the
+/// tier of the area, the required checks) recorded by `genesis`, the plan and the session A.
+fn base(configuration: &super::search::Configuration) -> Ledger {
+    use super::super::decide::tests::{configuration as with_limits, items, ledger_of};
+    let mut c = with_limits(&[]);
+    if configuration.gates == 0 {
+        c.policy.waived_gates = Some(Vec::new());
+    }
+    if let Some(area) = c.policy.areas.first_mut() {
+        area.tier = configuration.tier;
+    }
+    if configuration.checks {
+        c.policy.required_checks = vec![
+            wayloop_schemas::value::ToolName::new("docs"),
+            wayloop_schemas::value::ToolName::new("rust"),
+        ];
+    }
+    ledger_of(&c, &items())
+}
+
+/// The state of `base` with the issue in the facts of `world` that the built rows read, set
+/// field by field; the plan, the policy and the sessions of `base` unchanged.
+fn realise_world(base: &Ledger, world: &World) -> Ledger {
+    use super::super::model::{ChangedPaths, Checkout, Checks, Dispatch, Hold, MergeGate};
+    use super::super::rules::Cycle;
+    let v = &world.model;
+    let mut ledger = Ledger {
+        state: base.state.clone(),
+        commands: base.commands,
+        events: Vec::new(),
+    };
+    let required = ledger.state.required_checks();
+    let checks = |conclusions: &[Option<wayloop_schemas::event::kinds::CheckConclusion>]| {
+        required
+            .iter()
+            .zip(conclusions)
+            .filter_map(|(name, c)| c.map(|c| (name.clone(), c)))
+            .collect::<Checks>()
+    };
+    let Some(limits) = ledger.state.settings.as_ref().map(|s| s.limits.clone()) else {
+        return ledger;
+    };
+    let Some(issue) = ledger.state.issues.get_mut(&number(ISSUE)) else {
+        return ledger;
+    };
+    issue.enter(v.state);
+    if v.checked_out {
+        issue.stage.set_checkout(Some(Checkout {
+            holder: ActorId::new("agent-1"),
+            session: Some(wayloop_schemas::value::SessionId::new(SESSION_A)),
+            executor: wayloop_schemas::value::ExecutorName::new("claude"),
+            branch: wayloop_schemas::value::ToolName::new("feat/12-record-a-time-entry"),
+            worktree: wayloop_schemas::value::ToolName::new("wayloop-12"),
+        }));
+    }
+    if let (true, Some(step)) = (v.dispatch_open, v.step()) {
+        let hash = wayloop_schemas::hash::Sha256::from_digest(&[7; 32]);
+        issue.stage.set_dispatch(Dispatch {
+            at: wayloop_schemas::hash::DispatchRef::new(hash),
+            step,
+            lens: None,
+            session: Some(wayloop_schemas::value::SessionId::new(SESSION_A)),
+        });
+    }
+    for reason in &v.holds {
+        issue.holds.insert((*reason, None), Hold { code: None });
+    }
+    issue.turns = if v.counters.turns_at_limit {
+        limits.turns_per_issue.get().get()
+    } else {
+        0
+    };
+    issue.attempt = if v.counters.attempts_at_limit {
+        limits.attempts.get().get()
+    } else {
+        1
+    };
+    issue.retries = if v.counters.retries_at_limit {
+        limits.executor_retries.get()
+    } else {
+        0
+    };
+    issue.agent_questions = if v.counters.agent_questions_at_limit {
+        limits.questions_per_issue.get()
+    } else {
+        0
+    };
+    issue.base_moved = v.base_moved;
+    issue.awaited_lane = v
+        .awaited_lane
+        .then(|| wayloop_schemas::value::ToolName::new("core"));
+    realise_heads(issue, v, &checks);
+    issue.verified_head = v.verified_head;
+    issue.changed_paths = v.changed_paths_at.map(|head| ChangedPaths {
+        head,
+        paths: BTreeSet::from([wayloop_schemas::value::ProjectPath::new("src/lib.rs")]),
+    });
+    issue.checks = checks(&v.checks);
+    issue.items = v.items.clone();
+    issue.item_checks = vec![None; v.items.len()];
+    issue.items_due = v.items_due.clone();
+    issue.pull_request_pass_completed = v.pull_request_pass_completed;
+    if v.merge_gate_passed {
+        issue.merge_gate = MergeGate::Passed;
+    }
+    if v.no_coverage_unit {
+        ledger.state.plan.units.clear();
+    }
+    ledger
+}
+
+/// The pull request of the world, recorded or kept, and every head the world names, met by the
+/// issue in the order of their indices.
+fn realise_heads(
+    issue: &mut super::super::model::Issue,
+    v: &IssueView,
+    checks: &dyn Fn(
+        &[Option<wayloop_schemas::event::kinds::CheckConclusion>],
+    ) -> super::super::model::Checks,
+) {
+    use super::super::model::{ClosedPullRequest, PullRequest};
+    let mut heads: BTreeSet<super::super::view::Head> = BTreeSet::new();
+    heads.extend(v.verified_head);
+    heads.extend(v.changed_paths_at);
+    let pull_request = |pr: &super::super::view::PullRequestView| PullRequest {
+        number: wayloop_schemas::value::PullRequestNumber::new(
+            core::num::NonZeroU64::MIN.saturating_add(30),
+        ),
+        head: pr.head,
+        heads: pr.heads.iter().copied().collect(),
+        head_pending: pr.head_pending,
+        seen_checks: std::collections::BTreeMap::new(),
+    };
+    if let Some(pr) = &v.pull_request {
+        heads.extend(pr.heads.iter().copied());
+        issue.pull_request = Some(pull_request(pr));
+    }
+    if let Some(closed) = &v.closed_pull_request {
+        heads.extend(closed.pull_request.heads.iter().copied());
+        issue.closed_pull_request = Some(ClosedPullRequest {
+            pull_request: pull_request(&closed.pull_request),
+            checks: checks(&closed.checks),
+        });
+    }
+    let last = heads.iter().map(|h| h.0).max().unwrap_or(0);
+    for n in 0..=last {
+        let sha = wayloop_schemas::hash::CommitSha::parse(&format!("{n:040x}"));
+        if let Some(sha) = sha {
+            let _head = issue.head_of(&sha);
+        }
+    }
+}
+
+/// What the conformance on the explored worlds found.
+#[derive(Debug, Default)]
+struct Breadth {
+    /// The distinct worlds of the search, every configuration.
+    worlds: usize,
+    /// The worlds whose realised state projects to the facts of the world.
+    realised: usize,
+    /// The worlds that the state of the engine cannot hold, by the first fact that differs.
+    unrealisable: std::collections::BTreeMap<String, usize>,
+    /// The inputs compared, and the rows among them.
+    report: Report,
+    /// The configurations of genesis compared.
+    geneses: usize,
+    /// The claims of a task without a coverage unit, which R73 refuses and the model accepts,
+    /// compared with R73 (#485).
+    claims_by_r73: usize,
+}
+
+/// The conformance on the worlds of the breadth-first search of the explorer, to `depth`, under
+/// every configuration of plan rule 10: each world is realised as a state of the engine, and every
+/// action of its environment whose row is built, or that a command the table refuses, is checked.
+fn breadth(depth: u32) -> Breadth {
+    let mut out = Breadth::default();
+    for configuration in super::search::Configuration::all() {
+        let base = base(&configuration);
+        out.geneses += 1;
+        let initial = configuration.initial();
+        let mut seen: BTreeSet<World> = BTreeSet::from([initial.clone()]);
+        let mut frontier = vec![initial];
+        for level in 0..=depth {
+            let mut next = Vec::new();
+            for world in frontier {
+                out.worlds += 1;
+                let all = actions(&world, Defect::None);
+                if level < depth {
+                    for action in &all {
+                        for s in super::search::successors(&world, action, Defect::None) {
+                            if seen.insert(s.world.clone()) {
+                                next.push(s.world);
+                            }
+                        }
+                    }
+                }
+                check_world(&base, &world, &all, &mut out);
+            }
+            frontier = next;
+        }
+    }
+    out
+}
+
+/// The checks of one world: realised, then every action whose outcome the built rows decide.
+fn check_world(base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) {
+    let mut ledger = realise_world(base, world);
+    let Some(found) = ledger.state.view(number(ISSUE)) else {
+        return;
+    };
+    // A task without a coverage unit is not ready under R73, while the model keeps the readiness
+    // of the plan apart from it (#485: the model will make the loss of the units a fact after the
+    // claim): such a world is compared without its readiness, and its claims, which readiness
+    // decides, are compared with R73: `decide` refuses each with `entry_checklist_incomplete`
+    // (counted in `claims_by_r73`).
+    let masked = |v: &IssueView| {
+        let mut v = v.clone();
+        if world.model.no_coverage_unit {
+            v.readiness = world.model.readiness;
+        }
+        v
+    };
+    if facts(&masked(&found)) != facts(&world.model) {
+        let key = format!("{:?}", first_difference(&found, &world.model));
+        *out.unrealisable.entry(key).or_default() += 1;
+        return;
+    }
+    out.realised += 1;
+    let path = [format!("{:?}", world.model.state)];
+    for action in all {
+        let Some(input) = realise(&mut ledger, SESSION_A, action) else {
+            continue;
+        };
+        if world.model.no_coverage_unit && input.name == InputName::ClaimRequested {
+            out.claims_by_r73 += 1;
+            let codes: Vec<String> = match decide(&ledger.state, &input, &at()) {
+                Ok(_) => Vec::new(),
+                Err(report) => report.errors().map(|e| e.code().id().to_owned()).collect(),
+            };
+            let incomplete = super::super::guards::GuardId::EntryChecklistComplete.code();
+            if !codes.iter().any(|c| c == incomplete.id()) {
+                note(
+                    &mut out.report,
+                    &path,
+                    &format!("a claim of a task without a coverage unit gave {codes:?}"),
+                );
+            }
+            continue;
+        }
+        let _reached = check(decide, &ledger, &input, action, &mut out.report, &path);
+    }
+}
+
+/// The name of the first fact of the compared facts in which `a` and `b` differ.
+fn first_difference(a: &IssueView, b: &IssueView) -> &'static str {
+    if a.readiness != b.readiness || a.no_coverage_unit != b.no_coverage_unit {
+        "readiness"
+    } else if a.person_gates != b.person_gates {
+        "person_gates"
+    } else if a.counters != b.counters {
+        "counters"
+    } else if a.items != b.items || a.items_due != b.items_due {
+        "items"
+    } else {
+        "cycle"
+    }
+}
+
+/// The depth of the breadth-first search of the conformance, bounded so that the test stays within
+/// about a minute in a release build (`uv run just explore`).
+const BREADTH_DEPTH: u32 = 8;
+
+#[test]
+#[ignore = "the search of every configuration runs in a release build: uv run just explore"]
+fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
+    let found = breadth(BREADTH_DEPTH);
+    assert_eq!(found.report.failures, Vec::<String>::new());
+    let built: BTreeSet<TransitionId> = BUILT.iter().copied().collect();
+    assert_eq!(found.report.rows, built, "every built row is taken");
+    assert_eq!(
+        (
+            found.geneses,
+            found.worlds,
+            found.realised,
+            found.report.checked,
+            found.report.refusals,
+            found.claims_by_r73,
+            format!("{:?}", found.unrealisable),
+        ),
+        // Measured on 2026-12-20: 34.5 seconds in a release build at depth 8, 74.6 at depth 9.
+        (
+            32,
+            145_184,
+            145_184,
+            1_435_120,
+            200_832,
+            70_240,
+            "{}".to_owned()
+        ),
+    );
+}
