@@ -397,7 +397,7 @@ impl State {
                 if matches!(event.payload, EventPayload::LeaseRenewed(_)) => {}
             Some(Cause::Command { input_hash }) => {
                 self.commands
-                    .entry(input_hash.clone())
+                    .entry((input_hash.clone(), event.session.clone()))
                     .and_modify(|caused| caused.last = event.seq)
                     .or_insert(Caused {
                         first: event.seq,

@@ -235,7 +235,12 @@ impl<'s, S: Storage> Writer<'s, S> {
         };
         let state = self.loader.loaded().state();
         if let Some(command) = engine.command() {
-            if let Some(caused) = retry::recorded(state, command.name, &command.input_hash) {
+            if let Some(caused) = retry::recorded(
+                state,
+                command.name,
+                command.session.as_ref(),
+                &command.input_hash,
+            ) {
                 return Ok(Written {
                     outcome: Outcome::Retried(caused),
                     due,

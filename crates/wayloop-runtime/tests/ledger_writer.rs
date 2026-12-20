@@ -232,7 +232,7 @@ fn an_input_is_appended_flushed_and_folded() {
             .loaded()
             .state()
             .commands
-            .get(&hash(1))
+            .get(&(hash(1), Some(SessionId::new(SESSION))))
             .map(|c| c.first),
         Some(Seq::new(24))
     );
@@ -306,6 +306,37 @@ fn ac14_the_revision_is_stale_only_for_events_of_the_subject_of_the_command() {
     let stale = w.write(&ts(NOW), &claim(22, 13, &read)).unwrap();
     assert_eq!(codes(refused(&stale)), [("revision_stale", Reason::Stale)]);
     assert_eq!(ledger_files(&memory), before);
+}
+
+#[test]
+fn the_same_command_from_another_session_is_not_a_retry() {
+    let memory = valid();
+    let mut w = writer(&memory);
+    w.write(&ts(NOW), &end(1, None)).unwrap();
+    // The same `input_hash`, sent by another session, records its own event.
+    let other_session = "session-5b0c7a1e-2027-01-16-07";
+    let mut draft = ended(&hash(1));
+    draft.insert("session".to_owned(), other_session.into());
+    let other = Fake {
+        command: Some(Command {
+            session: Some(SessionId::new(other_session)),
+            ..command(InputName::SessionEndRequested, &hash(1), None)
+        }),
+        events: vec![draft],
+        ..Fake::default()
+    };
+    let written = w.write(&ts(NOW), &other).unwrap();
+    assert!(
+        matches!(written.outcome, Outcome::Appended(_)),
+        "{written:?}"
+    );
+    assert_eq!(caused_by(&memory, 1), 2);
+    // Each session's retry is answered from its own event.
+    let again = w.write(&ts(NOW), &other).unwrap();
+    assert!(
+        matches!(again.outcome, Outcome::Retried(c) if c.first == Seq::new(25)),
+        "{again:?}"
+    );
 }
 
 #[test]

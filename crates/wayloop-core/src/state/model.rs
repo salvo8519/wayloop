@@ -584,8 +584,10 @@ pub struct State {
     pub issues: BTreeMap<IssueNumber, Issue>,
     /// The recorded `external_id` values; it grows with the ledger (counter-review item 63).
     pub external_ids: BTreeSet<ExternalId>,
-    /// The events each command caused, by the `input_hash` of the command (SPEC-0003 R52).
-    pub commands: BTreeMap<Sha256, Caused>,
+    /// The events each command caused, by the `input_hash` of the command and the session of
+    /// its events, none for a command without a session (SPEC-0003 R52): one command sent by two
+    /// sessions has one entry in each.
+    pub commands: BTreeMap<(Sha256, Option<SessionId>), Caused>,
     /// The budget scopes exhausted, as the pair of their kind and their identifier.
     pub exhausted: BTreeSet<(String, String)>,
     /// `unassigned_provider_tokens`: the provider tokens recorded with no budget scope; always
