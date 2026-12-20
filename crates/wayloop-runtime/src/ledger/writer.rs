@@ -25,6 +25,7 @@ use wayloop_core::ledger::load::repair;
 use wayloop_core::ledger::verify::{Chain, EventSchemas, TornTail};
 use wayloop_core::ledger::{LINE_LIMIT_BYTES, clock, locked, missing, retry};
 use wayloop_core::state::model::{Caused, State};
+use wayloop_core::state::revision;
 use wayloop_core::{Error, ErrorReport};
 use wayloop_schemas::event::Seq;
 use wayloop_schemas::event::machine::InputName;
@@ -53,11 +54,27 @@ pub struct Command {
     pub expected_revision: Option<Revision>,
 }
 
-/// The check of the expected revision of a command under the lock (R19; SPEC-0002 R41, section
-/// Revisions): the refusal `revision_stale` of a stale revision, none otherwise. It is one
-/// function of the core, `wayloop_core::state::revision::stale`, which task T6a (#48) adds; the
-/// writer calls it once, after the retry check and before the command is decided.
-pub type RevisionCheck = fn(&State, &Command) -> Option<Error>;
+/// The check of the expected revision of `command` under the lock (R19; SPEC-0002 R41, section
+/// Revisions): the refusal `revision_stale` of a stale revision, none otherwise. It is the one
+/// function of the core, [`revision::stale`], which the writer calls after the retry check of
+/// R52 and before the command is decided, on the state that holds every event appended by any
+/// process and the events due.
+///
+/// `decide` of the core calls the same function again as its first step, so that a decision
+/// taken outside the writer (the explorer, the conformance tests) keeps the rule. The second call
+/// finds the same answer on the same state and costs two lookups in maps built once; the writer
+/// keeps its own call so that the order of SPEC-0003, One writer and concurrency (the retry, then
+/// the revision, then the decision) is visible here and does not depend on the internals of
+/// `decide` (#50, decided by the maintainer on 2026-12-20).
+fn stale(state: &State, command: &Command) -> Option<Error> {
+    revision::stale(
+        state,
+        command.name,
+        command.issue,
+        command.session.as_ref(),
+        command.expected_revision.as_ref(),
+    )
+}
 
 /// The decisions of the core that the writer asks under its lock, for one input.
 pub trait Engine {
@@ -96,8 +113,6 @@ pub struct Options {
     /// How long the writer waits for the lock before it fails with `ledger_locked`
     /// (`lock_timeout_seconds`).
     pub lock_timeout: Duration,
-    /// The check of the expected revision (R19).
-    pub revision: RevisionCheck,
 }
 
 /// The first and the last event of one append.
@@ -227,7 +242,7 @@ impl<'s, S: Storage> Writer<'s, S> {
                     warnings,
                 });
             }
-            if let Some(stale) = (self.options.revision)(state, command) {
+            if let Some(stale) = stale(state, command) {
                 return Ok(refused(ErrorReport::single(stale), due, warnings));
             }
         }

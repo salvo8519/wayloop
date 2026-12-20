@@ -9,14 +9,15 @@
 use wayloop_schemas::time::Timestamp;
 
 use super::CLOCK_BEHIND;
+use crate::state::config::LimitKey;
 use crate::state::model::State;
 use crate::time::plus_minutes;
 use crate::{Error, Pointer, Reason};
 
 /// The length of the lease of a session, in minutes, before the first `limits_set` records
 /// `limits.lease_minutes` (SPEC-0003 R27, decided by the maintainer on 2026-11-25, counter-review
-/// items 9 and 81).
-pub const LEASE_MINUTES_DEFAULT: u64 = 120;
+/// items 9 and 81): the default of the one table of the limits, which `wayloop init` writes.
+pub const LEASE_MINUTES_DEFAULT: u64 = LimitKey::LeaseMinutes.bounds().0;
 
 /// The length of the lease of a session in `state`, in minutes: `limits.lease_minutes` of the
 /// latest `limits_set`, or [`LEASE_MINUTES_DEFAULT`] before the first.
@@ -116,6 +117,7 @@ mod tests {
     fn ac71_the_default_lease_bounds_the_clock_before_the_first_limits_set() {
         let lease = lease_minutes(&State::default());
         assert_eq!(lease, LEASE_MINUTES_DEFAULT);
+        assert_eq!(lease, 120);
         assert_eq!(at("2027-01-15T09:59:00Z", lease), behind());
         assert_eq!(at("2027-01-15T10:01:00Z", lease).unwrap(), LAST);
         // Earlier by exactly the lease is not earlier by more than it.

@@ -11,9 +11,8 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use wayloop_core::ledger::layout;
-use wayloop_core::state::codes::REVISION_STALE;
 use wayloop_core::state::model::State;
-use wayloop_core::{Error, ErrorReport, Pointer, Reason};
+use wayloop_core::{ErrorReport, Reason};
 use wayloop_runtime::ledger::loader::load;
 use wayloop_runtime::ledger::writer::{
     Command, Created, Engine, Options, Outcome, Writer, Written, create, replace,
@@ -48,26 +47,9 @@ fn hash(n: u8) -> Sha256 {
     Sha256::from_digest(&[n; 32])
 }
 
-/// A test double of the revision check of T6a (`wayloop_core::state::revision::stale`): a
-/// revision other than the last is stale. The rule of the subjects is the core's, tested by
-/// T6a; the writer is tested here for where and when it calls the check.
-fn latest_only(state: &State, command: &Command) -> Option<Error> {
-    let current = state.last.as_ref().map(|last| &last.hash);
-    let expected = command.expected_revision.as_ref()?;
-    (Some(expected.sha256()) != current).then(|| {
-        Error::new(
-            REVISION_STALE,
-            "stale",
-            Pointer::root().join("expected_revision"),
-            Reason::Stale,
-        )
-    })
-}
-
 fn options() -> Options {
     Options {
         lock_timeout: Duration::ZERO,
-        revision: latest_only,
     }
 }
 
@@ -291,6 +273,39 @@ fn ac14_a_retry_is_answered_before_its_revision_and_a_stale_revision_appends_not
         );
     }
     assert_eq!(caused_by(&memory, 9), 2);
+}
+
+/// The command `claim_requested` of `n` on `issue` that read `expected`, recording a
+/// `lease_renewed` of the issue as its event: the writer checks the subject of the command, the
+/// issue, whatever the event is.
+fn claim(n: u8, issue: u64, expected: &Sha256) -> Fake {
+    let mut event = renewed(&hash(n));
+    event.insert("issue".to_owned(), issue.into());
+    Fake {
+        command: Some(Command {
+            issue: Some(serde_json::from_value(json!(issue)).unwrap()),
+            ..command(InputName::ClaimRequested, &hash(n), Some(expected))
+        }),
+        events: vec![event],
+        ..Fake::default()
+    }
+}
+
+#[test]
+fn ac14_the_revision_is_stale_only_for_events_of_the_subject_of_the_command() {
+    // The check is `wayloop_core::state::revision::stale`: the subject of a claim is its issue.
+    let memory = valid();
+    let mut w = writer(&memory);
+    let read = revision(&memory);
+    // An event of issue 13 after the revision leaves a claim of issue 14 current.
+    w.write(&ts(NOW), &claim(20, 13, &read)).unwrap();
+    let other = w.write(&ts(NOW), &claim(21, 14, &read)).unwrap();
+    assert!(matches!(other.outcome, Outcome::Appended(_)), "{other:?}");
+    // A claim of issue 13 on the revision read before the event of issue 13 is stale.
+    let before = ledger_files(&memory);
+    let stale = w.write(&ts(NOW), &claim(22, 13, &read)).unwrap();
+    assert_eq!(codes(refused(&stale)), [("revision_stale", Reason::Stale)]);
+    assert_eq!(ledger_files(&memory), before);
 }
 
 #[test]

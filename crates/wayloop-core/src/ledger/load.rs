@@ -13,30 +13,19 @@ use serde_json::{Map, Value};
 
 use wayloop_schemas::event::kinds::TornTailDiscarded;
 use wayloop_schemas::event::values::ByteCount;
-use wayloop_schemas::event::{Actor, ActorKind, Event, EventPayload, Payload, Seq};
+use wayloop_schemas::event::{Event, EventPayload, Payload, Seq};
 use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::time::Timestamp;
-use wayloop_schemas::value::{ActorId, CommonDirPath, Line, SchemaVersion};
+use wayloop_schemas::value::{CommonDirPath, Line, SchemaVersion};
 
 use super::encode::genesis_prev_hash;
 use super::layout;
 use super::verify::{Chain, EventSchemas, Stopped, TornTail};
 use super::{LEDGER_TORN_TAIL, member};
 use crate::sha256::sha256;
+use crate::state::config::engine_actor;
 use crate::state::model::State;
 use crate::{Error, ErrorReport, Pointer, Reason};
-
-/// The identifier of the engine as the actor of the events it records for itself.
-pub const ENGINE_ID: &str = "wayloop";
-
-/// The engine as an actor.
-#[must_use]
-pub fn engine() -> Actor {
-    Actor {
-        kind: ActorKind::Engine,
-        id: ActorId::new(ENGINE_ID),
-    }
-}
 
 /// The verified chain of a ledger and the state folded from its events.
 #[derive(Debug, Clone)]
@@ -175,7 +164,7 @@ fn draft_of<P: Payload + serde::Serialize>(
         kind: P::KIND,
         schema_version: SchemaVersion::new(version),
         recorded_at: at.clone(),
-        actor: engine(),
+        actor: engine_actor(),
         session: None,
         issue: None,
         cause: None,

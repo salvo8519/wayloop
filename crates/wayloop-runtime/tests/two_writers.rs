@@ -19,9 +19,9 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use wayloop_core::ErrorReport;
 use wayloop_core::ledger::layout;
 use wayloop_core::state::model::State;
-use wayloop_core::{Error, ErrorReport};
 use wayloop_runtime::ledger::loader::{Loader, load};
 use wayloop_runtime::ledger::writer::{self, Engine, Options, Outcome, Writer};
 use wayloop_runtime::ledger::{Files, Storage, root};
@@ -50,15 +50,9 @@ const LANES: [(&str, &str, u64); 2] = [
     ("session-5b0c7a1e-2027-01-16-02", "agent-lane-2", 14),
 ];
 
-/// A renewal carries no expected revision: nothing is compared (SPEC-0002, Revisions).
-fn not_compared(_: &State, _: &writer::Command) -> Option<Error> {
-    None
-}
-
 fn options() -> Options {
     Options {
         lock_timeout: Duration::from_secs(120),
-        revision: not_compared,
     }
 }
 
