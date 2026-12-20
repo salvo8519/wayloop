@@ -16,7 +16,7 @@ use super::environment::{Key, Keys};
 use super::{
     CONFIG_NOT_PERSONAL, CONFIG_SCHEMA, CONFIG_VARIABLE_UNKNOWN, Schemas, USER_CONFIG_ABSENT,
 };
-use crate::artifacts::locations::MAX_DOCUMENT_BYTES;
+use crate::artifacts::locations::{MAX_DOCUMENT_BYTES, MAX_NESTING};
 use crate::command::COMMAND_INPUT;
 use crate::command::bounds::counted_bytes;
 use crate::schema::Schema;
@@ -321,20 +321,9 @@ fn located_error(error: Error, location: Option<Source>, under: &Pointer) -> Err
     error.under(under)
 }
 
-/// The line of the value at `pointer`, or of the closest value above it that has one: a bounded
-/// walk up the tokens of the pointer.
+/// The line of the value at `pointer` of the document, or of the closest value above it.
 fn line_of(lines: Option<&Lines>, pointer: &Pointer) -> Option<Line> {
-    let lines = lines?;
-    let mut place = pointer.clone();
-    loop {
-        if let Some(line) = lines.0.get(place.as_str()) {
-            return Some(*line);
-        }
-        if place.as_str().is_empty() {
-            return None;
-        }
-        place.pop();
-    }
+    wayloop_schemas::validate::line_of(&lines?.0, pointer.as_str(), MAX_NESTING)
 }
 
 /// `pointer` written from `under`.
