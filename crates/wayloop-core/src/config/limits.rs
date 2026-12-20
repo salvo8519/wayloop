@@ -27,6 +27,8 @@ pub(super) const LEDGER_BUDGETS: &str = "ledger_budgets";
 const CHANNEL: &str = "channel";
 /// The section of the policy.
 const POLICY: &str = "policy";
+/// The key of read-only mode in the section `channel`.
+const READ_ONLY: &str = "read_only";
 /// The key of the output budget in the section `channel`.
 pub(super) const OUTPUT_BUDGET: &str = "output_budget_tokens";
 
@@ -40,7 +42,7 @@ pub(super) fn default_of(key: &Key) -> Option<Value> {
         LEDGER_BUDGETS => LedgerBudgetKey::from_id(member).map(|k| json!(k.default_tokens())),
         CHANNEL => match member {
             OUTPUT_BUDGET => Some(json!(DEFAULT_OUTPUT_BUDGET)),
-            "read_only" => Some(json!(false)),
+            READ_ONLY => Some(json!(false)),
             _ => None,
         },
         POLICY => PolicyDefaults::of(ENABLED_AUTONOMY_PROFILES)

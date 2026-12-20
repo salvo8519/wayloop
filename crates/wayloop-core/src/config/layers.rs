@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use wayloop_schemas::KeptErrors;
 use wayloop_schemas::commands::ConfigSource;
 use wayloop_schemas::config::{
-    ConfigFile, ConfigFileFormat, Environment, Layers, PERSONAL_SECTIONS,
+    ConfigFile, ConfigFileFormat, Environment, Layers, PERSONAL_SECTIONS, TomlType,
 };
 use wayloop_schemas::validate::Lines;
 use wayloop_schemas::value::{Line, ProjectPath};
@@ -162,16 +162,15 @@ fn file(which: File, entry: &ConfigFile, schemas: &Schemas, errors: &mut KeptErr
             let under = at.join("document");
             let located = |pointer: &Pointer| which.location(line_of(lines, pointer));
             for foreign in entry.foreign_values.iter().flatten() {
-                let error = Error::new(
-                    CONFIG_SCHEMA,
-                    format!(
-                        "The value is a TOML {}, which has no JSON form.",
-                        foreign.toml_type
-                    ),
-                    foreign.pointer.clone(),
-                    Reason::Type,
-                );
-                errors.push(located_error(error, located(&foreign.pointer), &under));
+                push(errors, || {
+                    let error = Error::new(
+                        CONFIG_SCHEMA,
+                        foreign_message(foreign.toml_type),
+                        foreign.pointer.clone(),
+                        Reason::Type,
+                    );
+                    located_error(error, located(&foreign.pointer), &under)
+                });
             }
             let (schema, document) = match which {
                 File::Project => (&schemas.project, document),
@@ -199,6 +198,24 @@ fn file(which: File, entry: &ConfigFile, schemas: &Schemas, errors: &mut KeptErr
         ConfigFileFormat::Absent => {}
     }
     layer
+}
+
+/// Keeps the error `build` gives while the list is not full, and only counts it once it is, so
+/// that an error beyond the report is never built (#416).
+fn push(errors: &mut KeptErrors, build: impl FnOnce() -> Error) {
+    let kept: Result<(), core::convert::Infallible> = errors.push_with(|| Ok(build()));
+    let Ok(()) = kept;
+}
+
+/// The message of a value of the TOML type `toml_type` that has no JSON form (R34).
+fn foreign_message(toml_type: TomlType) -> String {
+    match toml_type {
+        TomlType::Float => {
+            "The value is a TOML float that is not finite (nan or inf), which has no JSON form."
+                .to_owned()
+        }
+        other => format!("The value is a TOML {other}, which has no JSON form."),
+    }
 }
 
 /// The rules of an entry the schema cannot state (R34): only the members of its format, no
@@ -284,12 +301,14 @@ fn personal(
         if PERSONAL_SECTIONS.contains(&key.as_str()) {
             kept.insert(key, value);
         } else if members.contains(&key) {
-            errors.push(Error::new(
-                CONFIG_NOT_PERSONAL,
-                "The user file sets a key of the project, which only wayloop.toml may set.",
-                under.join(&key),
-                Reason::Conflict,
-            ));
+            push(errors, || {
+                Error::new(
+                    CONFIG_NOT_PERSONAL,
+                    "The user file sets a key of the project, which only wayloop.toml may set.",
+                    under.join(&key),
+                    Reason::Conflict,
+                )
+            });
         } else {
             kept.insert(key, value);
         }
@@ -439,7 +458,7 @@ fn typed(
             continue;
         };
         let Some(value) = read_text(key, text) else {
-            errors.push(not_of_type(pointer));
+            push(errors, || not_of_type(pointer));
             continue;
         };
         insert(&mut document, key, value.clone());
@@ -522,25 +541,29 @@ fn flags(
     for (i, flag) in flags.iter().enumerate() {
         let place = at.join_index(i);
         let Some(index) = schemas.keys.by_name(&flag.key) else {
-            let error = Error::new(
-                CONFIG_SCHEMA,
-                "The flag names no key of the configuration.",
-                place.join("key"),
-                Reason::UnknownField,
-            );
-            errors.push(match closest(&flag.key, schemas.keys.names()) {
-                Some(fix) => error.with_fix(fix),
-                None => error,
+            push(errors, || {
+                let error = Error::new(
+                    CONFIG_SCHEMA,
+                    "The flag names no key of the configuration.",
+                    place.join("key"),
+                    Reason::UnknownField,
+                );
+                match closest(&flag.key, schemas.keys.names()) {
+                    Some(fix) => error.with_fix(fix),
+                    None => error,
+                }
             });
             continue;
         };
         if !seen.insert(index) {
-            errors.push(Error::new(
-                CONFIG_SCHEMA,
-                "The key is given by an earlier flag.",
-                place.join("key"),
-                Reason::Duplicate,
-            ));
+            push(errors, || {
+                Error::new(
+                    CONFIG_SCHEMA,
+                    "The key is given by an earlier flag.",
+                    place.join("key"),
+                    Reason::Duplicate,
+                )
+            });
             continue;
         }
         texts.push((index, place.join("value"), flag.value.as_str()));
