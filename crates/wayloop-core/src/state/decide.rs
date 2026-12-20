@@ -42,7 +42,9 @@ use super::transitions::{
     Effect, InputClass, InputKind, Record, Source, Transition, TransitionId, class, counts_a_turn,
     row,
 };
-use super::view::{IssueView, ItemState, entry_checklist_missing, view_of};
+use super::view::{
+    APPROVED, DONE, IssueView, ItemState, SPECIFIED, entry_checklist_missing, view_of,
+};
 use crate::ledger::encode::Last;
 use crate::naming::branch::branch_name;
 use crate::{Error, ErrorReport, Pointer, Reason};
@@ -388,15 +390,15 @@ fn guard_error(context: &Context<'_>, guard: GuardId) -> Result<Error, Box<Error
         return Ok(found);
     }
     let error = Error::new(guard.code(), message, pointer, reason);
-    let approved = [Status::Approved.id(), Status::Implementing.id()];
+    let ids = |statuses: &[Status]| statuses.iter().map(|s| s.id()).collect::<Vec<_>>();
     Ok(if guard == GuardId::StepIsCurrent {
         error.with_expected([context.view.state.id()])
     } else if guard == GuardId::TaskApproved || guard == GuardId::PlanApproved {
-        error.with_expected(approved)
+        error.with_expected(ids(&APPROVED))
     } else if guard == GuardId::SpecificationsApproved {
-        error.with_expected([approved[0], approved[1], Status::Done.id()])
+        error.with_expected(ids(&SPECIFIED))
     } else if guard == GuardId::DependenciesDone {
-        error.with_expected([Status::Done.id()])
+        error.with_expected(ids(&DONE))
     } else if guard == GuardId::EntryChecklistComplete {
         let missing = task_of(context)
             .map(|task| entry_checklist_missing(context.state, task))

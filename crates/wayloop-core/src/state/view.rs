@@ -655,6 +655,22 @@ impl super::model::State {
     }
 }
 
+/// The statuses of an artifact that is approved and not yet done (R19): of a task, an epic and a
+/// milestone that readiness accepts.
+pub(crate) const APPROVED: [wayloop_schemas::validate::Status; 2] = [
+    wayloop_schemas::validate::Status::Approved,
+    wayloop_schemas::validate::Status::Implementing,
+];
+/// The statuses of a cited specification that readiness accepts (R19).
+pub(crate) const SPECIFIED: [wayloop_schemas::validate::Status; 3] = [
+    wayloop_schemas::validate::Status::Approved,
+    wayloop_schemas::validate::Status::Implementing,
+    wayloop_schemas::validate::Status::Done,
+];
+/// The status of a dependency that readiness accepts (R19).
+pub(crate) const DONE: [wayloop_schemas::validate::Status; 1] =
+    [wayloop_schemas::validate::Status::Done];
+
 /// The order of the lenses of `review` (R49).
 pub(crate) const LENS_ORDER: [wayloop_schemas::event::values::Lens; 3] = [
     wayloop_schemas::event::values::Lens::Presence,
@@ -738,8 +754,7 @@ mod projection {
         Readiness,
     };
 
-    /// The statuses of an artifact that is approved and not yet done (R19).
-    const APPROVED: [Status; 2] = [Status::Approved, Status::Implementing];
+    use super::{APPROVED, DONE, SPECIFIED};
 
     /// The view of the issue `number` of `state`.
     pub(super) fn view(state: &State, number: IssueNumber) -> Option<IssueView> {
@@ -995,13 +1010,11 @@ mod projection {
             .milestone
             .as_ref()
             .map(wayloop_schemas::value::MilestoneId::as_str);
-        let specifications_approved = task.specification.iter().flatten().all(|cited| {
-            status_in(
-                state,
-                cited.spec.as_str(),
-                &[Status::Approved, Status::Implementing, Status::Done],
-            )
-        });
+        let specifications_approved = task
+            .specification
+            .iter()
+            .flatten()
+            .all(|cited| status_in(state, cited.spec.as_str(), &SPECIFIED));
         let lanes: Vec<_> = state
             .plan
             .sprint
@@ -1041,7 +1054,7 @@ mod projection {
                 .depends_on
                 .iter()
                 .flatten()
-                .all(|d| status_in(state, d.as_str(), &[Status::Done])),
+                .all(|d| status_in(state, d.as_str(), &DONE)),
             lane_free,
             in_one_lane: lanes.len() == 1 && area_known,
             entry_checklist_complete: entry_checklist_missing(state, task).is_empty(),
