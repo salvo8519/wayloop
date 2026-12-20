@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 3c9712a9231e
+source_hash: 0897ef6ddb91
 ---
 # Architettura
 
@@ -172,8 +172,10 @@ dallo stato iniziale, e nient'altro cambia lo stato (SPEC-0002 R1, R2).
 
 - **Prima la classe, poi la revisione.** L'input è controllato prima rispetto alla sua classe
   (un risultato nomina il suo dispatch, un'osservazione il suo identificativo esterno, R4), poi
-  un comando rispetto alla revisione attesa: è superata quando un evento registrato dopo di essa
-  ha nominato la stessa issue (R41).
+  un comando rispetto alla revisione attesa: è superata quando non è un evento del segmento
+  corrente del ledger, o quando un evento registrato dopo di essa ha toccato il soggetto del
+  comando: la issue che nomina, il progetto (un gate, la fase, il piano, una configurazione) o la
+  sua sessione (R41).
 - **Una proiezione, una selezione.** Lo stato e l'input sono proiettati una volta sola sulle
   loro viste; la selezione, che chiama anche l'esploratore della tabella, sceglie la riga, o il
   rifiuto con ogni guardia non soddisfatta nell'ordine della sua colonna (R6, R55).

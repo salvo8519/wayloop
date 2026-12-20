@@ -87,6 +87,9 @@ changes included, because an older engine refuses a member it does not know. The
 that the events carry, and those of the guards of the state machine, are on
 [Error codes of the ledger and the state machine](errors.md).
 
+An item of type task of `plan_observed` carries its `title`, required, as the tracker gives it:
+the engine derives the branch of the claim of the task from it, never from the claim.
+
 The identifier of an item of a checklist is in the named format `item-id`, `C` and a number
 from 1 to 4294967295 without a leading zero, and lists of identifiers are ordered by that
 number, `C9` before `C10`. An item is `{id, phase, kind}` with the one target member of its
