@@ -696,11 +696,14 @@ fn derived_names(context: &Context<'_>) -> Result<(ToolName, ToolName), Box<Erro
         .branch_type
         .clone()
         .unwrap_or_else(|| PolicyName::new(DEFAULT_BRANCH_TYPE));
-    // The title as the plan carries it (#48, decided by the maintainer on 2026-12-19); the
-    // producer gives its fallback `work` for a task without one.
-    let title = task_of(context)
-        .and_then(|t| t.title.as_ref())
-        .map_or("", |t| t.as_str());
+    // The title as the plan carries it, required for a task (#48, decided by the maintainer on
+    // 2026-12-19, and by the orchestrator on 2026-12-20).
+    let Some(title) = task_of(context).and_then(|t| t.title.as_ref()) else {
+        return Err(internal(
+            "A claim selected for a task the plan gives no title.",
+        ));
+    };
+    let title = title.as_str();
     let Some(branch) = branch_name(&kind, context.number, title) else {
         return Err(internal(
             "The producer of SPEC-0001 R11 gave no branch name.",

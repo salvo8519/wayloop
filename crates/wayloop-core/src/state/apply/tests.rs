@@ -347,7 +347,7 @@ fn plan() -> Value {
     json!({"items": [{"id": "M1", "status": "approved", "type": "milestone"},
         {"area": "core", "id": "EPIC-0001", "milestone": "M1", "status": "approved", "type": "epic"},
         {"area": "core", "depends_on": [], "epic": "EPIC-0001", "id": "TASK-0001", "issue": ISSUE,
-         "milestone": "M1", "specification": [{"requirements": ["R1"], "spec": "SPEC-0001"}],
+         "milestone": "M1", "title": "Record a time entry", "specification": [{"requirements": ["R1"], "spec": "SPEC-0001"}],
          "status": "approved", "type": "task"}],
         "part": 1, "parts": 1, "plan_sha256": hash(66)})
 }

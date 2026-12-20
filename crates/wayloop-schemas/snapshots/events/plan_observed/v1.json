@@ -97,6 +97,7 @@
           },
           "then": {
             "required": [
+              "title",
               "specification",
               "depends_on"
             ]
@@ -189,7 +190,7 @@
           "type": "string"
         },
         "title": {
-          "description": "For a task, its title as the tracker gives it, from which the engine derives the branch of its claim (SPEC-0002, Names of a checkout; #48, decided by the maintainer on 2026-12-19); absent for the other types.",
+          "description": "For a task, its title as the tracker gives it, from which the engine derives the branch of its claim (SPEC-0002, Names of a checkout; #48, decided by the maintainer on 2026-12-19); required for a task, which the tracker always titles (#48, decided by the orchestrator on 2026-12-20), absent for the other types.",
           "minLength": 1,
           "type": "string"
         },

@@ -393,7 +393,8 @@ pub struct PlanItem {
     pub story: Option<StoryId>,
     /// For a task, its title as the tracker gives it, from which the engine derives the branch
     /// of its claim (SPEC-0002, Names of a checkout; #48, decided by the maintainer on
-    /// 2026-12-19); absent for the other types.
+    /// 2026-12-19); required for a task, which the tracker always titles (#48, decided by the
+    /// orchestrator on 2026-12-20), absent for the other types.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<Text>,
     /// For a task, the specifications and requirements it cites, as the task records them;
@@ -415,14 +416,14 @@ pub struct PlanItem {
     pub units: Option<SortedSet<CoverageUnit>>,
 }
 
-/// The rules of a plan item: the lists of a task and of a specification are required, so that
-/// none has one spelling, `[]`.
+/// The rules of a plan item: the title and the lists of a task and the units of a specification
+/// are required, so that a list has one spelling, `[]`, and every task names its branch.
 fn plan_item_rules(schema: &mut Schema) {
     rules::require_if_equals(
         schema,
         "type",
         ArtifactKind::Task.id(),
-        &["specification", "depends_on"],
+        &["title", "specification", "depends_on"],
     );
     rules::require_if_equals(schema, "type", ArtifactKind::Specification.id(), &["units"]);
 }
@@ -491,7 +492,11 @@ impl PlanItem {
         ];
         typed
             .into_iter()
-            .try_for_each(|(given, kinds, why)| rule(!given || kinds.contains(&self.kind), why))
+            .try_for_each(|(given, kinds, why)| rule(!given || kinds.contains(&self.kind), why))?;
+        rule(
+            self.kind != Task || self.title.is_some(),
+            "title is required for a task",
+        )
     }
 }
 

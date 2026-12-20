@@ -567,7 +567,9 @@ on the configuration of the machine that replays.
   the active sprint with its lanes. It carries the artifact kinds and links that phase and
   readiness read (decided by the maintainer on 2026-11-25, counter-review item 19): briefs;
   council reports with their brief; gate issues with their subject; milestones with their
-  council report; epics with their milestone; stories with their epic; tasks with their title (#48, decided by the maintainer on 2026-12-19), epic,
+  council report; epics with their milestone; stories with their epic; tasks with their title (#48, decided by the maintainer on 2026-12-19; required for a task,
+  #48, decided by the orchestrator on 2026-12-20, pending the maintainer's approval of the pull
+  request), epic,
   milestone, story, cited specifications and requirements, dependencies and area (the complexity
   of a task enters with SPEC-0008 R9, which reads it; #376, Q45, decided by the maintainer on
   2026-11-29); specifications with their status and, for an approved one, its coverage units; and the sprint

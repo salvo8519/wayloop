@@ -171,7 +171,7 @@ pub(crate) fn items() -> Value {
          "specification": [{"requirements": ["R1"], "spec": "SPEC-0003"}, {"requirements": ["R2"], "spec": "SPEC-0001"}],
          "status": "approved", "type": "task"},
         {"area": "core", "depends_on": [], "epic": "EPIC-0001", "id": "TASK-0002", "issue": 13,
-         "milestone": "M1", "specification": [{"requirements": ["R2"], "spec": "SPEC-0001"}],
+         "milestone": "M1", "title": "Show the time entries", "specification": [{"requirements": ["R2"], "spec": "SPEC-0001"}],
          "status": "approved", "type": "task"}
     ])
 }

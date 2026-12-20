@@ -419,7 +419,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
                     {"id": "COUNCIL-0001", "type": "council_report", "status": "approved", "brief": "BRIEF-0001"},
                     {"id": "SPEC-0009", "type": "specification", "status": "approved", "units": ["0009/R6/AC3"]},
                     {
-                        "id": "TASK-0001", "type": "task", "status": "approved", "issue": 12,
+                        "id": "TASK-0001", "type": "task", "status": "approved", "issue": 12, "title": "Record a time entry",
                         "epic": "EPIC-0001", "milestone": "M1", "story": "STORY-0001",
                         "specification": [{"spec": "SPEC-0009", "requirements": ["R6"]}],
                         "depends_on": [], "area": "core"
@@ -1597,6 +1597,15 @@ fn a_task_item_of_the_plan_carries_its_title() {
     assert_eq!(errors(&contract, &document), [], "{document}");
     let read = (contract.files[0].registered.reread)(&document);
     assert!(read.is_ok(), "{read:?}");
+    // The title is required for a task (#48, decided by the orchestrator on 2026-12-20, pending
+    // the maintainer's approval of the pull request): a tracker task always has one.
+    let mut untitled = document.clone();
+    if let Some(item) = untitled["payload"]["items"][0].as_object_mut() {
+        item.remove("title");
+    }
+    let found = errors(&contract, &untitled);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].pointer().as_str(), "/payload/items/0/title");
 }
 
 #[test]

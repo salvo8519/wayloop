@@ -52,7 +52,7 @@ const EXAMPLES: &str = "../../specs/0003-ledger/examples";
 const LEDGER_VALID: &str = "ledger.valid.jsonl";
 
 /// The revision of the valid ledger, as AC56 states it.
-const REVISION: &str = "fa0cd1906ed41653cfaa94f53ff3cad4492b7ce6010f3a5b956253436e5c2a02";
+const REVISION: &str = "258d1b3d7de0f18290062da247714b44f3a28e0815078feb7840c753f4bada67";
 
 /// The segment that a fixture stands for, relative to the git common directory.
 const SEGMENT: &str = "wayloop/ledger/000000000000.jsonl";
