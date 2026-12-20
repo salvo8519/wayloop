@@ -1,0 +1,87 @@
+{
+  "description": "The maximal input of config show, every layer given: each key takes the value of the highest layer that sets it, with its source, the others their default.",
+  "covers": [
+    "SPEC-0004 R7",
+    "SPEC-0004 R33",
+    "SPEC-0004 R36",
+    "SPEC-0004 R38",
+    "SPEC-0004 AC9",
+    "SPEC-0004 AC31"
+  ],
+  "input": {
+    "project": {
+      "format": "document",
+      "document": {
+        "limits": {
+          "turns_per_issue": 30
+        }
+      },
+      "lines": {
+        "/limits": 1,
+        "/limits/turns_per_issue": 2
+      }
+    },
+    "user": {
+      "format": "document",
+      "document": {
+        "channel": {
+          "output_budget_tokens": 6000
+        }
+      }
+    },
+    "environment": {
+      "WAYLOOP_LIMITS_ATTEMPTS": "4"
+    },
+    "flags": [
+      {
+        "key": "channel.read_only",
+        "value": "true"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/data/values/0/key": "channel.output_budget_tokens",
+      "/data/values/0/value": 6000,
+      "/data/values/0/source": "user_file",
+      "/data/values/1/key": "channel.read_only",
+      "/data/values/1/value": true,
+      "/data/values/1/source": "flag",
+      "/data/values/6/key": "limits.attempts",
+      "/data/values/6/value": 4,
+      "/data/values/6/source": "environment",
+      "/data/values/13/key": "limits.turns_per_issue",
+      "/data/values/13/value": 30,
+      "/data/values/13/source": "project_file",
+      "/data/values/7/key": "limits.checks_wait_minutes",
+      "/data/values/7/value": 60,
+      "/data/values/7/source": "default",
+      "/data/unset/0": "approvers",
+      "/data/unset/1": "budgets.council",
+      "/data/unset/2": "budgets.issue",
+      "/data/unset/3": "budgets.milestone",
+      "/data/unset/4": "budgets.planning",
+      "/data/unset/5": "budgets.sprint",
+      "/data/unset/6": "policy.areas",
+      "/data/unset/7": "policy.path_tiers",
+      "/data/unset/8": "policy.required_checks",
+      "/data/unset/9": "policy.skips",
+      "/data/unset/10": "policy.verify_checks",
+      "/data/unset/11": "project.name",
+      "/meta/input_hash": "fd333ddb32f54c0f7612ae135166e69884d9a4463a9d529cf2a116bd42f3fbfe"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/values": 19,
+      "/data/unset": 12,
+      "/diagnostics/warnings": 0
+    }
+  }
+}

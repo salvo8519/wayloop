@@ -1,0 +1,39 @@
+{
+  "description": "A project file beyond a bound of size is refused with config_schema and the reason length, with the file in source and no line.",
+  "covers": [
+    "SPEC-0004 R34",
+    "SPEC-0004 AC32"
+  ],
+  "input": {
+    "project": {
+      "format": "unreadable",
+      "error": {
+        "line": 1,
+        "message": "the file is larger than the bound",
+        "bound": "file"
+      }
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "config_schema",
+      "/error/reason": "length",
+      "/error/pointer": "/project",
+      "/error/source": {
+        "file": "wayloop.toml"
+      },
+      "/meta/input_hash": "4d708a313d321ef5908265c7787bd4f14b3679b1833e32de5e6549d21a549a6b"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

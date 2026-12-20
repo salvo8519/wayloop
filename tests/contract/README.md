@@ -39,6 +39,10 @@ RFC 8785. The runner recomputes it with a second implementation of its own (cano
 written in the test, SHA-256 of the `sha2` crate), so that a case with a float or a non-ASCII
 key cannot pass unnoticed.
 
+For `config show`, the input hashed is the input with each value of `environment` replaced by
+the empty string, so that the hash never depends on the value of a variable (SPEC-0004 R41); the
+Python computation and the runner replace them the same way before they hash.
+
 A case with `input_text` asserts `/meta/input_hash` too: the engine refuses such text before
 it reads it as JSON, so the hash is the SHA-256 of the bytes received (SPEC-0004 R11),
 computed with `hashlib.sha256` of the text in UTF-8 and recomputed by the runner.

@@ -1,0 +1,35 @@
+{
+  "description": "A limit set by WAYLOOP_LIMITS_ATTEMPTS to 4 has that value with the source environment; the value of the variable is left out of the input hash, so both such cases have one hash.",
+  "covers": [
+    "SPEC-0004 R35",
+    "SPEC-0004 R41",
+    "SPEC-0004 AC9",
+    "SPEC-0004 AC43"
+  ],
+  "input": {
+    "environment": {
+      "WAYLOOP_LIMITS_ATTEMPTS": "4"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/data/values/6/key": "limits.attempts",
+      "/data/values/6/value": 4,
+      "/data/values/6/source": "environment",
+      "/meta/input_hash": "3f6be25a5d5f5834d3883191c2b3e2713ec2c0ab7004b201c2471e0671039375"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/values": 19,
+      "/data/unset": 12,
+      "/diagnostics/warnings": 0
+    }
+  }
+}

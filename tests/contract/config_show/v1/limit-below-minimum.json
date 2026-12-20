@@ -1,0 +1,51 @@
+{
+  "description": "A limit below its minimum, a negative one included, is refused with limit_range, the code of SPEC-0002, and the reason range at the pointer of the layer that gives it; the schema states no minimum.",
+  "covers": [
+    "SPEC-0004 R40",
+    "SPEC-0004 AC34"
+  ],
+  "input": {
+    "project": {
+      "format": "document",
+      "document": {
+        "limits": {
+          "attempts": 0,
+          "lease_minutes": -5
+        }
+      },
+      "lines": {
+        "/limits": 1,
+        "/limits/attempts": 2,
+        "/limits/lease_minutes": 3
+      }
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/errors/0/code": "limit_range",
+      "/error/errors/0/reason": "range",
+      "/error/errors/0/pointer": "/project/document/limits/attempts",
+      "/error/errors/1/code": "limit_range",
+      "/error/errors/1/reason": "range",
+      "/error/errors/1/pointer": "/project/document/limits/lease_minutes",
+      "/error/errors/0/found": 0,
+      "/error/errors/1/found": -5,
+      "/error/errors/0/source": {
+        "file": "wayloop.toml",
+        "line": 2
+      },
+      "/meta/input_hash": "f55193f5f71e64ce01d1d77536aaae066296702a35e5c9bc308cb11489349246"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 2
+    }
+  }
+}

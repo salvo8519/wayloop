@@ -394,7 +394,7 @@ fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
         let name = case.label();
         let hashed = if let Some(input) = case.document.get("input") {
             let mut written = String::new();
-            canonical(input, &mut written);
+            canonical(&hashed_input(case.command, input), &mut written);
             json += 1;
             written
         } else {
@@ -419,6 +419,31 @@ fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
         all["null-is-absent"]["expect"]["values"]["/meta/input_hash"],
         all["brief-valid"]["expect"]["values"]["/meta/input_hash"]
     );
+    // SPEC-0004 AC43: two inputs of `config show` that differ only in the value of a variable
+    // have one hash.
+    let config = cases_of(Command::ConfigShow);
+    let hash = |name: &str| config[name]["expect"]["values"]["/meta/input_hash"].clone();
+    assert_eq!(
+        hash("environment-attempts-4"),
+        hash("environment-attempts-7")
+    );
+    assert_ne!(hash("environment-attempts-4"), hash("minimal"));
+}
+
+/// The input whose canonical JSON a case of `command` hashes: the input itself, except for
+/// `config show`, whose hash leaves out the value of every variable of `environment`, each
+/// replaced by the empty string (SPEC-0004 R41), written apart from the core as the oracle.
+fn hashed_input(command: Command, input: &Value) -> Value {
+    let mut hashed = input.clone();
+    if command != Command::ConfigShow {
+        return hashed;
+    }
+    if let Some(Value::Object(variables)) = hashed.get_mut("environment") {
+        variables
+            .values_mut()
+            .for_each(|v| *v = Value::String(String::new()));
+    }
+    hashed
 }
 
 #[test]

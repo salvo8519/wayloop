@@ -1,0 +1,37 @@
+{
+  "description": "A variable that starts with WAYLOOP_ and names no key is a warning config_variable_unknown with the closest name in fix, never an error, and the command runs.",
+  "covers": [
+    "SPEC-0004 R35",
+    "SPEC-0004 AC33"
+  ],
+  "input": {
+    "environment": {
+      "WAYLOOP_LIMITS_TURNZ_PER_ISSUE": "x9secret"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/diagnostics/warnings/0/code": "config_variable_unknown",
+      "/diagnostics/warnings/0/reason": "unknown_field",
+      "/diagnostics/warnings/0/pointer": "/environment/WAYLOOP_LIMITS_TURNZ_PER_ISSUE",
+      "/diagnostics/warnings/0/fix": "WAYLOOP_LIMITS_TURNS_PER_ISSUE",
+      "/data/values/13/key": "limits.turns_per_issue",
+      "/data/values/13/value": 20,
+      "/data/values/13/source": "default",
+      "/meta/input_hash": "b8db73a4024b5d21191e06b03a4e46c180d53d958dc7d2ff77071b745caf8a96"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/values": 19,
+      "/data/unset": 12,
+      "/diagnostics/warnings": 1
+    }
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "description": "A key given twice in flags is refused with config_schema and the reason duplicate at the key of the second; an unknown key with unknown_field and the closest key in fix; a value that does not read as its type with type at the value.",
+  "covers": [
+    "SPEC-0004 R35",
+    "SPEC-0004 R39"
+  ],
+  "input": {
+    "flags": [
+      {
+        "key": "limits.attempts",
+        "value": "4"
+      },
+      {
+        "key": "limits.attempts",
+        "value": "5"
+      },
+      {
+        "key": "limits.attempt",
+        "value": "4"
+      },
+      {
+        "key": "channel.read_only",
+        "value": "yes"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/errors/0/code": "config_schema",
+      "/error/errors/0/reason": "duplicate",
+      "/error/errors/0/pointer": "/flags/1/key",
+      "/error/errors/1/code": "config_schema",
+      "/error/errors/1/reason": "unknown_field",
+      "/error/errors/1/pointer": "/flags/2/key",
+      "/error/errors/1/fix": "limits.attempts",
+      "/error/errors/2/code": "config_schema",
+      "/error/errors/2/reason": "type",
+      "/error/errors/2/pointer": "/flags/3/value",
+      "/meta/input_hash": "724253cd9754213a9e55d83501b939b2ec98f506c898451d01f2d00a2e441a51"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 3
+    }
+  }
+}

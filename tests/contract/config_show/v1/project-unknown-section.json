@@ -1,0 +1,45 @@
+{
+  "description": "A misspelt section of the project file is refused with config_schema, the reason unknown_field, the closest section in fix and the line of the file in source.",
+  "covers": [
+    "SPEC-0004 R34",
+    "SPEC-0004 AC32"
+  ],
+  "input": {
+    "project": {
+      "format": "document",
+      "document": {
+        "limit": {
+          "turns_per_issue": 30
+        }
+      },
+      "lines": {
+        "/limit": 1,
+        "/limit/turns_per_issue": 2
+      }
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "config_schema",
+      "/error/reason": "unknown_field",
+      "/error/pointer": "/project/document/limit",
+      "/error/fix": "limits",
+      "/error/source": {
+        "file": "wayloop.toml",
+        "line": 1
+      },
+      "/meta/input_hash": "5341efd411058804ee8672087384897dfdf2bc078781ce6b70304099b31ec76c"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}
