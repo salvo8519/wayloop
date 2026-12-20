@@ -463,13 +463,20 @@ fn typed(
         let text = index
             .and_then(|i| schemas.keys.get(i))
             .is_some_and(|k| k.text);
-        match place {
-            // A value read as the text itself is the text: its fix can be written there. A value
-            // read as JSON text has no fix that is the text to write (AGENTS.md, `fix`).
-            Some(place) if text => errors.push(error.moved_to(place.clone())),
-            Some(place) => errors.push(error.moved_to(place.clone()).with_fix(Value::Null)),
-            None => errors.push(error),
-        }
+        let Some(place) = place else {
+            errors.push(error);
+            continue;
+        };
+        // The message of the schema may quote the value, which is never quoted (R21, R35): a
+        // fixed message of the reason takes its place, `expected` is kept.
+        let message = format!(
+            "The text does not read as a value its key accepts (reason `{}`).",
+            error.reason()
+        );
+        let moved = error.moved_to(place.clone()).with_message(message);
+        // A value read as the text itself is the text: its fix can be written there. A value
+        // read as JSON text has no fix that is the text to write (AGENTS.md, `fix`).
+        errors.push(if text { moved } else { moved.without_fix() });
     }
     let _ = errors.omit(counted);
 }

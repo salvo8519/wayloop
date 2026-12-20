@@ -614,13 +614,22 @@ impl Error {
         self
     }
 
-    /// The error at `pointer` in place of its own, with no other pointer: the place of a value
-    /// the check could only find inside a text the input holds, such as the value of an
-    /// environment variable read as JSON (SPEC-0004 R35), whose error points to the variable.
+    /// The error at `pointer` in place of its own, with no other pointer and no `found`: the
+    /// place of a value the check could only find inside a text the input holds, such as the
+    /// value of an environment variable read as JSON (SPEC-0004 R35), whose error points to the
+    /// variable; what the check found is part of that text, which is never quoted (R21).
     #[must_use]
     pub fn moved_to(mut self, pointer: Pointer) -> Self {
         self.pointer = pointer;
         self.pointers = None;
+        self.found = None;
+        self
+    }
+
+    /// The error without its suggested fix.
+    #[must_use]
+    pub fn without_fix(mut self) -> Self {
+        self.fix = None;
         self
     }
 
@@ -1671,6 +1680,7 @@ mod tests {
         assert_eq!(moved.pointer().as_str(), "/environment/WAYLOOP_X");
         assert_eq!(moved.pointers(), None);
         assert_eq!(moved.fix(), Some(&serde_json::json!("limits")));
+        assert_eq!(moved.without_fix().fix(), None);
     }
 
     #[test]

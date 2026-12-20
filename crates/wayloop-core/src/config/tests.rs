@@ -245,3 +245,38 @@ fn a_budget_of_the_ledger_is_compared_with_the_default_it_depends_on() {
     assert_eq!(error["pointer"], "/project/document/ledger_budgets/session");
     assert_eq!(error["found"], 300);
 }
+
+#[test]
+fn an_error_of_a_variable_or_a_flag_never_quotes_its_value() {
+    // Review of #56, B2 (R21, R35): the error moved to the variable or the flag has a fixed
+    // message, keeps `expected` and gives no `found`.
+    let schemas = Schemas::embedded().unwrap();
+    let cases = [
+        (
+            json!({"environment": {"WAYLOOP_CHANNEL_OUTPUT_BUDGET_TOKENS": "-77123"}}),
+            "77123",
+        ),
+        (
+            json!({"flags": [{"key": "policy.areas", "value": "[{\"x9secret\": 1}]"}]}),
+            "x9secret",
+        ),
+        (
+            json!({"environment": {"WAYLOOP_POLICY_AUTONOMY_PROFILE": "x9secret"}}),
+            "x9secret",
+        ),
+    ];
+    for (input, value) in &cases {
+        let error = refused(input, &schemas);
+        let text = error.to_string();
+        assert!(!text.contains(value), "{text}");
+        assert!(error.get("found").is_none(), "{text}");
+    }
+    // `expected` is kept: the accepted values are not the value given.
+    let (input, _) = &cases[2];
+    let error = refused(input, &schemas);
+    assert_eq!(error["reason"], "enum");
+    assert!(
+        error["expected"].as_array().is_some_and(|e| !e.is_empty()),
+        "{error}"
+    );
+}
