@@ -15,7 +15,7 @@ use super::environment::Key;
 use super::layers::Given;
 use super::{DEFAULT_OUTPUT_BUDGET, MIN_OUTPUT_BUDGET};
 use crate::state::config::{
-    BUDGET_MIN, ENABLED_AUTONOMY_PROFILES, LEDGER_BUDGET_MIN, LedgerBudgetKey, LimitKey,
+    BUDGET_MIN, ENABLED_AUTONOMY_PROFILES, LEDGER_BUDGET_MIN, LedgerBudgetKey, LimitKey, POLICY,
     PolicyDefaults, below_minimum, ledger_minimum,
 };
 use crate::{Error, Pointer};
@@ -28,8 +28,6 @@ const BUDGETS: &str = "budgets";
 pub(super) const LEDGER_BUDGETS: &str = "ledger_budgets";
 /// The section of the settings of the channel.
 const CHANNEL: &str = "channel";
-/// The section of the policy.
-const POLICY: &str = "policy";
 /// The key of read-only mode in the section `channel`.
 const READ_ONLY: &str = "read_only";
 /// The key of the output budget in the section `channel`.

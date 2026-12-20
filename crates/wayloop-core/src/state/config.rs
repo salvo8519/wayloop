@@ -240,13 +240,10 @@ impl Configuration {
             "required_checks": p.required_checks, "verify_checks": p.verify_checks,
         });
         let optional = [
-            ("autonomy_profile", json!(p.autonomy_profile)),
-            ("waived_gates", json!(p.waived_gates)),
-            ("kept_gates", json!(p.kept_gates)),
-            (
-                "security_sensitive_paths",
-                json!(p.security_sensitive_paths),
-            ),
+            (AUTONOMY_PROFILE, json!(p.autonomy_profile)),
+            (WAIVED_GATES, json!(p.waived_gates)),
+            (KEPT_GATES, json!(p.kept_gates)),
+            (SECURITY_SENSITIVE_PATHS, json!(p.security_sensitive_paths)),
         ];
         for (key, value) in optional {
             if !value.is_null() {
@@ -259,7 +256,7 @@ impl Configuration {
             "limits": numbers(self.limits.iter().map(|(k, v)| (k.id(), *v)).collect()),
             "budgets": numbers(self.budgets.iter().map(|(k, v)| (k.id(), *v)).collect()),
             "ledger_budgets": numbers(self.ledger_budgets.iter().map(|(k, v)| (k.id(), *v)).collect()),
-            "policy": policy,
+            (POLICY): policy,
         });
         if let Some(name) = &self.project_name {
             set(&mut document, "project_name", json!(name));
@@ -290,6 +287,18 @@ pub(crate) fn set(object: &mut Value, key: &str, value: Value) {
 fn at(tokens: &[&str]) -> Pointer {
     tokens.iter().fold(Pointer::root(), |p, t| p.join(t))
 }
+
+/// The members of the policy that `genesis` fills with a default when the person gives none,
+/// each spelt once (SPEC-0002 R53; review of #56, N-3).
+pub(crate) const AUTONOMY_PROFILE: &str = "autonomy_profile";
+/// The member of the overrides that waive gate classes.
+pub(crate) const WAIVED_GATES: &str = "waived_gates";
+/// The member of the overrides that keep gate classes.
+pub(crate) const KEPT_GATES: &str = "kept_gates";
+/// The member of the prefixes of the security-sensitive paths.
+pub(crate) const SECURITY_SENSITIVE_PATHS: &str = "security_sensitive_paths";
+/// The section of the policy, the root of the pointers of its members.
+pub(crate) const POLICY: &str = "policy";
 
 /// The members of the policy that `genesis` sets when the person gives none, with their
 /// defaults under `enabled` (R53): the one source of those defaults, read by `genesis` and by
@@ -324,10 +333,10 @@ impl PolicyDefaults {
     /// Each default as the member of the policy it fills, in byte order of the members.
     pub(crate) fn members(&self) -> [(&'static str, Value); 4] {
         [
-            ("autonomy_profile", json!(self.profile)),
-            ("kept_gates", json!(self.kept)),
-            ("security_sensitive_paths", json!(self.sensitive)),
-            ("waived_gates", json!(self.waived)),
+            (AUTONOMY_PROFILE, json!(self.profile)),
+            (KEPT_GATES, json!(self.kept)),
+            (SECURITY_SENSITIVE_PATHS, json!(self.sensitive)),
+            (WAIVED_GATES, json!(self.waived)),
         ]
     }
 }
@@ -437,7 +446,7 @@ pub fn policy_errors(
                     Error::new(
                         codes::POLICY_SKIP_NOT_ALLOWED,
                         format!("A policy may skip only counter_review, not {}.", step.id()),
-                        at(&["policy", "skips"])
+                        at(&[POLICY, "skips"])
                             .join_index(i)
                             .join("steps")
                             .join_index(j),
@@ -449,8 +458,8 @@ pub fn policy_errors(
         }
     }
     errors.extend(overlapping_areas(&policy.areas));
-    let waived_at = at(&["policy", "waived_gates"]);
-    let kept_at = at(&["policy", "kept_gates"]);
+    let waived_at = at(&[POLICY, WAIVED_GATES]);
+    let kept_at = at(&[POLICY, KEPT_GATES]);
     let passed = entry_errors(waived, kept, enabled, &mut errors);
     if !enabled.contains(&profile) {
         errors.push(
@@ -460,7 +469,7 @@ pub fn policy_errors(
                     "This version of the engine does not enable the profile {}.",
                     profile.id()
                 ),
-                at(&["policy", "autonomy_profile"]),
+                at(&[POLICY, AUTONOMY_PROFILE]),
                 Reason::Enum,
             )
             .with_expected(enabled.iter().map(|p| p.id())),
@@ -471,7 +480,7 @@ pub fn policy_errors(
             Error::new(
                 codes::POLICY_FLOOR_NOT_WAIVABLE,
                 "The security-sensitive paths must hold the project file.",
-                at(&["policy", "security_sensitive_paths"]),
+                at(&[POLICY, SECURITY_SENSITIVE_PATHS]),
                 Reason::Missing,
             )
             .with_expected([PROJECT_FILE]),
@@ -481,7 +490,7 @@ pub fn policy_errors(
         errors.push(Error::new(
             wayloop_schemas::VERIFY_CHECKS_EMPTY,
             "The policy names no check for verify.",
-            at(&["policy", "verify_checks"]),
+            at(&[POLICY, "verify_checks"]),
             Reason::Missing,
         ));
     }
@@ -509,7 +518,7 @@ fn overlapping_areas(areas: &[PolicyArea]) -> Vec<Error> {
         .collect();
     paths.sort_unstable();
     let pointer = |a: usize, p: usize| {
-        at(&["policy", "areas"])
+        at(&[POLICY, "areas"])
             .join_index(a)
             .join("paths")
             .join_index(p)
@@ -547,8 +556,8 @@ fn entry_errors(
     enabled: &[AutonomyProfile],
     errors: &mut Vec<Error>,
 ) -> Vec<GateOverride> {
-    let waived_at = at(&["policy", "waived_gates"]);
-    let kept_at = at(&["policy", "kept_gates"]);
+    let waived_at = at(&[POLICY, WAIVED_GATES]);
+    let kept_at = at(&[POLICY, KEPT_GATES]);
     let mut passed: Vec<GateOverride> = Vec::new();
     for (i, entry) in waived.iter().enumerate() {
         let entry_at = waived_at.join_index(i);
@@ -642,7 +651,7 @@ fn unordered(
         Error::new(
             codes::POLICY_MERGE_GATES_UNORDERED,
             "The merge of a tier is a person gate while the merge of a higher tier is waived.",
-            at(&["policy"]),
+            at(&[POLICY]),
             Reason::Conflict,
         )
         .with_pointers(pointers),
@@ -825,25 +834,25 @@ fn policy(
     let fallback = PolicyDefaults::of(enabled);
     let mut default = |key: &str, value: Value| {
         defaults.extend(DefaultApplied::new(
-            at(&["policy", key]),
+            at(&[POLICY, key]),
             value,
             ENGINE_DEFAULT,
         ));
     };
     let profile = p.autonomy_profile.unwrap_or_else(|| {
-        default("autonomy_profile", json!(fallback.profile));
+        default(AUTONOMY_PROFILE, json!(fallback.profile));
         fallback.profile
     });
     let waived = p.waived_gates.clone().unwrap_or_else(|| {
-        default("waived_gates", json!(fallback.waived));
+        default(WAIVED_GATES, json!(fallback.waived));
         fallback.waived.clone()
     });
     let kept = p.kept_gates.clone().unwrap_or_else(|| {
-        default("kept_gates", json!(fallback.kept));
+        default(KEPT_GATES, json!(fallback.kept));
         fallback.kept.clone()
     });
     let sensitive = p.security_sensitive_paths.clone().unwrap_or_else(|| {
-        default("security_sensitive_paths", json!(fallback.sensitive));
+        default(SECURITY_SENSITIVE_PATHS, json!(fallback.sensitive));
         fallback.sensitive.clone()
     });
     errors.extend(policy_errors(
@@ -851,8 +860,8 @@ fn policy(
     ));
     json!({
         "areas": p.areas, "path_tiers": p.path_tiers, "skips": p.skips,
-        "autonomy_profile": profile, "waived_gates": waived, "kept_gates": kept,
-        "security_sensitive_paths": sensitive,
+        (AUTONOMY_PROFILE): profile, (WAIVED_GATES): waived, (KEPT_GATES): kept,
+        (SECURITY_SENSITIVE_PATHS): sensitive,
         "required_checks": p.required_checks, "verify_checks": p.verify_checks,
     })
 }
