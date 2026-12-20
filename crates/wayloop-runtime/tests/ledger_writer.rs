@@ -380,6 +380,25 @@ fn a_broken_ledger_refuses_every_append() {
 }
 
 #[test]
+fn a_broken_ledger_gives_the_same_report_at_every_write_of_one_writer() {
+    let memory = Memory::new();
+    memory.put(SEGMENT, &EDITED);
+    let mut w = writer(&memory);
+    let stops: Vec<_> = (0..2)
+        .map(|_| match w.write(&ts(NOW), &end(1, None)).unwrap_err() {
+            Failure::Stopped(stopped) => (stopped.integrity(), stopped.report().clone()),
+            other => panic!("not stopped: {other:?}"),
+        })
+        .collect();
+    assert_eq!(stops[0].0, Some(Integrity::Broken));
+    assert_eq!(
+        codes(&stops[0].1),
+        [("ledger_hash_mismatch", Reason::Conflict)]
+    );
+    assert_eq!(stops[0], stops[1]);
+}
+
+#[test]
 fn ac22_a_derived_file_is_the_previous_or_the_new_one_whatever_operation_fails() {
     const PATH: &str = "state.yaml";
     for at in 0.. {

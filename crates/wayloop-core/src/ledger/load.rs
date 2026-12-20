@@ -32,7 +32,7 @@ use crate::{Error, ErrorReport, Pointer, Reason};
 pub struct Loaded<'s> {
     chain: Chain<'s>,
     state: State,
-    failed: bool,
+    failed: Option<Box<Stopped>>,
 }
 
 impl<'s> Loaded<'s> {
@@ -42,7 +42,7 @@ impl<'s> Loaded<'s> {
         Self {
             chain: Chain::new(schemas),
             state: State::default(),
-            failed: false,
+            failed: None,
         }
     }
 
@@ -73,8 +73,8 @@ impl<'s> Loaded<'s> {
     ///
     /// # Errors
     ///
-    /// The [`Stopped`] of the first line that fails (R4, R8, R22, R23, R57 to R60), after which
-    /// every later call fails too.
+    /// The [`Stopped`] of the first line that fails (R4, R8, R22, R23, R57 to R60), which every
+    /// later call returns again, with the same report and integrity.
     pub fn segment(
         &mut self,
         segment: &CommonDirPath,
@@ -82,10 +82,8 @@ impl<'s> Loaded<'s> {
         last: bool,
         first: Line,
     ) -> Result<Option<TornTail>, Box<Stopped>> {
-        if self.failed {
-            return Err(Stopped::internal(
-                "The ledger stopped at an earlier event that could not be read.",
-            ));
+        if let Some(failed) = &self.failed {
+            return Err(failed.clone());
         }
         let mut unread: Option<String> = None;
         let state = &mut self.state;
@@ -100,11 +98,17 @@ impl<'s> Loaded<'s> {
                     Err(error) => unread = Some(error.to_string()),
                 }
             });
-        if let Some(error) = unread {
-            self.failed = true;
-            return Err(Stopped::internal(&format!(
+        let outcome = match unread {
+            Some(error) => Err(Stopped::internal(&format!(
                 "A verified event cannot be read into its type: {error}."
-            )));
+            ))),
+            None => outcome,
+        };
+        // The first stop is kept and given again: the chain, once stopped, answers a later call
+        // with a failure of the engine, while the writer that reads again must report the line
+        // that broke the ledger and its integrity at every write.
+        if let Err(stopped) = &outcome {
+            self.failed = Some(stopped.clone());
         }
         outcome
     }

@@ -105,8 +105,9 @@ fn an_error_names_the_line_of_the_segment_where_reading_resumed() {
     let stopped = loaded.segment(&segment(), tail, true, line(2)).unwrap_err();
     let source = serde_json::to_value(stopped.report().errors().next().unwrap()).unwrap();
     assert_eq!(source["source"]["line"], 3, "{source}");
-    // A ledger that stopped refuses every later part.
-    assert!(loaded.segment(&segment(), b"", true, line(4)).is_err());
+    // A ledger that stopped gives the same stop for every later part.
+    let again = loaded.segment(&segment(), b"", true, line(4)).unwrap_err();
+    assert_eq!(again, stopped);
 }
 
 #[test]
