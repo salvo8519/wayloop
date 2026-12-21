@@ -1440,6 +1440,11 @@ impl FailureSource {
     }
 }
 
+/// The most characters of a `first_error`: of the note of `attempt_failed` and of a
+/// `verification_result`, one bound for both (SPEC-0002, Inputs and Payloads; #426, decided by
+/// the maintainer on 2026-12-21).
+pub const FIRST_ERROR_MAX_CHARS: usize = 1_000;
+
 /// The failure note of an attempt, which the next brief carries (SPEC-0006 R8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FailureNote {
@@ -1447,7 +1452,8 @@ pub struct FailureNote {
     pub tried: Text,
     /// What failed.
     pub failed: Text,
-    /// The first error, as reported.
+    /// The first error, as reported, at most 1,000 characters.
+    #[schemars(length(max = FIRST_ERROR_MAX_CHARS))]
     pub first_error: Text,
     /// What to try next.
     pub next: Text,

@@ -27,7 +27,7 @@ use crate::contract::{
 };
 use crate::event::checklist::{DeclaredItem, ISSUE_ITEMS_MAX, ItemId, ItemMark};
 use crate::event::kinds::CheckRun;
-use crate::event::machine::Question;
+use crate::event::machine::{FIRST_ERROR_MAX_CHARS, Question};
 use crate::event::values::{SortKey, SortedSet};
 use crate::event::{Rules, refuse, rule};
 use crate::hash::{CommitSha, DispatchRef};
@@ -397,8 +397,9 @@ pub struct VerifyResult {
     pub items: SortedSet<VerifiedItem>,
     /// The first error of the failure, as the runtime saw it, which the engine writes into the
     /// `first_error` of the note of `attempt_failed`; absent when nothing failed or the runtime
-    /// gives none (Q75).
+    /// gives none, at most 1,000 characters (Q75).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = FIRST_ERROR_MAX_CHARS))]
     pub first_error: Option<Text>,
 }
 

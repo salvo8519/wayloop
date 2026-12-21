@@ -53,6 +53,7 @@ use wayloop_schemas::event::checklist::{
     ItemId,
 };
 use wayloop_schemas::event::kinds::{CheckConclusion, ReleaseReason};
+use wayloop_schemas::event::machine::FIRST_ERROR_MAX_CHARS;
 use wayloop_schemas::event::refusal_reason;
 use wayloop_schemas::event::values::{ItemCount, Questions, RedoTurns};
 use wayloop_schemas::hash::CommitSha;
@@ -3276,5 +3277,35 @@ fn a_ruling_recorded_names_no_question() {
     assert_eq!(
         found(&errors(&contract("ruling_recorded"), &document)),
         [("/payload/question".to_owned(), Reason::UnknownField)]
+    );
+}
+
+#[test]
+fn every_first_error_is_bounded_by_one_constant() {
+    // #426, decided by the maintainer on 2026-12-21: the `first_error` of a verification and of
+    // the note of `attempt_failed`, at most FIRST_ERROR_MAX_CHARS characters.
+    let at_bound = "e".repeat(FIRST_ERROR_MAX_CHARS);
+    let beyond = "e".repeat(FIRST_ERROR_MAX_CHARS + 1);
+    let mut verification = verification();
+    verification["first_error"] = json!(at_bound);
+    assert_eq!(errors(&VERIFY_RESULT, &verification), []);
+    verification["first_error"] = json!(beyond);
+    assert_eq!(
+        found(&errors(&VERIFY_RESULT, &verification)),
+        [("/first_error".to_owned(), Reason::Length)]
+    );
+    let failed = |first_error: &str| {
+        event(
+            "attempt_failed",
+            json!({"attempt": 1, "source": "verification", "failing_checks": ["unit"],
+                "failing_items": [], "note": {"tried": "T.", "failed": "F.",
+                "first_error": first_error, "next": "N."}}),
+        )
+    };
+    let contract = contract("attempt_failed");
+    assert_eq!(errors(&contract, &failed(&at_bound)), []);
+    assert_eq!(
+        found(&errors(&contract, &failed(&beyond))),
+        [("/payload/note/first_error".to_owned(), Reason::Length)]
     );
 }

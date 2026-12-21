@@ -114,7 +114,8 @@
           "type": "string"
         },
         "first_error": {
-          "description": "The first error, as reported.",
+          "description": "The first error, as reported, at most 1,000 characters.",
+          "maxLength": 1000,
           "minLength": 1,
           "type": "string"
         },

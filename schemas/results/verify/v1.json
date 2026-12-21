@@ -136,7 +136,8 @@
       "type": "array"
     },
     "first_error": {
-      "description": "The first error of the failure, as the runtime saw it, which the engine writes into the `first_error` of the note of `attempt_failed`; absent when nothing failed or the runtime gives none (Q75).",
+      "description": "The first error of the failure, as the runtime saw it, which the engine writes into the `first_error` of the note of `attempt_failed`; absent when nothing failed or the runtime gives none, at most 1,000 characters (Q75).",
+      "maxLength": 1000,
       "minLength": 1,
       "type": "string"
     },

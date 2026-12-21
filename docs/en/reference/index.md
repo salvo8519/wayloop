@@ -73,7 +73,7 @@ of each version and their SHA-256, is in `schemas/index.json` at the same addres
 | Result of the step `pull_request`: the pull request and the head of its branch after the step, required | `schemas/results/pull_request/index.json` |
 | Result of the steps `reanalysis`, `checklist`, `build` and `review`: the context, the rulings, the items declared and the marks on items already defined, and a question of an agent | `schemas/results/<step>/index.json` |
 | Result of the step `counter_review`: the same members and the objections, each with the ruling that settles it | `schemas/results/counter_review/index.json` |
-| Result of the step `verify`: the head verified, the conclusion of each check of the dispatch and the facts of each item it lists | `schemas/results/verify/index.json` |
+| Result of the step `verify`: the head verified, the conclusion of each check of the dispatch, the facts of each item it lists, and the first error of a failure, at most 1,000 characters, the bound of every `first_error` | `schemas/results/verify/index.json` |
 
 The schema of an event is its header, common to every kind, with the payload of its kind and the
 constants `kind` and `schema_version` of its contract. The kinds registered are

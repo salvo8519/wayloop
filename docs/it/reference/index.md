@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 78e0df3fc471
+source_hash: 1ac61ee24813
 ---
 # Riferimento
 
@@ -77,7 +77,7 @@ nella cartella di ciascun contratto.
 | Risultato del passo `pull_request`: la pull request e la head del suo branch dopo il passo, obbligatoria | `schemas/results/pull_request/index.json` |
 | Risultato dei passi `reanalysis`, `checklist`, `build` e `review`: il contesto, le decisioni, le voci dichiarate e le marcature sulle voci già definite, e una domanda di un agente | `schemas/results/<step>/index.json` |
 | Risultato del passo `counter_review`: gli stessi membri e le obiezioni, ognuna con la decisione che la risolve | `schemas/results/counter_review/index.json` |
-| Risultato del passo `verify`: la head verificata, la conclusione di ogni controllo del dispatch e i fatti di ogni voce che elenca | `schemas/results/verify/index.json` |
+| Risultato del passo `verify`: la head verificata, la conclusione di ogni controllo del dispatch, i fatti di ogni voce che elenca e il primo errore di un fallimento, al massimo 1.000 caratteri, il limite di ogni `first_error` | `schemas/results/verify/index.json` |
 
 Lo schema di un evento è la sua intestazione, comune a ogni tipo, con il payload del suo tipo e
 le costanti `kind` e `schema_version` del suo contratto. I tipi registrati sono

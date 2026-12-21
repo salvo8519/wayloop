@@ -5,7 +5,7 @@
     "1": {
       "file": "events/attempt_failed/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "65231cc08107e05195bacbed4aa3b9fa3e0e4942024ace06cd132680265fbb66"
+      "sha256": "5a124ffcd4e1b78a384949136323bc83e233987cc51754c6d64c7b44159cb6e5"
     }
   }
 }
