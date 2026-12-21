@@ -225,6 +225,16 @@ fn guarded(
             Some(level_one) => Outcome::Refused(vec![level_one.code()]),
             None => Outcome::Refused(codes()),
         },
+        // A result that does not validate against the schema of its step is rejected with
+        // `result_schema` alone: its other guards would read content that is not validated, and
+        // model output enters the state only after schema validation (R23, B7).
+        Some(InputClass::Result) if failing.contains(&GuardId::ResultSchemaValid) => rejected(
+            source,
+            on,
+            issue,
+            input,
+            vec![GuardId::ResultSchemaValid.code()],
+        ),
         Some(InputClass::Result) => rejected(source, on, issue, input, codes()),
         Some(InputClass::Observation) | None => Outcome::Ignored(first.code()),
     }

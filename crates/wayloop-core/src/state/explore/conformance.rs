@@ -32,8 +32,8 @@ use super::super::apply::apply;
 use super::super::config::LimitKey;
 use super::super::decide::tests::steps::at_review;
 use super::super::decide::tests::{
-    ISSUE, Ledger, SESSION_A, SESSION_B, at, at_counter_review, claim, command, number, ready,
-    recorded_observation, release,
+    ISSUE, Ledger, SESSION_A, SESSION_B, at, at_counter_review, claim, command, configuration,
+    items, ledger_of, number, ready, recorded_observation, release,
 };
 use super::super::decide::{BUILT, Input, Request, decide};
 use super::super::model::State;
@@ -102,13 +102,24 @@ fn seeds() -> Vec<Seed> {
             ledger: without_units,
             session: SESSION_A,
         },
+        // No retry allowed, so that the first failure of a step holds the issue (I29).
+        Seed {
+            ledger: ledger_of(&configuration(&[(LimitKey::ExecutorRetries, 0)]), &items()),
+            session: SESSION_A,
+        },
     ]
 }
 
 /// The concrete input of an action of the explorer in `ledger`, sent from `session`; none for an
 /// action that the rows built so far do not take as an input of its own name.
 fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input> {
-    let Action::Input(InputKind::Input(name), view) = action else {
+    let Action::Input(kind, view) = action else {
+        return None;
+    };
+    if kind.class() == Some(InputClass::Result) {
+        return realise_result(ledger, view);
+    }
+    let InputKind::Input(name) = kind else {
         return None;
     };
     match super::super::transitions::class(*name) {
@@ -146,13 +157,50 @@ fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input>
     }
 }
 
+/// The concrete result of a result action of the explorer for the open dispatch of the issue in
+/// `ledger`, for the results that the rows built so far decide: an executor failure, a result
+/// that fails its schema, and a result of `claim` that reports the names of its checkout; none
+/// for another result, whose content comes with T2e.
+fn realise_result(ledger: &Ledger, view: &super::super::view::InputView) -> Option<Input> {
+    use super::super::decide::tests::steps::{call, invalid, result_of};
+    use super::super::results::Body;
+    let issue = ledger.state.issues.get(&number(ISSUE))?;
+    let dispatch = issue.stage.dispatch()?;
+    let at = dispatch.at.clone();
+    let step = dispatch.step;
+    if view.input == InputName::ExecutorFailure {
+        let failure = Body::Failure(wayloop_schemas::event::machine::ExecutorError::Timeout);
+        return Some(result_of(at, view.input, failure, Some(call(step.id()))));
+    }
+    if view.input != InputName::StepResult {
+        return None;
+    }
+    let body = if !view.schema_valid {
+        invalid()
+    } else if step == IssueStep::Claim && view.checkout_names_match {
+        let checkout = issue.stage.checkout()?;
+        Body::Claim {
+            branch: checkout.branch.clone(),
+            worktree: checkout.worktree.clone(),
+        }
+    } else {
+        return None;
+    };
+    Some(result_of(at, view.input, body, None))
+}
+
 /// Whether the kinds `found` are the events of the model step `expected`, in order: an event
-/// the model records once, and a group the model does not hold (the artifact transitions) as any
-/// number of `artifact_status_changed`.
-fn same_events(expected: &[super::step::Leaf], found: &[EventKind]) -> bool {
+/// the model records once, a group the model does not hold (the artifact transitions) as any
+/// number of `artifact_status_changed`, and `executor_call_recorded` only when the input carries
+/// a call ("when carried", I28, I29), which the model does not hold.
+fn same_events(expected: &[super::step::Leaf], found: &[EventKind], call_carried: bool) -> bool {
     let changed = <wayloop_schemas::event::machine::ArtifactStatusChanged as wayloop_schemas::event::Payload>::KIND;
+    let call = <wayloop_schemas::event::kinds::ExecutorCallRecorded as wayloop_schemas::event::Payload>::KIND;
     let mut rest = found;
     for leaf in expected {
+        if !call_carried && leaf.event.as_ref() == Some(&call) {
+            continue;
+        }
         match &leaf.event {
             Some(kind) => match rest.split_first() {
                 Some((first, tail)) if first == kind => rest = tail,
@@ -191,7 +239,9 @@ fn counters_left_to_the_search(
     if model.counted.contains(&Effect::AttemptPlusOne) {
         c.attempts_at_limit = expected.attempts_at_limit;
     }
-    if model.counted.contains(&Effect::RetriesPlusOne) {
+    // A `step_completed` resets the retries (R23): whether 0 retries stand at the limit depends on
+    // the limit, which the model does not hold; `counters_grown` compares the count itself.
+    if model.counted.contains(&Effect::RetriesPlusOne) || completes(model) {
         c.retries_at_limit = expected.retries_at_limit;
     }
     if model.counted.contains(&Effect::AgentQuestionsPlusOne) {
@@ -213,6 +263,8 @@ fn counters_grown(
     let turn = model.applied.iter().any(|a| a.row.id == TransitionId::I3)
         && input.request.step.is_some_and(counts_a_turn);
     let counted = |effect: Effect| u64::from(model.counted.contains(&effect));
+    // R23: every `step_completed` resets the retries of the step.
+    let retries_before = if completes(model) { 0 } else { before.retries };
     let expected = [
         ("turns", before.turns + u64::from(turn), after.turns),
         (
@@ -222,7 +274,7 @@ fn counters_grown(
         ),
         (
             "retries",
-            before.retries + counted(Effect::RetriesPlusOne),
+            retries_before + counted(Effect::RetriesPlusOne),
             after.retries,
         ),
         (
@@ -235,6 +287,16 @@ fn counters_grown(
         .iter()
         .find(|(_, want, got)| want != got)
         .map(|(name, want, got)| format!("{name} is {got}, the model counts {want}"))
+}
+
+/// Whether the model step records a `step_completed`.
+fn completes(model: &super::step::Step) -> bool {
+    let completed =
+        <wayloop_schemas::event::machine::StepCompleted as wayloop_schemas::event::Payload>::KIND;
+    model
+        .records
+        .iter()
+        .any(|leaf| leaf.event.as_ref() == Some(&completed))
 }
 
 /// The search of conformance from every seed, with `decider`, to `depth` inputs.
@@ -279,6 +341,28 @@ fn conform(decider: Decider, depth: usize) -> Report {
     report
 }
 
+/// The row of `found` and the input kind it takes the input as: a rejected result is taken by
+/// I28 or I29 as a refused result, as the search takes it; none for an outcome of no row.
+fn taken_as(found: &Outcome, input: &Input, on: InputKind) -> Option<(TransitionId, InputKind)> {
+    match found {
+        Outcome::Row(id) => Some((*id, on)),
+        Outcome::Rejected { row, .. } => Some((
+            *row,
+            InputKind::Refused(if input.name == InputName::VerificationResult {
+                super::super::transitions::ResultInput::VerificationResult
+            } else {
+                super::super::transitions::ResultInput::StepResult
+            }),
+        )),
+        Outcome::Refused(_)
+        | Outcome::Ignored(_)
+        | Outcome::Reconciliation
+        | Outcome::Unselected
+        | Outcome::NotApplicable
+        | Outcome::Ambiguous(_) => None,
+    }
+}
+
 /// The two checks of one action in `ledger`; the ledger reached when a built row applied.
 fn check(
     decider: Decider,
@@ -293,7 +377,7 @@ fn check(
     let view = view_of(&ledger.state, n, &issue);
     let realised = project_input(&ledger.state, input, &issue);
     let source = Source::Issue(view.state);
-    let on = InputKind::Input(input.name);
+    let on = super::super::results::kind_of(input);
     let found = evaluate(source, on, &view, &realised);
     let Action::Input(_, explored) = action else {
         return None;
@@ -309,9 +393,13 @@ fn check(
         );
         return None;
     }
+    let taken = taken_as(&found, input, on);
     match found {
-        Outcome::Row(id) if BUILT.contains(&id) => {
-            let Some(model) = step(source, on, &view, &realised) else {
+        Outcome::Row(_) | Outcome::Rejected { .. }
+            if taken.is_some_and(|(id, _)| BUILT.contains(&id)) =>
+        {
+            let (id, kind) = taken?;
+            let Some(model) = step(source, kind, &view, &realised) else {
                 note(
                     report,
                     path,
@@ -333,7 +421,8 @@ fn check(
             report.checked += 1;
             report.rows.insert(id);
             let kinds: Vec<EventKind> = events.iter().map(|e| e.kind.clone()).collect();
-            if !same_events(&model.records, &kinds) {
+            let carried = input.result.as_ref().is_some_and(|r| r.call.is_some());
+            if !same_events(&model.records, &kinds, carried) {
                 note(
                     report,
                     path,
@@ -427,7 +516,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // distinct states expanded, the inputs compared and the refusals among them.
     assert_eq!(
         (report.states, report.checked, report.refusals),
-        (10, 59, 13)
+        (16, 104, 20)
     );
 }
 
@@ -463,13 +552,37 @@ fn opens_a_question_without_its_hold(
     Ok(events)
 }
 
+/// `decide` with a planted defect: the first event of a result is not recorded.
+fn drops_the_first_event_of_a_result(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
+    let mut events = decide(state, input, at)?;
+    if input.result.is_some() && !events.is_empty() {
+        events.remove(0);
+    }
+    Ok(events)
+}
+
 #[test]
 fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
-    let report = conform(opens_a_question_without_its_hold, DEPTH);
+    let failing = |decider: Decider| -> BTreeSet<String> {
+        conform(decider, DEPTH)
+            .failures
+            .iter()
+            .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
+            .collect()
+    };
+    let unheld = failing(opens_a_question_without_its_hold);
     assert!(
-        report.failures.iter().any(|f| f.starts_with("I46")),
-        "{:?}",
-        report.failures
+        unheld.contains("I46") && unheld.contains("I29"),
+        "{unheld:?}"
+    );
+    let dropped = failing(drops_the_first_event_of_a_result);
+    assert!(
+        dropped.contains("I5") && dropped.contains("I28") && dropped.contains("I29"),
+        "{dropped:?}"
     );
 }
 
@@ -884,14 +997,14 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
             format!("{:?}", found.unrealisable),
         ),
         // Measured on 2026-12-20: 34.5 seconds in a release build at depth 8, 74.6 at depth 9;
-        // on 2026-12-21, with the later seeds at depth 4 (T6b): 32.4 seconds.
+        // on 2026-12-21, with the later seeds at depth 4 and the results of T6b: 36 seconds.
         (
             32,
-            168_648,
-            168_648,
-            1_661_440,
-            234_856,
-            76_456,
+            167_784,
+            167_784,
+            1_734_624,
+            233_640,
+            76_072,
             "{}".to_owned()
         ),
     );

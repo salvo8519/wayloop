@@ -1,19 +1,23 @@
 //! The tests of `decide` for the steps, their results and their retries (task T6b, Tests first):
 //! the lenses that R8 and R11 require by tier, read by `lens_not_expected` (I3), and the
-//! verification reserve of a dispatch of `review` (R28, R29, AC79), moved from T6a.
+//! verification reserve of a dispatch of `review` (R28, R29, AC79), moved from T6a; the result of
+//! `claim` (I5), the retries of a step (R23, I28, I29, AC25) and the refusals of a result (R18,
+//! R21).
 
 use serde_json::json;
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::checklist::AgentIdentity;
-use wayloop_schemas::event::machine::InputName;
+use wayloop_schemas::event::kinds::ExecutorCallRecorded;
+use wayloop_schemas::event::machine::{ExecutorError, InputName};
 use wayloop_schemas::event::values::Lens;
 use wayloop_schemas::event::{Cause, Event, EventPayload};
 use wayloop_schemas::hash::{CommitSha, DispatchRef};
 use wayloop_schemas::state::{HoldReason, IssueState, RiskTier};
-use wayloop_schemas::value::{ActorId, ExecutorName, ProjectPath};
+use wayloop_schemas::value::{ActorId, ExecutorName, ProjectPath, ToolName};
 
 use super::super::super::config::LimitKey;
 use super::super::super::model::ChangedPaths;
+use super::super::super::results::{Body, Carried, Output};
 use super::super::super::rules::Cycle;
 use super::super::super::transitions::TransitionId;
 use super::super::super::view::lenses;
@@ -179,4 +183,297 @@ fn ac78_a_review_of_a_task_without_a_coverage_unit_asks_the_question_of_i46() {
     assert!(issue.stage.dispatch().is_none());
     assert_eq!(issue.state(), IssueState::Step(IssueStep::Review));
     assert!(issue.holds.keys().any(|(r, _)| *r == HoldReason::Question));
+}
+
+/// The record of an executor call of the step `step`.
+pub(crate) fn call(step: &str) -> ExecutorCallRecorded {
+    serde_json::from_value(
+        json!({"role": "implementer", "executor": "claude", "model": "m",
+        "effort": "high", "step": step, "phase": "delivery", "model_turns": 1, "tokens_in": 10,
+        "tokens_out": 5, "duration_ms": 1, "cost_source": "none"}),
+    )
+    .unwrap()
+}
+
+/// The output of an executor as the runtime stored it.
+fn output() -> Output {
+    Output::Stored(
+        serde_json::from_value(json!({"file": format!("wayloop/blobs/{:064x}", 9),
+            "sha256": format!("{:064x}", 9)}))
+        .unwrap(),
+    )
+}
+
+/// The result `name` of the dispatch `started`, carrying `body` and the executor call `with`.
+fn result(
+    started: &Event<EventPayload>,
+    name: InputName,
+    body: Body,
+    with: Option<ExecutorCallRecorded>,
+) -> Input {
+    result_of(DispatchRef::new(started.hash.clone()), name, body, with)
+}
+
+/// The result `name` of the dispatch `dispatch` of the issue of the tests, sent in the session A,
+/// carrying `body`, the stored output unless it is a failure, and the executor call `with`.
+pub(crate) fn result_of(
+    dispatch: DispatchRef,
+    name: InputName,
+    body: Body,
+    with: Option<ExecutorCallRecorded>,
+) -> Input {
+    Input {
+        name,
+        issue: Some(number(ISSUE)),
+        actor: wayloop_schemas::event::Actor {
+            kind: wayloop_schemas::event::ActorKind::Agent,
+            id: ActorId::new("agent-1"),
+        },
+        session: Some(wayloop_schemas::value::SessionId::new(SESSION_A)),
+        input_hash: None,
+        expected_revision: None,
+        dispatch: Some(dispatch),
+        external_id: None,
+        request: Request::default(),
+        result: Some(Carried {
+            output: (name != InputName::ExecutorFailure).then(output),
+            call: with,
+            body,
+        }),
+    }
+}
+
+/// The ledger with the issue claimed and its step `claim` dispatched, `limits` given; the event
+/// of the dispatch.
+fn claim_dispatched(limits: &[(LimitKey, u64)]) -> (Ledger, Event<EventPayload>) {
+    let mut ledger = ledger_of(&configuration(limits), &items());
+    let first = claim(&mut ledger, SESSION_A);
+    accepted(&mut ledger, &first);
+    let input = step(&mut ledger, IssueStep::Claim, None);
+    let started = accepted(&mut ledger, &input).remove(0);
+    (ledger, started)
+}
+
+/// The names of the checkout of the issue.
+fn names(ledger: &Ledger) -> (ToolName, ToolName) {
+    let checkout = ledger.state.issues[&number(ISSUE)]
+        .stage
+        .checkout()
+        .unwrap()
+        .clone();
+    (checkout.branch, checkout.worktree)
+}
+
+#[test]
+fn ac1_i5_a_result_of_claim_with_the_names_of_the_checkout_moves_to_reanalysis() {
+    let (mut ledger, started) = claim_dispatched(&[]);
+    let (branch, worktree) = names(&ledger);
+    let input = result(
+        &started,
+        InputName::StepResult,
+        Body::Claim { branch, worktree },
+        None,
+    );
+    assert_eq!(selected(&ledger, &input), [TransitionId::I5]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["step_completed"]);
+    assert_eq!(payload(&events[0])["step"], "claim");
+    assert_eq!(payload(&events[0])["outcome"], "completed");
+    assert!(payload(&events[0])["output"].is_object());
+    assert_eq!(
+        events[0].cause,
+        Some(Cause::Result {
+            dispatch: DispatchRef::new(started.hash.clone())
+        })
+    );
+    assert_eq!(
+        issue_state(&ledger),
+        IssueState::Step(IssueStep::Reanalysis)
+    );
+    assert!(
+        ledger.state.issues[&number(ISSUE)]
+            .stage
+            .dispatch()
+            .is_none()
+    );
+}
+
+#[test]
+fn ac1_i5_a_result_of_claim_with_other_names_is_rejected_with_checkout_mismatch() {
+    let (mut ledger, started) = claim_dispatched(&[]);
+    let (branch, worktree) = names(&ledger);
+    let input = result(
+        &started,
+        InputName::StepResult,
+        Body::Claim {
+            branch: ToolName::new("feat/12-another"),
+            worktree: worktree.clone(),
+        },
+        None,
+    );
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["result_rejected"]);
+    let rejected = payload(&events[0]);
+    assert_eq!(rejected["step"], "claim");
+    assert_eq!(rejected["errors"][0]["code"], "checkout_mismatch");
+    assert_eq!(rejected["errors"][0]["reason"], "conflict");
+    assert_eq!(
+        rejected["errors"][0]["expected"],
+        json!([branch.as_str(), worktree.as_str()])
+    );
+    assert_eq!(rejected["errors_omitted"], 0);
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.retries, 1);
+    assert!(issue.stage.dispatch().is_none());
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::Claim));
+}
+
+#[test]
+fn ac25_three_timeouts_retry_twice_then_fail_the_step_and_hold_the_issue() {
+    let (mut ledger, mut started) = claim_dispatched(&[(LimitKey::ExecutorRetries, 2)]);
+    for retry in 1..=2 {
+        let input = result(
+            &started,
+            InputName::ExecutorFailure,
+            Body::Failure(ExecutorError::Timeout),
+            Some(call("claim")),
+        );
+        assert_eq!(selected(&ledger, &input), [TransitionId::I28]);
+        let events = accepted(&mut ledger, &input);
+        assert_eq!(kinds(&events), ["executor_call_recorded", "step_retried"]);
+        assert_eq!(payload(&events[1])["error"], "timeout");
+        assert_eq!(payload(&events[1])["retries"], retry);
+        let again = step(&mut ledger, IssueStep::Claim, None);
+        started = accepted(&mut ledger, &again).remove(0);
+    }
+    let input = result(
+        &started,
+        InputName::ExecutorFailure,
+        Body::Failure(ExecutorError::Timeout),
+        None,
+    );
+    assert_eq!(selected(&ledger, &input), [TransitionId::I29]);
+    let events = accepted(&mut ledger, &input);
+    // No call is carried, so none is recorded ("when carried").
+    assert_eq!(kinds(&events), ["step_failed", "issue_blocked"]);
+    assert_eq!(payload(&events[0])["cause"], "timeout");
+    assert_eq!(payload(&events[0])["retries"], 2);
+    assert_eq!(payload(&events[1])["reason"], "executor_failure");
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert!(issue.stage.dispatch().is_none());
+    assert_eq!(issue.retries, 2);
+    assert!(
+        issue
+            .holds
+            .keys()
+            .any(|(r, _)| *r == HoldReason::ExecutorFailure)
+    );
+}
+
+/// An invalid result: the report of the schema interpreter under `result_schema`.
+pub(crate) fn invalid() -> Body {
+    let error = crate::Error::new(
+        crate::state::codes::RESULT_SCHEMA,
+        "The member branch is missing.",
+        crate::Pointer::root().join("branch"),
+        crate::Reason::Missing,
+    );
+    Body::Invalid(Box::new(crate::ErrorReport::single(error)))
+}
+
+/// The ledger with the issue at `reanalysis` after the result of `claim` (I5), and its step
+/// `reanalysis` dispatched; the event of the dispatch.
+fn reanalysis_dispatched(limits: &[(LimitKey, u64)]) -> (Ledger, Event<EventPayload>) {
+    let (mut ledger, started) = claim_dispatched(limits);
+    let (branch, worktree) = names(&ledger);
+    let claimed = result(
+        &started,
+        InputName::StepResult,
+        Body::Claim { branch, worktree },
+        None,
+    );
+    accepted(&mut ledger, &claimed);
+    let input = step(&mut ledger, IssueStep::Reanalysis, None);
+    let started = accepted(&mut ledger, &input).remove(0);
+    (ledger, started)
+}
+
+#[test]
+fn ac25_a_result_that_fails_its_schema_is_rejected_with_result_schema_as_one_retry() {
+    let (mut ledger, started) = reanalysis_dispatched(&[(LimitKey::ExecutorRetries, 1)]);
+    let input = result(
+        &started,
+        InputName::StepResult,
+        invalid(),
+        Some(call("reanalysis")),
+    );
+    assert_eq!(selected(&ledger, &input), [TransitionId::I6]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        ["executor_call_recorded", "result_rejected"]
+    );
+    let rejected = payload(&events[1]);
+    assert_eq!(rejected["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(rejected["errors"][0]["code"], "result_schema");
+    assert_eq!(rejected["errors"][0]["reason"], "missing");
+    assert_eq!(rejected["errors"][0]["pointer"], "/branch");
+    assert_eq!(ledger.state.issues[&number(ISSUE)].retries, 1);
+    // At the limit of the retries, the next rejection fails the step (I29).
+    let again = step(&mut ledger, IssueStep::Reanalysis, None);
+    let started = accepted(&mut ledger, &again).remove(0);
+    let input = result(&started, InputName::StepResult, invalid(), None);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        ["result_rejected", "step_failed", "issue_blocked"]
+    );
+    assert_eq!(payload(&events[1])["cause"], "result_rejected");
+    assert_eq!(payload(&events[1])["retries"], 1);
+    // The reference count of `step_failed` (I29; SPEC-0003 AC16).
+    assert_eq!(ledger.state.issues[&number(ISSUE)].retries, 1);
+}
+
+#[test]
+fn r21_a_result_of_another_dispatch_is_refused_with_dispatch_stale() {
+    let (mut ledger, started) = claim_dispatched(&[]);
+    let (branch, worktree) = names(&ledger);
+    let mut input = result(
+        &started,
+        InputName::StepResult,
+        Body::Claim { branch, worktree },
+        None,
+    );
+    input.dispatch = Some(DispatchRef::new(
+        wayloop_schemas::hash::Sha256::from_digest(&[3; 32]),
+    ));
+    let before = ledger.state.clone();
+    let errors = refusal(&ledger, &input);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["code"], "dispatch_stale");
+    assert_eq!(errors[0]["reason"], "stale");
+    assert_eq!(errors[0]["pointer"], "/dispatch");
+    assert_eq!(errors[0]["expected"], json!([started.hash]));
+    assert_eq!(ledger.state, before);
+    let _ = &mut ledger;
+}
+
+#[test]
+fn r18_a_result_its_step_does_not_accept_is_rejected_with_result_kind_mismatch() {
+    let (mut ledger, started) = claim_dispatched(&[]);
+    let (branch, worktree) = names(&ledger);
+    // A `verification_result` for the dispatch of `claim`, which takes `step_result` only.
+    let input = result(
+        &started,
+        InputName::VerificationResult,
+        Body::Claim { branch, worktree },
+        None,
+    );
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["result_rejected"]);
+    let error = &payload(&events[0])["errors"][0];
+    assert_eq!(error["code"], "result_kind_mismatch");
+    assert_eq!(error["reason"], "enum");
+    assert_eq!(error["pointer"], "");
+    assert_eq!(error["expected"], json!(["step_result"]));
 }

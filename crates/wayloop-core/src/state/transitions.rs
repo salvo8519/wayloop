@@ -245,6 +245,20 @@ pub enum ResultOutcome {
     QuestionRaised,
 }
 
+impl ResultOutcome {
+    /// Every outcome a row takes, in the order of the table.
+    pub const ALL: [Self; 2] = [Self::Completed, Self::QuestionRaised];
+
+    /// The outcome of `step_completed` that it is.
+    #[must_use]
+    pub const fn outcome(self) -> wayloop_schemas::event::machine::StepOutcome {
+        match self {
+            Self::Completed => wayloop_schemas::event::machine::StepOutcome::Completed,
+            Self::QuestionRaised => wayloop_schemas::event::machine::StepOutcome::QuestionRaised,
+        }
+    }
+}
+
 /// A result input of the table Inputs that a step may refuse (R18): the input of
 /// [`InputKind::Refused`]. `executor_failure` is no result a step accepts or refuses, so it has
 /// no variant.

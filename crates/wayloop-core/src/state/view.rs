@@ -766,6 +766,7 @@ pub fn project_input(
     // covered by it; an issue reaches `review` only after `build` (I9, I10).
     out.covered_by_reserve = request.step == Some(IssueStep::Review)
         && issue.state() == IssueState::Step(IssueStep::Review);
+    super::results::project(input, issue, &mut out);
     out
 }
 

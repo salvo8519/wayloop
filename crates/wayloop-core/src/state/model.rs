@@ -503,6 +503,13 @@ impl Default for Issue {
 }
 
 impl Issue {
+    /// Closes the open dispatch and returns it; `items_due`, which belongs to the open dispatch
+    /// of `review` (R70), is cleared with it.
+    pub fn close_dispatch(&mut self) -> Option<Dispatch> {
+        self.items_due.clear();
+        self.stage.take_dispatch()
+    }
+
     /// `issue_state`.
     #[must_use]
     pub const fn state(&self) -> IssueState {

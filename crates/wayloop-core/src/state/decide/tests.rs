@@ -20,7 +20,7 @@ use super::super::config::{ENABLED_AUTONOMY_PROFILES, LimitKey, finished, genesi
 use super::super::model::State;
 use super::super::rules::Cycle;
 use super::super::selection::select;
-use super::super::transitions::{InputKind, Source, TransitionId};
+use super::super::transitions::{Source, TransitionId};
 use super::super::view::{project_input, view_of};
 use super::{Input, Request, decide};
 use crate::ErrorReport;
@@ -231,6 +231,7 @@ pub(crate) fn command(
         dispatch: None,
         external_id: None,
         request,
+        result: None,
     }
 }
 
@@ -321,7 +322,7 @@ fn selected(ledger: &Ledger, input: &Input) -> Vec<TransitionId> {
     let input_view = project_input(&ledger.state, input, &issue);
     select(
         Source::Issue(view.state),
-        InputKind::Input(input.name),
+        super::super::results::kind_of(input),
         &view,
         &input_view,
     )
@@ -598,6 +599,7 @@ pub(crate) fn recorded_observation(name: InputName) -> Input {
         dispatch: None,
         external_id: Some(ExternalId::new("observation:100")),
         request: Request::default(),
+        result: None,
     }
 }
 
@@ -733,11 +735,18 @@ fn ac45_a_member_its_class_requires_or_forbids_is_refused_with_input_class() {
         dispatch: None,
         external_id: None,
         request: Request::default(),
+        result: None,
     };
     let errors = refusal(&ledger, &result);
     assert_eq!(errors[0]["code"], "input_class");
     assert_eq!(errors[0]["reason"], "missing");
     assert_eq!(errors[0]["pointer"], "/dispatch");
+    // A result carries its content besides its dispatch (T6b).
+    result.dispatch = Some(DispatchRef::new(sha(7)));
+    let errors = refusal(&ledger, &result);
+    assert_eq!(errors[0]["reason"], "missing");
+    assert_eq!(errors[0]["pointer"], "/result");
+    result.dispatch = None;
     result.name = InputName::PullRequestMerged;
     let errors = refusal(&ledger, &result);
     assert_eq!(errors[0]["reason"], "missing");

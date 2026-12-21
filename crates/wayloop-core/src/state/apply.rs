@@ -210,20 +210,20 @@ impl State {
             EventPayload::StepCompleted(completed) => self.step_completed(issue, completed),
             EventPayload::StepRetried(retried) => {
                 if let Some(i) = self.issue_mut(issue) {
-                    i.stage.take_dispatch();
+                    i.close_dispatch();
                     i.retries = retried.retries.get().get();
                 }
             }
             EventPayload::StepFailed(failed) => {
                 if let Some(i) = self.issue_mut(issue) {
-                    i.stage.take_dispatch();
+                    i.close_dispatch();
                     i.retries = failed.retries.get();
                 }
             }
             EventPayload::ResultRejected(_) => {
                 // AC16 of SPEC-0003: the retries and the closed dispatch, nothing else.
                 if let Some(i) = self.issue_mut(issue) {
-                    i.stage.take_dispatch();
+                    i.close_dispatch();
                     i.retries = i.retries.saturating_add(1);
                 }
             }
@@ -583,7 +583,7 @@ impl State {
         let session = issue.stage.checkout().and_then(|c| c.session.clone());
         issue.stage.set_checkout(None);
         if released.reason == ReleaseReason::LeaseExpired
-            && let Some(dispatch) = issue.stage.take_dispatch()
+            && let Some(dispatch) = issue.close_dispatch()
         {
             issue.cancelled_dispatches.insert(dispatch.at, session);
         }
@@ -645,7 +645,7 @@ impl State {
         let Some(issue) = self.issue_mut(number) else {
             return;
         };
-        let dispatch = issue.stage.take_dispatch();
+        let dispatch = issue.close_dispatch();
         issue.retries = 0;
         issue.panel_repeated = false;
         if let Some(sha) = &completed.head_sha
@@ -859,7 +859,7 @@ fn removal_effects(issue: &mut Issue, removal: Removal, overlap: Option<&Overlap
             Effect::ClosedPullRequestDropped => issue.closed_pull_request = None,
             Effect::DispatchCancelled => {
                 let session = issue.stage.checkout().and_then(|c| c.session.clone());
-                if let Some(dispatch) = issue.stage.take_dispatch() {
+                if let Some(dispatch) = issue.close_dispatch() {
                     issue.cancelled_dispatches.insert(dispatch.at, session);
                 }
             }
