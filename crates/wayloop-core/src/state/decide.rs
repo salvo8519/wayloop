@@ -1261,12 +1261,16 @@ fn step_started(
     } else {
         None
     };
-    let checks = context
-        .state
-        .policy
-        .as_ref()
-        .filter(|_| verify)
-        .map(|policy| policy.rules.verify_checks.clone());
+    let checks = if verify {
+        let Some(policy) = context.state.policy.as_ref() else {
+            return Err(internal(
+                "A dispatch of verify selected with no recorded policy.",
+            ));
+        };
+        Some(policy.rules.verify_checks.clone())
+    } else {
+        None
+    };
     Ok(StepStarted {
         step: Step::Issue(step),
         subject: None,

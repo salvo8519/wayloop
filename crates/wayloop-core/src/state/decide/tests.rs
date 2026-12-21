@@ -1109,9 +1109,8 @@ fn a_dispatch_of_verify_lists_its_items_due_and_the_checks_of_the_policy() {
     let started = payload(&events[0]);
     assert_eq!(started["step"], "verify");
     assert_eq!(started["items_due"], json!(["C1", "C4"]));
-    let policy = ledger.state.policy.as_ref().unwrap();
-    assert_eq!(started["checks"], json!(policy.rules.verify_checks));
-    assert_ne!(started["checks"], json!([]));
+    // The checks of the fixture policy, written here as an independent oracle.
+    assert_eq!(started["checks"], json!(["rust"]));
     // No other step lists checks.
     let mut other = at_counter_review(&[]);
     let input = step(
@@ -1121,4 +1120,18 @@ fn a_dispatch_of_verify_lists_its_items_due_and_the_checks_of_the_policy() {
     );
     let events = accepted(&mut other, &input);
     assert!(payload(&events[0]).get("checks").is_none());
+}
+
+#[test]
+fn a_dispatch_of_verify_with_no_recorded_policy_is_an_internal_error() {
+    // R96: the dispatch of `verify` names the checks of the recorded policy; a state without one
+    // is a failure of the engine, never an event without `checks` (as a claim, decide.rs).
+    let mut ledger = at_counter_review(&[]);
+    if let Some(issue) = ledger.state.issues.get_mut(&number(ISSUE)) {
+        issue.enter(IssueState::Step(IssueStep::Verify));
+    }
+    let input = step(&mut ledger, IssueStep::Verify, None);
+    ledger.state.policy = None;
+    let errors = refusal(&ledger, &input);
+    assert_eq!(errors[0]["code"], "internal_error", "{errors:?}");
 }
