@@ -213,7 +213,8 @@ below).
 A hand-over comes in two forms of one version. The input is what an agent submits at the end of
 a session, with `input_kind: handover_input` and no `kind`: `schema_version`, `step`,
 `files_touched` (project paths), `not_done`, `open_questions`, `rulings` (each `{decision,
-reason, cost_if_wrong}`) and `next_step`, all required, the lists possibly `[]`, and
+reason, cost_if_wrong}`, at most 64, the bound of every list of rulings; a longer list is
+refused with `length`) and `next_step`, all required, the lists possibly `[]`, and
 `language`, optional, as in every artifact. The record is what the engine writes from it: the
 same members, with `kind: handover`, `id` (`HANDOVER-<issue>-<k>`), `issue`, `task`
 (optional), `session`, `holder`, `executor`, `branch`, `recorded_at` (a UTC date-time with `Z`)

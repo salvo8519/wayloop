@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 2bf9221aa60c
+source_hash: edb9ddab7036
 ---
 # wayloop validate
 
@@ -221,7 +221,8 @@ il controllo `parts` (vedi Parti più sotto).
 Un passaggio di mano ha due forme di una stessa versione. L'input è ciò che un agente invia alla
 fine di una sessione, con `input_kind: handover_input` e senza `kind`: `schema_version`,
 `step`, `files_touched` (percorsi del progetto), `not_done`, `open_questions`, `rulings`
-(ciascuna `{decision, reason, cost_if_wrong}`) e `next_step`, tutti obbligatori, le liste anche
+(ciascuna `{decision, reason, cost_if_wrong}`, al massimo 64, il limite di ogni lista di
+decisioni; una lista più lunga è rifiutata con `length`) e `next_step`, tutti obbligatori, le liste anche
 `[]`, e `language`, facoltativo, come in ogni artefatto. Il record è ciò che il
 motore scrive a partire dall'input: gli stessi membri, con `kind: handover`, `id`
 (`HANDOVER-<issue>-<k>`), `issue`, `task` (facoltativo), `session`, `holder`, `executor`,
