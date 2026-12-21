@@ -10,17 +10,19 @@
 //! this task decides. A result of another content is not representable yet, so no row decides it
 //! by a guess.
 
+use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::kinds::ExecutorCallRecorded;
 use wayloop_schemas::event::machine::{ExecutorError, InputName};
 use wayloop_schemas::event::values::StoredFile;
 use wayloop_schemas::hash::DispatchRef;
 use wayloop_schemas::value::ToolName;
 
+use super::codes;
 use super::decide::Input;
 use super::model::Issue;
 use super::transitions::{InputKind, ResultOutcome};
 use super::view::InputView;
-use crate::{Code, ErrorReport};
+use crate::{Code, Error, ErrorReport, Pointer, Reason};
 
 /// A result of a dispatch (section Input classes, class Result).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +73,45 @@ impl Body {
             Self::Failure(_) | Self::Invalid(_) | Self::Claim { .. } => ResultOutcome::Completed,
         }
     }
+}
+
+/// The error of the form of a result whose name and content disagree, or whose content is not a
+/// failure and has no stored output (R4, R23): `result_schema`, reason `conflict`, at `/result`;
+/// none when the form holds.
+#[must_use]
+pub fn shape_error(name: InputName, carried: &Carried) -> Option<Error> {
+    let failure = matches!(carried.body, Body::Failure(_));
+    let message = if (name == InputName::ExecutorFailure) != failure {
+        "The content of the result does not match its name: an executor_failure carries a \
+         failure, and no other result does."
+    } else if !failure && carried.output.is_none() {
+        "A result other than a failure carries its stored output, or the code that withheld it."
+    } else {
+        return None;
+    };
+    Some(Error::new(
+        codes::RESULT_SCHEMA,
+        message,
+        Pointer::root().join("result"),
+        Reason::Conflict,
+    ))
+}
+
+/// The error of a result of `claim` that carries an executor call: `claim` is not an executor
+/// step, so its result records no call (I5; #48, reading confirmed by the orchestrator on
+/// 2026-12-21); none otherwise. An executor failure is decided by I28 and I29.
+#[must_use]
+pub fn call_error(name: InputName, carried: &Carried, step: IssueStep) -> Option<Error> {
+    (step == IssueStep::Claim && name != InputName::ExecutorFailure && carried.call.is_some()).then(
+        || {
+            Error::new(
+                codes::RESULT_SCHEMA,
+                "A result of claim carries no executor call: claim is not an executor step.",
+                Pointer::root().join("call"),
+                Reason::Conflict,
+            )
+        },
+    )
 }
 
 /// The input kind of the table that `input` is (section Issue transitions): a `step_result` by

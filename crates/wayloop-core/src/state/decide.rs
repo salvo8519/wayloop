@@ -42,7 +42,7 @@ use super::codes;
 use super::config::{engine_actor, finished, header, internal};
 use super::guards::{GuardId, LEVEL_ONE};
 use super::model::{Issue, State};
-use super::results::{Body, Carried, Output, kind_of};
+use super::results::{Body, Carried, Output, call_error, kind_of, shape_error};
 use super::revision;
 use super::selection::{Outcome, failing_guards, outcome, select};
 use super::transitions::{
@@ -181,9 +181,16 @@ fn cause_of(input: &Input) -> Result<Cause, Box<Error>> {
     let Some(cause) = cause else {
         return Err(refuse(required, Reason::Missing));
     };
-    // A result carries its content besides its dispatch.
+    // A result carries its content besides its dispatch, in the form of its name.
     if class(input.name) == InputClass::Result && input.result.is_none() {
         return Err(refuse("result", Reason::Missing));
+    }
+    if let Some(error) = input
+        .result
+        .as_ref()
+        .and_then(|r| shape_error(input.name, r))
+    {
+        return Err(Box::new(error));
     }
     match forbidden.iter().find(|(_, given)| *given) {
         Some((member, _)) => Err(refuse(member, Reason::UnknownField)),
@@ -279,6 +286,12 @@ fn decided(
         )));
     };
     let issue = issue_of(state, number);
+    let step = issue.stage.dispatch().map(|d| d.step);
+    if let (Some(carried), Some(step)) = (&input.result, step)
+        && let Some(error) = call_error(input.name, carried, step)
+    {
+        return Err(Box::new(ErrorReport::single(error)));
+    }
     let view = view_of(state, number, &issue);
     let input_view = super::view::project_input(state, input, &issue);
     let context = Context {

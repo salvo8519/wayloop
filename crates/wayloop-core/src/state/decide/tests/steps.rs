@@ -573,3 +573,73 @@ fn units_the_reserve_of_contract_is_its_panel_and_one_repetition() {
     let input = review(&mut ledger, Lens::Presence, "agent-7");
     assert_eq!(selected(&ledger, &input), [TransitionId::I4]);
 }
+
+/// The code, the reason and the pointer of the one error of the refusal of `input`, which records
+/// nothing.
+fn refused_shape(ledger: &Ledger, input: &Input) -> (String, String, String) {
+    let decision = decide(&ledger.state, input, &at());
+    assert!(decision.events.is_empty(), "{:?}", decision.events);
+    let report = serde_json::to_value(decision.refusal.as_deref().unwrap()).unwrap();
+    let errors = report["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1);
+    let one = |m: &str| errors[0][m].as_str().unwrap().to_owned();
+    (one("code"), one("reason"), one("pointer"))
+}
+
+fn conflict_at(pointer: &str) -> (String, String, String) {
+    (
+        "result_schema".to_owned(),
+        "conflict".to_owned(),
+        pointer.to_owned(),
+    )
+}
+
+#[test]
+fn s2_an_executor_failure_without_a_failure_is_refused_at_result() {
+    let (ledger, started) = claim_dispatched(&[]);
+    let (branch, worktree) = names(&ledger);
+    let input = result(
+        &started,
+        InputName::ExecutorFailure,
+        Body::Claim { branch, worktree },
+        None,
+    );
+    assert_eq!(refused_shape(&ledger, &input), conflict_at("/result"));
+}
+
+#[test]
+fn s2_a_step_result_that_carries_a_failure_is_refused_at_result() {
+    let (ledger, started) = claim_dispatched(&[]);
+    let input = result(
+        &started,
+        InputName::StepResult,
+        Body::Failure(ExecutorError::Error),
+        None,
+    );
+    assert_eq!(refused_shape(&ledger, &input), conflict_at("/result"));
+}
+
+#[test]
+fn s2_a_result_with_no_stored_output_is_refused_at_result() {
+    let (ledger, started) = claim_dispatched(&[]);
+    let mut input = result(&started, InputName::StepResult, invalid(), None);
+    if let Some(carried) = input.result.as_mut() {
+        carried.output = None;
+    }
+    assert_eq!(refused_shape(&ledger, &input), conflict_at("/result"));
+}
+
+#[test]
+fn s3_a_result_of_claim_that_carries_a_call_is_refused_at_call() {
+    // `claim` is not an executor step, so its result carries no executor call (#48, reading
+    // confirmed by the orchestrator on 2026-12-21).
+    let (ledger, started) = claim_dispatched(&[]);
+    let (branch, worktree) = names(&ledger);
+    let input = result(
+        &started,
+        InputName::StepResult,
+        Body::Claim { branch, worktree },
+        Some(call("claim")),
+    );
+    assert_eq!(refused_shape(&ledger, &input), conflict_at("/call"));
+}
