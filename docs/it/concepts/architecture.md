@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 315ee1a34645
+source_hash: 460d5a5d7136
 ---
 # Architettura
 
@@ -175,11 +175,10 @@ Non codifica alcuna transizione propria:
 
 - **Prima la classe, poi la revisione.** L'input è controllato prima rispetto alla sua classe
   (un risultato nomina il suo dispatch e porta il suo contenuto, un'osservazione il suo
-  identificativo esterno, R4), poi
-  un comando rispetto alla revisione attesa: è superata quando non è un evento del segmento
-  corrente del ledger, o quando un evento registrato dopo di essa ha toccato il soggetto del
-  comando: la issue che nomina, il progetto (un gate, la fase, il piano, una configurazione) o la
-  sua sessione (R41).
+  identificativo esterno, R4), poi un comando rispetto alla revisione attesa: è superata quando
+  non è un evento del segmento corrente del ledger, o quando un evento registrato dopo di essa ha
+  toccato il soggetto del comando: la issue che nomina, il progetto (un gate, la fase, il piano,
+  una configurazione) o la sua sessione (R41).
 - **Una proiezione, una selezione.** Lo stato e l'input sono proiettati una volta sola sulle
   loro viste; la selezione, che chiama anche l'esploratore della tabella, sceglie la riga, o il
   rifiuto con ogni guardia non soddisfatta nell'ordine della sua colonna (R6, R55).

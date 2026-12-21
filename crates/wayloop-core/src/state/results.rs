@@ -14,7 +14,6 @@ use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::kinds::ExecutorCallRecorded;
 use wayloop_schemas::event::machine::{ExecutorError, InputName};
 use wayloop_schemas::event::values::StoredFile;
-use wayloop_schemas::hash::DispatchRef;
 use wayloop_schemas::value::ToolName;
 
 use super::codes;
@@ -133,7 +132,8 @@ pub(super) fn project(input: &Input, issue: &Issue, out: &mut InputView) {
         return;
     };
     let dispatch = issue.stage.dispatch();
-    out.dispatch_current = input.dispatch.is_some() && input.dispatch.as_ref() == dispatch.map(at);
+    out.dispatch_current =
+        input.dispatch.is_some() && input.dispatch.as_ref() == dispatch.map(|d| &d.at);
     out.step = dispatch.map(|d| d.step);
     out.schema_valid = !matches!(result.body, Body::Invalid(_));
     out.checkout_names_match = match &result.body {
@@ -143,9 +143,4 @@ pub(super) fn project(input: &Input, issue: &Issue, out: &mut InputView) {
             .is_some_and(|c| c.branch == *branch && c.worktree == *worktree),
         Body::Failure(_) | Body::Invalid(_) => false,
     };
-}
-
-/// The identity of a dispatch.
-const fn at(dispatch: &super::model::Dispatch) -> &DispatchRef {
-    &dispatch.at
 }

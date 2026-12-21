@@ -268,6 +268,9 @@ impl<'s, S: Storage> Writer<'s, S> {
         let outcome = match (decision.events.is_empty(), decision.refusal) {
             (true, None) => Outcome::Unchanged,
             (true, Some(refusal)) => Outcome::Refused(refusal),
+            // An append the core refuses (a line it cannot finish) appends nothing, so its
+            // refusal takes precedence over the refusal of the input: nothing of the input was
+            // recorded, and the report says why.
             (false, refusal) => match (self.append(decision.events)?, refusal) {
                 (Ok(appended), None) => Outcome::Appended(appended),
                 (Ok(appended), Some(refusal)) => Outcome::RefusedAfter { appended, refusal },

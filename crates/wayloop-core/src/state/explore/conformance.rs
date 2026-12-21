@@ -134,7 +134,8 @@ fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input>
                 Some(_) | None => None,
             };
             // The lens that R49 expects of a dispatch of `review` (R8, R11), which the action of
-            // the explorer takes as given.
+            // the explorer takes as given: the order of the lenses and their refusal with
+            // `lens_not_expected` are covered by the unit tests of `decide/tests/steps.rs`.
             let lens = (view.step == Some(IssueStep::Review))
                 .then(|| {
                     let n = number(ISSUE);

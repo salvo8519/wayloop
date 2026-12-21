@@ -373,15 +373,24 @@ fn cost(
     context: &Context<'_>,
     at: &Timestamp,
 ) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
-    let mut sink = Sink {
-        state: context.state.clone(),
-        events: Vec::new(),
-    };
-    let calls = context.input.result.iter().filter_map(|r| r.call.as_ref());
-    for call in calls {
-        sink.push(draft(context, &engine_actor(), at, call))?;
+    let mut sink = Sink::new(context);
+    for draft in carried_call(context, at) {
+        sink.push(draft)?;
     }
     Ok(sink.events)
+}
+
+/// The draft of the `executor_call_recorded` of the call a result carries, by the engine; none
+/// when it carries none: "when carried", an executor that never ran has no call to record (R21,
+/// I28, I29). The one rule, which the cost of a stale result and the rows of a result read.
+fn carried_call(context: &Context<'_>, at: &Timestamp) -> Vec<serde_json::Map<String, Value>> {
+    context
+        .input
+        .result
+        .iter()
+        .filter_map(|r| r.call.as_ref())
+        .map(|call| draft(context, &engine_actor(), at, call))
+        .collect()
 }
 
 /// The refusal of a result that cites a dispatch other than the open dispatch of its issue
@@ -654,10 +663,7 @@ fn build(
     rejection: &[crate::Code],
     at: &Timestamp,
 ) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
-    let mut sink = Sink {
-        state: context.state.clone(),
-        events: Vec::new(),
-    };
+    let mut sink = Sink::new(context);
     let row = Row {
         taken,
         on,
@@ -686,6 +692,14 @@ struct Sink {
 }
 
 impl Sink {
+    /// The sink of a decision on the state of `context`, with no event built yet.
+    fn new(context: &Context<'_>) -> Self {
+        Self {
+            state: context.state.clone(),
+            events: Vec::new(),
+        }
+    }
+
     /// Finishes `draft` from the last event, applies it and keeps it.
     fn push(&mut self, draft: serde_json::Map<String, Value>) -> Result<(), Box<ErrorReport>> {
         let last = self.state.last.as_ref().map(|l| Last {
@@ -845,15 +859,8 @@ fn result_event(
         return Ok(None);
     };
     let engine = engine_actor();
-    // "When carried": an executor that never ran has no call to record.
     if *kind == ExecutorCallRecorded::KIND {
-        return Ok(Some(
-            carried
-                .call
-                .iter()
-                .map(|call| draft(context, &engine, at, call))
-                .collect(),
-        ));
+        return Ok(Some(carried_call(context, at)));
     }
     let known = [
         ResultRejected::KIND,

@@ -164,10 +164,11 @@ executor call (R21), and the writer appends that cost and reports the refusal. I
 transition of its own:
 
 - **Class, then revision.** The input is checked against its class first (a result names its
-  dispatch and carries its content, an observation its external identifier, R4), then a command against its expected
-  revision: it is stale when it is not an event of the current segment of the ledger, or when an
-  event recorded after it touched the subject of the command: the issue it names, the project
-  (a gate, the phase, the plan, a configuration), or its session (R41).
+  dispatch and carries its content, an observation its external identifier, R4), then a
+  command against its expected revision: it is stale when it is not an event of the current
+  segment of the ledger, or when an event recorded after it touched the subject of the command:
+  the issue it names, the project (a gate, the phase, the plan, a configuration), or its session
+  (R41).
 - **One projection, one selection.** The state and the input are projected once to their
   views; the selection that the explorer of the table also calls chooses the row, or the refusal
   with every failing guard in the order of its column (R6, R55).
