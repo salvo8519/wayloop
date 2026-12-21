@@ -1,0 +1,34 @@
+{
+  "description": "A variable of the configuration that is not Unicode text, passed by its name only, is refused with input_unreadable and the reason state at /environment, exit code 3, before the layers are checked: the text abc of another variable gives no error.",
+  "covers": [
+    "SPEC-0004 R35",
+    "SPEC-0004 R40"
+  ],
+  "input": {
+    "environment": {
+      "WAYLOOP_LIMITS_ATTEMPTS": "abc"
+    },
+    "unreadable_variables": [
+      "WAYLOOP_PROJECT_NAME"
+    ]
+  },
+  "expect": {
+    "exit_code": 3,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "input_unreadable",
+      "/error/reason": "state",
+      "/error/pointer": "/environment",
+      "/meta/input_hash": "6d87408f362463e5ecfa6e7626d6400596dfeea1ad1607f227846d7e0f787c7b"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

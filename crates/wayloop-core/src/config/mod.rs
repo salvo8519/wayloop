@@ -19,17 +19,20 @@ mod resolve;
 mod tests;
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU64;
+use std::sync::OnceLock;
 
 use serde_json::Value;
 use wayloop_schemas::commands::ConfigShowData;
+use wayloop_schemas::config::{ConfigFileFormat, IgnoredErrors};
 use wayloop_schemas::contract::{CONFIG_PROJECT, CONFIG_USER, Contract, Part};
 use wayloop_schemas::tokens::SizeTokens;
 
 use crate::schema::Schema;
-use crate::{Code, Error, ErrorReport};
+use crate::{Code, Error, ErrorReport, FoundCode, Pointer};
 
 pub use environment::{Collision, Key, Keys};
-pub use wayloop_schemas::config::Layers;
+pub use wayloop_schemas::config::{Flag, Layers};
 
 /// The output budget when neither the context nor a layer gives one, in size tokens (R27).
 pub const DEFAULT_OUTPUT_BUDGET: SizeTokens = SizeTokens::new(8_000);
@@ -51,6 +54,11 @@ pub const CONFIG_VARIABLE_UNKNOWN: Code = Code::new("config_variable_unknown");
 /// (R36).
 pub const USER_CONFIG_ABSENT: Code = Code::new("user_config_absent");
 
+/// Warning: `version`, `steps` or `validate` ran without the user file, which was refused; `found`
+/// is the number of errors the file would have given, the reason that of the first of them, and
+/// no value is quoted (R36). One warning per file, never one per error.
+pub const USER_CONFIG_IGNORED: FoundCode<IgnoredErrors> = FoundCode::new("user_config_ignored");
+
 /// The schemas of the two configuration files, loaded, and the keys of the configuration, read
 /// once from the schema of `config/project`.
 #[derive(Debug, Clone)]
@@ -63,13 +71,25 @@ pub struct Schemas {
 }
 
 impl Schemas {
-    /// The schemas of the current versions of `config/project` and `config/user`, embedded.
+    /// The schemas of the current versions of `config/project` and `config/user`, embedded,
+    /// loaded and indexed once for the process and shared by every call (AGENTS.md, one source:
+    /// an index of identifiers is built once).
     ///
     /// # Errors
     ///
     /// The internal error that says why a snapshot is not embedded or cannot be loaded, or
-    /// why its keys have no unique variables.
-    pub fn embedded() -> Result<Self, Box<Error>> {
+    /// why its keys have no unique variables; the same error at every call.
+    pub fn embedded() -> Result<&'static Self, Box<Error>> {
+        static EMBEDDED: OnceLock<Result<Schemas, Box<Error>>> = OnceLock::new();
+        EMBEDDED
+            .get_or_init(Self::load_embedded)
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// The schemas of the current versions of `config/project` and `config/user`, loaded from
+    /// their embedded snapshots.
+    fn load_embedded() -> Result<Self, Box<Error>> {
         let text = |contract: &Contract| -> Result<Value, Box<Error>> {
             let path = contract.path(Part::Schema, contract.version);
             let snapshot = contract
@@ -151,20 +171,106 @@ pub struct Refusal {
 ///
 /// The [`Refusal`] of the configuration.
 pub fn resolve(layers: &Layers, schemas: &Schemas) -> Result<Resolution, Box<Refusal>> {
-    let read = layers::read(layers, schemas);
+    resolved(layers, schemas, true)
+}
+
+/// [`resolve`], with the user layer of `layers` or without it. A file the channel could not open
+/// is refused with `input_unreadable` before any layer is checked (R40, class 2).
+fn resolved(
+    layers: &Layers,
+    schemas: &Schemas,
+    with_user: bool,
+) -> Result<Resolution, Box<Refusal>> {
+    let user = layers.user.as_ref().filter(|_| with_user);
+    let variables = layers.unreadable_variables.as_deref().unwrap_or_default();
+    if let Some(report) = layers::unopened(layers.project.as_ref(), user, variables) {
+        return Err(Box::new(Refusal {
+            report,
+            warnings: Vec::new(),
+        }));
+    }
     let layers::Read {
-        layers,
+        layers: given,
         mut errors,
         warnings,
-    } = read;
+    } = layers::read(layers, user, schemas);
     if errors.is_empty() {
-        resolve::check(&layers, &schemas.keys, &mut errors);
+        resolve::check(&given, &schemas.keys, &mut errors);
     }
     match errors.into_report() {
         Some(report) => Err(Box::new(Refusal { report, warnings })),
         None => Ok(Resolution {
-            data: resolve::data(&layers, &schemas.keys),
+            data: resolve::data(&given, &schemas.keys),
             warnings,
         }),
     }
+}
+
+/// The configuration given to a command other than `config show` as the layers argument of the
+/// entry point (the fifth of plan D6 once T7 adds the ledger; the last today), checked at class
+/// 2 of R40: the warnings of its layers, or its refusal. When
+/// `ignores_user_file` holds (`version`, `steps` and `validate`, R36) and the user file alone is
+/// refused, the layers are resolved again without it, with one warning
+/// [`USER_CONFIG_IGNORED`] first; the user file alone is resolved apart, so that `found` counts
+/// its own errors only.
+///
+/// # Errors
+///
+/// The [`Refusal`] of the configuration; a failure of the engine, when the embedded schemas
+/// cannot be loaded, as a refusal whose report holds the internal error.
+pub(crate) fn checked(
+    layers: &Layers,
+    ignores_user_file: bool,
+) -> Result<Vec<Error>, Box<Refusal>> {
+    let schemas = Schemas::embedded().map_err(|failure| {
+        Box::new(Refusal {
+            report: ErrorReport::single(*failure),
+            warnings: Vec::new(),
+        })
+    })?;
+    let refusal = match resolve(layers, schemas) {
+        Ok(resolution) => return Ok(resolution.warnings),
+        Err(refusal) => refusal,
+    };
+    let user = layers
+        .user
+        .as_ref()
+        .filter(|entry| ignores_user_file && entry.format != ConfigFileFormat::Absent);
+    let Some(user) = user else {
+        return Err(refusal);
+    };
+    let alone = Layers {
+        user: Some(user.clone()),
+        ..Layers::default()
+    };
+    let Err(of_user) = resolve(&alone, schemas) else {
+        return Err(refusal);
+    };
+    let ignored = ignored(&of_user.report);
+    match resolved(layers, schemas, false) {
+        Ok(resolution) => {
+            let mut warnings = vec![ignored];
+            warnings.extend(resolution.warnings);
+            Ok(warnings)
+        }
+        Err(mut refusal) => {
+            refusal.warnings.insert(0, ignored);
+            Err(refusal)
+        }
+    }
+}
+
+/// The warning of a user file ignored for `report`, its errors: their number, those beyond the
+/// list included, and the reason of the first; no value quoted (R36).
+fn ignored(report: &ErrorReport) -> Error {
+    let listed = u64::try_from(report.errors().count()).unwrap_or(u64::MAX);
+    let count = listed.saturating_add(report.omitted().get());
+    let count = IgnoredErrors::new(NonZeroU64::new(count).unwrap_or(NonZeroU64::MIN));
+    USER_CONFIG_IGNORED.error(
+        "The user file was refused and is not read: the command runs without it. Run \
+         `wayloop config show` to see its errors.",
+        Pointer::root().join("user"),
+        report.first().reason(),
+        &count,
+    )
 }

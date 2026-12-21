@@ -44,12 +44,12 @@ fn outcome(version: NonZeroU32, input: &Value) -> Result<Warned, Box<crate::Erro
         )))
     })?;
     let schemas = Schemas::embedded()?;
-    Ok(match resolve(&layers, &schemas) {
+    Ok(match resolve(&layers, schemas) {
         Ok(resolution) => (
             Outcome::success(resolution.data).map(crate::as_value),
             resolution.warnings,
         ),
-        Err(refusal) => (Outcome::refused(refusal.report), refusal.warnings),
+        Err(refusal) => (Some(crate::reported(refusal.report)), refusal.warnings),
     })
 }
 

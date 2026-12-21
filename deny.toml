@@ -7,6 +7,12 @@ allow = ["Apache-2.0", "MIT", "MIT-0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "U
 multiple-versions = "warn"
 wildcards = "deny"
 
+# toml_parser keeps its only unsafe code behind the feature `unsafe`; no crate of the tree may
+# enable it (#56, security review).
+[[bans.features]]
+crate = "toml_parser"
+deny = ["unsafe"]
+
 [advisories]
 yanked = "deny"
 

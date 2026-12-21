@@ -65,6 +65,15 @@ impl Command {
         self.entry().versions().any(|v| v == version)
     }
 
+    /// Whether the command runs without a refused user file, with the warning
+    /// `user_config_ignored`, instead of being refused: `version`, `steps` and `validate`, so
+    /// that a person can always ask the version and check the project (R36, R40 class 2). Every
+    /// other command is refused for it.
+    #[must_use]
+    pub const fn ignores_refused_user_file(self) -> bool {
+        matches!(self, Command::Version | Command::Steps | Command::Validate)
+    }
+
     /// The command whose identifier is `id`.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
@@ -267,7 +276,7 @@ mod tests {
 
     /// The envelope of `command` run on `input` with the default context, as written.
     fn written(command: Command, input: &serde_json::Value) -> (serde_json::Value, u8) {
-        let envelope = crate::run(command, input, &Context::default());
+        let envelope = crate::test_support::run_value(command, input, Context::default());
         let code = envelope.exit_code().code();
         (serde_json::to_value(&envelope).unwrap(), code)
     }

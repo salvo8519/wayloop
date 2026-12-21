@@ -16,8 +16,10 @@
 //! Its components are [`project`], which reads the stored artifacts of a project, at the
 //! locations the core names, into the canonical input of `validate` (SPEC-0001, plan D1),
 //! parsing YAML with the rules of the plan, and the statuses of the same artifacts on the
-//! default branch through git; and [`ledger`], the one writer of the ledger behind a storage
-//! interface, with its lock and its loader (SPEC-0003, One writer and concurrency).
+//! default branch through git; [`ledger`], the one writer of the ledger behind a storage
+//! interface, with its lock and its loader (SPEC-0003, One writer and concurrency); and
+//! [`config`], which reads the configuration files, parsing TOML with the rules of SPEC-0004
+//! R34, and the variables of the environment into the layers of the configuration.
 
 #![allow(
     clippy::disallowed_methods,
@@ -25,6 +27,7 @@
     reason = "the runtime performs I/O: the lists of clippy.toml bind the pure crates only"
 )]
 
+pub mod config;
 pub mod ledger;
 pub mod project;
 mod refusal;
@@ -32,4 +35,5 @@ pub mod regular;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support;
+mod toml;
 mod yaml;

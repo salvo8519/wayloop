@@ -23,6 +23,12 @@ serde_json.workspace = true
 # call (it uses `Parser::new_from_str`). Fallback if saphyr-parser is abandoned or keeps the
 # dependency: vendor the parser without the buffered input, or replace it.
 saphyr-parser = "0.4.0"
+# TOML 1.1 event parser with the span of every event (SPEC-0004 plan, D8), of the toml-rs
+# project. The runtime builds the JSON value of a configuration file from its events itself,
+# so that lines, counted bytes, MAX_NESTING and the values without a JSON form follow R34; its
+# receiver stops the parser at MAX_NESTING. Only its default feature `std`: the feature
+# `unsafe`, its only unsafe code, stays off. It reaches winnow 1, with no other crate.
+toml_parser = "1.1.7"
 
 # `O_NONBLOCK`, to open a file without blocking on a named pipe (#416); already in the tree.
 [target.'cfg(unix)'.dependencies]

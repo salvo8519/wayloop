@@ -1,0 +1,37 @@
+{
+  "description": "A project file the channel found and did not open is refused with input_unreadable and the reason state at /project, exit code 3, before the layers are checked.",
+  "covers": [
+    "SPEC-0004 R34",
+    "SPEC-0004 AC32"
+  ],
+  "input": {
+    "project": {
+      "format": "unopened"
+    },
+    "environment": {
+      "WAYLOOP_LIMITS_ATTEMPTS": "abc"
+    }
+  },
+  "expect": {
+    "exit_code": 3,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "input_unreadable",
+      "/error/reason": "state",
+      "/error/pointer": "/project",
+      "/error/source": {
+        "file": "wayloop.toml"
+      },
+      "/meta/input_hash": "e6ba8d0f8d0e83c1affd4ecdd1e74c00231d301eca2d7aa2311131b2d9f8de26"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

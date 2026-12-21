@@ -490,7 +490,8 @@ fn kind_and_schema_version_are_listed_as_defaults_of_their_document() {
         {"format": "markdown", "text": EXAMPLE, "origin": {"file": FILE}},
         {"format": "markdown", "text": EXAMPLE, "origin": {"file": FILE}}
     ]});
-    let envelope = crate::run(crate::Command::Validate, &input, &crate::Context::default());
+    let envelope =
+        crate::test_support::run_value(crate::Command::Validate, &input, crate::Context::default());
     let written = serde_json::to_value(&envelope).unwrap();
     let defaults: Vec<(Option<u64>, String, Value, String)> = written["meta"]["defaults_applied"]
         .as_array()

@@ -1,0 +1,44 @@
+{
+  "description": "A project file with a misspelt section refuses version, since only a refused user file is ignored: config_schema with the reason unknown_field at its pointer in the layers, no input read, and the input hash of no bytes.",
+  "covers": [
+    "SPEC-0004 R36",
+    "SPEC-0004 R40",
+    "SPEC-0004 AC32"
+  ],
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "limit": {}
+      },
+      "lines": {
+        "/limit": 1
+      }
+    }
+  },
+  "input": {},
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "version",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "config_schema",
+      "/error/reason": "unknown_field",
+      "/error/pointer": "/project/document/limit",
+      "/error/fix": "limits",
+      "/error/source": {
+        "file": "wayloop.toml",
+        "line": 1
+      },
+      "/meta/input_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

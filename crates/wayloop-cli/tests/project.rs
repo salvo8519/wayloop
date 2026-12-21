@@ -98,7 +98,12 @@ fn validate_reads_the_project_and_prints_the_envelope_of_its_golden_input() {
             .unwrap(),
     )
     .unwrap();
-    let expected = run(Command::Validate, &case["input"], &Context::default());
+    let expected = run(
+        Command::Validate,
+        wayloop_core::Input::Value(&case["input"]),
+        &Context::default(),
+        &wayloop_core::config::Layers::default(),
+    );
     let (text, _, _, code) = briefs("discover").validate(&[]);
     assert_eq!(text, format!("{}\n", envelope_json(&expected).unwrap()));
     assert_eq!(code, 1);

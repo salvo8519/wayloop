@@ -9,22 +9,22 @@ use serde_json::{Map, Value};
 use wayloop_schemas::KeptErrors;
 use wayloop_schemas::commands::ConfigSource;
 use wayloop_schemas::config::{
-    ConfigFile, ConfigFileFormat, Environment, Layers, PERSONAL_SECTIONS, TomlType,
+    ConfigFile, ConfigFileFormat, Environment, Layers, PERSONAL_SECTIONS, TomlType, VariableName,
 };
-use wayloop_schemas::validate::Lines;
+use wayloop_schemas::validate::{Lines, ReadBound};
 use wayloop_schemas::value::{Line, ProjectPath};
 
 use super::environment::{Key, Keys};
 use super::{
     CONFIG_NOT_PERSONAL, CONFIG_SCHEMA, CONFIG_VARIABLE_UNKNOWN, Schemas, USER_CONFIG_ABSENT,
 };
-use crate::artifacts::locations::{MAX_DOCUMENT_BYTES, MAX_NESTING};
+use crate::artifacts::locations::{MAX_DOCUMENT_BYTES, MAX_NESTING, quoted};
 use crate::command::COMMAND_INPUT;
 use crate::command::bounds::counted_bytes;
 use crate::schema::Schema;
 use crate::schema::closest::closest;
 use crate::state::config::PROJECT_FILE;
-use crate::{Error, Pointer, Reason, Source};
+use crate::{Error, ErrorReport, INPUT_UNREADABLE, Pointer, Reason, Source};
 
 /// A value that a layer gives for a key, with the pointer of its place in the layers and the
 /// place in the project, for the project file.
@@ -80,6 +80,21 @@ impl File {
         }
     }
 
+    /// The message of the file found and not opened (R34): only the project file is refused
+    /// for a symbolic link, which is not followed.
+    const fn unopened(self) -> &'static str {
+        match self {
+            File::Project => {
+                "The project file wayloop.toml cannot be opened: it is a symbolic link, which is \
+                 not followed, it is not a regular file, or the platform refused to open it."
+            }
+            File::User => {
+                "The user file cannot be opened: it is not a regular file, or the platform \
+                 refused to open it."
+            }
+        }
+    }
+
     /// The place of the project file in the project, with `line` when it is known; none for the
     /// user file, whose path is absolute (section Configuration; R15).
     fn location(self, line: Option<Line>) -> Option<Source> {
@@ -90,15 +105,63 @@ impl File {
     }
 }
 
-/// Every layer of `layers`, checked under `schemas`.
-pub(super) fn read(layers: &Layers, schemas: &Schemas) -> Read {
+/// The refusal of the layers the channel could not read, each with [`INPUT_UNREADABLE`] and the
+/// reason `state`, before any layer is checked (R34, R35; R40, class 2): the files `project` and
+/// `user` it found and did not open, at their entries, and the `variables` that are not text,
+/// at `/environment`; none when it read every layer. An entry `unopened` that gives
+/// another member is refused for it too, by the rules of an entry, once this class passed.
+pub(super) fn unopened(
+    project: Option<&ConfigFile>,
+    user: Option<&ConfigFile>,
+    variables: &[VariableName],
+) -> Option<ErrorReport> {
+    let refused = [(File::Project, project), (File::User, user)]
+        .into_iter()
+        .filter(|(_, entry)| entry.is_some_and(|e| e.format == ConfigFileFormat::Unopened))
+        .map(|(which, _)| {
+            let error = Error::new(
+                INPUT_UNREADABLE,
+                which.unopened(),
+                Pointer::root().join(which.member()),
+                Reason::State,
+            );
+            match which.location(None) {
+                Some(location) => error.with_location(location),
+                None => error,
+            }
+        });
+    let mut errors = KeptErrors::default();
+    for error in refused {
+        errors.push(error);
+    }
+    // One error per variable that is not text, at the environment layer, naming the variable
+    // and never its value (R35; #56, decided by the maintainer on 2026-12-21).
+    for name in variables {
+        push(&mut errors, || {
+            Error::new(
+                INPUT_UNREADABLE,
+                format!(
+                    "The variable {} is not Unicode text and cannot be read; its value is not \
+                     shown.",
+                    quoted(name.as_str())
+                ),
+                Pointer::root().join("environment"),
+                Reason::State,
+            )
+        });
+    }
+    errors.into_report()
+}
+
+/// Every layer of `layers`, the user layer `user` in place of its own, checked under `schemas`.
+pub(super) fn read(layers: &Layers, user: Option<&ConfigFile>, schemas: &Schemas) -> Read {
     let mut errors = KeptErrors::default();
     let mut warnings = Vec::new();
     let project = layers
         .project
         .as_ref()
         .map(|entry| file(File::Project, entry, schemas, &mut errors));
-    let user = match &layers.user {
+    let user = match user {
         Some(entry) if entry.format == ConfigFileFormat::Absent => {
             warnings.push(absent_user());
             None
@@ -130,7 +193,8 @@ fn absent_user() -> Error {
     Error::new(
         USER_CONFIG_ABSENT,
         "No place was found for the user file: XDG_CONFIG_HOME holds no absolute path and no \
-         home folder is set (HOME, or APPDATA on Windows); the user layer is not read.",
+         home folder holds an absolute path (HOME, or APPDATA on Windows); the user layer is \
+         not read.",
         Pointer::root().join(File::User.member()),
         Reason::Missing,
     )
@@ -180,7 +244,15 @@ fn file(which: File, entry: &ConfigFile, schemas: &Schemas, errors: &mut KeptErr
                 ),
             };
             let document = Value::Object(document);
-            push_schema_errors(schema, &document, &under, &located, errors);
+            // A value without a JSON form is refused once, above: the null the runtime writes
+            // in its place in a list is not reported again by the schema (R34).
+            let foreign: BTreeSet<&Pointer> = entry
+                .foreign_values
+                .iter()
+                .flatten()
+                .map(|f| &f.pointer)
+                .collect();
+            push_schema_errors(schema, &document, &under, &located, &foreign, errors);
             for (index, key) in schemas.keys.all().iter().enumerate() {
                 if let Some(value) = value_at(&document, key) {
                     let pointer = key.pointer();
@@ -195,7 +267,9 @@ fn file(which: File, entry: &ConfigFile, schemas: &Schemas, errors: &mut KeptErr
                 }
             }
         }
-        ConfigFileFormat::Absent => {}
+        // An entry `unopened` is refused before the layers are read (`unopened`), and an entry
+        // `absent` gives no value.
+        ConfigFileFormat::Absent | ConfigFileFormat::Unopened => {}
     }
     layer
 }
@@ -225,7 +299,11 @@ fn entry_rules(which: File, entry: &ConfigFile, at: &Pointer, errors: &mut KeptE
     // The errors of this entry only: those of the layers before it, kept or counted, do not count.
     let before = (errors.kept().len(), errors.counted());
     if which == File::Project && entry.format == ConfigFileFormat::Absent {
-        let expected = [ConfigFileFormat::Document, ConfigFileFormat::Unreadable];
+        let expected = [
+            ConfigFileFormat::Document,
+            ConfigFileFormat::Unreadable,
+            ConfigFileFormat::Unopened,
+        ];
         errors.push(
             Error::new(
                 COMMAND_INPUT,
@@ -264,19 +342,26 @@ fn entry_rules(which: File, entry: &ConfigFile, at: &Pointer, errors: &mut KeptE
     (errors.kept().len(), errors.counted()) == before
 }
 
-/// The error of a file that did not parse (`syntax`, with its line) or is beyond a bound of
-/// size (`length`, without a line), at the entry (R34).
+/// The error of a file that did not parse (`syntax`, with its line and what the parser found)
+/// or is beyond a bound of size (`length`, without a line), at the entry (R34).
 fn unreadable(which: File, error: &wayloop_schemas::validate::ParseError, at: &Pointer) -> Error {
     let (reason, line, message) = match error.bound {
+        Some(ReadBound::Document) => (
+            Reason::Length,
+            None,
+            "The document of the file is beyond the bound of one document.".to_owned(),
+        ),
         Some(_) => (
             Reason::Length,
             None,
-            "The file is beyond a bound of size and was not read.",
+            "The file is beyond a bound of size and was not read.".to_owned(),
         ),
+        // What the parser found, quoted within the bound of a quote: a file holds no secret
+        // (R34).
         None => (
             Reason::Syntax,
             Some(error.line),
-            "The file is not a TOML document within the bounds of nesting.",
+            format!("The file is not valid TOML: {}.", quoted(&error.message)),
         ),
     };
     let refused = Error::new(CONFIG_SCHEMA, message, at.clone(), reason);
@@ -317,16 +402,18 @@ fn personal(
 }
 
 /// The errors of `document` against `schema`, with the code [`CONFIG_SCHEMA`], written from
-/// `under`, each with its place in the project.
+/// `under`, each with its place in the project, but those at a pointer of `foreign`, the
+/// values without a JSON form already refused.
 fn push_schema_errors(
     schema: &Schema,
     document: &Value,
     under: &Pointer,
     located: &impl Fn(&Pointer) -> Option<Source>,
+    foreign: &BTreeSet<&Pointer>,
     errors: &mut KeptErrors,
 ) {
     let (kept, counted) = schema.validate(document, CONFIG_SCHEMA).into_parts();
-    for error in kept {
+    for error in kept.into_iter().filter(|e| !foreign.contains(e.pointer())) {
         let location = located(error.pointer());
         errors.push(located_error(error, location, under));
     }

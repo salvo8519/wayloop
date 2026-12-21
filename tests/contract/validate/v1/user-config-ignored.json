@@ -1,0 +1,36 @@
+{
+  "description": "A user file the channel could not open is ignored by validate, which checks its input with one warning user_config_ignored with the reason state and found 1.",
+  "covers": [
+    "SPEC-0004 R36",
+    "SPEC-0004 R40"
+  ],
+  "config": {
+    "user": {
+      "format": "unopened"
+    }
+  },
+  "input": {
+    "documents": []
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/data/documents": [],
+      "/diagnostics/warnings/0/code": "user_config_ignored",
+      "/diagnostics/warnings/0/reason": "state",
+      "/diagnostics/warnings/0/pointer": "/user",
+      "/diagnostics/warnings/0/found": 1,
+      "/meta/input_hash": "f332a4181af7c4a82f09927e71369910957b21632a21eb990216dbd59c728dd3"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/diagnostics/warnings": 1
+    }
+  }
+}

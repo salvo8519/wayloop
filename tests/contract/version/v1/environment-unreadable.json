@@ -1,0 +1,33 @@
+{
+  "description": "A variable of the configuration that is not Unicode text stops version at the configuration with input_unreadable and the reason state at /environment, exit code 3; no input is read.",
+  "covers": [
+    "SPEC-0004 R35",
+    "SPEC-0004 R36",
+    "SPEC-0004 R40"
+  ],
+  "config": {
+    "unreadable_variables": [
+      "WAYLOOP_PROJECT_NAME"
+    ]
+  },
+  "input": {},
+  "expect": {
+    "exit_code": 3,
+    "values": {
+      "/command": "version",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "input_unreadable",
+      "/error/reason": "state",
+      "/error/pointer": "/environment",
+      "/meta/input_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

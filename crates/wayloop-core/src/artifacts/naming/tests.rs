@@ -262,7 +262,7 @@ fn ac18_a_breaking_change_may_be_stated_in_a_footer() {
 fn a_policy_over_its_bounds_or_out_of_the_form_of_names_is_refused_by_the_schema() {
     use wayloop_schemas::validate::Policy;
 
-    use crate::{COMMAND_INPUT, Command, Context, run};
+    use crate::{COMMAND_INPUT, Command, Context};
     // D1 of #267: the lists are bounded and each name is a lower-case word.
     // And each name has at most 32 characters (#267, decided by the maintainer on 2026-11-25).
     let names = |n: usize| -> Vec<String> { (0..n).map(|i| format!("t{i}")).collect() };
@@ -280,14 +280,16 @@ fn a_policy_over_its_bounds_or_out_of_the_form_of_names_is_refused_by_the_schema
             "policy": policy
         })
     };
-    let envelope = run(Command::Validate, &header(&at_most), &Context::default());
+    let envelope =
+        crate::test_support::run_value(Command::Validate, &header(&at_most), Context::default());
     assert_eq!(envelope.exit_code().code(), 0, "{envelope:?}");
     let over = json!({
         "types": names(Policy::TYPES_MAX + 1),
         "scopes": names(Policy::SCOPES_MAX + 1),
         "areas": ["core", "Core", "2fa", "area:core", "", format!("{longest}a")]
     });
-    let envelope = run(Command::Validate, &header(&over), &Context::default());
+    let envelope =
+        crate::test_support::run_value(Command::Validate, &header(&over), Context::default());
     let Some(report) = envelope.outcome().report() else {
         panic!("refused expected: {envelope:?}");
     };

@@ -1,0 +1,40 @@
+{
+  "description": "A project file the channel found and did not open, such as a symbolic link, refuses validate before its input is read: input_unreadable with the reason state at /project, exit code 3, and the input hash of no bytes.",
+  "covers": [
+    "SPEC-0004 R34",
+    "SPEC-0004 R36",
+    "SPEC-0004 R40",
+    "SPEC-0004 AC32"
+  ],
+  "config": {
+    "project": {
+      "format": "unopened"
+    }
+  },
+  "input": {
+    "documents": []
+  },
+  "expect": {
+    "exit_code": 3,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "input_unreadable",
+      "/error/reason": "state",
+      "/error/pointer": "/project",
+      "/error/source": {
+        "file": "wayloop.toml"
+      },
+      "/meta/input_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "absent": [
+      "/data",
+      "/error/source/line"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

@@ -236,7 +236,7 @@ milestones:
           - { issue: 53, title: "Approved specification of the command-line interface and the JSON contracts", spec: "0004", status: done }
           - { issue: 54, title: "Command schemas snapshotted with a manifest per contract and a contract check in CI", spec: "0004", status: done }
           - { issue: 55, title: "JSON envelope, error codes and exit codes", spec: "0004", status: open }
-          - { issue: 56, title: "wayloop.toml with schema and precedence", spec: "0004", status: open }
+          - { issue: 56, title: "wayloop.toml with schema and precedence", spec: "0004", status: done }
           - { issue: 57, title: "Next, status, history and rulings commands", spec: "0004", status: open }
           - { issue: 163, title: "Cost report per issue, phase and role", spec: "0004", status: open }
           - { issue: 221, title: "Contract cases run through one entry point by a channel-independent runner", spec: "0004", status: open }

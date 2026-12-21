@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: a7ac6a27781f
+source_hash: 1b78771b4fc6
 ---
 # Codici di errore del ledger, della macchina a stati e della configurazione
 
@@ -145,7 +145,9 @@ vigore.
 
 | Codice | Motivo | Gravità | Puntatore | Significato |
 | --- | --- | --- | --- | --- |
-| `config_schema` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range` | errore | Il valore rifiutato | Un livello viola il suo schema: un file che non è stato analizzato (`syntax`, sulla voce, con la sua riga) o che supera un limite di dimensione (`length`, senza riga); una chiave `<name>_env` la cui variabile inizia con `WAYLOOP_` (`syntax`); un livello di ambiente o di flag oltre 8 MiB di byte contati (`length`, su `/environment` o `/flags`); una sezione, una chiave o una chiave di flag sconosciuta (`unknown_field`, il nome più vicino in `fix`); un valore di un altro tipo, compresi una data o un'ora TOML e un valore senza forma JSON, o un testo che non si legge come il tipo della sua chiave (`type`); un budget di output sotto 256 token di dimensione (`range`); una chiave data due volte nei flag (`duplicate`, sulla chiave della seconda) |
+| `config_schema` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range` | errore | Il valore rifiutato | Un livello viola il suo schema: un file che non è stato analizzato (`syntax`, sulla voce, con la sua riga e ciò che il parser ha trovato, citato) o che supera un limite di dimensione (`length`, senza riga); una chiave `<name>_env` la cui variabile inizia con `WAYLOOP_` (`syntax`); un livello di ambiente o di flag oltre 8 MiB di byte contati (`length`, su `/environment` o `/flags`); una sezione, una chiave o una chiave di flag sconosciuta (`unknown_field`, il nome più vicino in `fix`); un valore di un altro tipo, compresi una data o un'ora TOML e un valore senza forma JSON, o un testo che non si legge come il tipo della sua chiave (`type`); un budget di output sotto 256 token di dimensione (`range`); una chiave data due volte nei flag (`duplicate`, sulla chiave della seconda) |
 | `config_not_personal` | `conflict` | errore | La chiave | Il file utente imposta una chiave del progetto, alla radice o in una sezione; nessun `fix` |
 | `config_variable_unknown` | `unknown_field` | avviso | `/environment/<name>` | Una variabile che inizia con `WAYLOOP_` non nomina alcuna chiave; `fix` è il nome più vicino, e il valore non è mai citato |
 | `user_config_absent` | `missing` | avviso | `/user` | Il canale non ha trovato un posto per il file utente e ha passato il livello utente come assente; il messaggio nomina le variabili mancanti |
+| `user_config_ignored` | Il motivo del primo errore del file utente | avviso | `/user` | `version`, `steps` o `validate` sono stati eseguiti senza il file utente, che è stato rifiutato; `found` è il numero di errori che il file dà, compresi quelli oltre l'elenco di un report; nessun valore è citato. `config show` restituisce quegli errori |
+| `input_unreadable` | `state` | errore | `/project`, `/user` o `/environment` | Un file di configurazione è stato trovato e non aperto: un collegamento simbolico al posto di `wayloop.toml`, qualcosa che non è un file regolare, o un file che la piattaforma ha rifiutato, con il percorso solo sullo standard error; oppure una variabile della configurazione non è testo Unicode, nominata nel messaggio, senza mai mostrarne il valore; codice di uscita 3 |

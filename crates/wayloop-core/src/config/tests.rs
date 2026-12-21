@@ -16,7 +16,7 @@ fn layers(value: &Value) -> Layers {
 /// The resolution of `value` under the embedded schemas, which must succeed.
 fn resolved(value: &Value) -> Resolution {
     let schemas = Schemas::embedded().unwrap();
-    resolve(&layers(value), &schemas).unwrap_or_else(|r| panic!("{:?}", r.report))
+    resolve(&layers(value), schemas).unwrap_or_else(|r| panic!("{:?}", r.report))
 }
 
 /// The value and the source of `key` in `resolution`.
@@ -190,7 +190,7 @@ fn a_layer_of_text_beyond_the_counted_bytes_of_a_document_is_refused() {
         (json!({"environment": variables}), "/environment"),
         (json!({"flags": flags}), "/flags"),
     ] {
-        let refusal = resolve(&layers(&input), &schemas).unwrap_err();
+        let refusal = resolve(&layers(&input), schemas).unwrap_err();
         let error = serde_json::to_value(&refusal.report).unwrap();
         assert_eq!(
             (&error["code"], &error["reason"], &error["pointer"]),
@@ -216,7 +216,8 @@ fn the_input_hash_of_config_show_never_depends_on_the_value_of_a_variable() {
     // AC43 (R41), and the value of a variable appears nowhere in the envelope (AC33).
     let run = |environment: Value| {
         let input = json!({"environment": environment});
-        let envelope = crate::run(Command::ConfigShow, &input, &Context::default());
+        let envelope =
+            crate::test_support::run_value(Command::ConfigShow, &input, Context::default());
         crate::envelope_json(&envelope).unwrap()
     };
     let hash = |text: &str| {
@@ -245,7 +246,7 @@ fn a_budget_of_the_ledger_is_compared_with_the_default_it_depends_on() {
     let schemas = Schemas::embedded().unwrap();
     let input = json!({"project": {"format": "document",
         "document": {"ledger_budgets": {"session": 300}}}});
-    let error = refused(&input, &schemas);
+    let error = refused(&input, schemas);
     assert_eq!(error["code"], "limit_range");
     assert_eq!(error["pointer"], "/project/document/ledger_budgets/session");
     assert_eq!(error["found"], 300);
@@ -271,14 +272,14 @@ fn an_error_of_a_variable_or_a_flag_never_quotes_its_value() {
         ),
     ];
     for (input, value) in &cases {
-        let error = refused(input, &schemas);
+        let error = refused(input, schemas);
         let text = error.to_string();
         assert!(!text.contains(value), "{text}");
         assert!(error.get("found").is_none(), "{text}");
     }
     // `expected` is kept: the accepted values are not the value given.
     let (input, _) = &cases[2];
-    let error = refused(input, &schemas);
+    let error = refused(input, schemas);
     assert_eq!(error["reason"], "enum");
     assert!(
         error["expected"].as_array().is_some_and(|e| !e.is_empty()),
@@ -297,7 +298,7 @@ fn an_absolute_minimum_is_checked_on_every_layer_and_a_relative_one_on_the_value
         "project": {"format": "document", "document": {"limits": {"attempts": 0}}},
         "environment": {"WAYLOOP_LIMITS_ATTEMPTS": "4"},
     });
-    let error = refused(&overridden, &schemas);
+    let error = refused(&overridden, schemas);
     assert_eq!(error["code"], "limit_range");
     assert_eq!(error["pointer"], "/project/document/limits/attempts");
     let relative = json!({
@@ -305,7 +306,7 @@ fn an_absolute_minimum_is_checked_on_every_layer_and_a_relative_one_on_the_value
             "document": {"ledger_budgets": {"handover": 1000, "session": 300}}},
         "environment": {"WAYLOOP_LEDGER_BUDGETS_SESSION": "1100"},
     });
-    let error = refused(&relative, &schemas);
+    let error = refused(&relative, schemas);
     assert_eq!(error["code"], "limit_range");
     assert_eq!(
         error["pointer"],
@@ -324,7 +325,7 @@ fn an_absolute_minimum_is_checked_on_every_layer_and_a_relative_one_on_the_value
     );
     let budget = json!({"flags": [{"key": "channel.output_budget_tokens", "value": "100"}],
         "project": {"format": "document", "document": {"channel": {"output_budget_tokens": 10}}}});
-    let error = refused(&budget, &schemas);
+    let error = refused(&budget, schemas);
     let pointers: Vec<&str> = error["errors"]
         .as_array()
         .unwrap()
@@ -350,7 +351,7 @@ fn the_rules_of_an_entry_count_only_the_errors_of_that_entry() {
         "project": {"format": "document", "document": unknown},
         "user": {"format": "document", "document": {"channelz": {}}},
     });
-    let error = refused(&input, &Schemas::embedded().unwrap());
+    let error = refused(&input, Schemas::embedded().unwrap());
     let kept = error["errors"].as_array().map_or(0, Vec::len);
     assert_eq!(kept, wayloop_schemas::contract::rules::REPORT_ERRORS_MAX);
     assert_eq!(error["errors_omitted"], json!(121 - kept));
@@ -370,4 +371,174 @@ fn config_show_lists_the_policy_defaults_that_genesis_applies() {
             (&value, ConfigSource::Default)
         );
     }
+}
+
+#[test]
+fn the_schemas_of_the_configuration_are_loaded_once_and_shared() {
+    // T3 (review of #56): the index of keys is built once for the process.
+    let first = Schemas::embedded().unwrap();
+    let second = Schemas::embedded().unwrap();
+    assert!(core::ptr::eq(first, second));
+}
+
+#[test]
+fn a_refused_user_file_is_ignored_with_one_warning_that_counts_every_error() {
+    // R36: one warning per file, never one per error; `found` counts the errors beyond the
+    // report too, the reason is that of the first, and no value is quoted.
+    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
+    let many = REPORT_ERRORS_MAX + 5;
+    let channel: serde_json::Map<String, Value> = (0..many)
+        .map(|i| (format!("x9key{i:04}"), json!("x9value")))
+        .collect();
+    let user = json!({"user": {"format": "document", "document": {"channel": channel}}});
+    let warnings = super::checked(&layers(&user), true).unwrap();
+    let [warning] = warnings.as_slice() else {
+        panic!("{warnings:?}");
+    };
+    let written = serde_json::to_value(warning).unwrap();
+    assert_eq!(written["code"], "user_config_ignored");
+    assert_eq!(written["reason"], "unknown_field");
+    assert_eq!(written["pointer"], "/user");
+    assert_eq!(written["found"], many);
+    assert!(!written.to_string().contains("x9value"));
+    // A command that does not ignore it is refused for its errors.
+    let refusal = super::checked(&layers(&user), false).unwrap_err();
+    assert_eq!(refusal.report.first().code(), &super::CONFIG_SCHEMA);
+}
+
+#[test]
+fn every_command_but_three_is_refused_for_a_refused_user_file() {
+    // R36, Q21: `version`, `steps` and `validate` only.
+    let ignoring: Vec<Command> = Command::ALL
+        .into_iter()
+        .filter(|c| c.ignores_refused_user_file())
+        .collect();
+    assert_eq!(
+        ignoring.as_slice(),
+        [Command::Steps, Command::Validate, Command::Version]
+    );
+}
+
+#[test]
+fn a_refused_version_stops_before_the_configuration() {
+    // R40: the errors of class 1 stop the command; class 2 does not run.
+    let refused = layers(&json!({"project": {"format": "unopened"}}));
+    let nine = core::num::NonZeroU32::new(9).unwrap();
+    let context = Context::default().with_command_version(nine);
+    let envelope = crate::run(
+        Command::Version,
+        crate::Input::Value(&json!({})),
+        &context,
+        &refused,
+    );
+    let written = serde_json::to_value(&envelope).unwrap();
+    assert_eq!(written["error"]["code"], "command_input");
+    assert_eq!(written["error"]["reason"], "enum");
+    assert_eq!(written["error"]["errors"].as_array().unwrap().len(), 1);
+    // With the version it runs, the unopened file stops the command with exit code 3, before
+    // its input, which is not read: the hash of no bytes.
+    let envelope = crate::run(
+        Command::Version,
+        crate::Input::Text(b"{"),
+        &Context::default(),
+        &refused,
+    );
+    let written = serde_json::to_value(&envelope).unwrap();
+    assert_eq!(envelope.exit_code().code(), 3);
+    assert_eq!(written["error"]["code"], "input_unreadable");
+    assert_eq!(
+        written["meta"]["input_hash"],
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+}
+
+/// The errors of `value` under the embedded schemas, written as JSON.
+fn errors_of(value: &Value) -> Vec<Value> {
+    let refused = refused(value, Schemas::embedded().unwrap());
+    refused["errors"].as_array().unwrap().clone()
+}
+
+#[test]
+fn a_project_file_never_absent_lists_every_format_it_may_have() {
+    // Review of #56, B2: `unopened` is a format of the project file too.
+    let errors = errors_of(&json!({"project": {"format": "absent", "reason": "no_home"}}));
+    let format = errors
+        .iter()
+        .find(|e| e["pointer"] == "/project/format")
+        .unwrap();
+    assert_eq!(
+        format["expected"],
+        json!(["document", "unreadable", "unopened"])
+    );
+}
+
+#[test]
+fn an_unopened_file_is_refused_with_a_message_of_its_own() {
+    // Review of #56, S3: only the project file can be a link that is not followed.
+    let errors = errors_of(&json!({
+        "project": {"format": "unopened"},
+        "user": {"format": "unopened"}
+    }));
+    let message = |pointer: &str| {
+        let error = errors.iter().find(|e| e["pointer"] == pointer).unwrap();
+        assert_eq!(
+            (&error["code"], &error["reason"]),
+            (&json!("input_unreadable"), &json!("state"))
+        );
+        error["message"].as_str().unwrap().to_owned()
+    };
+    assert!(message("/project").contains("wayloop.toml"));
+    let user = message("/user");
+    assert!(
+        !user.contains("wayloop.toml") && !user.contains("symbolic link"),
+        "{user}"
+    );
+}
+
+#[test]
+fn a_file_that_did_not_parse_reports_what_the_parser_found() {
+    // Review of #56, S4: the message of the parser, quoted within the bound of a quote, with its
+    // line; a file holds no secret (R34).
+    let errors = errors_of(&json!({"project": {
+        "format": "unreadable",
+        "error": {"line": 3, "message": "the file is not valid TOML: expected `=`"}
+    }}));
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(message.contains("expected `=`"), "{message}");
+    assert!(!message.contains("nesting"), "{message}");
+    assert_eq!(errors[0]["source"]["line"], 3);
+    let long = "x".repeat(10_000);
+    let errors = errors_of(&json!({"user": {
+        "format": "unreadable",
+        "error": {"line": 1, "message": long}
+    }}));
+    assert!(errors[0]["message"].as_str().unwrap().len() < 1_000);
+}
+
+#[test]
+fn the_warning_of_no_home_says_that_no_home_folder_holds_an_absolute_path() {
+    // Q3 and review of #56, S5 (decided by the maintainer on 2026-12-21).
+    let resolution = resolved(&json!({"user": {"format": "absent", "reason": "no_home"}}));
+    let message = resolution.warnings[0].message();
+    assert!(
+        message.contains("no home folder holds an absolute path"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_value_without_a_json_form_in_a_list_gives_one_error() {
+    // Q4 and review of #56, S2 (decided by the maintainer on 2026-12-21): the null the runtime
+    // writes in its place is not reported a second time by the schema.
+    let errors = errors_of(&json!({"project": {
+        "format": "document",
+        "document": {"policy": {"required_checks": ["build", null]}},
+        "foreign_values": [{"pointer": "/policy/required_checks/1", "toml_type": "float"}]
+    }}));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0]["pointer"],
+        "/project/document/policy/required_checks/1"
+    );
+    assert_eq!(errors[0]["reason"], "type");
 }

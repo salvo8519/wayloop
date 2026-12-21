@@ -137,7 +137,7 @@ states.
     every other command) and the member `config` of the cases moved into T3, with their tests of
     this task and `docs/en/concepts/architecture.md`.
 
-- [ ] **T3 Read the configuration files and the environment on the command line**
+- [x] **T3 Read the configuration files and the environment on the command line**
   - Covers: R7 (the places of the files), R34 (the runtime: TOML within `MAX_FILE_BYTES`,
     `MAX_DOCUMENT_BYTES` and `MAX_NESTING`, lines, `foreign_values`, `open_regular` without a
     final link for `wayloop.toml` and with one for the user file), R35 (the command line passes
@@ -187,6 +187,29 @@ states.
   - Depends on: T2; D8; the security-reviewer role on `toml_parser`. Not parallel with T4 (both
     change `crates/wayloop-cli/src/main.rs`); either may go first.
   - Size: M. Maintainer (crates); security review (dependency).
+  - Settled in this task (#56, 2026-12-21): `Schemas::embedded()` loads the two schemas and
+    builds the index of keys once for the process (`OnceLock`), and every call shares it. The
+    entry point is `run(command, input, context, layers)` with `Input` a value, a text or an
+    unreadable input with its reason; the ledger argument of D6 comes with T7, before the layers.
+  - Questions raised by the implementation, answered (#56, decided by the maintainer on
+    2026-12-21), each written into the specification at its place:
+    - T3-Q1. A configuration file the runtime found and did not open is the format `unopened`
+      of its entry, with no other member, refused with `input_unreadable`, reason `state`
+      (R34, section config show).
+    - T3-Q2. A `WAYLOOP_` variable whose name or value is not Unicode text is passed by its name
+      only in `unreadable_variables`; the core refuses it with `input_unreadable`, reason
+      `state`, at `/environment`, naming the variable and never its value; `config show` reports
+      it the same way; the channel decides nothing (R35, section config show).
+    - T3-Q3. A home folder that is set but not an absolute path is absent, as for
+      `XDG_CONFIG_HOME`; the message of `user_config_absent` says that no home folder holds an
+      absolute path (section Configuration).
+    - T3-Q4. A value without a JSON form in a list is null in its place, with one error naming
+      it: the schema reports no second error at a pointer of `foreign_values` (R34).
+  - Review of #56 (2026-12-21), fixed in the same pull request: the path of a header counted
+    for every pair under it (B1); every format of a project file in `expected` (B2); one message
+    per file not opened (S3); the message of the parser quoted in a `syntax` error (S4); the
+    feature `unsafe` of `toml_parser` banned in `deny.toml`; the memory of a parse and the limit
+    of `open_regular` on Windows stated; the command line keeps only the `WAYLOOP_` variables.
 
 - [ ] **T4 Pass the settings of the channel in the context and check every command in the order of R40**
   - Covers: R1, R3, R8, R12 (the member `meta.revision` and its setter; the commands that read
