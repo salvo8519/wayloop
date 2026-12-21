@@ -590,10 +590,12 @@ All new or additive; no released contract changes. Every task that adds a snapsh
   (#393, decided by the maintainer on 2026-11-30). The forms were decided on 2026-12-21 (SPEC-0002
   R92 to R97, Q56 to Q78): T2e-1 adds the result contracts and the amendments of the events, T2e-2
   the executor call record of `handover_submitted` with the command contract of SPEC-0004, and
-  `verify_checks` was already in the policy contract (#426, decided by the maintainer on 2026-12-21). With T2e the result contracts of the steps gain
-  the checklist part, the rulings and the context (SPEC-0008 owns the result schemas of the
-  executor steps; until it is built, the slice tests them with fixtures of the core), and the
-  policy contract of SPEC-0021 gains `verify_checks`. No release holds these contracts: each change
+  `verify_checks` was already in the policy contract (#426, decided by the maintainer on
+  2026-12-21). T2e-1 creates the result contracts of the executor steps, `results/<step>`
+  version 1, with the checklist part, the rulings, the context and the question at their root;
+  SPEC-0008 adds the members of each step by an amendment of version 1 while no release holds
+  it. `verify_checks` needs no change: it is already in the policy contract, `config/project`
+  version 1 (Q78). No release holds these contracts: each change
   follows ADR 0030 against the snapshots of `main` and needs the maintainer's approval as a
   contract change.
 - No command contract is added: `wayloop next`, `status` and `history` belong to SPEC-0004
@@ -630,7 +632,7 @@ Acceptance criteria per task:
 | T2b | (payloads of the 44 kinds; the head required in the result of `pull_request`; `result_head_mismatch` with its `found` shape) | AC46 |
 | T2c | (the contract members of ADR 0032: `policy_set`, `limits_set`, `gate_waived`, `artifact_status_changed`, the hold reasons and the enums of section Autonomy profiles; #372) | |
 | T2d | (the contract members of #376: the checklist kinds, `ruling_recorded`, `verify_checks`, the limits and the budget, the members of `step_started`, `attempt_failed`, `branch_changes_observed`, `approval_recorded`, `gate_opened` and `gate_waived`) | AC73 (schemas), AC74 (registration) |
-| T2e | (the remaining contract parts of #376: the executor call record of `handover_submitted`, the checklist parts of `step_result` and `verification_result`, `verify_checks` in the policy contract of SPEC-0021; #393, decided by the maintainer on 2026-11-30); T2e-1: AC126 to AC130 at the level of the contracts (each form serialises to its schema and back, each invalid form refused with its code and reason); T2e-2: AC131 with S5 (#426, decided by the maintainer on 2026-12-21) | |
+| T2e | (the remaining contract parts of #376: the executor call record of `handover_submitted`, the checklist parts of `step_result` and `verification_result`, `verify_checks` in the policy contract of SPEC-0021; #393, decided by the maintainer on 2026-11-30); T2e-1: AC126 to AC130 at the level of the contracts, and the guards of R96 on rows I10 and I11 (each form serialises to its schema and back, each invalid form refused with its code and reason); T2e-2: AC131 with S5 (#426, decided by the maintainer on 2026-12-21) | |
 | T3 | AC58 (finishing part) | AC2, AC10, AC11, AC12 (genesis and format), AC17, AC26, AC49, AC50, AC56, AC57, AC58, AC65 (malformed line), each on the regenerated fixtures (B11) |
 | T4 | (dependency of P10, P11, I34, R43) | |
 | T14 | AC54, AC55 | |
