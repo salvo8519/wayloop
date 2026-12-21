@@ -225,7 +225,16 @@ fn guarded(
             Some(level_one) => Outcome::Refused(vec![level_one.code()]),
             None => Outcome::Refused(codes()),
         },
-        Some(InputClass::Result) => rejected(source, on, issue, input, codes()),
+        // A result that does not validate against the schema of its step is rejected with
+        // `result_schema` alone: its other guards would read content that is not validated, and
+        // model output enters the state only after schema validation (R23, B7).
+        Some(InputClass::Result) if failing.contains(&GuardId::ResultSchemaValid) => rejected(
+            source,
+            issue,
+            input,
+            vec![GuardId::ResultSchemaValid.code()],
+        ),
+        Some(InputClass::Result) => rejected(source, issue, input, codes()),
         Some(InputClass::Observation) | None => Outcome::Ignored(first.code()),
     }
 }
@@ -233,21 +242,11 @@ fn guarded(
 /// A result that its step does not take, or that fails a guard of its row: refused with
 /// `dispatch_stale` when it does not cite the open dispatch (R21), otherwise recorded by the row
 /// I28 or I29 that its retries select (R18, R23).
-fn rejected(
-    source: Source,
-    on: InputKind,
-    issue: &IssueView,
-    input: &InputView,
-    codes: Vec<Code>,
-) -> Outcome {
+fn rejected(source: Source, issue: &IssueView, input: &InputView, codes: Vec<Code>) -> Outcome {
     if !GuardId::DispatchCurrent.holds(issue, input) {
         return Outcome::Refused(vec![GuardId::DispatchCurrent.code()]);
     }
-    let refused = if on == InputKind::Input(InputName::VerificationResult) {
-        InputKind::Refused(ResultInput::VerificationResult)
-    } else {
-        InputKind::Refused(ResultInput::StepResult)
-    };
+    let refused = InputKind::Refused(ResultInput::of(input.input));
     let rows: Vec<&Transition> = candidates(source, refused)
         .filter(|r| selects(r, source, refused, issue, input))
         .collect();
@@ -289,7 +288,6 @@ fn unmatched(source: Source, on: InputKind, issue: &IssueView, input: &InputView
         }
         Some(InputClass::Result) => rejected(
             source,
-            on,
             issue,
             input,
             vec![RuleId::ResultKindMismatch.code()],

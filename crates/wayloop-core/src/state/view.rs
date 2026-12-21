@@ -231,6 +231,9 @@ pub struct Counters {
     pub retries_at_limit: bool,
     /// `agent_questions` is at least `limits.questions_per_issue` (R83).
     pub agent_questions_at_limit: bool,
+    /// The dispatches of `review` of the current pass reach the verification reserve
+    /// (`review_reserve`; section Limits and budgets, Units).
+    pub review_reserve_at_limit: bool,
 }
 
 /// The view of one issue: what the selectors, guards and named conditions read of its state
@@ -678,6 +681,64 @@ pub(crate) const LENS_ORDER: [wayloop_schemas::event::values::Lens; 3] = [
     wayloop_schemas::event::values::Lens::Proof,
 ];
 
+/// The lens of the one verifier of `review` of the tiers `substantial` and `small` (R11, R72):
+/// `proof`, the last lens of the order.
+const ONE_VERIFIER: &[wayloop_schemas::event::values::Lens] =
+    LENS_ORDER.split_at(LENS_ORDER.len() - 1).1;
+
+/// The lenses of `review` that R8 and R11 dispatch for `tier`, in the order of R49 (section Review
+/// by risk tier): the panel of the three lenses for `contract`, the lens `proof` alone for
+/// `substantial`, and for `small` the same as `substantial`, since `review` runs for `small` only
+/// when R72 prevents its skip, and then as for `substantial`.
+#[must_use]
+pub(crate) const fn lenses(tier: RiskTier) -> &'static [wayloop_schemas::event::values::Lens] {
+    match tier {
+        RiskTier::Contract => &LENS_ORDER,
+        RiskTier::Substantial | RiskTier::Small => ONE_VERIFIER,
+    }
+}
+
+/// The lens that R49 expects of the next dispatch of `review` of an issue of `tier` after
+/// `dispatched` lenses of the step; none once every lens of the tier is dispatched.
+#[must_use]
+pub(crate) fn expected_lens(
+    tier: RiskTier,
+    dispatched: usize,
+) -> Option<wayloop_schemas::event::values::Lens> {
+    lenses(tier).get(dispatched).copied()
+}
+
+/// The verification reserve of an issue of `tier`, in dispatches of `review` of one pass with its
+/// retries (section Limits and budgets, Units): `lenses(tier) x (1 + limits.executor_retries)`
+/// for `substantial`, and for `small`, which runs `review` only while R72 prevents its skip and
+/// then reserves as `substantial`; `lenses(contract) + 1`, the repetition of the panel replacing
+/// the retries (R8, Q12).
+#[must_use]
+pub(crate) fn review_reserve(tier: RiskTier, executor_retries: u64) -> u64 {
+    let lenses = u64::try_from(lenses(tier).len()).unwrap_or(u64::MAX);
+    match tier {
+        RiskTier::Contract => lenses.saturating_add(1),
+        RiskTier::Substantial | RiskTier::Small => {
+            lenses.saturating_mul(executor_retries.saturating_add(1))
+        }
+    }
+}
+
+/// Whether a request of `requested` is a dispatch of `review` covered by the verification
+/// reserve (R28, R29; section Limits and budgets, Units): the issue is at `review`, which it
+/// reaches only after `build`, and the dispatches of the current pass have not reached the
+/// reserve. The one rule, which the projection of an input and the explorer read.
+#[must_use]
+pub(crate) fn covered_by_reserve(
+    requested: Option<IssueStep>,
+    state: IssueState,
+    reserve_at_limit: bool,
+) -> bool {
+    requested == Some(IssueStep::Review)
+        && state == IssueState::Step(IssueStep::Review)
+        && !reserve_at_limit
+}
+
 /// The executor steps of an issue other than `review`, whose agents may not verify a lens of it
 /// (R49).
 const OTHER_EXECUTOR_STEPS: [IssueStep; 4] = [
@@ -729,14 +790,26 @@ pub fn project_input(
             }
             Some(_) | None => true,
         };
-    // R49: the next lens of the current review step, one lens per verifier dispatched in it.
-    out.lens_expected =
-        request.lens.is_some() && LENS_ORDER.get(issue.verifiers.len()).copied() == request.lens;
+    // R49: the next lens that R8 and R11 dispatch for the tier of the issue, one lens per verifier
+    // dispatched in the current review step.
+    let tier = input.issue.map(|n| tiers(state, n, issue).1);
+    out.lens_expected = request.lens.is_some()
+        && tier.and_then(|t| expected_lens(t, issue.lenses_completed)) == request.lens;
+    // R28, R29, section Limits and budgets, Units: the dispatches of `review` of one pass, within
+    // the reserve of the tier.
+    out.covered_by_reserve = tier.is_some_and(|t| {
+        covered_by_reserve(
+            request.step,
+            issue.state(),
+            reserve_at_limit(state, issue, t),
+        )
+    });
+    super::results::project(input, issue, &mut out);
     out
 }
 
 pub(super) use projection::{
-    entry_checklist_missing, lane_occupied, lanes, occupies_lane, view_of,
+    entry_checklist_missing, lane_occupied, lanes, occupies_lane, reserve_at_limit, tiers, view_of,
 };
 
 /// The computations of the projection.
@@ -777,8 +850,7 @@ mod projection {
             .tasks
             .get(&number)
             .and_then(|id| state.plan.items.get(id));
-        let area_tier = area_tier(rules, task);
-        let tier = changed_tier(rules, issue, area_tier);
+        let (area_tier, tier) = tiers(state, number, issue);
         let skips = |tier: RiskTier, step: IssueStep| {
             tier == RiskTier::Small
                 || rules.is_some_and(|r| {
@@ -839,7 +911,7 @@ mod projection {
             base_moved: issue.base_moved,
             awaited_lane: issue.awaited_lane.is_some(),
             counter_review_skipped: skips(area_tier, IssueStep::CounterReview),
-            counters: counters(state, issue),
+            counters: counters(state, issue, tier),
             budget_available: budget_available(state, task),
             readiness: readiness(state, number, task),
         }
@@ -875,6 +947,23 @@ mod projection {
             head_pending: pr.head_pending,
             seen_checks: by_head(&pr.seen_checks, conclusions),
         }
+    }
+
+    /// The tier of the area of the task of the issue `number` and the tier of the issue (section
+    /// Risk tier), computed here once for the view of the issue and for the projection of an input.
+    pub(in super::super) fn tiers(
+        state: &State,
+        number: IssueNumber,
+        issue: &Issue,
+    ) -> (RiskTier, RiskTier) {
+        let rules = state.policy.as_ref().map(|p| &p.rules);
+        let task = state
+            .plan
+            .tasks
+            .get(&number)
+            .and_then(|id| state.plan.items.get(id));
+        let area = area_tier(rules, task);
+        (area, changed_tier(rules, issue, area))
     }
 
     /// The tier of the area of the task in the recorded policy; the highest tier while the area
@@ -947,13 +1036,14 @@ mod projection {
     /// no limit is recorded. `attempts_at_limit` reads the failed attempt number of R27; the
     /// consecutive failures of a check depend on the checks an input reports, which the
     /// projection of the input compares (T6a).
-    fn counters(state: &State, issue: &Issue) -> Counters {
+    fn counters(state: &State, issue: &Issue, tier: RiskTier) -> Counters {
         let Some(limits) = state.settings.as_ref().map(|s| &s.limits) else {
             return Counters {
                 turns_at_limit: true,
                 attempts_at_limit: true,
                 retries_at_limit: true,
                 agent_questions_at_limit: true,
+                review_reserve_at_limit: true,
             };
         };
         Counters {
@@ -961,7 +1051,16 @@ mod projection {
             attempts_at_limit: issue.attempt >= limits.attempts.get().get(),
             retries_at_limit: issue.retries >= limits.executor_retries.get(),
             agent_questions_at_limit: issue.agent_questions >= limits.questions_per_issue.get(),
+            review_reserve_at_limit: reserve_at_limit(state, issue, tier),
         }
+    }
+
+    /// Whether the dispatches of `review` of the current pass of `issue`, of `tier`, reach the
+    /// verification reserve under the recorded limits; at it while no limit is recorded.
+    pub(in super::super) fn reserve_at_limit(state: &State, issue: &Issue, tier: RiskTier) -> bool {
+        state.settings.as_ref().is_none_or(|s| {
+            issue.review_dispatches >= super::review_reserve(tier, s.limits.executor_retries.get())
+        })
     }
 
     /// No budget scope of the issue is exhausted: its own, its sprint and its milestone (R29,

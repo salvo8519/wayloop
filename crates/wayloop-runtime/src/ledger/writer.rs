@@ -24,6 +24,7 @@ use wayloop_core::ledger::layout;
 use wayloop_core::ledger::load::repair;
 use wayloop_core::ledger::verify::{Chain, EventSchemas, TornTail};
 use wayloop_core::ledger::{LINE_LIMIT, LOCK_TIMEOUT_SECONDS, clock, locked, missing, retry};
+use wayloop_core::state::decide::Decision;
 use wayloop_core::state::model::{Caused, State};
 use wayloop_core::state::revision;
 use wayloop_core::{Error, ErrorReport};
@@ -94,17 +95,11 @@ pub trait Engine {
         at: &Timestamp,
     ) -> Result<Vec<Map<String, Value>>, Box<ErrorReport>>;
 
-    /// The drafts of the events of the input decided on `state` at `at`, without `seq`,
-    /// `prev_hash` and `hash`, which the writer finishes.
-    ///
-    /// # Errors
-    ///
-    /// The refusal of the input: nothing is appended.
-    fn decide(
-        &self,
-        state: &State,
-        at: &Timestamp,
-    ) -> Result<Vec<Map<String, Value>>, Box<ErrorReport>>;
+    /// The decision of the input on `state` at `at`: the drafts of its events, without `seq`,
+    /// `prev_hash` and `hash`, which the writer finishes and appends, and its refusal. A refused
+    /// input appends only the events it records anyway, the cost of a stale result (SPEC-0002
+    /// R21; #48, decided by the maintainer on 2026-12-21).
+    fn decide(&self, state: &State, at: &Timestamp) -> Decision<Map<String, Value>>;
 }
 
 /// The settings of a writer.
@@ -145,6 +140,14 @@ pub enum Outcome {
     Retried(Caused),
     /// The input was refused: nothing of it was appended.
     Refused(Box<ErrorReport>),
+    /// The input was refused after the events it records anyway were appended and
+    /// acknowledged: the cost of a stale result (SPEC-0002 R21).
+    RefusedAfter {
+        /// The events appended.
+        appended: Appended,
+        /// The refusal of the input.
+        refusal: Box<ErrorReport>,
+    },
 }
 
 /// The result of a write: what it did with its input, the events due it appended before, and
@@ -261,17 +264,18 @@ impl<'s, S: Storage> Writer<'s, S> {
                 return Ok(refused(ErrorReport::single(stale), due, warnings));
             }
         }
-        let drafts = match engine.decide(state, &at) {
-            Ok(drafts) => drafts,
-            Err(report) => return Ok(refused(*report, due, warnings)),
-        };
-        let outcome = if drafts.is_empty() {
-            Outcome::Unchanged
-        } else {
-            match self.append(drafts)? {
-                Ok(appended) => Outcome::Appended(appended),
-                Err(report) => Outcome::Refused(report),
-            }
+        let decision = engine.decide(state, &at);
+        let outcome = match (decision.events.is_empty(), decision.refusal) {
+            (true, None) => Outcome::Unchanged,
+            (true, Some(refusal)) => Outcome::Refused(refusal),
+            // An append the core refuses (a line it cannot finish) appends nothing, so its
+            // refusal takes precedence over the refusal of the input: nothing of the input was
+            // recorded, and the report says why.
+            (false, refusal) => match (self.append(decision.events)?, refusal) {
+                (Ok(appended), None) => Outcome::Appended(appended),
+                (Ok(appended), Some(refusal)) => Outcome::RefusedAfter { appended, refusal },
+                (Err(report), _) => Outcome::Refused(report),
+            },
         };
         Ok(Written {
             outcome,

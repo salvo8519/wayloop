@@ -210,20 +210,20 @@ impl State {
             EventPayload::StepCompleted(completed) => self.step_completed(issue, completed),
             EventPayload::StepRetried(retried) => {
                 if let Some(i) = self.issue_mut(issue) {
-                    i.stage.take_dispatch();
+                    i.close_dispatch();
                     i.retries = retried.retries.get().get();
                 }
             }
             EventPayload::StepFailed(failed) => {
                 if let Some(i) = self.issue_mut(issue) {
-                    i.stage.take_dispatch();
+                    i.close_dispatch();
                     i.retries = failed.retries.get();
                 }
             }
             EventPayload::ResultRejected(_) => {
                 // AC16 of SPEC-0003: the retries and the closed dispatch, nothing else.
                 if let Some(i) = self.issue_mut(issue) {
-                    i.stage.take_dispatch();
+                    i.close_dispatch();
                     i.retries = i.retries.saturating_add(1);
                 }
             }
@@ -583,7 +583,7 @@ impl State {
         let session = issue.stage.checkout().and_then(|c| c.session.clone());
         issue.stage.set_checkout(None);
         if released.reason == ReleaseReason::LeaseExpired
-            && let Some(dispatch) = issue.stage.take_dispatch()
+            && let Some(dispatch) = issue.close_dispatch()
         {
             issue.cancelled_dispatches.insert(dispatch.at, session);
         }
@@ -626,6 +626,9 @@ impl State {
             issue.turns = issue.turns.saturating_add(1);
         }
         issue.attempt = started.attempt.get().get();
+        if step == IssueStep::Review {
+            issue.review_dispatches = issue.review_dispatches.saturating_add(1);
+        }
         issue.verifiers.extend(verifier);
         issue.ran.entry(step).or_default().extend(runner);
         issue.items_due = started
@@ -645,7 +648,7 @@ impl State {
         let Some(issue) = self.issue_mut(number) else {
             return;
         };
-        let dispatch = issue.stage.take_dispatch();
+        let dispatch = issue.close_dispatch();
         issue.retries = 0;
         issue.panel_repeated = false;
         if let Some(sha) = &completed.head_sha
@@ -678,7 +681,10 @@ impl State {
                     // I44: same state.
                     issue.pull_request_pass_completed = true;
                     issue.pull_request_step_completed = true;
-                } else if step != IssueStep::Review || last_lens {
+                } else if step == IssueStep::Review && !last_lens {
+                    // R49: a lens before the last keeps the issue at `review`.
+                    issue.lenses_completed = issue.lenses_completed.saturating_add(1);
+                } else {
                     let to = next_state(step, completed.skipped.as_slice());
                     if to == IssueState::Step(IssueStep::PullRequest) {
                         issue.pull_request_pass_completed = false;
@@ -852,7 +858,7 @@ fn removal_effects(issue: &mut Issue, removal: Removal, overlap: Option<&Overlap
             Effect::ClosedPullRequestDropped => issue.closed_pull_request = None,
             Effect::DispatchCancelled => {
                 let session = issue.stage.checkout().and_then(|c| c.session.clone());
-                if let Some(dispatch) = issue.stage.take_dispatch() {
+                if let Some(dispatch) = issue.close_dispatch() {
                     issue.cancelled_dispatches.insert(dispatch.at, session);
                 }
             }

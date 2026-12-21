@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 0639c7ce4aca
+source_hash: b178281e95e6
 ---
 # Architettura
 
@@ -170,22 +170,32 @@ dallo stato iniziale, e nient'altro cambia lo stato (SPEC-0002 R1, R2).
 
 ### Decidere un input, e la genesi
 
-`decide` prende lo stato, un input e l'ora, e restituisce gli eventi da registrare o un rifiuto
-(SPEC-0002 R1). Non codifica alcuna transizione propria:
+`decide` prende lo stato, un input e l'ora, e restituisce una decisione: gli eventi da registrare
+e, quando l'input è rifiutato, il suo rifiuto (SPEC-0002 R1). Un input rifiutato registra solo ciò
+che una regola registra comunque per esso: un risultato che cita un dispatch superato registra il
+costo della sua chiamata all'esecutore (R21), e il writer aggiunge quel costo e riporta il rifiuto.
+Non codifica alcuna transizione propria:
 
 - **Prima la classe, poi la revisione.** L'input è controllato prima rispetto alla sua classe
-  (un risultato nomina il suo dispatch, un'osservazione il suo identificativo esterno, R4), poi
-  un comando rispetto alla revisione attesa: è superata quando non è un evento del segmento
-  corrente del ledger, o quando un evento registrato dopo di essa ha toccato il soggetto del
-  comando: la issue che nomina, il progetto (un gate, la fase, il piano, una configurazione) o la
-  sua sessione (R41).
+  (un risultato nomina il suo dispatch e porta il suo contenuto, un'osservazione il suo
+  identificativo esterno, R4), poi un comando rispetto alla revisione attesa: è superata quando
+  non è un evento del segmento corrente del ledger, o quando un evento registrato dopo di essa ha
+  toccato il soggetto del comando: la issue che nomina, il progetto (un gate, la fase, il piano,
+  una configurazione) o la sua sessione (R41).
 - **Una proiezione, una selezione.** Lo stato e l'input sono proiettati una volta sola sulle
   loro viste; la selezione, che chiama anche l'esploratore della tabella, sceglie la riga, o il
   rifiuto con ogni guardia non soddisfatta nell'ordine della sua colonna (R6, R55).
+- **I risultati prima del loro contenuto.** Un risultato che cita un dispatch diverso da quello
+  aperto è rifiutato (R21). Un risultato che non è valido rispetto allo schema del suo step è
+  registrato come `result_rejected` con i soli errori dello schema, perché le sue altre guardie
+  leggerebbero un contenuto non validato; conta un retry, e il fallimento oltre il limite blocca
+  la issue (R23).
 - **La colonna Recorded, in ordine.** Gli eventi della riga sono costruiti nell'ordine della
   tabella, ciascuno completato a partire dall'ultimo evento e applicato prima di costruire il
   successivo, così che un evento possa nominare l'hash di quello precedente. Oggi sono decisi i
-  claim, i dispatch e le osservazioni duplicate (righe da I0 a I4); le altre righe seguono.
+  claim, i dispatch (le lenti di `review` seguono il livello di rischio), le osservazioni
+  duplicate, la domanda di un task senza unità di copertura, il risultato di `claim` e i retry di
+  uno step (righe da I0 a I5, I28, I29 e I46); le altre righe seguono.
 
 `genesis` è la decisione di `wayloop init`: controlla la configurazione in un solo passaggio
 (gli approvatori, i limiti e i budget rispetto a un'unica tabella di valori predefiniti e

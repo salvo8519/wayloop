@@ -58,6 +58,7 @@ pub mod holds;
 pub mod invariants;
 pub mod model;
 pub mod profiles;
+pub mod results;
 pub mod revision;
 pub mod rules;
 pub mod selection;

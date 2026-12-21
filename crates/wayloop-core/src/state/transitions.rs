@@ -245,6 +245,20 @@ pub enum ResultOutcome {
     QuestionRaised,
 }
 
+impl ResultOutcome {
+    /// Every outcome a row takes, in the order of the table.
+    pub const ALL: [Self; 2] = [Self::Completed, Self::QuestionRaised];
+
+    /// The outcome of `step_completed` that it is.
+    #[must_use]
+    pub const fn outcome(self) -> wayloop_schemas::event::machine::StepOutcome {
+        match self {
+            Self::Completed => wayloop_schemas::event::machine::StepOutcome::Completed,
+            Self::QuestionRaised => wayloop_schemas::event::machine::StepOutcome::QuestionRaised,
+        }
+    }
+}
+
 /// A result input of the table Inputs that a step may refuse (R18): the input of
 /// [`InputKind::Refused`]. `executor_failure` is no result a step accepts or refuses, so it has
 /// no variant.
@@ -259,6 +273,18 @@ pub enum ResultInput {
 impl ResultInput {
     /// Every result input, in the order of the table Inputs.
     pub const ALL: [Self; 2] = [Self::StepResult, Self::VerificationResult];
+
+    /// The refused result that a result named `input` is when its step does not take it or it
+    /// fails a guard: a `verification_result`, or a `step_result` for every other result
+    /// (I28, I29). The one mapping, which `decide`, the selection and the explorer read.
+    #[must_use]
+    pub fn of(input: InputName) -> Self {
+        if input == InputName::VerificationResult {
+            Self::VerificationResult
+        } else {
+            Self::StepResult
+        }
+    }
 
     /// The input of the table Inputs.
     #[must_use]
@@ -1432,7 +1458,12 @@ pub const TRANSITIONS: &[Transition] = &[
         from: &[CLAIM],
         input: &[InputKind::StepResult(ResultOutcome::Completed)],
         prefix: Prefix::Result,
-        guards: &[Guard::Check(G::CheckoutNamesMatch)],
+        // `result_schema`: the one rule for every result (R23; #48, decided by the maintainer
+        // on 2026-12-21).
+        guards: &[
+            Guard::Check(G::ResultSchemaValid),
+            Guard::Check(G::CheckoutNamesMatch),
+        ],
         to: &[to(IssueStep::Reanalysis)],
         effects: &[Effect::DispatchClosed],
         records: &[ev!(StepCompleted)],

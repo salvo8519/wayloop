@@ -150,13 +150,8 @@ pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<
         found = Outcome::Ambiguous(vec![TransitionId::I21, TransitionId::I22]);
     }
     let mut failures: Vec<Failure> = e1(&found).into_iter().collect();
-    let refused = matches!(found, Outcome::Rejected { .. }).then(|| {
-        if input.input == InputName::VerificationResult {
-            InputKind::Refused(ResultInput::VerificationResult)
-        } else {
-            InputKind::Refused(ResultInput::StepResult)
-        }
-    });
+    let refused = matches!(found, Outcome::Rejected { .. })
+        .then(|| InputKind::Refused(ResultInput::of(input.input)));
     let mut next = world.clone();
     if input.input == InputName::PullRequestChecksCompleted {
         next.ci_ran.extend(input.head);
@@ -190,11 +185,12 @@ pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<
         // The result of `pull_request` names the head of the remote branch after the step.
         next.remote = input.head;
     }
-    let turn = step.applied.iter().any(|a| a.row.id == TransitionId::I3)
-        && input.step.is_some_and(counts_a_turn);
+    let dispatched = step.applied.iter().any(|a| a.row.id == TransitionId::I3);
+    let turn = dispatched && input.step.is_some_and(counts_a_turn);
+    let review = dispatched && input.step == Some(wayloop_schemas::IssueStep::Review);
     let grows = turn || !step.counted.is_empty();
     let mut out = Vec::new();
-    for reached in counters(&next, &step.counted, turn) {
+    for reached in counters(&next, &step.counted, turn, review) {
         let mut f = failures.clone();
         f.extend(e2(&reached));
         out.push(Successor {
@@ -227,7 +223,7 @@ fn plain_with(world: World, growth: bool, mut failures: Vec<Failure>) -> Success
 
 /// The worlds after the counters of the issue grow, by the effects `counted` of the table and
 /// by a `turn`: below its limit a counter may stay below or reach it.
-fn counters(next: &World, counted: &[Effect], turn: bool) -> Vec<World> {
+fn counters(next: &World, counted: &[Effect], turn: bool, review: bool) -> Vec<World> {
     let mut out = vec![next.clone()];
     let c = &next.model.counters;
     let mut flips: Vec<fn(&mut World)> = Vec::new();
@@ -242,6 +238,10 @@ fn counters(next: &World, counted: &[Effect], turn: bool) -> Vec<World> {
     }
     if turn && !c.turns_at_limit {
         flips.push(|w| w.model.counters.turns_at_limit = true);
+    }
+    // A dispatch of `review` counts against the verification reserve of its pass.
+    if review && !c.review_reserve_at_limit {
+        flips.push(|w| w.model.counters.review_reserve_at_limit = true);
     }
     for flip in flips {
         let mut more = Vec::new();

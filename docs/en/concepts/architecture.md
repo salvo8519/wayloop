@@ -157,21 +157,31 @@ changes the state (SPEC-0002 R1, R2).
 
 ### Deciding an input, and the genesis
 
-`decide` takes the state, one input and the time, and returns the events to record or a
-refusal (SPEC-0002 R1). It encodes no transition of its own:
+`decide` takes the state, one input and the time, and returns one decision: the events to
+record and, when the input is refused, its refusal (SPEC-0002 R1). A refused input records only
+what a rule records for it anyway: a result that cites a stale dispatch records the cost of its
+executor call (R21), and the writer appends that cost and reports the refusal. It encodes no
+transition of its own:
 
 - **Class, then revision.** The input is checked against its class first (a result names its
-  dispatch, an observation its external identifier, R4), then a command against its expected
-  revision: it is stale when it is not an event of the current segment of the ledger, or when an
-  event recorded after it touched the subject of the command: the issue it names, the project
-  (a gate, the phase, the plan, a configuration), or its session (R41).
+  dispatch and carries its content, an observation its external identifier, R4), then a
+  command against its expected revision: it is stale when it is not an event of the current
+  segment of the ledger, or when an event recorded after it touched the subject of the command:
+  the issue it names, the project (a gate, the phase, the plan, a configuration), or its session
+  (R41).
 - **One projection, one selection.** The state and the input are projected once to their
   views; the selection that the explorer of the table also calls chooses the row, or the refusal
   with every failing guard in the order of its column (R6, R55).
+- **Results before their content.** A result that cites a dispatch other than the open one is
+  refused (R21). A result that fails the schema of its step is recorded as `result_rejected`
+  with the errors of the schema alone, since its other guards would read content that is not
+  validated; it counts one retry, and the failure past the limit holds the issue (R23).
 - **The column Recorded, in order.** The events of the row are built in the order of the table,
   each finished from the last event and applied before the next one is built, so that an event
-  can name the hash of the one before it. Today the claims, the dispatches and the duplicate
-  observations are decided (rows I0 to I4); the other rows follow.
+  can name the hash of the one before it. Today the claims, the dispatches (the lenses of
+  `review` follow the risk tier), the duplicate observations, the question of a task without a
+  coverage unit, the result of `claim` and the retries of a step are decided (rows I0 to I5,
+  I28, I29 and I46); the other rows follow.
 
 `genesis` is the decision of `wayloop init`: it checks the configuration in one pass (the
 approvers, the limits and budgets against one table of defaults and minimums, the project name

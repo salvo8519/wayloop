@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use wayloop_core::ledger::layout;
+use wayloop_core::state::decide::Decision;
 use wayloop_core::state::model::State;
 use wayloop_core::{ErrorReport, Reason};
 use wayloop_runtime::ledger::loader::load;
@@ -65,6 +66,8 @@ struct Fake {
     command: Option<Command>,
     due: Vec<Map<String, Value>>,
     events: Vec<Map<String, Value>>,
+    /// The refusal of the input, with the events it records anyway (R21).
+    refusal: Option<Box<ErrorReport>>,
 }
 
 fn stamped(drafts: &[Map<String, Value>], at: &Timestamp) -> Vec<Map<String, Value>> {
@@ -87,12 +90,11 @@ impl Engine for Fake {
         Ok(stamped(&self.due, at))
     }
 
-    fn decide(
-        &self,
-        _: &State,
-        at: &Timestamp,
-    ) -> Result<Vec<Map<String, Value>>, Box<ErrorReport>> {
-        Ok(stamped(&self.events, at))
+    fn decide(&self, _: &State, at: &Timestamp) -> Decision<Map<String, Value>> {
+        Decision {
+            events: stamped(&self.events, at),
+            refusal: self.refusal.clone(),
+        }
     }
 }
 
@@ -851,4 +853,29 @@ fn the_lock_of_the_file_system_excludes_a_second_holder_until_it_is_released() {
             .unwrap()
             .is_some()
     );
+}
+
+#[test]
+fn r21_a_refused_input_appends_the_events_it_records_with_its_refusal() {
+    // The cost of a stale result is appended and its refusal reported, from one decision (#48,
+    // decided by the maintainer on 2026-12-21).
+    let memory = valid();
+    let mut fake = renewal(41);
+    let stale = wayloop_core::Error::new(
+        wayloop_core::state::codes::DISPATCH_STALE,
+        "stale",
+        wayloop_core::Pointer::root().join("dispatch"),
+        Reason::Stale,
+    );
+    fake.refusal = Some(Box::new(ErrorReport::single(stale)));
+    let written = writer(&memory).write(&ts(NOW), &fake).unwrap();
+    match &written.outcome {
+        Outcome::RefusedAfter { appended, refusal } => {
+            assert_eq!(appended.first, appended.last);
+            assert_eq!(refusal.first().code().id(), "dispatch_stale");
+        }
+        other => panic!("not refused after its events: {other:?}"),
+    }
+    assert_eq!(caused_by(&memory, 41), 1);
+    assert!(valid_chain(&memory));
 }

@@ -260,6 +260,10 @@ impl Cycle for IssueView {
     }
 
     fn set_state(&mut self, state: IssueState) {
+        if state != self.state {
+            // A later pass of `review` has a reserve of its own (section Limits and budgets).
+            self.counters.review_reserve_at_limit = false;
+        }
         self.state = state;
     }
 

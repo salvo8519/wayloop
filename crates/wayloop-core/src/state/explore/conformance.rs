@@ -30,21 +30,21 @@ use wayloop_schemas::value::{ActorId, IssueNumber};
 
 use super::super::apply::apply;
 use super::super::config::LimitKey;
+use super::super::decide::tests::steps::at_review;
 use super::super::decide::tests::{
-    ISSUE, Ledger, SESSION_A, SESSION_B, at, at_counter_review, claim, command, number, ready,
-    recorded_observation, release,
+    ISSUE, Ledger, SESSION_A, SESSION_B, at, at_counter_review, claim, command, configuration,
+    items, ledger_of, number, ready, recorded_observation, release,
 };
-use super::super::decide::{BUILT, Input, Request, decide};
+use super::super::decide::{BUILT, Decision, Input, Request, decide};
 use super::super::model::State;
 use super::super::selection::{Outcome, evaluate};
 use super::super::transitions::{InputClass, InputKind, Record, Source, TransitionId};
 use super::super::view::{IssueView, project_input, view_of};
 use super::environment::{Action, World, actions};
 use super::step::{Defect, step};
-use crate::ErrorReport;
 
 /// The decision under test: `decide`, or a decision with a planted defect.
-type Decider = fn(&State, &Input, &Timestamp) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>>;
+type Decider = fn(&State, &Input, &Timestamp) -> Decision<Event<EventPayload>>;
 
 /// What the conformance search found.
 #[derive(Debug, Default)]
@@ -71,12 +71,15 @@ struct Seed {
 fn seeds() -> Vec<Seed> {
     let mut released = ready();
     let first = claim(&mut released, SESSION_A);
-    for event in decide(&released.state, &first, &at()).unwrap_or_default() {
+    for event in decide(&released.state, &first, &at()).events {
         released.state = apply(released.state.clone(), &event);
         released.events.push(event);
     }
     release(&mut released);
     released.session(SESSION_B, "agent-2", "codex");
+    // An issue at `review` whose task lost its coverage units after the claim (I46, AC103).
+    let mut without_units = at_review(wayloop_schemas::state::RiskTier::Substantial, &[]);
+    without_units.state.plan.units.clear();
     vec![
         Seed {
             ledger: ready(),
@@ -94,13 +97,28 @@ fn seeds() -> Vec<Seed> {
             ledger: at_counter_review(&[(LimitKey::TurnsPerIssue, 1)]),
             session: SESSION_A,
         },
+        Seed {
+            ledger: without_units,
+            session: SESSION_A,
+        },
+        // No retry allowed, so that the first failure of a step holds the issue (I29).
+        Seed {
+            ledger: ledger_of(&configuration(&[(LimitKey::ExecutorRetries, 0)]), &items()),
+            session: SESSION_A,
+        },
     ]
 }
 
 /// The concrete input of an action of the explorer in `ledger`, sent from `session`; none for an
 /// action that the rows built so far do not take as an input of its own name.
 fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input> {
-    let Action::Input(InputKind::Input(name), view) = action else {
+    let Action::Input(kind, view) = action else {
+        return None;
+    };
+    if kind.class() == Some(InputClass::Result) {
+        return realise_result(ledger, view);
+    }
+    let InputKind::Input(name) = kind else {
         return None;
     };
     match super::super::transitions::class(*name) {
@@ -115,9 +133,21 @@ fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input>
                 }
                 Some(_) | None => None,
             };
+            // The lens that R49 expects of a dispatch of `review` (R8, R11), which the action of
+            // the explorer takes as given: the order of the lenses and their refusal with
+            // `lens_not_expected` are covered by the unit tests of `decide/tests/steps.rs`.
+            let lens = (view.step == Some(IssueStep::Review))
+                .then(|| {
+                    let n = number(ISSUE);
+                    let issue = ledger.state.issues.get(&n)?;
+                    let tier = super::super::view::tiers(&ledger.state, n, issue).1;
+                    super::super::view::expected_lens(tier, issue.lenses_completed)
+                })
+                .flatten();
             let request = Request {
                 step: view.step,
                 verifier,
+                lens,
                 ..Request::default()
             };
             Some(command(ledger, *name, session, request))
@@ -127,13 +157,50 @@ fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input>
     }
 }
 
+/// The concrete result of a result action of the explorer for the open dispatch of the issue in
+/// `ledger`, for the results that the rows built so far decide: an executor failure, a result
+/// that fails its schema, and a result of `claim` that reports the names of its checkout; none
+/// for another result, whose content comes with T2e.
+fn realise_result(ledger: &Ledger, view: &super::super::view::InputView) -> Option<Input> {
+    use super::super::decide::tests::steps::{call, invalid, result_of};
+    use super::super::results::Body;
+    let issue = ledger.state.issues.get(&number(ISSUE))?;
+    let dispatch = issue.stage.dispatch()?;
+    let at = dispatch.at.clone();
+    let step = dispatch.step;
+    if view.input == InputName::ExecutorFailure {
+        let failure = Body::Failure(wayloop_schemas::event::machine::ExecutorError::Timeout);
+        return Some(result_of(at, view.input, failure, Some(call(step.id()))));
+    }
+    if view.input != InputName::StepResult {
+        return None;
+    }
+    let body = if !view.schema_valid {
+        invalid()
+    } else if step == IssueStep::Claim && view.checkout_names_match {
+        let checkout = issue.stage.checkout()?;
+        Body::Claim {
+            branch: checkout.branch.clone(),
+            worktree: checkout.worktree.clone(),
+        }
+    } else {
+        return None;
+    };
+    Some(result_of(at, view.input, body, None))
+}
+
 /// Whether the kinds `found` are the events of the model step `expected`, in order: an event
-/// the model records once, and a group the model does not hold (the artifact transitions) as any
-/// number of `artifact_status_changed`.
-fn same_events(expected: &[super::step::Leaf], found: &[EventKind]) -> bool {
+/// the model records once, a group the model does not hold (the artifact transitions) as any
+/// number of `artifact_status_changed`, and `executor_call_recorded` only when the input carries
+/// a call ("when carried", I28, I29), which the model does not hold.
+fn same_events(expected: &[super::step::Leaf], found: &[EventKind], call_carried: bool) -> bool {
     let changed = <wayloop_schemas::event::machine::ArtifactStatusChanged as wayloop_schemas::event::Payload>::KIND;
+    let call = <wayloop_schemas::event::kinds::ExecutorCallRecorded as wayloop_schemas::event::Payload>::KIND;
     let mut rest = found;
     for leaf in expected {
+        if !call_carried && leaf.event.as_ref() == Some(&call) {
+            continue;
+        }
         match &leaf.event {
             Some(kind) => match rest.split_first() {
                 Some((first, tail)) if first == kind => rest = tail,
@@ -169,10 +236,15 @@ fn counters_left_to_the_search(
     if turn {
         c.turns_at_limit = expected.turns_at_limit;
     }
+    if dispatches_review(model, input) {
+        c.review_reserve_at_limit = expected.review_reserve_at_limit;
+    }
     if model.counted.contains(&Effect::AttemptPlusOne) {
         c.attempts_at_limit = expected.attempts_at_limit;
     }
-    if model.counted.contains(&Effect::RetriesPlusOne) {
+    // A `step_completed` resets the retries (R23): whether 0 retries stand at the limit depends on
+    // the limit, which the model does not hold; `counters_grown` compares the count itself.
+    if model.counted.contains(&Effect::RetriesPlusOne) || completes(model) {
         c.retries_at_limit = expected.retries_at_limit;
     }
     if model.counted.contains(&Effect::AgentQuestionsPlusOne) {
@@ -194,8 +266,21 @@ fn counters_grown(
     let turn = model.applied.iter().any(|a| a.row.id == TransitionId::I3)
         && input.request.step.is_some_and(counts_a_turn);
     let counted = |effect: Effect| u64::from(model.counted.contains(&effect));
+    // R23: every `step_completed` resets the retries of the step.
+    let retries_before = if completes(model) { 0 } else { before.retries };
+    // A later pass of `review` starts its reserve again (section Limits and budgets, Units).
+    let dispatches_before = if before.state() == after.state() {
+        before.review_dispatches
+    } else {
+        0
+    };
     let expected = [
         ("turns", before.turns + u64::from(turn), after.turns),
+        (
+            "review_dispatches",
+            dispatches_before + u64::from(dispatches_review(model, input)),
+            after.review_dispatches,
+        ),
         (
             "attempt",
             before.attempt + counted(Effect::AttemptPlusOne),
@@ -203,7 +288,7 @@ fn counters_grown(
         ),
         (
             "retries",
-            before.retries + counted(Effect::RetriesPlusOne),
+            retries_before + counted(Effect::RetriesPlusOne),
             after.retries,
         ),
         (
@@ -216,6 +301,22 @@ fn counters_grown(
         .iter()
         .find(|(_, want, got)| want != got)
         .map(|(name, want, got)| format!("{name} is {got}, the model counts {want}"))
+}
+
+/// Whether the model step dispatches `review`, which counts against the verification reserve.
+fn dispatches_review(model: &super::step::Step, input: &Input) -> bool {
+    model.applied.iter().any(|a| a.row.id == TransitionId::I3)
+        && input.request.step == Some(IssueStep::Review)
+}
+
+/// Whether the model step records a `step_completed`.
+fn completes(model: &super::step::Step) -> bool {
+    let completed =
+        <wayloop_schemas::event::machine::StepCompleted as wayloop_schemas::event::Payload>::KIND;
+    model
+        .records
+        .iter()
+        .any(|leaf| leaf.event.as_ref() == Some(&completed))
 }
 
 /// The search of conformance from every seed, with `decider`, to `depth` inputs.
@@ -260,6 +361,24 @@ fn conform(decider: Decider, depth: usize) -> Report {
     report
 }
 
+/// The row of `found` and the input kind it takes the input as: a rejected result is taken by
+/// I28 or I29 as a refused result, as the search takes it; none for an outcome of no row.
+fn taken_as(found: &Outcome, input: &Input, on: InputKind) -> Option<(TransitionId, InputKind)> {
+    match found {
+        Outcome::Row(id) => Some((*id, on)),
+        Outcome::Rejected { row, .. } => Some((
+            *row,
+            InputKind::Refused(super::super::transitions::ResultInput::of(input.name)),
+        )),
+        Outcome::Refused(_)
+        | Outcome::Ignored(_)
+        | Outcome::Reconciliation
+        | Outcome::Unselected
+        | Outcome::NotApplicable
+        | Outcome::Ambiguous(_) => None,
+    }
+}
+
 /// The two checks of one action in `ledger`; the ledger reached when a built row applied.
 fn check(
     decider: Decider,
@@ -274,7 +393,7 @@ fn check(
     let view = view_of(&ledger.state, n, &issue);
     let realised = project_input(&ledger.state, input, &issue);
     let source = Source::Issue(view.state);
-    let on = InputKind::Input(input.name);
+    let on = super::super::results::kind_of(input);
     let found = evaluate(source, on, &view, &realised);
     let Action::Input(_, explored) = action else {
         return None;
@@ -290,9 +409,13 @@ fn check(
         );
         return None;
     }
+    let taken = taken_as(&found, input, on);
     match found {
-        Outcome::Row(id) if BUILT.contains(&id) => {
-            let Some(model) = step(source, on, &view, &realised) else {
+        Outcome::Row(_) | Outcome::Rejected { .. }
+            if taken.is_some_and(|(id, _)| BUILT.contains(&id)) =>
+        {
+            let (id, kind) = taken?;
+            let Some(model) = step(source, kind, &view, &realised) else {
                 note(
                     report,
                     path,
@@ -300,9 +423,10 @@ fn check(
                 );
                 return None;
             };
-            let events = match decider(&ledger.state, input, &at()) {
-                Ok(events) => events,
-                Err(refusal) => {
+            let decision = decider(&ledger.state, input, &at());
+            let events = match decision.refusal {
+                None => decision.events,
+                Some(refusal) => {
                     note(
                         report,
                         path,
@@ -314,7 +438,8 @@ fn check(
             report.checked += 1;
             report.rows.insert(id);
             let kinds: Vec<EventKind> = events.iter().map(|e| e.kind.clone()).collect();
-            if !same_events(&model.records, &kinds) {
+            let carried = input.result.as_ref().is_some_and(|r| r.call.is_some());
+            if !same_events(&model.records, &kinds, carried) {
                 note(
                     report,
                     path,
@@ -370,13 +495,24 @@ fn check_refusal(
 ) {
     report.checked += 1;
     report.refusals += 1;
-    match decider(&ledger.state, input, &at()) {
-        Ok(_) => note(
+    let decision = decider(&ledger.state, input, &at());
+    if !decision.events.is_empty() {
+        note(
+            report,
+            path,
+            &format!(
+                "decide recorded {:?} for a refused command",
+                decision.events
+            ),
+        );
+    }
+    match decision.refusal {
+        None => note(
             report,
             path,
             &format!("decide accepted an input the table refuses with {codes:?}"),
         ),
-        Err(refusal) => {
+        Some(refusal) => {
             let given: Vec<_> = refusal.errors().map(|e| e.code().clone()).collect();
             if given != codes {
                 note(
@@ -408,7 +544,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // distinct states expanded, the inputs compared and the refusals among them.
     assert_eq!(
         (report.states, report.checked, report.refusals),
-        (8, 47, 10)
+        (16, 104, 20)
     );
 }
 
@@ -417,18 +553,65 @@ fn drops_the_last_event(
     state: &State,
     input: &Input,
     at: &Timestamp,
-) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
-    let mut events = decide(state, input, at)?;
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
     if input.name == InputName::ClaimRequested {
-        events.pop();
+        decision.events.pop();
     }
-    Ok(events)
+    decision
 }
 
 #[test]
 fn the_conformance_fails_on_a_planted_defect() {
     let report = conform(drops_the_last_event, DEPTH);
     assert_ne!(report.failures, Vec::<String>::new());
+}
+
+/// `decide` with a planted defect: a question is opened without the hold that waits on it.
+fn opens_a_question_without_its_hold(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    let blocked =
+        <wayloop_schemas::event::machine::IssueBlocked as wayloop_schemas::event::Payload>::KIND;
+    decision.events.retain(|e| e.kind != blocked);
+    decision
+}
+
+/// `decide` with a planted defect: the first event of a result is not recorded.
+fn drops_the_first_event_of_a_result(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    if input.result.is_some() && !decision.events.is_empty() {
+        decision.events.remove(0);
+    }
+    decision
+}
+
+#[test]
+fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
+    let failing = |decider: Decider| -> BTreeSet<String> {
+        conform(decider, DEPTH)
+            .failures
+            .iter()
+            .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
+            .collect()
+    };
+    let unheld = failing(opens_a_question_without_its_hold);
+    assert!(
+        unheld.contains("I46") && unheld.contains("I29"),
+        "{unheld:?}"
+    );
+    let dropped = failing(drops_the_first_event_of_a_result);
+    assert!(
+        dropped.contains("I5") && dropped.contains("I28") && dropped.contains("I29"),
+        "{dropped:?}"
+    );
 }
 
 #[test]
@@ -566,6 +749,11 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
     } else {
         0
     };
+    issue.review_dispatches = if v.counters.review_reserve_at_limit {
+        super::super::view::review_reserve(v.tier, limits.executor_retries.get())
+    } else {
+        0
+    };
     issue.agent_questions = if v.counters.agent_questions_at_limit {
         limits.questions_per_issue.get()
     } else {
@@ -658,34 +846,99 @@ struct Breadth {
 /// The conformance on the worlds of the breadth-first search of the explorer, to `depth`, under
 /// every configuration of plan rule 10: each world is realised as a state of the engine, and every
 /// action of its environment whose row is built, or that a command the table refuses, is checked.
-fn breadth(depth: u32) -> Breadth {
+fn breadth(depth: u32, later_depth: u32) -> Breadth {
     let mut out = Breadth::default();
     for configuration in super::search::Configuration::all() {
         let base = base(&configuration);
         out.geneses += 1;
         let initial = configuration.initial();
-        let mut seen: BTreeSet<World> = BTreeSet::from([initial.clone()]);
-        let mut frontier = vec![initial];
-        for level in 0..=depth {
-            let mut next = Vec::new();
-            for world in frontier {
-                out.worlds += 1;
-                let all = actions(&world, Defect::None);
-                if level < depth {
-                    for action in &all {
-                        for s in super::search::successors(&world, action, Defect::None) {
-                            if seen.insert(s.world.clone()) {
-                                next.push(s.world);
-                            }
-                        }
-                    }
-                }
-                check_world(&base, &world, &all, &mut out);
+        let mut seen: BTreeSet<World> = BTreeSet::new();
+        let mut seeds = vec![(initial, depth)];
+        seeds.extend(
+            later_seeds(configuration)
+                .into_iter()
+                .map(|w| (w, later_depth)),
+        );
+        for (seed, depth) in seeds {
+            if seen.insert(seed.clone()) {
+                search_from(&base, seed, depth, &mut seen, &mut out);
             }
-            frontier = next;
         }
     }
     out
+}
+
+/// The steps from which the breadth search also starts, so that their rows are reached within
+/// the budget of the search: `claim` to `review` take more than its depth from `open`.
+const LATER_STEPS: [IssueStep; 1] = [IssueStep::Review];
+
+/// The worlds of `configuration` at each of [`LATER_STEPS`], as the explorer reaches them: checked
+/// out, no dispatch, `verify` passed at H1, pushed, with the changed paths observed and reported
+/// there, and the declared items checked by the agent of the explorer at the step that checks
+/// their phase, those that `verify` confirms confirmed once the issue is past `verify`.
+fn later_seeds(configuration: super::search::Configuration) -> Vec<World> {
+    use super::super::checklist::confirmation;
+    use super::super::view::ItemState;
+    use super::model::{AGENT, H1, checked_at};
+    LATER_STEPS
+        .iter()
+        .map(|step| {
+            let mut world = configuration.initial();
+            let state = wayloop_schemas::state::IssueState::Step(*step);
+            let v = &mut world.model;
+            v.state = state;
+            v.checked_out = true;
+            v.verified_head = Some(H1);
+            v.changed_paths_at = Some(H1);
+            for item in &mut v.items {
+                let Some(at) = checked_at(item.phase, state).filter(|at| *at < *step) else {
+                    continue;
+                };
+                let by_verify = confirmation(item.kind, item.phase)
+                    .is_some_and(|c| c.at.contains(&TransitionId::I10));
+                item.state = if by_verify && *step > IssueStep::Verify {
+                    ItemState::Confirmed
+                } else {
+                    ItemState::Checked
+                };
+                item.checked_by = Some(AGENT);
+                item.checked_at = Some(at);
+            }
+            world.remote = Some(H1);
+            world.reported = [None, Some(H1)];
+            world
+        })
+        .collect()
+}
+
+/// The breadth-first search of the conformance from `seed` to `depth`, each world once across the
+/// seeds of its configuration.
+fn search_from(
+    base: &Ledger,
+    seed: World,
+    depth: u32,
+    visited: &mut BTreeSet<World>,
+    out: &mut Breadth,
+) {
+    let mut frontier = vec![seed];
+    for level in 0..=depth {
+        let mut next = Vec::new();
+        for world in frontier {
+            out.worlds += 1;
+            let all = actions(&world, Defect::None);
+            if level < depth {
+                for action in &all {
+                    for s in super::search::successors(&world, action, Defect::None) {
+                        if visited.insert(s.world.clone()) {
+                            next.push(s.world);
+                        }
+                    }
+                }
+            }
+            check_world(base, &world, &all, out);
+        }
+        frontier = next;
+    }
 }
 
 /// The checks of one world: realised, then every action whose outcome the built rows decide.
@@ -719,9 +972,9 @@ fn check_world(base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) 
         };
         if world.model.no_coverage_unit && input.name == InputName::ClaimRequested {
             out.claims_by_r73 += 1;
-            let codes: Vec<String> = match decide(&ledger.state, &input, &at()) {
-                Ok(_) => Vec::new(),
-                Err(report) => report.errors().map(|e| e.code().id().to_owned()).collect(),
+            let codes: Vec<String> = match decide(&ledger.state, &input, &at()).refusal {
+                None => Vec::new(),
+                Some(report) => report.errors().map(|e| e.code().id().to_owned()).collect(),
             };
             let incomplete = super::super::guards::GuardId::EntryChecklistComplete.code();
             if !codes.iter().any(|c| c == incomplete.id()) {
@@ -756,10 +1009,13 @@ fn first_difference(a: &IssueView, b: &IssueView) -> &'static str {
 /// about a minute in a release build (`uv run just explore`).
 const BREADTH_DEPTH: u32 = 8;
 
+/// The depth of the search from each of the later seeds.
+const LATER_DEPTH: u32 = 4;
+
 #[test]
 #[ignore = "the search of every configuration runs in a release build: uv run just explore"]
 fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
-    let found = breadth(BREADTH_DEPTH);
+    let found = breadth(BREADTH_DEPTH, LATER_DEPTH);
     assert_eq!(found.report.failures, Vec::<String>::new());
     let built: BTreeSet<TransitionId> = BUILT.iter().copied().collect();
     assert_eq!(found.report.rows, built, "every built row is taken");
@@ -773,14 +1029,16 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
             found.claims_by_r73,
             format!("{:?}", found.unrealisable),
         ),
-        // Measured on 2026-12-20: 34.5 seconds in a release build at depth 8, 74.6 at depth 9.
+        // Measured on 2026-12-20: 34.5 seconds in a release build at depth 8, 74.6 at depth 9;
+        // on 2026-12-21, with the later seeds at depth 4 and the results of T6b: 36 seconds; with
+        // the verification reserve bounded to one pass (review of T6b, B1): 46.6 seconds.
         (
             32,
-            145_184,
-            145_184,
-            1_435_120,
-            200_832,
-            70_240,
+            173_912,
+            173_912,
+            1_801_920,
+            244_968,
+            76_072,
             "{}".to_owned()
         ),
     );

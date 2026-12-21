@@ -20,7 +20,7 @@ use super::super::config::{ENABLED_AUTONOMY_PROFILES, LimitKey, finished, genesi
 use super::super::model::State;
 use super::super::rules::Cycle;
 use super::super::selection::select;
-use super::super::transitions::{InputKind, Source, TransitionId};
+use super::super::transitions::{Source, TransitionId};
 use super::super::view::{project_input, view_of};
 use super::{Input, Request, decide};
 use crate::ErrorReport;
@@ -231,6 +231,7 @@ pub(crate) fn command(
         dispatch: None,
         external_id: None,
         request,
+        result: None,
     }
 }
 
@@ -268,7 +269,11 @@ pub(crate) fn release(ledger: &mut Ledger) {
 
 /// The events `decide` records for `input`, applied to the ledger.
 fn accepted(ledger: &mut Ledger, input: &Input) -> Vec<Event<EventPayload>> {
-    let events = decide(&ledger.state, input, &at()).unwrap_or_else(|e| panic!("{e:?}"));
+    let decision = decide(&ledger.state, input, &at());
+    if let Some(refusal) = decision.refusal {
+        panic!("{refusal:?}");
+    }
+    let events = decision.events;
     for event in &events {
         ledger.state = apply(ledger.state.clone(), event);
         ledger.events.push(event.clone());
@@ -276,9 +281,20 @@ fn accepted(ledger: &mut Ledger, input: &Input) -> Vec<Event<EventPayload>> {
     events
 }
 
+/// The refusal of `input`; a command, refused, records nothing (R6).
+fn refused_report(ledger: &Ledger, input: &Input) -> Box<ErrorReport> {
+    let decision = decide(&ledger.state, input, &at());
+    if super::super::transitions::class(input.name)
+        == super::super::transitions::InputClass::Command
+    {
+        assert!(decision.events.is_empty(), "{:?}", decision.events);
+    }
+    decision.refusal.expect("the input is refused")
+}
+
 /// The codes and pointers of the refusal of `input`, checking that nothing changed.
 fn refused(ledger: &Ledger, input: &Input) -> Vec<(String, String)> {
-    let report: Box<ErrorReport> = decide(&ledger.state, input, &at()).unwrap_err();
+    let report: Box<ErrorReport> = refused_report(ledger, input);
     let value = serde_json::to_value(&*report).unwrap();
     value["errors"]
         .as_array()
@@ -294,7 +310,7 @@ fn refused(ledger: &Ledger, input: &Input) -> Vec<(String, String)> {
 }
 
 fn refusal(ledger: &Ledger, input: &Input) -> Vec<Value> {
-    let report = decide(&ledger.state, input, &at()).unwrap_err();
+    let report = refused_report(ledger, input);
     serde_json::to_value(&*report).unwrap()["errors"]
         .as_array()
         .unwrap()
@@ -321,7 +337,7 @@ fn selected(ledger: &Ledger, input: &Input) -> Vec<TransitionId> {
     let input_view = project_input(&ledger.state, input, &issue);
     select(
         Source::Issue(view.state),
-        InputKind::Input(input.name),
+        super::super::results::kind_of(input),
         &view,
         &input_view,
     )
@@ -402,7 +418,7 @@ fn ac58_the_events_are_finished_from_the_last_event_of_the_state() {
     let mut ledger = ready();
     let last = ledger.state.last.clone().unwrap();
     let input = claim(&mut ledger, SESSION_A);
-    let events = decide(&ledger.state, &input, &at()).unwrap();
+    let events = decide(&ledger.state, &input, &at()).events;
     assert!(events.len() >= 3);
     for (i, e) in events.iter().enumerate() {
         assert_eq!(e.seq.get(), last.seq.get() + 1 + i as u64);
@@ -509,17 +525,23 @@ fn answer(ledger: &mut Ledger, session: &str, started: &Event<EventPayload>, kin
     ledger.push(kind, Some(ISSUE), Some(session), Some(&dispatch), &result);
 }
 
+/// The issue claimed in the session A, and its steps `claim` and `reanalysis` dispatched by the
+/// agent `(claude, agent-1)` and completed.
+fn through_reanalysis(ledger: &mut Ledger) {
+    let first = claim(ledger, SESSION_A);
+    accepted(ledger, &first);
+    for s in [IssueStep::Claim, IssueStep::Reanalysis] {
+        let input = step(ledger, s, None);
+        let started = accepted(ledger, &input);
+        answer(ledger, SESSION_A, &started[0], "step_completed");
+    }
+}
+
 /// The ledger with the issue at `counter_review`, its `reanalysis` dispatched in the session A
 /// of the agent `(claude, agent-1)` and completed.
 pub(crate) fn at_counter_review(limits: &[(LimitKey, u64)]) -> Ledger {
     let mut ledger = ready_with(&items(), limits);
-    let first = claim(&mut ledger, SESSION_A);
-    accepted(&mut ledger, &first);
-    for s in [IssueStep::Claim, IssueStep::Reanalysis] {
-        let input = step(&mut ledger, s, None);
-        let started = accepted(&mut ledger, &input);
-        answer(&mut ledger, SESSION_A, &started[0], "step_completed");
-    }
+    through_reanalysis(&mut ledger);
     assert_eq!(
         issue_state(&ledger),
         IssueState::Step(IssueStep::CounterReview)
@@ -598,6 +620,7 @@ pub(crate) fn recorded_observation(name: InputName) -> Input {
         dispatch: None,
         external_id: Some(ExternalId::new("observation:100")),
         request: Request::default(),
+        result: None,
     }
 }
 
@@ -608,7 +631,10 @@ fn ac1_i0_an_observation_already_recorded_records_nothing() {
     let first = claim(&mut ledger, SESSION_A);
     accepted(&mut ledger, &first);
     assert_eq!(selected(&ledger, &input), [TransitionId::I0]);
-    assert_eq!(decide(&ledger.state, &input, &at()).unwrap(), []);
+    assert_eq!(
+        decide(&ledger.state, &input, &at()),
+        super::Decision::accepted(Vec::new())
+    );
 }
 
 #[test]
@@ -622,7 +648,7 @@ fn ac40_a_revision_is_stale_only_when_an_event_after_it_touched_the_issue() {
         None,
         &json!({"reason": "stopped_by_person"}),
     );
-    assert!(decide(&ledger.state, &input, &at()).is_ok());
+    assert!(decide(&ledger.state, &input, &at()).refusal.is_none());
     ledger.push(
         "hold_removed",
         Some(ISSUE),
@@ -733,11 +759,18 @@ fn ac45_a_member_its_class_requires_or_forbids_is_refused_with_input_class() {
         dispatch: None,
         external_id: None,
         request: Request::default(),
+        result: None,
     };
     let errors = refusal(&ledger, &result);
     assert_eq!(errors[0]["code"], "input_class");
     assert_eq!(errors[0]["reason"], "missing");
     assert_eq!(errors[0]["pointer"], "/dispatch");
+    // A result carries its content besides its dispatch (T6b).
+    result.dispatch = Some(DispatchRef::new(sha(7)));
+    let errors = refusal(&ledger, &result);
+    assert_eq!(errors[0]["reason"], "missing");
+    assert_eq!(errors[0]["pointer"], "/result");
+    result.dispatch = None;
     result.name = InputName::PullRequestMerged;
     let errors = refusal(&ledger, &result);
     assert_eq!(errors[0]["reason"], "missing");
@@ -964,13 +997,14 @@ fn b1_head_not_observed_expects_the_verified_head() {
 
 #[test]
 fn b1_lens_not_expected_expects_the_next_lens() {
-    let (ledger, input) = at_review_without_paths(wayloop_schemas::event::values::Lens::Proof);
+    // The tier `substantial` of the area dispatches the lens `proof` alone (R11, T6b).
+    let (ledger, input) = at_review_without_paths(wayloop_schemas::event::values::Lens::Presence);
     let errors = refusal(&ledger, &input);
     let error = errors
         .iter()
         .find(|e| e["code"] == "lens_not_expected")
         .unwrap();
-    assert_eq!(error["expected"], json!(["presence"]));
+    assert_eq!(error["expected"], json!(["proof"]));
 }
 
 #[test]
@@ -1040,3 +1074,5 @@ fn ac18_an_issue_outside_every_lane_is_refused_with_not_in_lane_alone() {
         );
     }
 }
+
+pub(crate) mod steps;

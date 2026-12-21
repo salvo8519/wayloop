@@ -16,18 +16,24 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use wayloop_schemas::event::checklist::AgentIdentity;
-use wayloop_schemas::event::kinds::{CheckoutAcquired, CheckoutReleased, ReleaseReason};
-use wayloop_schemas::event::machine::{
-    ArtifactStatusChanged, InputName, IssueBlocked, StepStarted,
+use wayloop_schemas::event::kinds::{
+    CheckoutAcquired, CheckoutReleased, ExecutorCallRecorded, RESULT_ERRORS_MAX, RejectedError,
+    ReleaseReason, ResultRejected,
 };
-use wayloop_schemas::event::values::{Attempts, Lens, SortedSet};
+use wayloop_schemas::event::machine::{
+    ArtifactStatusChanged, ExecutorError, FailureCause, GateOpened, InputName, IssueBlocked,
+    Question, StepCompleted, StepFailed, StepRetried, StepStarted,
+};
+use wayloop_schemas::event::values::{Attempts, Lens, Retries, RetryNumber, SortedSet, StoredFile};
 use wayloop_schemas::event::{Actor, Cause, Event, EventKind, EventPayload, Payload};
 use wayloop_schemas::hash::{DispatchRef, Revision, Sha256};
-use wayloop_schemas::state::{EvidenceKind, IssueState, Step};
+use wayloop_schemas::state::{
+    EvidenceKind, GateKind, HoldReason, IssueState, QuestionCategory, Step,
+};
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::validate::Status;
 use wayloop_schemas::value::{
-    ArtifactId, ExternalId, IssueNumber, PolicyName, SessionId, ToolName,
+    ArtifactId, ErrorCount, ExternalId, IssueNumber, PolicyName, SessionId, ToolName,
 };
 use wayloop_schemas::{CheckoutHolder, IssueStep};
 
@@ -36,11 +42,12 @@ use super::codes;
 use super::config::{engine_actor, finished, header, internal};
 use super::guards::{GuardId, LEVEL_ONE};
 use super::model::{Issue, State};
+use super::results::{Body, Carried, Output, call_error, call_not_allowed, kind_of, shape_defect};
 use super::revision;
 use super::selection::{Outcome, failing_guards, outcome, select};
 use super::transitions::{
-    Effect, InputClass, InputKind, Record, Source, Transition, TransitionId, class, counts_a_turn,
-    row,
+    Asked, Effect, InputClass, InputKind, Record, ResultInput, ResultOutcome, Source, Transition,
+    TransitionId, class, counts_a_turn, effects_flat, row,
 };
 use super::view::{
     APPROVED, DONE, IssueView, ItemState, SPECIFIED, entry_checklist_missing, view_of,
@@ -49,13 +56,17 @@ use crate::ledger::encode::Last;
 use crate::naming::branch::branch_name;
 use crate::{Error, ErrorReport, Pointer, Reason};
 
-/// The rows that `decide` builds (task T6a); the others come with T6b to T7c.
+/// The rows that `decide` builds (tasks T6a and T6b); the others come with T7a to T7c.
 pub const BUILT: &[TransitionId] = &[
     TransitionId::I0,
     TransitionId::I1,
     TransitionId::I2,
     TransitionId::I3,
     TransitionId::I4,
+    TransitionId::I5,
+    TransitionId::I28,
+    TransitionId::I29,
+    TransitionId::I46,
 ];
 
 /// The steps whose `step_started` names a verifier (the contract of `step_started`; R49, R81);
@@ -102,6 +113,8 @@ pub struct Input {
     pub external_id: Option<ExternalId>,
     /// What a command asks.
     pub request: Request,
+    /// What a result carries (section Input classes, class Result).
+    pub result: Option<Carried>,
 }
 
 /// The pointer `/<member>` of the input.
@@ -136,6 +149,7 @@ fn cause_of(input: &Input) -> Result<Cause, Box<Error>> {
                 vec![
                     ("dispatch", input.dispatch.is_some()),
                     ("external_id", input.external_id.is_some()),
+                    ("result", input.result.is_some()),
                 ],
             ),
             InputClass::Result => (
@@ -160,12 +174,17 @@ fn cause_of(input: &Input) -> Result<Cause, Box<Error>> {
                     ("input_hash", input.input_hash.is_some()),
                     ("expected_revision", input.expected_revision.is_some()),
                     ("dispatch", input.dispatch.is_some()),
+                    ("result", input.result.is_some()),
                 ],
             ),
         };
     let Some(cause) = cause else {
         return Err(refuse(required, Reason::Missing));
     };
+    // A result carries its content besides its dispatch, in the form of its name.
+    if class(input.name) == InputClass::Result && input.result.is_none() {
+        return Err(refuse("result", Reason::Missing));
+    }
     match forbidden.iter().find(|(_, given)| *given) {
         Some((member, _)) => Err(refuse(member, Reason::UnknownField)),
         None => Ok(cause),
@@ -194,19 +213,63 @@ fn issue_of(state: &State, number: IssueNumber) -> std::borrow::Cow<'_, Issue> {
     )
 }
 
+/// What `decide` gives for one input (R1, R21): the events to record, and the refusal of the input
+/// when it is refused. A refused input records only what a rule records for it anyway: the cost
+/// of a stale result, its `executor_call_recorded` (R21). One entry point, so that the writer
+/// appends the cost and reports the refusal of one decision (#48, decided by the maintainer on
+/// 2026-12-21). `E` is the form of an event: finished by the core, or a draft that the writer
+/// finishes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision<E> {
+    /// The events to record, in order.
+    pub events: Vec<E>,
+    /// The refusal of the input; none when it is accepted.
+    pub refusal: Option<Box<ErrorReport>>,
+}
+
+impl<E> Decision<E> {
+    /// An accepted input and its events.
+    #[must_use]
+    pub const fn accepted(events: Vec<E>) -> Self {
+        Self {
+            events,
+            refusal: None,
+        }
+    }
+
+    /// A refused input that records nothing.
+    #[must_use]
+    pub const fn refused(refusal: Box<ErrorReport>) -> Self {
+        Self {
+            events: Vec::new(),
+            refusal: Some(refusal),
+        }
+    }
+}
+
 /// The decision of `input` on `state` at `at` (R1): the events to record, finished from the last
-/// event of the state and in the order of the column Recorded of the row, or the refusal.
-///
-/// # Errors
-///
-/// The refusal of a command (R4, R6, R18, R41), of an input that does not fit its class (R4), or a
-/// failure of the engine for an input whose row is not built yet.
-pub fn decide(
+/// event of the state and in the order of the column Recorded of the row, and the refusal of a
+/// command (R4, R6, R18, R41), of an input that does not fit its class (R4), of a stale result
+/// with its cost (R21), or a failure of the engine for an input whose row is not built yet.
+#[must_use]
+pub fn decide(state: &State, input: &Input, at: &Timestamp) -> Decision<Event<EventPayload>> {
+    decided(state, input, at).unwrap_or_else(Decision::refused)
+}
+
+/// [`decide`], with a refusal that records nothing as the error.
+fn decided(
     state: &State,
     input: &Input,
     at: &Timestamp,
-) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
+) -> Result<Decision<Event<EventPayload>>, Box<ErrorReport>> {
     let cause = cause_of(input).map_err(|e| Box::new(ErrorReport::single(*e)))?;
+    if let Some(defect) = input
+        .result
+        .as_ref()
+        .and_then(|r| shape_defect(input.name, r))
+    {
+        return Err(internal(defect));
+    }
     if let Some(error) = revision::stale(
         state,
         input.name,
@@ -231,7 +294,7 @@ pub fn decide(
         number,
         issue: &issue,
         source: Source::Issue(view.state),
-        on: InputKind::Input(input.name),
+        on: kind_of(input),
         view,
         input_view,
         cause,
@@ -253,7 +316,21 @@ pub fn decide(
             let Some(taken) = row(id) else {
                 return Err(internal("A row of the selection is not in the table."));
             };
-            build(&context, taken, at)
+            build(&context, taken, context.on, &[], at).map(Decision::accepted)
+        }
+        Outcome::Rejected { row: id, codes } if BUILT.contains(&id) => {
+            let Some(taken) = row(id) else {
+                return Err(internal("A row of the selection is not in the table."));
+            };
+            let refused = InputKind::Refused(ResultInput::of(input.name));
+            build(&context, taken, refused, &codes, at).map(Decision::accepted)
+        }
+        Outcome::Refused(codes) if class(input.name) == InputClass::Result => {
+            let refusal = Box::new(ErrorReport::single(stale_result(&context, &codes)?));
+            Ok(Decision {
+                events: cost(&context, at)?,
+                refusal: Some(refusal),
+            })
         }
         Outcome::Refused(codes) => {
             let guards = match chosen.as_slice() {
@@ -269,12 +346,11 @@ pub fn decide(
             };
             Err(Box::new(refusal(&context, &guards, &codes)?))
         }
-        Outcome::Row(id) => Err(internal(&format!(
+        Outcome::Row(id) | Outcome::Rejected { row: id, .. } => Err(internal(&format!(
             "The row {} is decided by a later task of SPEC-0002 and is not built yet.",
             id.id()
         ))),
-        other @ (Outcome::Rejected { .. }
-        | Outcome::Ignored(_)
+        other @ (Outcome::Ignored(_)
         | Outcome::Reconciliation
         | Outcome::Unselected
         | Outcome::NotApplicable
@@ -283,6 +359,52 @@ pub fn decide(
             input.name.id()
         ))),
     }
+}
+
+/// The cost of a stale result (R21): the `executor_call_recorded` it carries, caused by the
+/// dispatch it cites; nothing when it carries no call.
+fn cost(
+    context: &Context<'_>,
+    at: &Timestamp,
+) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
+    let mut sink = Sink::new(context);
+    for draft in carried_call(context, at) {
+        sink.push(draft)?;
+    }
+    Ok(sink.events)
+}
+
+/// The draft of the `executor_call_recorded` of the call a result carries, by the engine; none
+/// when it carries none: "when carried", an executor that never ran has no call to record (R21,
+/// I28, I29). The one rule, which the cost of a stale result and the rows of a result read.
+fn carried_call(context: &Context<'_>, at: &Timestamp) -> Vec<serde_json::Map<String, Value>> {
+    context
+        .input
+        .result
+        .iter()
+        .filter_map(|r| r.call.as_ref())
+        .map(|call| draft(context, &engine_actor(), at, call))
+        .collect()
+}
+
+/// The refusal of a result that cites a dispatch other than the open dispatch of its issue
+/// (R21): `dispatch_stale`, with the open dispatch in `expected` when one exists.
+fn stale_result(context: &Context<'_>, codes: &[crate::Code]) -> Result<Error, Box<ErrorReport>> {
+    if codes != [codes::DISPATCH_STALE] {
+        return Err(internal(&format!(
+            "A result refused with {codes:?}, which only a command can be."
+        )));
+    }
+    let error = Error::new(
+        codes::DISPATCH_STALE,
+        "The result cites a dispatch that is not the open dispatch of its issue.",
+        at("dispatch"),
+        Reason::Stale,
+    );
+    Ok(match context.issue.stage.dispatch() {
+        Some(open) => error.with_expected([open.at.as_str()]),
+        None => error,
+    })
 }
 
 /// The refusal of a command: the failing guards of its row in the two levels of R6, or, with no
@@ -406,8 +528,8 @@ fn guard_error(context: &Context<'_>, guard: GuardId) -> Result<Error, Box<Error
             .ok_or_else(|| internal("head_not_observed with no verified head."))?;
         error.with_expected([sha.as_str()])
     } else if guard == GuardId::LensExpected {
-        let next = super::view::LENS_ORDER.get(context.issue.verifiers.len());
-        error.with_expected(next.map(|l| l.id()))
+        let next = super::view::expected_lens(context.view.tier, context.issue.lenses_completed);
+        error.with_expected(next.map(Lens::id))
     } else if guard == GuardId::CounterReviewerIndependent {
         error.with_pointers([Pointer::root().join(IssueStep::Reanalysis.id())])
     } else {
@@ -531,14 +653,50 @@ fn effect_holds(context: &Context<'_>, effects: &[Effect], wanted: Effect) -> bo
 fn build(
     context: &Context<'_>,
     taken: &Transition,
+    on: InputKind,
+    rejection: &[crate::Code],
     at: &Timestamp,
 ) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
-    let mut drafts: Vec<serde_json::Map<String, Value>> = Vec::new();
-    drafts_of(context, taken, taken.records, at, &mut drafts)?;
-    let mut current = context.state.clone();
-    let mut out = Vec::with_capacity(drafts.len());
-    for draft in drafts {
-        let last = current.last.as_ref().map(|l| Last {
+    let mut sink = Sink::new(context);
+    let row = Row {
+        taken,
+        on,
+        rejection,
+    };
+    record(context, &row, taken.records, at, &mut sink)?;
+    Ok(sink.events)
+}
+
+/// The row being built: the transition, the input kind it takes the input as (a refused result
+/// is taken as [`InputKind::Refused`] by I28 and I29), and the codes of a rejection.
+struct Row<'r> {
+    taken: &'r Transition,
+    on: InputKind,
+    rejection: &'r [crate::Code],
+}
+
+/// The events of a row as they are built: each draft is finished from the last event and applied
+/// before the next is built, so that an event can name an earlier one (R1; plan, Order inside
+/// `decide`, step 5).
+struct Sink {
+    /// The state after the events built so far.
+    state: State,
+    /// The events built so far, in order.
+    events: Vec<Event<EventPayload>>,
+}
+
+impl Sink {
+    /// The sink of a decision on the state of `context`, with no event built yet.
+    fn new(context: &Context<'_>) -> Self {
+        Self {
+            state: context.state.clone(),
+            events: Vec::new(),
+        }
+    }
+
+    /// Finishes `draft` from the last event, applies it and keeps it.
+    fn push(&mut self, draft: serde_json::Map<String, Value>) -> Result<(), Box<ErrorReport>> {
+        let last = self.state.last.as_ref().map(|l| Last {
             seq: l.seq,
             hash: l.hash.clone(),
         });
@@ -546,39 +704,57 @@ fn build(
         let Some(event) = one.pop() else {
             return Err(internal("A finished draft gave no event."));
         };
-        current = apply(current, &event);
-        out.push(event);
+        self.state = apply(std::mem::take(&mut self.state), &event);
+        self.events.push(event);
+        Ok(())
     }
-    Ok(out)
+
+    /// The gate of the latest `gate_opened` of the row, which its `issue_blocked` names.
+    fn opened_gate(&self) -> Option<wayloop_schemas::hash::GateRef> {
+        self.events
+            .iter()
+            .rev()
+            .find(|e| e.kind == GateOpened::KIND)
+            .map(|e| wayloop_schemas::hash::GateRef::new(e.hash.clone()))
+    }
 }
 
-/// The drafts of `records`, entries of the column Recorded of `taken`, in order: an event, the
+/// The events of `records`, entries of the column Recorded of `taken`, in order: an event, the
 /// artifact transitions of R43, and the records under a clause of the table when the clause holds
 /// on the views before the row.
-fn drafts_of(
+fn record(
     context: &Context<'_>,
-    taken: &Transition,
+    row: &Row<'_>,
     records: &[Record],
     at: &Timestamp,
-    drafts: &mut Vec<serde_json::Map<String, Value>>,
+    sink: &mut Sink,
 ) -> Result<(), Box<ErrorReport>> {
-    for record in records {
-        if let Record::Event(kind) = record {
-            drafts.extend(event_of(context, taken, kind, at)?);
-        } else if *record == Record::ArtifactTransitions {
-            drafts.extend(artifact_transitions(context, taken.id, at));
-        } else if let Record::If(clause, inner) = record {
+    let taken = row.taken;
+    for entry in records {
+        if let Record::Event(kind) = entry {
+            for draft in event_of(context, row, kind, at, sink)? {
+                sink.push(draft)?;
+            }
+        } else if *entry == Record::ArtifactTransitions {
+            for draft in artifact_transitions(context, taken.id, at) {
+                sink.push(draft)?;
+            }
+        } else if let Record::If(clause, inner) = entry {
             if clause.holds(
                 context.source,
                 context.on,
                 &context.view,
                 &context.input_view,
             ) {
-                drafts_of(context, taken, inner, at, drafts)?;
+                record(context, row, inner, at, sink)?;
+            }
+        } else if let Record::ForInput(kind, inner) = entry {
+            if *kind == row.on {
+                record(context, row, inner, at, sink)?;
             }
         } else {
             return Err(internal(&format!(
-                "The record {record:?} of the row {} is built by a later task.",
+                "The record {entry:?} of the row {} is built by a later task.",
                 taken.id.id()
             )));
         }
@@ -604,14 +780,19 @@ fn draft<P: Payload + serde::Serialize>(
     )
 }
 
-/// The drafts of the event of `kind` that the row `taken` records.
+/// The drafts of the event of `kind` that the row `taken` records, after the events of `sink`.
 fn event_of(
     context: &Context<'_>,
-    taken: &Transition,
+    row: &Row<'_>,
     kind: &EventKind,
     at: &Timestamp,
+    sink: &Sink,
 ) -> Result<Vec<serde_json::Map<String, Value>>, Box<ErrorReport>> {
+    let taken = row.taken;
     let input = context.input;
+    if let Some(drafts) = result_event(context, row, kind, at)? {
+        return Ok(drafts);
+    }
     if *kind == CheckoutAcquired::KIND {
         let acquired = checkout_acquired(context)?;
         return Ok(vec![draft(context, &input.actor, at, &acquired)]);
@@ -636,14 +817,286 @@ fn event_of(
         let Some(reason) = reason else {
             return Err(internal("A row records issue_blocked without a hold."));
         };
-        let blocked = IssueBlocked { reason, gate: None };
+        // A hold `question` names the gate of the question that the row opened before it.
+        let gate = if reason == HoldReason::Question {
+            let Some(gate) = sink.opened_gate() else {
+                return Err(internal("A row holds a question it did not open."));
+            };
+            Some(gate)
+        } else {
+            None
+        };
+        let blocked = IssueBlocked { reason, gate };
         return Ok(vec![draft(context, &engine_actor(), at, &blocked)]);
+    }
+    if *kind == GateOpened::KIND {
+        let opened = gate_opened(context, taken)?;
+        return Ok(vec![draft(context, &engine_actor(), at, &opened)]);
     }
     Err(internal(&format!(
         "The event {} of the row {} is built by a later task.",
         kind.id(),
         taken.id.id()
     )))
+}
+
+/// The drafts of an event of a result (R21, R23, I5, I28, I29): the record of the executor call
+/// it carries, its rejection, the retry or the failure of its step, and the completion of
+/// `claim`; none for an event of another kind.
+fn result_event(
+    context: &Context<'_>,
+    row: &Row<'_>,
+    kind: &EventKind,
+    at: &Timestamp,
+) -> Result<Option<Vec<serde_json::Map<String, Value>>>, Box<ErrorReport>> {
+    let Some(carried) = &context.input.result else {
+        return Ok(None);
+    };
+    let engine = engine_actor();
+    if *kind == ExecutorCallRecorded::KIND {
+        return Ok(Some(carried_call(context, at)));
+    }
+    let known = [
+        ResultRejected::KIND,
+        StepRetried::KIND,
+        StepFailed::KIND,
+        StepCompleted::KIND,
+    ];
+    if !known.contains(kind) {
+        return Ok(None);
+    }
+    let Some(dispatch) = context.issue.stage.dispatch() else {
+        return Err(internal("A result row selected with no open dispatch."));
+    };
+    let step = Step::Issue(dispatch.step);
+    let payload = if *kind == ResultRejected::KIND {
+        json!(rejected(context, row, carried, step)?)
+    } else if *kind == StepRetried::KIND {
+        let Body::Failure(error) = carried.body else {
+            return Err(internal("step_retried for a result that is no failure."));
+        };
+        let retries = context.issue.retries.saturating_add(1);
+        let Some(retries) = core::num::NonZeroU64::new(retries) else {
+            return Err(internal("A retry numbered 0."));
+        };
+        json!(StepRetried {
+            step,
+            error,
+            retries: RetryNumber::new(retries),
+        })
+    } else if *kind == StepFailed::KIND {
+        // The retries of the step before this failure, the reference count: a rejected result
+        // that exhausts them leaves `retries` at this count (I29; SPEC-0003 AC16).
+        let cause = match carried.body {
+            Body::Failure(ExecutorError::Error) => FailureCause::Error,
+            Body::Failure(ExecutorError::Timeout) => FailureCause::Timeout,
+            Body::Invalid(_) | Body::Claim { .. } => FailureCause::ResultRejected,
+        };
+        json!(StepFailed {
+            step,
+            cause,
+            retries: Retries::new(context.issue.retries),
+        })
+    } else {
+        json!(StepCompleted {
+            step,
+            outcome: carried.body.outcome().outcome(),
+            skipped: Vec::new(),
+            output: stored(carried).0,
+            head_sha: None,
+        })
+    };
+    Ok(Some(vec![header(
+        kind.id(),
+        &engine,
+        context.input.session.as_ref(),
+        Some(context.number),
+        Some(&context.cause),
+        at,
+        &payload,
+    )]))
+}
+
+/// The output of a result as `result_rejected` and `step_completed` record it: the stored file,
+/// or the code that withheld it.
+fn stored(carried: &Carried) -> (Option<StoredFile>, Option<crate::Code>) {
+    match &carried.output {
+        Some(Output::Stored(file)) => (Some(file.clone()), None),
+        Some(Output::Withheld(code)) => (None, Some(code.clone())),
+        None => (None, None),
+    }
+}
+
+/// `result_rejected` of a refused result (R18, R23): its errors in the order of the codes of the
+/// rejection, the errors of the schema interpreter for `result_schema`, the first
+/// [`RESULT_ERRORS_MAX`] listed and the others counted.
+fn rejected(
+    context: &Context<'_>,
+    row: &Row<'_>,
+    carried: &Carried,
+    step: Step,
+) -> Result<ResultRejected, Box<ErrorReport>> {
+    // The report of the schema interpreter is itself bounded (#416), so the list built here is.
+    let mut errors: Vec<RejectedError> = Vec::new();
+    let mut omitted: u64 = 0;
+    for code in row.rejection {
+        if *code == codes::RESULT_SCHEMA {
+            if let Body::Invalid(report) = &carried.body {
+                errors.extend(report.errors().map(RejectedError::from));
+                omitted = omitted.saturating_add(report.omitted().get());
+            }
+            let step = context.issue.stage.dispatch().map(|d| d.step);
+            if call_not_allowed(context.input.name, carried, step) {
+                errors.push(RejectedError::from(&call_error()));
+            }
+            if errors.is_empty() {
+                return Err(internal("result_schema for a result that validates."));
+            }
+        } else {
+            errors.push(RejectedError::from(&rejection_error(context, code)?));
+        }
+    }
+    let beyond = errors.len().saturating_sub(RESULT_ERRORS_MAX);
+    errors.truncate(RESULT_ERRORS_MAX);
+    omitted = omitted.saturating_add(u64::try_from(beyond).unwrap_or(u64::MAX));
+    let (output, output_withheld) = stored(carried);
+    if output.is_none() && output_withheld.is_none() {
+        return Err(internal("A rejected result with no stored output."));
+    }
+    Ok(ResultRejected {
+        step,
+        errors,
+        errors_omitted: ErrorCount::new(omitted),
+        output,
+        output_withheld,
+    })
+}
+
+/// The error of a code of a rejection other than `result_schema`, at the place of the output it
+/// concerns (section Errors).
+fn rejection_error(context: &Context<'_>, code: &crate::Code) -> Result<Error, Box<ErrorReport>> {
+    if *code == codes::CHECKOUT_MISMATCH {
+        let Some(checkout) = context.issue.stage.checkout() else {
+            return Err(internal("checkout_mismatch with no checkout."));
+        };
+        return Ok(Error::new(
+            code.clone(),
+            "The result of claim does not report the branch and the worktree of the checkout.",
+            Pointer::root(),
+            Reason::Conflict,
+        )
+        .with_expected([checkout.branch.as_str(), checkout.worktree.as_str()]));
+    }
+    if *code == codes::RESULT_KIND_MISMATCH {
+        return Ok(kind_mismatch(context));
+    }
+    Err(internal(&format!(
+        "The rejection with {code} is built by a later task."
+    )))
+}
+
+/// `result_kind_mismatch` (R18): the outcomes the step accepts for a `step_result` of an outcome
+/// it does not take, at `/outcome`; otherwise the results it accepts, at the root.
+fn kind_mismatch(context: &Context<'_>) -> Error {
+    let takes = |on: InputKind| {
+        super::selection::candidates(context.source, on)
+            .next()
+            .is_some()
+    };
+    let outcomes: Vec<&str> = ResultOutcome::ALL
+        .iter()
+        .filter(|o| takes(InputKind::StepResult(**o)))
+        .map(|o| o.outcome().id())
+        .collect();
+    let error = |pointer: Pointer, expected: Vec<&str>| {
+        Error::new(
+            codes::RESULT_KIND_MISMATCH,
+            "The step of the dispatch does not accept this result.",
+            pointer,
+            Reason::Enum,
+        )
+        .with_expected(expected)
+    };
+    if context.input.name == InputName::StepResult && !outcomes.is_empty() {
+        return error(at("outcome"), outcomes);
+    }
+    let mut kinds: Vec<&str> = Vec::new();
+    if !outcomes.is_empty() {
+        kinds.push(InputName::StepResult.id());
+    }
+    if takes(InputKind::Input(InputName::VerificationResult)) {
+        kinds.push(InputName::VerificationResult.id());
+    }
+    error(Pointer::root(), kinds)
+}
+
+/// `gate_opened` of the question that the row `taken` asks (column To, `Effect::Question`).
+fn gate_opened(context: &Context<'_>, taken: &Transition) -> Result<GateOpened, Box<ErrorReport>> {
+    let asked = effects_flat(taken.effects).into_iter().find_map(|e| {
+        if let Effect::Question(asked) = e {
+            Some(asked)
+        } else {
+            None
+        }
+    });
+    let question = match asked {
+        Some(Asked::NoCoverageUnit) => no_coverage_unit(context),
+        Some(other) => {
+            return Err(internal(&format!(
+                "The question {other:?} of the row {} is built by a later task.",
+                taken.id.id()
+            )));
+        }
+        None => return Err(internal("A row records gate_opened without a question.")),
+    };
+    Ok(GateOpened {
+        kind: GateKind::Question,
+        subject: None,
+        question: Some(question),
+        proposal: None,
+        configuration: None,
+    })
+}
+
+/// The question of I46 (R49): the task has no coverage unit, so `review` has nothing to vote on.
+/// It names the requirements the task cites, none of which gives a unit (section Review by risk
+/// tier: no requirement cited, a requirement without acceptance criteria, or a specification
+/// without `coverage_planned`). Free text: an approver's answer is the acknowledgement.
+fn no_coverage_unit(context: &Context<'_>) -> Question {
+    let cited: Vec<String> = task_of(context)
+        .and_then(|t| t.specification.as_ref())
+        .into_iter()
+        .flatten()
+        .flat_map(|c| {
+            let spec = c.spec.as_str();
+            if c.requirements.is_empty() {
+                vec![spec.to_owned()]
+            } else {
+                c.requirements
+                    .iter()
+                    .map(|r| format!("{spec}/{}", r.as_str()))
+                    .collect()
+            }
+        })
+        .collect();
+    let named = if cited.is_empty() {
+        "it cites no requirement".to_owned()
+    } else {
+        format!("no coverage unit is planned for {}", cited.join(", "))
+    };
+    Question {
+        category: QuestionCategory::NeedsValidation,
+        text: wayloop_schemas::value::Text::new(format!(
+            "The task of this issue has no coverage unit, so review has no unit to vote on: \
+             {named}. Answer to acknowledge that the task has no coverage unit; the issue then \
+             moves to pull_request (R49)."
+        )),
+        options: Vec::new(),
+        recommendation: None,
+        redo_turns: None,
+        lane: None,
+        paths: None,
+    }
 }
 
 /// `checkout_acquired` of a claim (R20, section Names of a checkout): the holder and the executor

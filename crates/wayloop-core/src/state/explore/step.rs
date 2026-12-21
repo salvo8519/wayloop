@@ -1019,6 +1019,11 @@ impl Run {
 
     /// Records an entry.
     fn leaf(&mut self, from: TransitionId, record: &'static Record, event: Option<EventKind>) {
+        // R23: every `step_completed` resets the retries of the step (#48, T6b: the conformance
+        // of I5 found the model keeping them at their limit, where `apply` resets them).
+        if event.as_ref() == Some(&<StepCompleted as Payload>::KIND) {
+            self.model.counters.retries_at_limit = false;
+        }
         self.records.push(Leaf {
             from,
             record,

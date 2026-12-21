@@ -27,10 +27,10 @@ use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 use super::super::checklist::{checks_phase, confirmation};
 use super::super::holds;
 use super::super::transitions::{InputClass, InputKind, ResultOutcome, Source, TransitionId};
-use super::super::view::IssueView;
 use super::super::view::{
     Agent, Answer, AnswerOption, Head, HeldQuestion, InputView, ItemState, Tally,
 };
+use super::super::view::{IssueView, covered_by_reserve};
 use super::model::{AGENT, base_input};
 use super::step::Defect;
 
@@ -218,7 +218,11 @@ fn people(world: &World, out: &mut Vec<Action>) {
     let v = &world.model;
     out.push(plain(world, InputName::ClaimRequested));
     if v.step().is_some() {
-        out.push(plain(world, InputName::StepRequested));
+        let mut request = input(world, InputName::StepRequested);
+        // The rule of the core (R28, R29; section Limits and budgets, Units).
+        request.covered_by_reserve =
+            covered_by_reserve(v.step(), v.state, v.counters.review_reserve_at_limit);
+        out.push(observed(request));
     }
     if v.state == IssueState::Step(IssueStep::Merge) && !v.merge_gate_passed {
         out.push(Action::ApproveMerge);
