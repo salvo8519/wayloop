@@ -51,7 +51,13 @@ A symbolic link in place of `wayloop.toml` is not followed: the project file is 
 project, and a link could point outside it. A link, or anything other than a regular file, is
 refused with `input_unreadable`, reason `state`, exit code 3. The user file is a person's own
 file: a link to it is followed, and anything other than a regular file is refused the same way.
-The path and the cause are written to standard error, never to the envelope.
+The path and the cause are written to standard error, never to the envelope. A known limit on
+Windows: the platform cannot refuse a link when it opens a file, so a `wayloop.toml` replaced by
+a link between the check of its path and its opening is followed.
+
+Reading a file holds, for the time it is parsed, the tokens of its text and the events of the
+parser beside its document: at most about six times the 8 MiB of a document for a file of
+1 MiB, in proportion to its size.
 
 ## Sections and keys
 

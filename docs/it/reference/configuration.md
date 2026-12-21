@@ -1,6 +1,6 @@
 ---
 source: reference/configuration.md
-source_hash: ae6b91b8693e
+source_hash: 612f3b175bfb
 ---
 # Configurazione
 
@@ -60,7 +60,13 @@ parte del progetto, e un collegamento potrebbe puntare fuori da esso. Un collega
 qualunque cosa non sia un file regolare, è rifiutato con `input_unreadable`, motivo `state`,
 codice di uscita 3. Il file utente è un file personale: un collegamento a esso viene seguito, e
 qualunque cosa non sia un file regolare è rifiutata allo stesso modo. Il percorso e la causa
-sono scritti sullo standard error, mai nell'envelope.
+sono scritti sullo standard error, mai nell'envelope. Un limite noto su Windows: la piattaforma
+non può rifiutare un collegamento quando apre un file, quindi un `wayloop.toml` sostituito da un
+collegamento tra il controllo del suo percorso e la sua apertura viene seguito.
+
+La lettura di un file tiene, per il tempo dell'analisi, i token del suo testo e gli eventi del
+parser accanto al suo documento: al massimo circa sei volte gli 8 MiB di un documento per un file
+di 1 MiB, in proporzione alla sua dimensione.
 
 ## Sezioni e chiavi
 

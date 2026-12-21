@@ -25,6 +25,11 @@
 //!   `config_schema` and the reason `type`. The calendar of a date is not checked: the core
 //!   refuses every date anyway.
 //! - An integer is a 64-bit integer, as TOML defines it; a float beyond a double is refused.
+//! - Memory: besides the counted document, parsing holds the tokens of the text and the events
+//!   of the parser at once, each a few machine words, at most one of each per byte of the file.
+//!   For a file of `MAX_FILE_BYTES` that is at most about six times `MAX_DOCUMENT_BYTES`, held
+//!   only while the file is parsed and linear in its size; the tokens are dropped before the
+//!   document is built.
 //!
 //! The line of a member of a table is the line of its key, the line of a table of an array of
 //! tables the line of its header, and the line of an element of an array the line where it

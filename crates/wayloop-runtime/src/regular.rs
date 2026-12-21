@@ -9,7 +9,10 @@
 //! [`FinalLink::Refuse`]: on Unix `O_NOFOLLOW` refuses a path whose last component is a symbolic
 //! link, so a link put in place of a file after it was resolved is not followed. Links in the
 //! folders above it are still followed, and on other platforms the final link is not refused
-//! when the file is opened; the checks made before opening stand alone there.
+//! when the file is opened; the checks made before opening stand alone there. A known limit on
+//! Windows: there is no `O_NOFOLLOW`, so a file replaced by a link between the check of its
+//! path and its opening is followed; the project file `wayloop.toml` is checked for a link just
+//! before it is opened, which narrows that window without closing it.
 
 use std::fs::{File, OpenOptions};
 use std::io;
