@@ -74,42 +74,45 @@ impl Body {
     }
 }
 
-/// The error of the form of a result whose name and content disagree, or whose content is not a
-/// failure and has no stored output (R4, R23): `result_schema`, reason `conflict`, at `/result`;
-/// none when the form holds.
+/// The defect of the form of a result that the runtime built: its name and its content disagree,
+/// or a content that is no failure has no stored output (R4). The runtime builds the input, so
+/// this is a defect of the runtime, not output of a model, refused as an internal error and never
+/// as `result_schema` (#48, decided by the orchestrator on 2026-12-21); none when the form holds.
 #[must_use]
-pub fn shape_error(name: InputName, carried: &Carried) -> Option<Error> {
+pub fn shape_defect(name: InputName, carried: &Carried) -> Option<&'static str> {
     let failure = matches!(carried.body, Body::Failure(_));
-    let message = if (name == InputName::ExecutorFailure) != failure {
-        "The content of the result does not match its name: an executor_failure carries a \
-         failure, and no other result does."
+    if (name == InputName::ExecutorFailure) != failure {
+        Some(
+            "The runtime built a result whose content does not match its name: an \
+             executor_failure carries a failure, and no other result does.",
+        )
     } else if !failure && carried.output.is_none() {
-        "A result other than a failure carries its stored output, or the code that withheld it."
+        Some(
+            "The runtime built a result other than a failure without its stored output or the \
+             code that withheld it.",
+        )
     } else {
-        return None;
-    };
-    Some(Error::new(
-        codes::RESULT_SCHEMA,
-        message,
-        Pointer::root().join("result"),
-        Reason::Conflict,
-    ))
+        None
+    }
 }
 
-/// The error of a result of `claim` that carries an executor call: `claim` is not an executor
-/// step, so its result records no call (I5; #48, reading confirmed by the orchestrator on
-/// 2026-12-21); none otherwise. An executor failure is decided by I28 and I29.
+/// Whether a result carries an executor call that its step does not have: a result of `claim`,
+/// which is not an executor step (I5). It fails the schema of its step, at `/call` (R23; #48,
+/// reading confirmed by the orchestrator on 2026-12-21). An executor failure is decided by I28
+/// and I29.
 #[must_use]
-pub fn call_error(name: InputName, carried: &Carried, step: IssueStep) -> Option<Error> {
-    (step == IssueStep::Claim && name != InputName::ExecutorFailure && carried.call.is_some()).then(
-        || {
-            Error::new(
-                codes::RESULT_SCHEMA,
-                "A result of claim carries no executor call: claim is not an executor step.",
-                Pointer::root().join("call"),
-                Reason::Conflict,
-            )
-        },
+pub fn call_not_allowed(name: InputName, carried: &Carried, step: Option<IssueStep>) -> bool {
+    step == Some(IssueStep::Claim) && name != InputName::ExecutorFailure && carried.call.is_some()
+}
+
+/// The error of [`call_not_allowed`]: `result_schema`, reason `conflict`, at `/call`.
+#[must_use]
+pub fn call_error() -> Error {
+    Error::new(
+        codes::RESULT_SCHEMA,
+        "A result of claim carries no executor call: claim is not an executor step.",
+        Pointer::root().join("call"),
+        Reason::Conflict,
     )
 }
 
@@ -135,7 +138,8 @@ pub(super) fn project(input: &Input, issue: &Issue, out: &mut InputView) {
     out.dispatch_current =
         input.dispatch.is_some() && input.dispatch.as_ref() == dispatch.map(|d| &d.at);
     out.step = dispatch.map(|d| d.step);
-    out.schema_valid = !matches!(result.body, Body::Invalid(_));
+    out.schema_valid =
+        !matches!(result.body, Body::Invalid(_)) && !call_not_allowed(input.name, result, out.step);
     out.checkout_names_match = match &result.body {
         Body::Claim { branch, worktree } => issue
             .stage

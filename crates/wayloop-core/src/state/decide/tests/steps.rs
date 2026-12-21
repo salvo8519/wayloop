@@ -519,7 +519,7 @@ fn r23_a_result_of_claim_that_fails_its_schema_is_rejected_with_result_schema() 
 }
 
 #[test]
-fn units_the_reserve_is_one_pass_of_review_with_its_retries() {
+fn r29_the_reserve_is_one_pass_of_review_with_its_retries() {
     // Section Limits and budgets, Units: lenses(tier) x (1 + limits.executor_retries) for
     // `substantial`, and for `small` while R72 prevents the skip; lenses(contract) + 1.
     assert_eq!(review_reserve(RiskTier::Substantial, 2), 3);
@@ -542,7 +542,7 @@ fn proof_at_the_limit(ledger: &mut Ledger, holder: &str) -> TransitionId {
 }
 
 #[test]
-fn units_the_reserve_covers_one_pass_of_review_and_no_more() {
+fn r29_the_reserve_covers_one_pass_of_review_and_no_more() {
     // `substantial` with one retry: a reserve of two dispatches of `review`, at the limit of turns.
     let limits = [(LimitKey::TurnsPerIssue, 1), (LimitKey::ExecutorRetries, 1)];
     let mut ledger = at_review(RiskTier::Substantial, &limits);
@@ -562,7 +562,7 @@ fn units_the_reserve_covers_one_pass_of_review_and_no_more() {
 }
 
 #[test]
-fn units_the_reserve_of_contract_is_its_panel_and_one_repetition() {
+fn r29_the_reserve_of_contract_is_its_panel_and_one_repetition() {
     let mut ledger = at_review(RiskTier::Contract, &[(LimitKey::TurnsPerIssue, 1)]);
     let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
     issue.review_dispatches = 3;
@@ -586,16 +586,18 @@ fn refused_shape(ledger: &Ledger, input: &Input) -> (String, String, String) {
     (one("code"), one("reason"), one("pointer"))
 }
 
-fn conflict_at(pointer: &str) -> (String, String, String) {
+/// A result whose form the runtime built wrong is a defect of the runtime, not output of the
+/// model: an internal error, never `result_schema` (decided by the orchestrator on 2026-12-21).
+fn internal() -> (String, String, String) {
     (
-        "result_schema".to_owned(),
-        "conflict".to_owned(),
-        pointer.to_owned(),
+        "internal_error".to_owned(),
+        "internal".to_owned(),
+        String::new(),
     )
 }
 
 #[test]
-fn s2_an_executor_failure_without_a_failure_is_refused_at_result() {
+fn r4_an_executor_failure_without_a_failure_is_an_internal_error() {
     let (ledger, started) = claim_dispatched(&[]);
     let (branch, worktree) = names(&ledger);
     let input = result(
@@ -604,11 +606,11 @@ fn s2_an_executor_failure_without_a_failure_is_refused_at_result() {
         Body::Claim { branch, worktree },
         None,
     );
-    assert_eq!(refused_shape(&ledger, &input), conflict_at("/result"));
+    assert_eq!(refused_shape(&ledger, &input), internal());
 }
 
 #[test]
-fn s2_a_step_result_that_carries_a_failure_is_refused_at_result() {
+fn r4_a_step_result_that_carries_a_failure_is_an_internal_error() {
     let (ledger, started) = claim_dispatched(&[]);
     let input = result(
         &started,
@@ -616,24 +618,25 @@ fn s2_a_step_result_that_carries_a_failure_is_refused_at_result() {
         Body::Failure(ExecutorError::Error),
         None,
     );
-    assert_eq!(refused_shape(&ledger, &input), conflict_at("/result"));
+    assert_eq!(refused_shape(&ledger, &input), internal());
 }
 
 #[test]
-fn s2_a_result_with_no_stored_output_is_refused_at_result() {
+fn r4_a_result_with_no_stored_output_is_an_internal_error() {
     let (ledger, started) = claim_dispatched(&[]);
     let mut input = result(&started, InputName::StepResult, invalid(), None);
     if let Some(carried) = input.result.as_mut() {
         carried.output = None;
     }
-    assert_eq!(refused_shape(&ledger, &input), conflict_at("/result"));
+    assert_eq!(refused_shape(&ledger, &input), internal());
 }
 
 #[test]
-fn s3_a_result_of_claim_that_carries_a_call_is_refused_at_call() {
-    // `claim` is not an executor step, so its result carries no executor call (#48, reading
+fn i5_a_result_of_claim_that_carries_a_call_fails_its_schema_at_call() {
+    // `claim` is not an executor step, so its result carries no executor call: a schema failure
+    // of the result, recorded with `result_schema` at `/call` as one retry (I5, R23; #48, reading
     // confirmed by the orchestrator on 2026-12-21).
-    let (ledger, started) = claim_dispatched(&[]);
+    let (mut ledger, started) = claim_dispatched(&[]);
     let (branch, worktree) = names(&ledger);
     let input = result(
         &started,
@@ -641,11 +644,37 @@ fn s3_a_result_of_claim_that_carries_a_call_is_refused_at_call() {
         Body::Claim { branch, worktree },
         Some(call("claim")),
     );
-    assert_eq!(refused_shape(&ledger, &input), conflict_at("/call"));
+    assert_eq!(selected(&ledger, &input), [TransitionId::I5]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        ["executor_call_recorded", "result_rejected"]
+    );
+    let error = &payload(&events[1])["errors"][0];
+    assert_eq!(error["code"], "result_schema");
+    assert_eq!(error["reason"], "conflict");
+    assert_eq!(error["pointer"], "/call");
+    assert_eq!(ledger.state.issues[&number(ISSUE)].retries, 1);
 }
 
 #[test]
-fn s4_the_resumption_of_r91_clears_the_counts_of_the_review_step() {
+fn i5_a_stale_result_of_claim_with_a_call_keeps_dispatch_stale() {
+    let (ledger, _) = claim_dispatched(&[]);
+    let (branch, worktree) = names(&ledger);
+    let stale = DispatchRef::new(wayloop_schemas::hash::Sha256::from_digest(&[3; 32]));
+    let input = result_of(
+        stale,
+        InputName::StepResult,
+        Body::Claim { branch, worktree },
+        Some(call("claim")),
+    );
+    let decision = decide(&ledger.state, &input, &at());
+    let refusal = serde_json::to_value(decision.refusal.as_deref().unwrap()).unwrap();
+    assert_eq!(refusal["code"], "dispatch_stale");
+}
+
+#[test]
+fn r49_the_resumption_of_r91_clears_the_counts_of_the_review_step() {
     // An issue at `review`, one lens completed and two dispatches of its pass, released without a
     // pull request while the base of its lane moved: the next claim resumes it at `build` (I2,
     // R91), and a later review step starts again from the first lens and a full reserve.

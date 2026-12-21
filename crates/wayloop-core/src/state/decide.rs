@@ -42,7 +42,7 @@ use super::codes;
 use super::config::{engine_actor, finished, header, internal};
 use super::guards::{GuardId, LEVEL_ONE};
 use super::model::{Issue, State};
-use super::results::{Body, Carried, Output, call_error, kind_of, shape_error};
+use super::results::{Body, Carried, Output, call_error, call_not_allowed, kind_of, shape_defect};
 use super::revision;
 use super::selection::{Outcome, failing_guards, outcome, select};
 use super::transitions::{
@@ -185,13 +185,6 @@ fn cause_of(input: &Input) -> Result<Cause, Box<Error>> {
     if class(input.name) == InputClass::Result && input.result.is_none() {
         return Err(refuse("result", Reason::Missing));
     }
-    if let Some(error) = input
-        .result
-        .as_ref()
-        .and_then(|r| shape_error(input.name, r))
-    {
-        return Err(Box::new(error));
-    }
     match forbidden.iter().find(|(_, given)| *given) {
         Some((member, _)) => Err(refuse(member, Reason::UnknownField)),
         None => Ok(cause),
@@ -270,6 +263,13 @@ fn decided(
     at: &Timestamp,
 ) -> Result<Decision<Event<EventPayload>>, Box<ErrorReport>> {
     let cause = cause_of(input).map_err(|e| Box::new(ErrorReport::single(*e)))?;
+    if let Some(defect) = input
+        .result
+        .as_ref()
+        .and_then(|r| shape_defect(input.name, r))
+    {
+        return Err(internal(defect));
+    }
     if let Some(error) = revision::stale(
         state,
         input.name,
@@ -286,12 +286,6 @@ fn decided(
         )));
     };
     let issue = issue_of(state, number);
-    let step = issue.stage.dispatch().map(|d| d.step);
-    if let (Some(carried), Some(step)) = (&input.result, step)
-        && let Some(error) = call_error(input.name, carried, step)
-    {
-        return Err(Box::new(ErrorReport::single(error)));
-    }
     let view = view_of(state, number, &issue);
     let input_view = super::view::project_input(state, input, &issue);
     let context = Context {
@@ -947,11 +941,17 @@ fn rejected(
     let mut omitted: u64 = 0;
     for code in row.rejection {
         if *code == codes::RESULT_SCHEMA {
-            let Body::Invalid(report) = &carried.body else {
+            if let Body::Invalid(report) = &carried.body {
+                errors.extend(report.errors().map(RejectedError::from));
+                omitted = omitted.saturating_add(report.omitted().get());
+            }
+            let step = context.issue.stage.dispatch().map(|d| d.step);
+            if call_not_allowed(context.input.name, carried, step) {
+                errors.push(RejectedError::from(&call_error()));
+            }
+            if errors.is_empty() {
                 return Err(internal("result_schema for a result that validates."));
-            };
-            errors.extend(report.errors().map(RejectedError::from));
-            omitted = omitted.saturating_add(report.omitted().get());
+            }
         } else {
             errors.push(RejectedError::from(&rejection_error(context, code)?));
         }
