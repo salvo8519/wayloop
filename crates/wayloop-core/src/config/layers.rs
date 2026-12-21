@@ -11,7 +11,7 @@ use wayloop_schemas::commands::ConfigSource;
 use wayloop_schemas::config::{
     ConfigFile, ConfigFileFormat, Environment, Layers, PERSONAL_SECTIONS, TomlType, VariableName,
 };
-use wayloop_schemas::validate::Lines;
+use wayloop_schemas::validate::{Lines, ReadBound};
 use wayloop_schemas::value::{Line, ProjectPath};
 
 use super::environment::{Key, Keys};
@@ -346,6 +346,11 @@ fn entry_rules(which: File, entry: &ConfigFile, at: &Pointer, errors: &mut KeptE
 /// or is beyond a bound of size (`length`, without a line), at the entry (R34).
 fn unreadable(which: File, error: &wayloop_schemas::validate::ParseError, at: &Pointer) -> Error {
     let (reason, line, message) = match error.bound {
+        Some(ReadBound::Document) => (
+            Reason::Length,
+            None,
+            "The document of the file is beyond the bound of one document.".to_owned(),
+        ),
         Some(_) => (
             Reason::Length,
             None,
