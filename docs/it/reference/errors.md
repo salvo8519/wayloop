@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: a7ac6a27781f
+source_hash: a48d9218430b
 ---
 # Codici di errore del ledger, della macchina a stati e della configurazione
 
@@ -149,3 +149,5 @@ vigore.
 | `config_not_personal` | `conflict` | errore | La chiave | Il file utente imposta una chiave del progetto, alla radice o in una sezione; nessun `fix` |
 | `config_variable_unknown` | `unknown_field` | avviso | `/environment/<name>` | Una variabile che inizia con `WAYLOOP_` non nomina alcuna chiave; `fix` è il nome più vicino, e il valore non è mai citato |
 | `user_config_absent` | `missing` | avviso | `/user` | Il canale non ha trovato un posto per il file utente e ha passato il livello utente come assente; il messaggio nomina le variabili mancanti |
+| `user_config_ignored` | Il motivo del primo errore del file utente | avviso | `/user` | `version`, `steps` o `validate` sono stati eseguiti senza il file utente, che è stato rifiutato; `found` è il numero di errori che il file dà, compresi quelli oltre l'elenco di un report; nessun valore è citato. `config show` restituisce quegli errori |
+| `input_unreadable` | `state` | errore | `/project` o `/user` | Un file di configurazione è stato trovato e non aperto: un collegamento simbolico al posto di `wayloop.toml`, qualcosa che non è un file regolare, o un file che la piattaforma ha rifiutato; codice di uscita 3, e il percorso solo sullo standard error |

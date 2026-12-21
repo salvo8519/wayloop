@@ -280,14 +280,24 @@ fn a_policy_over_its_bounds_or_out_of_the_form_of_names_is_refused_by_the_schema
             "policy": policy
         })
     };
-    let envelope = run(Command::Validate, &header(&at_most), &Context::default());
+    let envelope = run(
+        Command::Validate,
+        crate::Input::Value(&header(&at_most)),
+        &Context::default(),
+        &crate::config::Layers::default(),
+    );
     assert_eq!(envelope.exit_code().code(), 0, "{envelope:?}");
     let over = json!({
         "types": names(Policy::TYPES_MAX + 1),
         "scopes": names(Policy::SCOPES_MAX + 1),
         "areas": ["core", "Core", "2fa", "area:core", "", format!("{longest}a")]
     });
-    let envelope = run(Command::Validate, &header(&over), &Context::default());
+    let envelope = run(
+        Command::Validate,
+        crate::Input::Value(&header(&over)),
+        &Context::default(),
+        &crate::config::Layers::default(),
+    );
     let Some(report) = envelope.outcome().report() else {
         panic!("refused expected: {envelope:?}");
     };

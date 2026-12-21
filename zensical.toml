@@ -34,7 +34,10 @@ nav = [
   ] },
   { "Reference" = [
     "reference/index.md",
+    "reference/command-line.md",
+    "reference/configuration.md",
     "reference/validate.md",
+    "reference/config-show.md",
     "reference/version.md",
     "reference/errors.md",
   ] },

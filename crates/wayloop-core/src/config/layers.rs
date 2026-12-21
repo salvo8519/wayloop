@@ -24,7 +24,7 @@ use crate::command::bounds::counted_bytes;
 use crate::schema::Schema;
 use crate::schema::closest::closest;
 use crate::state::config::PROJECT_FILE;
-use crate::{Error, Pointer, Reason, Source};
+use crate::{Error, ErrorReport, INPUT_UNREADABLE, Pointer, Reason, Source};
 
 /// A value that a layer gives for a key, with the pointer of its place in the layers and the
 /// place in the project, for the project file.
@@ -90,15 +90,50 @@ impl File {
     }
 }
 
-/// Every layer of `layers`, checked under `schemas`.
-pub(super) fn read(layers: &Layers, schemas: &Schemas) -> Read {
+/// The refusal of the files the channel found and could not open, `project` and `user`, each
+/// with [`INPUT_UNREADABLE`] and the reason `state` at its entry, before any layer is checked
+/// (R34; R40, class 2); none when the channel opened both. An entry `unopened` that gives
+/// another member is left to the rules of an entry, which refuse it.
+pub(super) fn unopened(
+    project: Option<&ConfigFile>,
+    user: Option<&ConfigFile>,
+) -> Option<ErrorReport> {
+    let is_unopened = |entry: &&ConfigFile| {
+        entry.format == ConfigFileFormat::Unopened
+            && entry.document.is_none()
+            && entry.lines.is_none()
+            && entry.foreign_values.is_none()
+            && entry.error.is_none()
+            && entry.reason.is_none()
+    };
+    let refused = [(File::Project, project), (File::User, user)]
+        .into_iter()
+        .filter_map(|(which, entry)| entry.filter(is_unopened).map(|_| which))
+        .map(|which| {
+            let error = Error::new(
+                INPUT_UNREADABLE,
+                "The configuration file cannot be opened: it is a symbolic link in place of \
+                 wayloop.toml, it is not a regular file, or the platform refused to open it.",
+                Pointer::root().join(which.member()),
+                Reason::State,
+            );
+            match which.location(None) {
+                Some(location) => error.with_location(location),
+                None => error,
+            }
+        });
+    ErrorReport::from_errors(refused)
+}
+
+/// Every layer of `layers`, the user layer `user` in place of its own, checked under `schemas`.
+pub(super) fn read(layers: &Layers, user: Option<&ConfigFile>, schemas: &Schemas) -> Read {
     let mut errors = KeptErrors::default();
     let mut warnings = Vec::new();
     let project = layers
         .project
         .as_ref()
         .map(|entry| file(File::Project, entry, schemas, &mut errors));
-    let user = match &layers.user {
+    let user = match user {
         Some(entry) if entry.format == ConfigFileFormat::Absent => {
             warnings.push(absent_user());
             None
@@ -195,7 +230,9 @@ fn file(which: File, entry: &ConfigFile, schemas: &Schemas, errors: &mut KeptErr
                 }
             }
         }
-        ConfigFileFormat::Absent => {}
+        // An entry `unopened` is refused before the layers are read (`unopened`), and an entry
+        // `absent` gives no value.
+        ConfigFileFormat::Absent | ConfigFileFormat::Unopened => {}
     }
     layer
 }

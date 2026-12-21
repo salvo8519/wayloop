@@ -144,3 +144,5 @@ depends on another budget is checked on the value in force.
 | `config_not_personal` | `conflict` | error | The key | The user file sets a key of the project, at the root or in a section; no `fix` |
 | `config_variable_unknown` | `unknown_field` | warning | `/environment/<name>` | A variable that starts with `WAYLOOP_` names no key; `fix` is the closest name, and the value is never quoted |
 | `user_config_absent` | `missing` | warning | `/user` | The channel found no place for the user file and passed the user layer as absent; the message names the missing variables |
+| `user_config_ignored` | The reason of the first error of the user file | warning | `/user` | `version`, `steps` or `validate` ran without the user file, which was refused; `found` is the number of errors the file gives, those beyond the list of a report included; no value is quoted. `config show` returns those errors |
+| `input_unreadable` | `state` | error | `/project` or `/user` | A configuration file was found and not opened: a symbolic link in place of `wayloop.toml`, something other than a regular file, or a file the platform refused; exit code 3, and the path on standard error only |

@@ -10,8 +10,8 @@ write the state by hand. The rule is recorded in
 | --- | --- | --- |
 | Schemas | `crates/wayloop-schemas` | Rust library with no I/O, home of the contract types that mirror the JSON schemas: the error report ([below](#errors-are-values)), the envelope with its exit codes ([below](#the-envelope)), the brief and the input and data of `validate`, the header of the ledger events with the payload of each kind the engine registers, and the result of the step `pull_request`, with one type per value form (identifiers, project paths, language tags, numbers from 1, commits). Each derives its JSON Schema inside the subset of the core ([below](#schemas-derived-from-the-contract-types)). |
 | Core | `crates/wayloop-core` | Rust library with no I/O. It fixes the vocabulary of the issue cycle: the nine steps in order, their stable identifiers, and which step is an approval state. It re-exports the error of every refusal and the envelope, and computes the hash of an input from its canonical JSON ([below](#the-envelope)). It reads the JSON schemas of the contracts with its own interpreter ([below](#the-schema-interpreter)). Its entry point runs the command `validate`, which checks briefs against their schema ([reference](../reference/validate.md)). It holds the transition table of the issue cycle as data, and folds the events of the ledger into the state of the engine with `apply` ([below](#the-state-and-apply)). |
-| Runtime | `crates/wayloop-runtime` | Rust library that runs the work the core decides ([below](#synchronous-core-asynchronous-runtime)). Today it reads the stored artifacts of a project into the canonical input of `validate` ([below](#reading-stored-artifacts)), and writes the ledger through one locked writer behind a storage interface ([below](#the-ledger-writer)). |
-| Command line | `crates/wayloop-cli` | The `wayloop` binary, an adapter only: it parses arguments, calls the core and prints JSON. Commands: `version` and `steps` ([reference](../reference/index.md)), and `validate`, which reads the artifacts of the project with the runtime, or a canonical input as JSON, and prints the envelope of the entry point ([reference](../reference/validate.md)). |
+| Runtime | `crates/wayloop-runtime` | Rust library that runs the work the core decides ([below](#synchronous-core-asynchronous-runtime)). Today it reads the stored artifacts of a project into the canonical input of `validate` ([below](#reading-stored-artifacts)), reads the configuration files, parsing TOML with the parser of the toml-rs project, and the `WAYLOOP_` variables into the layers of the configuration ([reference](../reference/configuration.md)), and writes the ledger through one locked writer behind a storage interface ([below](#the-ledger-writer)). |
+| Command line | `crates/wayloop-cli` | The `wayloop` binary, an adapter only: it parses arguments, calls the core and prints JSON. Commands: `version` and `steps` ([reference](../reference/index.md)), `config show` ([reference](../reference/config-show.md)), and `validate`, which reads the artifacts of the project with the runtime, or a canonical input as JSON, and prints the envelope of the entry point ([reference](../reference/validate.md)). |
 | Schema generator | `crates/wayloop-schemagen` | A tool of the repository, not published: it prints the snapshots of the contracts, which `uv run just generate` writes under `schemas/` ([below](#snapshots-of-the-contracts)). |
 | Agent content | `.agents/` | Roles and skills in the open Agent Skills format, with generated mirrors for Claude Code. They are used to build Wayloop itself. |
 | Process | `roadmap/`, `specs/`, `sprints/`, `scripts/` | The plan as code, synchronised with the GitHub issues; specifications with numbered requirements; sprint lanes of disjoint paths; the checks run by CI. |
@@ -46,20 +46,23 @@ wayloop-schemas    contract types, no I/O
 | `wayloop-cli` and the other adapters | Translation between a channel and the engine | any of the above | Yes |
 | `wayloop-schemagen` | Prints the snapshots of the contracts; not published | `wayloop-core`, `wayloop-schemas` | Yes, standard output only |
 
-- **One entry point.** The core exposes one function to every channel: command, canonical
-  input and context in, envelope out
+- **One entry point.** The core exposes one function to every channel: command, input, context
+  and the layers of the configuration in, envelope out
   ([ADR 0028](../project/adr/0028-one-contract-on-every-channel.md)). It is
   `wayloop_core::run`, at the root of `wayloop-core`; adapters call it and only translate its
   input and its envelope, `Envelope<Value>`, whose data is the data type of the command written
-  as JSON in one place. `wayloop_core::run_json` takes the input as JSON text: text that is not
-  JSON, holds a number beyond a double or repeats a key in one object is refused with the reason
-  `syntax`, `range` or `duplicate` before the command runs. The context carries the settings of
-  the channel: the dry run, written in `meta.dry_run`, and the requested version of the command;
-  without one the current version runs and is listed in `meta.defaults_applied`, and a version
-  the engine does not run is refused (ADR 0028, amended on 2026-11-20).
-  `wayloop_core::usage_error` and `wayloop_core::input_unreadable` build the envelopes of a
-  channel that was not used as documented and of an input it could not read, so that the
-  command line prints an envelope for every outcome.
+  as JSON in one place. The input, `wayloop_core::Input`, is the canonical input as a JSON
+  value, its JSON text, or an input the channel could not read with its reason: text that is
+  not JSON, holds a number beyond a double or repeats a key in one object is refused with the
+  reason `syntax`, `range` or `duplicate` before the command runs, and an unreadable input with
+  `input_unreadable`. The context carries the settings of the channel: the dry run, written in
+  `meta.dry_run`, and the requested version of the command; without one the current version
+  runs and is listed in `meta.defaults_applied`, and a version the engine does not run is
+  refused (ADR 0028, amended on 2026-11-20). The layers, in the form of the input of
+  `config show`, are checked after the version and before the input, for every command but
+  `config show`, whose layers are its input ([Configuration](../reference/configuration.md)).
+  `wayloop_core::usage_error` builds the envelope of a channel that was not used as
+  documented, so that the command line prints an envelope for every outcome.
 - **Allowlisted dependencies.** Each pure crate may depend only on the crates of its reviewed
   allowlist. Both may use `serde` with its derive macros and `serde_json`, which perform no
   I/O, with the crates they reach (`serde_core`, `serde_derive`, `proc-macro2`, `quote`,

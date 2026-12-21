@@ -2,9 +2,10 @@
 //!
 //! This crate holds all decision logic and performs no I/O. Adapters (CLI, Python and
 //! TypeScript SDKs, MCP server) translate requests into calls to this crate and never
-//! decide anything themselves (ADR 0001). The single entry point of ADR 0028 (command,
-//! canonical input and context in, envelope out) is [`run`], at the root of this crate, and
-//! every channel calls it, or [`run_json`] for an input sent as JSON text. Its commands are the
+//! decide anything themselves (ADR 0001). The single entry point of ADR 0028 (command, input,
+//! context and the layers of the configuration in, envelope out) is [`run`], at the root of
+//! this crate, and every channel calls it, with the input as a value, as JSON text or as an
+//! input it could not read ([`Input`]). Its commands are the
 //! entries of the registry of `wayloop-schemas` ([`Command`]): [`Command::Validate`], which
 //! validates artifacts against their schemas ([`artifacts`]), [`Command::ConfigShow`], which
 //! resolves the configuration ([`config`]), [`Command::Version`] and [`Command::Steps`].
@@ -67,51 +68,180 @@ pub use wayloop_schemas::{
     NotDone, NotDoneReason, Outcome, Pointer, Reason, Related, Source, USAGE,
 };
 
-/// The entry point of the engine (ADR 0028, SPEC-0004 R14): runs `command` on its canonical
-/// `input` with the settings of the channel in `context`, and gives the envelope of ADR 0009
-/// C1, with the data of the command as a JSON value, in the shape of its output contract. It
-/// never panics: a refused input and a failure of the engine are outcomes of the envelope, whose
-/// [`Envelope::exit_code`] the command line exits with. `meta.input_hash` is the SHA-256 of the
-/// canonical JSON of `input` without its members set to null. An input of more than
-/// [`command::bounds::MAX_INPUT_BYTES`] counted bytes, or with a value at
-/// [`command::bounds::MAX_INPUT_NESTING`] levels, is refused with [`COMMAND_INPUT`],
-/// reason `length` at the root, and no check runs (#416); a version of the command the engine
-/// does not run is reported in the same report, before it.
+/// The input of a command as a channel has it (plan of SPEC-0004, D6): the canonical input as a
+/// JSON value, its text as received, or an input the channel could not read, with the reason.
+/// The engine reads it at class 5 of R40, after the version and the configuration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Input<'a> {
+    /// The canonical input as a JSON value.
+    Value(&'a Value),
+    /// The input as JSON text, read by the engine: text that is not JSON, that repeats a key in
+    /// one object or that holds a number beyond a double is refused with [`COMMAND_INPUT`], and
+    /// `meta.input_hash` is then the SHA-256 of the bytes received, since they have no canonical
+    /// JSON (SPEC-0004 R11). Two channels that send the same value with other bytes (line
+    /// endings, a byte order mark) get the same envelope only when the bytes are JSON.
+    Text(&'a [u8]),
+    /// An input the channel could not read from the environment, for example a file (ADR 0009
+    /// C7, exit code 3): [`Reason::Missing`] when it does not exist and [`Reason::State`] when it
+    /// cannot be read. Any other reason is not a reason of [`INPUT_UNREADABLE`]: the envelope is
+    /// then a failure of the engine. No input was received, so `meta.input_hash` is the SHA-256
+    /// of no bytes; the message, with no path, is the engine's.
+    Unreadable(Reason),
+}
+
+/// The entry point of the engine (ADR 0028, SPEC-0004 R14): runs `command` on its `input` with
+/// the settings of the channel in `context` and the configuration in `layers`, and gives the
+/// envelope of ADR 0009 C1, with the data of the command as a JSON value, in the shape of its
+/// output contract. It never panics: a refused input and a failure of the engine are outcomes of
+/// the envelope, whose [`Envelope::exit_code`] the command line exits with.
 ///
-/// The version of the command comes from the context (ADR 0028, amended on 2026-11-20): when
-/// the channel requests none, the current version runs and is listed in `meta.defaults_applied`
-/// with the pointer `""`, since the version is a setting of the context and has no place in
-/// the input; a version the engine does not run is refused with [`COMMAND_INPUT`], reason
-/// `enum`, the known versions in `expected` and the pointer `""`, and its envelope reports the
-/// current version in `meta.command_version`: the version whose shape the envelope has. The
-/// defaults the command applies to the documents of the input follow, each with its `document`.
+/// The checks follow the order of R40, each class stopping the command. (1) The version of the
+/// command comes from the context (ADR 0028, amended on 2026-11-20): when the channel requests
+/// none, the current version runs and is listed in `meta.defaults_applied` with the pointer
+/// `""`, since the version is a setting of the context and has no place in the input; a version
+/// the engine does not run is refused with [`COMMAND_INPUT`], reason `enum`, the known versions
+/// in `expected` and the pointer `""`, followed in the same report by the errors of reading the
+/// input with the code [`COMMAND_INPUT`], and its envelope reports the current version in
+/// `meta.command_version`. (2) The configuration in `layers`, in the form of the input of
+/// `config show` (R36), for every command but `config show`, whose layers are its input
+/// (`config::checked`): a refused configuration returns its errors with no input read, and
+/// `meta.input_hash` is the SHA-256 of no bytes; its warnings come first among the warnings of
+/// the command. (5) The input: an input of more than [`command::bounds::MAX_INPUT_BYTES`]
+/// counted bytes, or with a value at [`command::bounds::MAX_INPUT_NESTING`] levels, is refused
+/// with [`COMMAND_INPUT`], reason `length` at the root, and no check runs (#416). Then the
+/// command runs; `meta.input_hash` is the SHA-256 of the canonical JSON of the input without its
+/// members set to null, and the defaults the command applies to the documents of the input
+/// follow the default of the version, each with its `document`.
 #[must_use]
-pub fn run(command: Command, input: &Value, context: &Context) -> Envelope<Value> {
-    // An input beyond the bounds of an input is refused before any check (#416).
-    let beyond = command::bounds::beyond_bounds(input).map(ErrorReport::single);
-    let (outcome, diagnostics, version, defaults_applied) =
-        match (requested(command, *context), beyond) {
-            (Err(stop), beyond) => (
-                reported(with_refused_version(*stop, beyond)),
-                Diagnostics::default(),
-                command.version(),
-                Vec::new(),
-            ),
-            (Ok((version, defaults)), Some(beyond)) => {
-                (reported(beyond), Diagnostics::default(), version, defaults)
+pub fn run(
+    command: Command,
+    input: Input<'_>,
+    context: &Context,
+    layers: &config::Layers,
+) -> Envelope<Value> {
+    let (version, defaults) = match requested(command, *context) {
+        Ok(requested) => requested,
+        Err(stop) => return refused_version(command, *stop, input, *context),
+    };
+    let mut warnings = Vec::new();
+    if command != Command::ConfigShow {
+        match config::checked(layers, command.ignores_refused_user_file()) {
+            Ok(found) => warnings = found,
+            Err(refusal) => {
+                let meta = envelope::meta_of_bytes(version, b"", context.dry_run(), defaults);
+                let diagnostics = Diagnostics::new(refusal.warnings, Vec::new(), Vec::new());
+                return Envelope::new(command.id(), reported(refusal.report), diagnostics, meta);
             }
-            (Ok((version, mut defaults)), None) => {
-                // The defaults of the input itself come first, then those of the command, for
-                // `validate` those of its documents, in the order of the documents, then in the
-                // byte order of their pointers.
-                let (outcome, diagnostics, of_command) = command::ran(command, version, input);
-                defaults.extend(of_command);
-                (outcome, diagnostics, version, defaults)
+        }
+    }
+    let (outcome, diagnostics, meta) = match input {
+        Input::Unreadable(reason) => {
+            let meta = envelope::meta_of_bytes(version, b"", context.dry_run(), defaults);
+            (unreadable(reason), Diagnostics::default(), meta)
+        }
+        Input::Text(text) => match parse_json(text) {
+            Err(report) => {
+                let meta = envelope::meta_of_bytes(version, text, context.dry_run(), defaults);
+                (reported(*report), Diagnostics::default(), meta)
             }
-        };
-    let hashed = command::hashed(command, input);
-    let meta = envelope::meta(version, &hashed, context.dry_run(), defaults_applied);
+            Ok(value) => ran_on(command, version, &value, *context, defaults),
+        },
+        Input::Value(value) => ran_on(command, version, value, *context, defaults),
+    };
+    let diagnostics = if warnings.is_empty() {
+        diagnostics
+    } else {
+        warnings.extend(diagnostics.warnings().iter().cloned());
+        Diagnostics::new(
+            warnings,
+            diagnostics.not_done().to_vec(),
+            diagnostics.checks().to_vec(),
+        )
+    };
     Envelope::new(command.id(), outcome, diagnostics, meta)
+}
+
+/// The outcome, the diagnostics and the meta of `version` of `command` on `input`, a value: an
+/// input beyond the bounds of an input is refused before any check (#416); otherwise the
+/// defaults of the input itself, `defaults`, come first, then those of the command, for
+/// `validate` those of its documents, in the order of the documents, then in the byte order of
+/// their pointers.
+fn ran_on(
+    command: Command,
+    version: NonZeroU32,
+    input: &Value,
+    context: Context,
+    mut defaults: Vec<DefaultApplied>,
+) -> (Outcome<Value>, Diagnostics, Meta) {
+    let (outcome, diagnostics) = if let Some(beyond) = command::bounds::beyond_bounds(input) {
+        (
+            reported(ErrorReport::single(beyond)),
+            Diagnostics::default(),
+        )
+    } else {
+        let (outcome, diagnostics, of_command) = command::ran(command, version, input);
+        defaults.extend(of_command);
+        (outcome, diagnostics)
+    };
+    let hashed = command::hashed(command, input);
+    let meta = envelope::meta(version, &hashed, context.dry_run(), defaults);
+    (outcome, diagnostics, meta)
+}
+
+/// The envelope of a version of `command` the engine does not run, `stop`, followed by the
+/// errors of reading `input` with the code [`COMMAND_INPUT`], when it holds any: its text that is
+/// not JSON, or its value beyond the bounds of an input. No later class runs.
+fn refused_version(
+    command: Command,
+    stop: ErrorReport,
+    input: Input<'_>,
+    context: Context,
+) -> Envelope<Value> {
+    let version = command.version();
+    let (report, meta) = match input {
+        Input::Value(value) => {
+            let beyond = command::bounds::beyond_bounds(value).map(ErrorReport::single);
+            let hashed = command::hashed(command, value);
+            let meta = envelope::meta(version, &hashed, context.dry_run(), Vec::new());
+            (with_refused_version(stop, beyond), meta)
+        }
+        Input::Text(text) => match parse_json(text) {
+            Ok(value) => {
+                let beyond = command::bounds::beyond_bounds(&value).map(ErrorReport::single);
+                let hashed = command::hashed(command, &value);
+                let meta = envelope::meta(version, &hashed, context.dry_run(), Vec::new());
+                (with_refused_version(stop, beyond), meta)
+            }
+            Err(report) => {
+                let meta = envelope::meta_of_bytes(version, text, context.dry_run(), Vec::new());
+                (with_refused_version(stop, Some(*report)), meta)
+            }
+        },
+        Input::Unreadable(_) => {
+            let meta = envelope::meta_of_bytes(version, b"", context.dry_run(), Vec::new());
+            (stop, meta)
+        }
+    };
+    Envelope::new(command.id(), reported(report), Diagnostics::default(), meta)
+}
+
+/// The outcome of an input the channel could not read for `reason`.
+fn unreadable(reason: Reason) -> Outcome<Value> {
+    let message = match reason {
+        Reason::Missing => "The input does not exist.",
+        Reason::State => "The input cannot be read.",
+        other => {
+            return Outcome::internal(format!(
+                "An unreadable input was reported with the reason {other}."
+            ));
+        }
+    };
+    reported(ErrorReport::single(Error::new(
+        INPUT_UNREADABLE,
+        message,
+        Pointer::root(),
+        reason,
+    )))
 }
 
 /// `outcome` with its data written as a JSON value: the one place where the data of a command
@@ -133,11 +263,14 @@ fn is_failure(report: &ErrorReport) -> bool {
     report.first().reason() == Reason::Internal
 }
 
-/// The outcome `report` tells: a failure of the engine when it is one, a refusal of the input
-/// otherwise; a report that mixes them is itself a failure.
-fn reported(report: ErrorReport) -> Outcome<Value> {
+/// The outcome `report` tells: a failure of the engine when it is one, an input that could not
+/// be read from the environment ([`INPUT_UNREADABLE`], exit code 3) when it is one, a refusal of
+/// the input otherwise; a report that mixes them is itself a failure.
+pub(crate) fn reported(report: ErrorReport) -> Outcome<Value> {
     let outcome = if is_failure(&report) {
         Outcome::failed(report)
+    } else if report.first().code() == &INPUT_UNREADABLE {
+        Outcome::environment(report)
     } else {
         Outcome::refused(report)
     };
@@ -190,32 +323,6 @@ fn requested(
     )))
 }
 
-/// [`run`] on an input sent as JSON `text`, as a channel that reads text calls it. Text that
-/// is not JSON, that repeats a key in one object or that holds a number beyond a double, is
-/// refused with the code [`COMMAND_INPUT`] before the command runs; `meta.input_hash` is then
-/// the SHA-256 of the bytes received, since they have no canonical JSON (SPEC-0004 R11). Two
-/// channels that send the same value with other bytes (line endings, a byte order mark) get the
-/// same envelope only when the bytes are JSON. A version of the command the engine does not
-/// run is reported in the same report, before the errors of the text.
-#[must_use]
-pub fn run_json(command: Command, text: &[u8], context: &Context) -> Envelope<Value> {
-    match parse_json(text) {
-        Ok(input) => run(command, &input, context),
-        Err(report) => {
-            let (outcome, version, defaults) = match requested(command, *context) {
-                Err(stop) => (
-                    reported(with_refused_version(*stop, Some(*report))),
-                    command.version(),
-                    Vec::new(),
-                ),
-                Ok((version, defaults)) => (reported(*report), version, defaults),
-            };
-            let meta = envelope::meta_of_bytes(version, text, context.dry_run(), defaults);
-            Envelope::new(command.id(), outcome, Diagnostics::default(), meta)
-        }
-    }
-}
-
 /// The envelope of a channel that was not used as documented, for example a command line its
 /// adapter does not understand (ADR 0009 C7, exit code 2): code [`USAGE`], reason `syntax`, at
 /// the root. `command` is the command the channel named, empty when it named none; `detail`
@@ -229,30 +336,8 @@ pub fn usage_error(command: &str, detail: &str) -> Envelope<Value> {
     stopped(command, outcome)
 }
 
-/// The envelope of an input that the channel could not read from the environment, for example
-/// a file (ADR 0009 C7, exit code 3): code [`INPUT_UNREADABLE`] at the root, with `reason`
-/// [`Reason::Missing`] when the input does not exist and [`Reason::State`] when it cannot be
-/// read. The message, with no path, is the engine's. Any other reason is not a reason of this
-/// code: the envelope is then a failure of the engine. No input was received, so
-/// `meta.input_hash` is the SHA-256 of no bytes.
-#[must_use]
-pub fn input_unreadable(command: Command, reason: Reason) -> Envelope<Value> {
-    let message = match reason {
-        Reason::Missing => "The input does not exist.",
-        Reason::State => "The input cannot be read.",
-        other => {
-            let failure = Outcome::internal(format!(
-                "An unreadable input was reported with the reason {other}."
-            ));
-            return stopped(command.id(), Some(failure));
-        }
-    };
-    let error = Error::new(INPUT_UNREADABLE, message, Pointer::root(), reason);
-    let outcome = Outcome::environment(ErrorReport::single(error));
-    stopped(command.id(), outcome)
-}
-
-/// The envelope of a command stopped before it ran, or a failure when `outcome` is none.
+/// The envelope of a command stopped before it ran, with no input received, or a failure when
+/// `outcome` is none.
 fn stopped(command: &str, outcome: Option<Outcome<Value>>) -> Envelope<Value> {
     let outcome =
         outcome.unwrap_or_else(|| Outcome::internal("The engine wrote a stop of another code."));
@@ -321,7 +406,12 @@ mod tests {
         // the root, and runs no check.
         use serde_json::json;
         let input = beyond_the_bound();
-        let envelope = super::run(super::Command::Validate, &input, &super::Context::default());
+        let envelope = super::run(
+            super::Command::Validate,
+            crate::Input::Value(&input),
+            &super::Context::default(),
+            &crate::config::Layers::default(),
+        );
         let written = serde_json::to_value(&envelope).unwrap();
         assert_eq!(written["error"]["code"], "command_input");
         assert_eq!(written["error"]["reason"], "length");
@@ -338,7 +428,12 @@ mod tests {
         // Not `json!`, which would copy the value by recursion.
         let mut input = serde_json::json!({"documents": []});
         input["x"] = nested_value(200_000);
-        let envelope = super::run(super::Command::Validate, &input, &super::Context::default());
+        let envelope = super::run(
+            super::Command::Validate,
+            crate::Input::Value(&input),
+            &super::Context::default(),
+            &crate::config::Layers::default(),
+        );
         let written = serde_json::to_value(&envelope).unwrap();
         assert_eq!(written["error"]["code"], "command_input");
         assert_eq!(written["error"]["reason"], "length");
@@ -354,9 +449,19 @@ mod tests {
         let input = beyond_the_bound();
         let context =
             super::Context::default().with_command_version(core::num::NonZeroU32::new(9).unwrap());
-        let by_value = super::run(super::Command::Validate, &input, &context);
+        let by_value = super::run(
+            super::Command::Validate,
+            crate::Input::Value(&input),
+            &context,
+            &crate::config::Layers::default(),
+        );
         let text = serde_json::to_vec(&input).unwrap();
-        let by_text = super::run_json(super::Command::Validate, &text, &context);
+        let by_text = super::run(
+            super::Command::Validate,
+            crate::Input::Text(&text),
+            &context,
+            &crate::config::Layers::default(),
+        );
         for envelope in [by_value, by_text] {
             let written = serde_json::to_value(&envelope).unwrap();
             let reasons: Vec<&str> = written["error"]["errors"]

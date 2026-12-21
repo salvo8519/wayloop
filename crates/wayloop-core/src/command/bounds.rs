@@ -597,7 +597,12 @@ pub(crate) mod tests {
         let one = (1 << 20) + "//a".len();
         assert!(written <= MAX_INPUT_BYTES + one, "{written}");
         // The entry point writes an envelope with the refusal.
-        let envelope = crate::run_json(Command::Validate, &text, &Context::default());
+        let envelope = crate::run(
+            Command::Validate,
+            crate::Input::Text(&text),
+            &Context::default(),
+            &crate::config::Layers::default(),
+        );
         let written = serde_json::to_value(&envelope).unwrap();
         assert_eq!(written["error"]["code"], "command_input");
         assert_eq!(written["error"]["reason"], "length");
