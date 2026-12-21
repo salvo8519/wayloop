@@ -653,6 +653,11 @@ pub struct Question {
     pub paths: Option<SortedSet<ProjectPath>>,
 }
 
+/// The members of a question that only the engine writes, for the category `lane_overlap`
+/// (R85): the schema of a question requires them for that category, and the schema of the
+/// question of an agent leaves them out (R95).
+pub const LANE_OVERLAP_MEMBERS: [&str; 2] = ["lane", "paths"];
+
 /// The rules of a question: the `redo_turns` of the categories that take them, the lane and the
 /// paths of a `lane_overlap`.
 fn question_rules(schema: &mut Schema) {
@@ -666,7 +671,7 @@ fn question_rules(schema: &mut Schema) {
         schema,
         "category",
         QuestionCategory::LaneOverlap.id(),
-        &["lane", "paths"],
+        &LANE_OVERLAP_MEMBERS,
     );
 }
 

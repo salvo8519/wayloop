@@ -27,7 +27,7 @@ use crate::contract::{
 };
 use crate::event::checklist::{DeclaredItem, ISSUE_ITEMS_MAX, ItemId, ItemMark};
 use crate::event::kinds::CheckRun;
-use crate::event::machine::{FIRST_ERROR_MAX_CHARS, Question};
+use crate::event::machine::{FIRST_ERROR_MAX_CHARS, LANE_OVERLAP_MEMBERS, Question};
 use crate::event::values::{SortKey, SortedSet};
 use crate::event::{Rules, refuse, rule};
 use crate::hash::{CommitSha, DispatchRef};
@@ -118,7 +118,7 @@ impl JsonSchema for AgentQuestion {
         );
         if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
             properties.insert("category".to_owned(), category.to_value());
-            for member in ENGINE_MEMBERS {
+            for member in LANE_OVERLAP_MEMBERS {
                 properties.remove(member);
             }
         }
@@ -132,7 +132,7 @@ impl JsonSchema for AgentQuestion {
                     .is_none_or(|required| {
                         !required
                             .iter()
-                            .any(|m| ENGINE_MEMBERS.iter().any(|e| m == e))
+                            .any(|m| LANE_OVERLAP_MEMBERS.iter().any(|e| m == e))
                     })
             });
         }
@@ -174,9 +174,6 @@ fn verified_kind(generator: &mut SchemaGenerator) -> Schema {
         "The kind of the item, `file` or `test`, which names the members of its facts.",
     )
 }
-
-/// The members of a question that only the engine writes, for the category `lane_overlap`.
-const ENGINE_MEMBERS: [&str; 2] = ["lane", "paths"];
 
 /// The members of the result of every executor step (SPEC-0002 R92 to R95; #426, decided by the
 /// maintainer on 2026-12-21, Q73), flattened at the root of the contract of each step, so that
