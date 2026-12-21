@@ -208,7 +208,10 @@ crates/wayloop-runtime/src/ledger/
 
 ```rust
 // wayloop-core::state
-pub fn decide(state: &State, input: &Input, at: Timestamp) -> Result<Vec<Event>, ErrorReport>;
+pub fn decide(state: &State, input: &Input, at: &Timestamp) -> Decision<Event>;
+// Decision { events, refusal: Option<Box<ErrorReport>> }: one entry point; a refused input records
+// only the events a rule records for it anyway, the executor_call_recorded of a stale result (R21);
+// the writer appends them and reports the refusal (#48, decided by the maintainer on 2026-12-21)
 pub fn apply(state: State, event: &Event) -> State;
 pub fn due_events(state: &State, now: Timestamp) -> Vec<Event>;
 pub fn next_steps(state: &State, integrity: Integrity, free_workers: u32, verifiers: &[Verifier])

@@ -157,8 +157,11 @@ changes the state (SPEC-0002 R1, R2).
 
 ### Deciding an input, and the genesis
 
-`decide` takes the state, one input and the time, and returns the events to record or a
-refusal (SPEC-0002 R1). It encodes no transition of its own:
+`decide` takes the state, one input and the time, and returns one decision: the events to
+record and, when the input is refused, its refusal (SPEC-0002 R1). A refused input records only
+what a rule records for it anyway: a result that cites a stale dispatch records the cost of its
+executor call (R21), and the writer appends that cost and reports the refusal. It encodes no
+transition of its own:
 
 - **Class, then revision.** The input is checked against its class first (a result names its
   dispatch and carries its content, an observation its external identifier, R4), then a command against its expected

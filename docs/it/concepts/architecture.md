@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: e6e3977b227a
+source_hash: 315ee1a34645
 ---
 # Architettura
 
@@ -167,8 +167,11 @@ dallo stato iniziale, e nient'altro cambia lo stato (SPEC-0002 R1, R2).
 
 ### Decidere un input, e la genesi
 
-`decide` prende lo stato, un input e l'ora, e restituisce gli eventi da registrare o un rifiuto
-(SPEC-0002 R1). Non codifica alcuna transizione propria:
+`decide` prende lo stato, un input e l'ora, e restituisce una decisione: gli eventi da registrare
+e, quando l'input è rifiutato, il suo rifiuto (SPEC-0002 R1). Un input rifiutato registra solo ciò
+che una regola registra comunque per esso: un risultato che cita un dispatch superato registra il
+costo della sua chiamata all'esecutore (R21), e il writer aggiunge quel costo e riporta il rifiuto.
+Non codifica alcuna transizione propria:
 
 - **Prima la classe, poi la revisione.** L'input è controllato prima rispetto alla sua classe
   (un risultato nomina il suo dispatch e porta il suo contenuto, un'osservazione il suo

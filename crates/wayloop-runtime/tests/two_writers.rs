@@ -20,6 +20,7 @@ use std::sync::LazyLock;
 use serde_json::{Map, Value, json};
 use wayloop_core::ErrorReport;
 use wayloop_core::ledger::layout;
+use wayloop_core::state::decide::Decision;
 use wayloop_core::state::model::State;
 use wayloop_runtime::ledger::loader::{Loader, load};
 use wayloop_runtime::ledger::writer::{self, Engine, Options, Outcome, Writer};
@@ -64,20 +65,17 @@ impl Engine for Script {
         Ok(Vec::new())
     }
 
-    fn decide(
-        &self,
-        _: &State,
-        at: &Timestamp,
-    ) -> Result<Vec<Map<String, Value>>, Box<ErrorReport>> {
-        Ok(self
-            .events
-            .iter()
-            .map(|e| {
-                let mut e = e.clone();
-                e.insert("recorded_at".to_owned(), at.as_str().into());
-                e
-            })
-            .collect())
+    fn decide(&self, _: &State, at: &Timestamp) -> Decision<Map<String, Value>> {
+        Decision::accepted(
+            self.events
+                .iter()
+                .map(|e| {
+                    let mut e = e.clone();
+                    e.insert("recorded_at".to_owned(), at.as_str().into());
+                    e
+                })
+                .collect(),
+        )
     }
 }
 

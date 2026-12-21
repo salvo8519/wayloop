@@ -15,16 +15,17 @@ use wayloop_schemas::hash::{CommitSha, DispatchRef};
 use wayloop_schemas::state::{HoldReason, IssueState, RiskTier};
 use wayloop_schemas::value::{ActorId, ExecutorName, ProjectPath, ToolName};
 
+use super::super::super::apply::apply;
 use super::super::super::config::LimitKey;
 use super::super::super::model::ChangedPaths;
 use super::super::super::results::{Body, Carried, Output};
 use super::super::super::rules::Cycle;
 use super::super::super::transitions::TransitionId;
 use super::super::super::view::lenses;
-use super::super::{Input, Request};
+use super::super::{Input, Request, decide};
 use super::{
-    ISSUE, Ledger, SESSION_A, accepted, answer, claim, command, configuration, issue_state, items,
-    kinds, ledger_of, number, payload, refusal, selected, step, through_reanalysis,
+    ISSUE, Ledger, SESSION_A, accepted, answer, at, claim, command, configuration, issue_state,
+    items, kinds, ledger_of, number, payload, refusal, selected, step, through_reanalysis,
 };
 
 /// The ledger of an area of `tier` with the issue at `review`, its `reanalysis` dispatched and
@@ -430,7 +431,7 @@ fn ac25_a_result_that_fails_its_schema_is_rejected_with_result_schema_as_one_ret
 
 #[test]
 fn r21_a_result_of_another_dispatch_is_refused_with_dispatch_stale() {
-    let (mut ledger, started) = claim_dispatched(&[]);
+    let (ledger, started) = claim_dispatched(&[]);
     let (branch, worktree) = names(&ledger);
     let mut input = result(
         &started,
@@ -448,8 +449,40 @@ fn r21_a_result_of_another_dispatch_is_refused_with_dispatch_stale() {
     assert_eq!(errors[0]["reason"], "stale");
     assert_eq!(errors[0]["pointer"], "/dispatch");
     assert_eq!(errors[0]["expected"], json!([started.hash]));
+    // A result that carries no call records nothing.
+    assert!(decide(&ledger.state, &input, &at()).events.is_empty());
     assert_eq!(ledger.state, before);
-    let _ = &mut ledger;
+}
+
+#[test]
+fn r21_a_stale_result_records_its_cost_with_its_refusal() {
+    // One decision: the events of the cost and the refusal (#48, decided by the maintainer on
+    // 2026-12-21).
+    let (ledger, started) = claim_dispatched(&[]);
+    let stale = DispatchRef::new(wayloop_schemas::hash::Sha256::from_digest(&[3; 32]));
+    let input = result_of(
+        stale.clone(),
+        InputName::ExecutorFailure,
+        Body::Failure(ExecutorError::Timeout),
+        Some(call("claim")),
+    );
+    let decision = decide(&ledger.state, &input, &at());
+    assert_eq!(kinds(&decision.events), ["executor_call_recorded"]);
+    assert_eq!(
+        decision.events[0].cause,
+        Some(Cause::Result { dispatch: stale })
+    );
+    let refusal = serde_json::to_value(decision.refusal.as_deref().unwrap()).unwrap();
+    assert_eq!(refusal["code"], "dispatch_stale");
+    let after = decision.events.iter().fold(ledger.state.clone(), apply);
+    let issue = &after.issues[&number(ISSUE)];
+    // The tokens are charged to the issue, and the open dispatch is untouched.
+    assert_eq!(issue.provider_tokens.get(), 15);
+    assert_eq!(
+        issue.stage.dispatch().map(|d| d.at.clone()),
+        Some(DispatchRef::new(started.hash.clone()))
+    );
+    assert_eq!(issue.retries, 0);
 }
 
 #[test]

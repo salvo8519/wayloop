@@ -269,7 +269,11 @@ pub(crate) fn release(ledger: &mut Ledger) {
 
 /// The events `decide` records for `input`, applied to the ledger.
 fn accepted(ledger: &mut Ledger, input: &Input) -> Vec<Event<EventPayload>> {
-    let events = decide(&ledger.state, input, &at()).unwrap_or_else(|e| panic!("{e:?}"));
+    let decision = decide(&ledger.state, input, &at());
+    if let Some(refusal) = decision.refusal {
+        panic!("{refusal:?}");
+    }
+    let events = decision.events;
     for event in &events {
         ledger.state = apply(ledger.state.clone(), event);
         ledger.events.push(event.clone());
@@ -277,9 +281,20 @@ fn accepted(ledger: &mut Ledger, input: &Input) -> Vec<Event<EventPayload>> {
     events
 }
 
+/// The refusal of `input`; a command, refused, records nothing (R6).
+fn refused_report(ledger: &Ledger, input: &Input) -> Box<ErrorReport> {
+    let decision = decide(&ledger.state, input, &at());
+    if super::super::transitions::class(input.name)
+        == super::super::transitions::InputClass::Command
+    {
+        assert!(decision.events.is_empty(), "{:?}", decision.events);
+    }
+    decision.refusal.expect("the input is refused")
+}
+
 /// The codes and pointers of the refusal of `input`, checking that nothing changed.
 fn refused(ledger: &Ledger, input: &Input) -> Vec<(String, String)> {
-    let report: Box<ErrorReport> = decide(&ledger.state, input, &at()).unwrap_err();
+    let report: Box<ErrorReport> = refused_report(ledger, input);
     let value = serde_json::to_value(&*report).unwrap();
     value["errors"]
         .as_array()
@@ -295,7 +310,7 @@ fn refused(ledger: &Ledger, input: &Input) -> Vec<(String, String)> {
 }
 
 fn refusal(ledger: &Ledger, input: &Input) -> Vec<Value> {
-    let report = decide(&ledger.state, input, &at()).unwrap_err();
+    let report = refused_report(ledger, input);
     serde_json::to_value(&*report).unwrap()["errors"]
         .as_array()
         .unwrap()
@@ -403,7 +418,7 @@ fn ac58_the_events_are_finished_from_the_last_event_of_the_state() {
     let mut ledger = ready();
     let last = ledger.state.last.clone().unwrap();
     let input = claim(&mut ledger, SESSION_A);
-    let events = decide(&ledger.state, &input, &at()).unwrap();
+    let events = decide(&ledger.state, &input, &at()).events;
     assert!(events.len() >= 3);
     for (i, e) in events.iter().enumerate() {
         assert_eq!(e.seq.get(), last.seq.get() + 1 + i as u64);
@@ -616,7 +631,10 @@ fn ac1_i0_an_observation_already_recorded_records_nothing() {
     let first = claim(&mut ledger, SESSION_A);
     accepted(&mut ledger, &first);
     assert_eq!(selected(&ledger, &input), [TransitionId::I0]);
-    assert_eq!(decide(&ledger.state, &input, &at()).unwrap(), []);
+    assert_eq!(
+        decide(&ledger.state, &input, &at()),
+        super::Decision::accepted(Vec::new())
+    );
 }
 
 #[test]
@@ -630,7 +648,7 @@ fn ac40_a_revision_is_stale_only_when_an_event_after_it_touched_the_issue() {
         None,
         &json!({"reason": "stopped_by_person"}),
     );
-    assert!(decide(&ledger.state, &input, &at()).is_ok());
+    assert!(decide(&ledger.state, &input, &at()).refusal.is_none());
     ledger.push(
         "hold_removed",
         Some(ISSUE),

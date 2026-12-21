@@ -213,18 +213,55 @@ fn issue_of(state: &State, number: IssueNumber) -> std::borrow::Cow<'_, Issue> {
     )
 }
 
+/// What `decide` gives for one input (R1, R21): the events to record, and the refusal of the input
+/// when it is refused. A refused input records only what a rule records for it anyway: the cost
+/// of a stale result, its `executor_call_recorded` (R21). One entry point, so that the writer
+/// appends the cost and reports the refusal of one decision (#48, decided by the maintainer on
+/// 2026-12-21). `E` is the form of an event: finished by the core, or a draft that the writer
+/// finishes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision<E> {
+    /// The events to record, in order.
+    pub events: Vec<E>,
+    /// The refusal of the input; none when it is accepted.
+    pub refusal: Option<Box<ErrorReport>>,
+}
+
+impl<E> Decision<E> {
+    /// An accepted input and its events.
+    #[must_use]
+    pub const fn accepted(events: Vec<E>) -> Self {
+        Self {
+            events,
+            refusal: None,
+        }
+    }
+
+    /// A refused input that records nothing.
+    #[must_use]
+    pub const fn refused(refusal: Box<ErrorReport>) -> Self {
+        Self {
+            events: Vec::new(),
+            refusal: Some(refusal),
+        }
+    }
+}
+
 /// The decision of `input` on `state` at `at` (R1): the events to record, finished from the last
-/// event of the state and in the order of the column Recorded of the row, or the refusal.
-///
-/// # Errors
-///
-/// The refusal of a command (R4, R6, R18, R41), of an input that does not fit its class (R4), or a
-/// failure of the engine for an input whose row is not built yet.
-pub fn decide(
+/// event of the state and in the order of the column Recorded of the row, and the refusal of a
+/// command (R4, R6, R18, R41), of an input that does not fit its class (R4), of a stale result
+/// with its cost (R21), or a failure of the engine for an input whose row is not built yet.
+#[must_use]
+pub fn decide(state: &State, input: &Input, at: &Timestamp) -> Decision<Event<EventPayload>> {
+    decided(state, input, at).unwrap_or_else(Decision::refused)
+}
+
+/// [`decide`], with a refusal that records nothing as the error.
+fn decided(
     state: &State,
     input: &Input,
     at: &Timestamp,
-) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
+) -> Result<Decision<Event<EventPayload>>, Box<ErrorReport>> {
     let cause = cause_of(input).map_err(|e| Box::new(ErrorReport::single(*e)))?;
     if let Some(error) = revision::stale(
         state,
@@ -272,7 +309,7 @@ pub fn decide(
             let Some(taken) = row(id) else {
                 return Err(internal("A row of the selection is not in the table."));
             };
-            build(&context, taken, context.on, &[], at)
+            build(&context, taken, context.on, &[], at).map(Decision::accepted)
         }
         Outcome::Rejected { row: id, codes } if BUILT.contains(&id) => {
             let Some(taken) = row(id) else {
@@ -283,11 +320,15 @@ pub fn decide(
             } else {
                 ResultInput::StepResult
             });
-            build(&context, taken, refused, &codes, at)
+            build(&context, taken, refused, &codes, at).map(Decision::accepted)
         }
-        Outcome::Refused(codes) if class(input.name) == InputClass::Result => Err(Box::new(
-            ErrorReport::single(stale_result(&context, &codes)?),
-        )),
+        Outcome::Refused(codes) if class(input.name) == InputClass::Result => {
+            let refusal = Box::new(ErrorReport::single(stale_result(&context, &codes)?));
+            Ok(Decision {
+                events: cost(&context, at)?,
+                refusal: Some(refusal),
+            })
+        }
         Outcome::Refused(codes) => {
             let guards = match chosen.as_slice() {
                 [one] => failing_guards(
@@ -315,6 +356,23 @@ pub fn decide(
             input.name.id()
         ))),
     }
+}
+
+/// The cost of a stale result (R21): the `executor_call_recorded` it carries, caused by the
+/// dispatch it cites; nothing when it carries no call.
+fn cost(
+    context: &Context<'_>,
+    at: &Timestamp,
+) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
+    let mut sink = Sink {
+        state: context.state.clone(),
+        events: Vec::new(),
+    };
+    let calls = context.input.result.iter().filter_map(|r| r.call.as_ref());
+    for call in calls {
+        sink.push(draft(context, &engine_actor(), at, call))?;
+    }
+    Ok(sink.events)
 }
 
 /// The refusal of a result that cites a dispatch other than the open dispatch of its issue

@@ -35,17 +35,16 @@ use super::super::decide::tests::{
     ISSUE, Ledger, SESSION_A, SESSION_B, at, at_counter_review, claim, command, configuration,
     items, ledger_of, number, ready, recorded_observation, release,
 };
-use super::super::decide::{BUILT, Input, Request, decide};
+use super::super::decide::{BUILT, Decision, Input, Request, decide};
 use super::super::model::State;
 use super::super::selection::{Outcome, evaluate};
 use super::super::transitions::{InputClass, InputKind, Record, Source, TransitionId};
 use super::super::view::{IssueView, project_input, view_of};
 use super::environment::{Action, World, actions};
 use super::step::{Defect, step};
-use crate::ErrorReport;
 
 /// The decision under test: `decide`, or a decision with a planted defect.
-type Decider = fn(&State, &Input, &Timestamp) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>>;
+type Decider = fn(&State, &Input, &Timestamp) -> Decision<Event<EventPayload>>;
 
 /// What the conformance search found.
 #[derive(Debug, Default)]
@@ -72,7 +71,7 @@ struct Seed {
 fn seeds() -> Vec<Seed> {
     let mut released = ready();
     let first = claim(&mut released, SESSION_A);
-    for event in decide(&released.state, &first, &at()).unwrap_or_default() {
+    for event in decide(&released.state, &first, &at()).events {
         released.state = apply(released.state.clone(), &event);
         released.events.push(event);
     }
@@ -407,9 +406,10 @@ fn check(
                 );
                 return None;
             };
-            let events = match decider(&ledger.state, input, &at()) {
-                Ok(events) => events,
-                Err(refusal) => {
+            let decision = decider(&ledger.state, input, &at());
+            let events = match decision.refusal {
+                None => decision.events,
+                Some(refusal) => {
                     note(
                         report,
                         path,
@@ -478,13 +478,24 @@ fn check_refusal(
 ) {
     report.checked += 1;
     report.refusals += 1;
-    match decider(&ledger.state, input, &at()) {
-        Ok(_) => note(
+    let decision = decider(&ledger.state, input, &at());
+    if !decision.events.is_empty() {
+        note(
+            report,
+            path,
+            &format!(
+                "decide recorded {:?} for a refused command",
+                decision.events
+            ),
+        );
+    }
+    match decision.refusal {
+        None => note(
             report,
             path,
             &format!("decide accepted an input the table refuses with {codes:?}"),
         ),
-        Err(refusal) => {
+        Some(refusal) => {
             let given: Vec<_> = refusal.errors().map(|e| e.code().clone()).collect();
             if given != codes {
                 note(
@@ -525,12 +536,12 @@ fn drops_the_last_event(
     state: &State,
     input: &Input,
     at: &Timestamp,
-) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
-    let mut events = decide(state, input, at)?;
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
     if input.name == InputName::ClaimRequested {
-        events.pop();
+        decision.events.pop();
     }
-    Ok(events)
+    decision
 }
 
 #[test]
@@ -544,12 +555,12 @@ fn opens_a_question_without_its_hold(
     state: &State,
     input: &Input,
     at: &Timestamp,
-) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
-    let mut events = decide(state, input, at)?;
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
     let blocked =
         <wayloop_schemas::event::machine::IssueBlocked as wayloop_schemas::event::Payload>::KIND;
-    events.retain(|e| e.kind != blocked);
-    Ok(events)
+    decision.events.retain(|e| e.kind != blocked);
+    decision
 }
 
 /// `decide` with a planted defect: the first event of a result is not recorded.
@@ -557,12 +568,12 @@ fn drops_the_first_event_of_a_result(
     state: &State,
     input: &Input,
     at: &Timestamp,
-) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
-    let mut events = decide(state, input, at)?;
-    if input.result.is_some() && !events.is_empty() {
-        events.remove(0);
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    if input.result.is_some() && !decision.events.is_empty() {
+        decision.events.remove(0);
     }
-    Ok(events)
+    decision
 }
 
 #[test]
@@ -939,9 +950,9 @@ fn check_world(base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) 
         };
         if world.model.no_coverage_unit && input.name == InputName::ClaimRequested {
             out.claims_by_r73 += 1;
-            let codes: Vec<String> = match decide(&ledger.state, &input, &at()) {
-                Ok(_) => Vec::new(),
-                Err(report) => report.errors().map(|e| e.code().id().to_owned()).collect(),
+            let codes: Vec<String> = match decide(&ledger.state, &input, &at()).refusal {
+                None => Vec::new(),
+                Some(report) => report.errors().map(|e| e.code().id().to_owned()).collect(),
             };
             let incomplete = super::super::guards::GuardId::EntryChecklistComplete.code();
             if !codes.iter().any(|c| c == incomplete.id()) {
