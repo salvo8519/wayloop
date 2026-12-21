@@ -94,8 +94,44 @@
           },
           "then": {
             "required": [
-              "lens",
+              "lens"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "step": {
+                "enum": [
+                  "review",
+                  "verify"
+                ]
+              }
+            },
+            "required": [
+              "step"
+            ]
+          },
+          "then": {
+            "required": [
               "items_due"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "step": {
+                "const": "verify"
+              }
+            },
+            "required": [
+              "step"
+            ]
+          },
+          "then": {
+            "required": [
+              "checks"
             ]
           }
         },
@@ -148,13 +184,23 @@
           "minimum": 1,
           "type": "integer"
         },
+        "checks": {
+          "description": "For `verify`, the names of `verify_checks` of the recorded policy when the dispatch starts, against which its result is judged, sorted, each once, at least one; required for `verify`, absent otherwise (R78, R96; #426, decided by the maintainer on 2026-12-21, Q68).",
+          "items": {
+            "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
         "executor": {
           "description": "The executor of the step; absent for a step the engine runs itself.",
           "minLength": 1,
           "type": "string"
         },
         "items_due": {
-          "description": "For `review`, the items due for its confirmation, sorted by number, each once, `[]` when none; required for `review`, absent otherwise (R70; #376). No member names the context of the dispatch, which is the hash of this event (R84).",
+          "description": "For `review`, the items due for its confirmation; for `verify`, the items it must report, of the kind `file` or `test`, checked, neither confirmed nor dropped (R96; #426, decided by the maintainer on 2026-12-21, Q67); sorted by number, each once, `[]` when none; required for these two steps, absent otherwise (R70; #376). No member names the context of the dispatch, which is the hash of this event (R84).",
           "items": {
             "description": "The identifier of an item of the checklist of an issue, `C` and a number from 1 to 4294967295 without a leading zero, for example `C3`, assigned by the engine in the order the items are declared (SPEC-0002 Q39).",
             "format": "item-id",

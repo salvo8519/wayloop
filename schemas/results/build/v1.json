@@ -1,0 +1,549 @@
+{
+  "$defs": {
+    "AgentQuestion": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "category": {
+                "enum": [
+                  "decision",
+                  "methodology_choice"
+                ]
+              }
+            },
+            "required": [
+              "category"
+            ]
+          },
+          "then": {
+            "required": [
+              "redo_turns"
+            ]
+          }
+        }
+      ],
+      "description": "A question that an agent raises in the result of an executor step (SPEC-0002 R95).",
+      "properties": {
+        "category": {
+          "description": "The category of the question, one that an agent raises (SPEC-0002, table Questions).\n\n- `decision`: A decision the agent cannot take alone; the answer reaches the next brief.\n- `irreversible_action`: An action that cannot be undone.\n- `security_sensitive_action`: An action that touches security.\n- `outside_worktree`: Work outside the worktree of the issue.\n- `broken_plan`: The plan cannot be followed as written.\n- `methodology_choice`: A choice of methodology.",
+          "enum": [
+            "decision",
+            "irreversible_action",
+            "security_sensitive_action",
+            "outside_worktree",
+            "broken_plan",
+            "methodology_choice"
+          ],
+          "type": "string"
+        },
+        "options": {
+          "description": "The possible answers, each with its cost; `[]` for a free-text answer.",
+          "items": {
+            "description": "A prose text of at least one character, in the language of the document.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "recommendation": {
+          "description": "The answer the asker recommends, one of `options`, so absent for a free-text answer; absent when the engine asks a question with fixed options.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "redo_turns": {
+          "description": "The turns that a wrong choice would cost to redo, an integer from 0; required for the categories `decision` and `methodology_choice`, absent otherwise (R83; #376). It is not the `cost_if_wrong` of a ruling, which is a text.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "The question, with its context.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "text",
+        "options"
+      ],
+      "type": "object"
+    },
+    "CheckEvidence": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "head_sha"
+              }
+            },
+            "required": [
+              "form"
+            ]
+          },
+          "then": {
+            "required": [
+              "head_sha"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "red_commit"
+              }
+            },
+            "required": [
+              "form"
+            ]
+          },
+          "then": {
+            "required": [
+              "red_commit"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "citations"
+              }
+            },
+            "required": [
+              "form"
+            ]
+          },
+          "then": {
+            "required": [
+              "citations"
+            ]
+          }
+        }
+      ],
+      "description": "The evidence given when an item is checked: its form and the one member of that form (SPEC-0003, Payloads, `checklist_item_checked`). The schema requires the member of the form; the type refuses every other member with the reason `conflict`, a rule the subset cannot state.",
+      "properties": {
+        "citations": {
+          "description": "For the form `citations`, the lines that meet the requirement, at least one, as a vote cites them, each with its `end_line` not before its `line`; required for that form, absent otherwise.",
+          "items": {
+            "$ref": "#/$defs/Citation"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "form": {
+          "$ref": "#/$defs/EvidenceForm",
+          "description": "The form of the evidence, which names the member that holds it: `head_sha` for a `command` or a `file` item, `red_commit` for a `test` item, `citations` for a `requirement` item."
+        },
+        "head_sha": {
+          "description": "For the form `head_sha`, the head the item was checked at; required for that form, absent otherwise.",
+          "format": "commit-sha",
+          "maxLength": 64,
+          "minLength": 40,
+          "type": "string"
+        },
+        "red_commit": {
+          "description": "For the form `red_commit`, a commit of the branch at which the test exists and fails, before the code it tests; required for that form, absent otherwise.",
+          "format": "commit-sha",
+          "maxLength": 64,
+          "minLength": 40,
+          "type": "string"
+        }
+      },
+      "required": [
+        "form"
+      ],
+      "type": "object"
+    },
+    "Citation": {
+      "additionalProperties": false,
+      "description": "A range of lines of a file that a vote cites as evidence.",
+      "properties": {
+        "end_line": {
+          "description": "The last line cited, from 1, not before `line`.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "file": {
+          "description": "The file, relative to the root of the project.",
+          "format": "project-path",
+          "type": "string"
+        },
+        "line": {
+          "description": "The first line cited, from 1.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "role": {
+          "$ref": "#/$defs/CitationRole",
+          "description": "Whether the lines are code or a test."
+        }
+      },
+      "required": [
+        "role",
+        "file",
+        "line",
+        "end_line"
+      ],
+      "type": "object"
+    },
+    "CitationRole": {
+      "description": "What a citation of evidence points at, `role`. It serialises as its identifier.\n\n- `code`: Code that implements the unit.\n- `test`: A test of the unit.",
+      "enum": [
+        "code",
+        "test"
+      ],
+      "type": "string"
+    },
+    "CyclePhase": {
+      "description": "A phase of the issue cycle that holds the items of a checklist, `cycle_phase` (SPEC-0002, Checklists, R68; #376): a view of the issue states, not a state, in the order of the cycle. It is not the `phase` of the project. It serialises as its identifier.\n\n- `exploration`: The state `reanalysis`; its items are checked by the result of `reanalysis`.\n- `analysis_and_planning`: The states `counter_review` and `checklist`; their items are checked by the results of those steps.\n- `development`: The states `build` and `verify`; their items are checked by the result of `build`.\n- `review`: The states `review`, `pull_request` and `merge`; their items are derived by the engine.",
+      "enum": [
+        "exploration",
+        "analysis_and_planning",
+        "development",
+        "review"
+      ],
+      "type": "string"
+    },
+    "DeclaredItem": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "command"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "check"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "file"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "path"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "test"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "test"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "requirement"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "requirement"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "test"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "covers"
+            ]
+          }
+        }
+      ],
+      "description": "An item that the result of an executor step declares, without an identifier, which the engine assigns from the next free one in the order given (SPEC-0002 R92, Q39), and its evidence when the result checks it in the same result (#426, decided by the maintainer on 2026-12-21, Q56). The schema requires the target member of the kind; the type refuses every other member with the reason `conflict`.",
+      "properties": {
+        "check": {
+          "description": "For `command`, the name of a check of `verify_checks` of the recorded policy, or for the phase `review` of `required_checks`, as the policy names it; required for `command`, absent otherwise.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "covers": {
+          "description": "For `test`, the coverage units of the task that the test verifies, sorted, each once, at least one; required for `test`, absent otherwise (SPEC-0002 R97; #426, decided by the maintainer on 2026-12-21, Q60).",
+          "items": {
+            "description": "A coverage unit, one acceptance criterion of an active requirement: `<spec>/<requirement>/<criterion>`, the sequence of the specification (four digits, or five or more without a leading zero), `R` and a number from 1, `AC` and a number from 1, for example `0009/R6/AC3` (SPEC-0003, Coverage and verification).",
+            "format": "coverage-unit",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "evidence": {
+          "$ref": "#/$defs/CheckEvidence",
+          "description": "The evidence of the check this result makes of the item, in the form of its kind; present exactly when this result checks the item, which an item of `exploration` or `analysis_and_planning` requires (R92)."
+        },
+        "kind": {
+          "$ref": "#/$defs/EvidenceKind",
+          "description": "The kind of the evidence the item requires."
+        },
+        "path": {
+          "description": "For `file`, the path of the project whose presence is the evidence; required for `file`, absent otherwise.",
+          "format": "project-path",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/CyclePhase",
+          "description": "The cycle phase that holds the item."
+        },
+        "requirement": {
+          "description": "For `requirement`, the requirement `<spec>/R<k>` or the acceptance criterion `<spec>/R<k>/AC<k>` that the item meets, of the requirements cited by the task; required for `requirement`, absent otherwise.",
+          "format": "requirement-ref",
+          "type": "string"
+        },
+        "test": {
+          "$ref": "#/$defs/TestTarget",
+          "description": "For `test`, the test written first, its file and its name; required for `test`, absent otherwise."
+        }
+      },
+      "required": [
+        "phase",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "EvidenceForm": {
+      "description": "The form of the evidence of a check, `form`, which names the one member of the evidence that holds it (SPEC-0002, table Evidence kinds; SPEC-0003, Payloads, `checklist_item_checked`; ADR 0009 C4; #393, decided by the maintainer on 2026-11-30). It serialises as its identifier.\n\n- `head_sha`: The head the item was checked at, in `head_sha`: the evidence of a `command` or a `file` item.\n- `red_commit`: A commit of the branch at which the test exists and fails, before the code it tests, in `red_commit`: the evidence of a `test` item.\n- `citations`: The lines that meet the requirement, in `citations`: the evidence of a `requirement` item.",
+      "enum": [
+        "head_sha",
+        "red_commit",
+        "citations"
+      ],
+      "type": "string"
+    },
+    "EvidenceKind": {
+      "description": "The kind of the evidence an item of a checklist requires, `evidence_kind` (SPEC-0002, Checklists, table Evidence kinds; #376). It serialises as its identifier.\n\n- `command`: A check of `verify_checks` passes, or for the phase `review` a check of `required_checks`; checked with the head it was checked at, confirmed by the engine.\n- `file`: A path of the project is present; checked with the head it was checked at, confirmed by the engine. It proves the presence of the path only, never its content.\n- `test`: A test, by its file and its name, was written first: checked with `red_commit`, a commit of the branch at which it exists and fails, confirmed by the engine.\n- `requirement`: A requirement `<spec>/R<k>` or a coverage unit cited by the task is met: checked with citations, confirmed by a verifier of `review`, or for the phase `review` by the engine at the tally.",
+      "enum": [
+        "command",
+        "file",
+        "test",
+        "requirement"
+      ],
+      "type": "string"
+    },
+    "ItemMark": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mark": {
+                "const": "checked"
+              }
+            },
+            "required": [
+              "mark"
+            ]
+          },
+          "then": {
+            "required": [
+              "evidence"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mark": {
+                "const": "refuted"
+              }
+            },
+            "required": [
+              "mark"
+            ]
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        }
+      ],
+      "description": "An act of a result on an item already defined, by its identifier (SPEC-0002 R92; #426, decided by the maintainer on 2026-12-21, Q57): its evidence for `checked`, its reason for `refuted`. The schema requires the member of the mark; the type refuses it with any other mark with the reason `conflict`.",
+      "properties": {
+        "evidence": {
+          "$ref": "#/$defs/CheckEvidence",
+          "description": "For `checked`, the evidence, in the form of the kind of the item; required for `checked`, absent otherwise."
+        },
+        "item": {
+          "description": "The item acted on, `C<k>`.",
+          "format": "item-id",
+          "type": "string"
+        },
+        "mark": {
+          "$ref": "#/$defs/Mark",
+          "description": "What the result does to it."
+        },
+        "reason": {
+          "description": "For `refuted`, why, in controlled English, 1 to 2,000 characters; required for `refuted`, absent otherwise.",
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "mark"
+      ],
+      "type": "object"
+    },
+    "Mark": {
+      "description": "What a result does to an item already defined, `mark`, which names the member of the mark that carries it (SPEC-0002 R92; #426, decided by the maintainer on 2026-12-21, Q57). It serialises as its identifier.\n\n- `checked`: The result checks the item, with its evidence in `evidence`.\n- `confirmed`: The result confirms the item, a verifier of `review` answering an item due; no member (Q59).\n- `refuted`: The result refutes the item, with why in `reason` (R71).",
+      "enum": [
+        "checked",
+        "confirmed",
+        "refuted"
+      ],
+      "type": "string"
+    },
+    "Ruling": {
+      "additionalProperties": false,
+      "description": "A ruling of a session (SPEC-0003 R5): a decision the agent took, why, and what it costs if it is wrong.",
+      "properties": {
+        "cost_if_wrong": {
+          "description": "What it costs to undo if it proves wrong.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "decision": {
+          "description": "The decision taken.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it was taken.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision",
+        "reason",
+        "cost_if_wrong"
+      ],
+      "type": "object"
+    },
+    "TestTarget": {
+      "additionalProperties": false,
+      "description": "The test a `test` item names: its file and its name (SPEC-0002, table Evidence kinds).",
+      "properties": {
+        "file": {
+          "description": "The file of the test, relative to the root of the project.",
+          "format": "project-path",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name of the test, as its test runner names it.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://salvo8519.github.io/wayloop/schemas/results/build/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The result of the step `reanalysis`, `checklist`, `build` or `review`, one type under the contract of each step, at one version (SPEC-0002 R92 to R95; #426, decided by the maintainer on 2026-12-21, Q73): the step report at its root. The votes of `review` come with SPEC-0008 and SPEC-0003.",
+  "properties": {
+    "context": {
+      "description": "The dispatch that the runtime gave to the new context of the agent and that the agent wrote back, by the hash of its `step_started` event; the engine rejects a result whose context is not the dispatch it answers with `context_not_fresh` (R84, R93).",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "declared": {
+      "description": "The items the result declares, without identifiers, in the order the engine numbers them, at most 1,024; `[]` when none (R92).",
+      "items": {
+        "$ref": "#/$defs/DeclaredItem"
+      },
+      "maxItems": 1024,
+      "type": "array"
+    },
+    "marks": {
+      "description": "The acts of the result on items already defined, sorted by the number of their items, each item once, at most 1,024; `[]` when none (R92).",
+      "items": {
+        "$ref": "#/$defs/ItemMark"
+      },
+      "maxItems": 1024,
+      "type": "array"
+    },
+    "question": {
+      "$ref": "#/$defs/AgentQuestion",
+      "description": "The question the result raises; required with the outcome `question_raised` and refused with any other, which the frame of the result carries (R95)."
+    },
+    "rulings": {
+      "description": "The rulings of the result, at most 64, in the order the engine records them; `[]` when none (R80, R94).",
+      "items": {
+        "$ref": "#/$defs/Ruling"
+      },
+      "maxItems": 64,
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "Version of the schema of the result the document was written against.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "context",
+    "rulings",
+    "declared",
+    "marks"
+  ],
+  "title": "StepResult",
+  "type": "object"
+}

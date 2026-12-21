@@ -631,9 +631,13 @@ impl State {
         }
         issue.verifiers.extend(verifier);
         issue.ran.entry(step).or_default().extend(runner);
+        // The items due for a confirmation by `review` (R70), the effect `items_due_set` of I3;
+        // the `items_due` of a dispatch of `verify` lists what its result reports (R96) and is
+        // read from its `step_started`, not kept as items due for a confirmation.
         issue.items_due = started
             .items_due
             .as_ref()
+            .filter(|_| step == IssueStep::Review)
             .map(|due| due.items().iter().filter_map(|id| position(*id)).collect())
             .unwrap_or_default();
     }
@@ -1096,13 +1100,13 @@ fn items_defined(issue: &mut Issue, defined: &ChecklistItemsDefined) {
             continue;
         }
         issue.items.push(ItemView {
-            phase: item.phase,
-            kind: item.kind,
+            phase: item.target.phase,
+            kind: item.target.kind,
             state: ItemState::Open,
             checked_by: None,
             checked_at: None,
         });
-        issue.item_checks.push(item.check.clone());
+        issue.item_checks.push(item.target.check.clone());
     }
 }
 

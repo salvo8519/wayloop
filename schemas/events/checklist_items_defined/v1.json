@@ -100,14 +100,41 @@
               "requirement"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "test"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "covers"
+            ]
+          }
         }
       ],
-      "description": "An item of the checklist of an issue, as `checklist_items_defined` defines it: its identifier, its phase, the kind of the evidence it requires, and its target in the one member of that kind, each member with one meaning and one form (SPEC-0002, Items and table Evidence kinds; #393, decided by the maintainer on 2026-11-30). The members of the evidence are members of the item, so that the target of a test, `{file, name}`, stays within the four levels of objects of ADR 0009 C4. The schema requires the member of the kind; the type refuses every other member with the reason `conflict`, a rule the subset cannot state.",
+      "description": "An item of the checklist of an issue, as `checklist_items_defined` defines it: its identifier and what it is about, each member with one meaning and one form (SPEC-0002, Items and table Evidence kinds; #393, decided by the maintainer on 2026-11-30; `covers`, #426).",
       "properties": {
         "check": {
           "description": "For `command`, the name of a check of `verify_checks` of the recorded policy, or for the phase `review` of `required_checks`, as the policy names it; required for `command`, absent otherwise.",
           "minLength": 1,
           "type": "string"
+        },
+        "covers": {
+          "description": "For `test`, the coverage units of the task that the test verifies, sorted, each once, at least one; required for `test`, absent otherwise (SPEC-0002 R97; #426, decided by the maintainer on 2026-12-21, Q60).",
+          "items": {
+            "description": "A coverage unit, one acceptance criterion of an active requirement: `<spec>/<requirement>/<criterion>`, the sequence of the specification (four digits, or five or more without a leading zero), `R` and a number from 1, `AC` and a number from 1, for example `0009/R6/AC3` (SPEC-0003, Coverage and verification).",
+            "format": "coverage-unit",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
         },
         "id": {
           "description": "The identifier of the item, `C` and a number from 1 without a leading zero, assigned by the engine.",

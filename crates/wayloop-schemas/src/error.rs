@@ -23,7 +23,7 @@ use serde_json::Value;
 use crate::Format;
 use crate::contract::rules::{self, REPORT_ERRORS_MAX};
 use crate::event::Seq;
-use crate::event::values::{Questions, RedoTurns};
+use crate::event::values::{ItemCount, Questions, RedoTurns};
 use crate::hash::{CommitSha, Revision};
 use crate::time::Timestamp;
 use crate::value::{
@@ -845,14 +845,18 @@ pub const CHECKLIST_ITEMS_UNCHECKED: Code = Code::new("checklist_items_unchecked
 /// the reason `missing` and those items in `expected`. It carries no `found`.
 pub const CHECKLIST_CONFIRMATION_MISSING: Code = Code::new("checklist_confirmation_missing");
 
-/// The code of an item of the checklist part of a result that the rules of the section
-/// Checklists of SPEC-0002 do not admit, at the pointer of the item (R68, R71, Errors; #376):
-/// recorded by `result_rejected` with the reason `enum` (a phase the step may not declare, the
-/// phases it may declare in `expected`), `missing` (an item of `exploration` or
-/// `analysis_and_planning` declared without its check), `requires` (a target that the task or
-/// the policy does not admit) or `state` (an answer to an item not due, or a refutation that R71
-/// does not accept). It carries no `found`.
-pub const CHECKLIST_ITEM_INVALID: Code = Code::new("checklist_item_invalid");
+/// The code of an entry of the checklist part of a result that the rules of the section
+/// Checklists of SPEC-0002 do not admit, at the pointer of the entry (R68, R71, R92, R96, R97,
+/// Errors; #376; #426): recorded by `result_rejected` with the reason `enum` (a phase the step
+/// may not declare, evidence of another form than that of the kind of the item, or a
+/// verification entry of another kind, the accepted values in `expected`), `missing` (an item of
+/// `exploration` or `analysis_and_planning` declared without `evidence`), `conflict` (`evidence`
+/// on a declared item whose phase the step does not check), `requires` (a target or a unit of
+/// `covers` that the task or the policy does not admit), `state` (an item not defined, not open,
+/// not due or not listed by the dispatch of `verify`, or a refutation that R71 does not accept)
+/// or `length` (declared items beyond `ISSUE_ITEMS_MAX` for the issue). Only `length` carries
+/// `found`: the count the items declared by agents for the issue would reach.
+pub const CHECKLIST_ITEM_INVALID: FoundCode<ItemCount> = FoundCode::new("checklist_item_invalid");
 
 /// The code of an issue whose entry checklist is incomplete (SPEC-0002 R73, R19, Errors; #376):
 /// a readiness code with the reason `missing` and the members that are missing in `expected`,

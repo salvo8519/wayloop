@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "results/checklist/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "6a50373e09a9ce1e6080a01628713855782920406cca215e8790c03380d72bcb"
+    }
+  }
+}

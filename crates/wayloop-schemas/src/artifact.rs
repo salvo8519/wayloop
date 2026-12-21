@@ -28,7 +28,7 @@ pub use design::{
     Dissent, ExtraSection, OpenQuestion, Operation, OperationKind, RejectedAlternative,
     Requirement, RequirementStatus, Risk, SpecCriterion, Specification, SpecificationStatus,
 };
-pub use handover::{Handover, HandoverInput, HandoverReport, Ruling, Tokens};
+pub use handover::{Handover, HandoverInput, HandoverReport, RULINGS_MAX, Ruling, Tokens};
 pub use plan::{
     Complexity, Epic, Gate, GateStatus, Milestone, PlanItemStatus, SpecReference, Story,
     StoryCriterion, Task, Verification,

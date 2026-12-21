@@ -306,7 +306,31 @@ pub const EMBEDDED: &[Embedded] = &[
         text: include_str!("../../snapshots/inputs/pull_request/v1.json"),
     },
     Embedded {
+        path: "results/build/v1.json",
+        text: include_str!("../../snapshots/results/build/v1.json"),
+    },
+    Embedded {
+        path: "results/checklist/v1.json",
+        text: include_str!("../../snapshots/results/checklist/v1.json"),
+    },
+    Embedded {
+        path: "results/counter_review/v1.json",
+        text: include_str!("../../snapshots/results/counter_review/v1.json"),
+    },
+    Embedded {
         path: "results/pull_request/v1.json",
         text: include_str!("../../snapshots/results/pull_request/v1.json"),
+    },
+    Embedded {
+        path: "results/reanalysis/v1.json",
+        text: include_str!("../../snapshots/results/reanalysis/v1.json"),
+    },
+    Embedded {
+        path: "results/review/v1.json",
+        text: include_str!("../../snapshots/results/review/v1.json"),
+    },
+    Embedded {
+        path: "results/verify/v1.json",
+        text: include_str!("../../snapshots/results/verify/v1.json"),
     },
 ];

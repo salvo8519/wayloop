@@ -673,7 +673,7 @@ fn question_rules(schema: &mut Schema) {
 impl Question {
     /// The rules of a question the schema cannot state: a recommendation is one of the
     /// options, and `redo_turns` is given only for a category that takes them.
-    fn check(&self) -> Result<(), &'static str> {
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
         rule(
             self.recommendation
                 .as_ref()
@@ -1224,19 +1224,42 @@ pub struct StepStarted {
     /// absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verifier: Option<AgentIdentity>,
-    /// For `review`, the items due for its confirmation, sorted by number, each once, `[]` when
-    /// none; required for `review`, absent otherwise (R70; #376). No member names the context
+    /// For `review`, the items due for its confirmation; for `verify`, the items it must report,
+    /// of the kind `file` or `test`, checked, neither confirmed nor dropped (R96; #426, decided
+    /// by the maintainer on 2026-12-21, Q67); sorted by number, each once, `[]` when none;
+    /// required for these two steps, absent otherwise (R70; #376). No member names the context
     /// of the dispatch, which is the hash of this event (R84).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_due: Option<SortedSet<ItemId>>,
+    /// For `verify`, the names of `verify_checks` of the recorded policy when the dispatch
+    /// starts, against which its result is judged, sorted, each once, at least one; required for
+    /// `verify`, absent otherwise (R78, R96; #426, decided by the maintainer on 2026-12-21,
+    /// Q68).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub checks: Option<SortedSet<ToolName>>,
 }
+
+/// The steps whose dispatch lists the items due: `review`, for their confirmation, and
+/// `verify`, for their report (R70, R96).
+const ITEMS_DUE_STEPS: [IssueStep; 2] = [IssueStep::Review, IssueStep::Verify];
 
 impl Rules for StepStarted {
     fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
         let review = self.step == Step::Issue(IssueStep::Review);
+        let verify = self.step == Step::Issue(IssueStep::Verify);
         rule(
-            review || (self.lens.is_none() && self.items_due.is_none()),
-            "lens and items_due are given only for review",
+            review || self.lens.is_none(),
+            "lens is given only for review",
+        )?;
+        rule(
+            self.items_due.is_none()
+                || matches!(self.step, Step::Issue(step) if ITEMS_DUE_STEPS.contains(&step)),
+            "items_due is given only for review and verify",
+        )?;
+        rule(
+            self.checks.is_none() || verify,
+            "checks is given only for verify",
         )?;
         rule(
             self.verifier.is_none()
@@ -1253,12 +1276,14 @@ impl Rules for StepStarted {
 /// The rules of `step_started`: the lens and the verifier of `review`, and the subject of a
 /// step of the project.
 fn step_started_rules(schema: &mut Schema) {
-    rules::require_if_equals(
+    rules::require_if_equals(schema, "step", IssueStep::Review.id(), &["lens"]);
+    rules::require_if_in(
         schema,
         "step",
-        IssueStep::Review.id(),
-        &["lens", "items_due"],
+        &ITEMS_DUE_STEPS.map(IssueStep::id),
+        &["items_due"],
     );
+    rules::require_if_equals(schema, "step", IssueStep::Verify.id(), &["checks"]);
     rules::require_if_in(
         schema,
         "step",

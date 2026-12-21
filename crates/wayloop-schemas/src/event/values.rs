@@ -65,6 +65,13 @@ crate::count_integer! {
 }
 
 crate::count_integer! {
+    /// A number of items of the checklist of an issue, from 0: the items that agents declared for
+    /// the issue, which `ISSUE_ITEMS_MAX` bounds (SPEC-0002 R92; #426, decided by the maintainer
+    /// on 2026-12-21, Q71).
+    pub struct ItemCount;
+}
+
+crate::count_integer! {
     /// The turns of the model inside one executor call, a count from 0; never the turns of an
     /// issue (SPEC-0003 R45).
     pub struct ModelTurns;

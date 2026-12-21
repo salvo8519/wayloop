@@ -44,13 +44,6 @@
           "minLength": 1,
           "type": "string"
         },
-        "question": {
-          "description": "The question gate the ruling answers, by the hash of its `gate_opened` event; absent when it answers none.",
-          "format": "sha256",
-          "maxLength": 64,
-          "minLength": 64,
-          "type": "string"
-        },
         "reason": {
           "description": "Why it was taken.",
           "minLength": 1,

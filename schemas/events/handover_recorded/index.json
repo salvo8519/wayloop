@@ -5,7 +5,7 @@
     "1": {
       "file": "events/handover_recorded/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "fa22516f3059b96162eca49ea797f3fedf831b55770bc7b538b5595e2ba7bb15"
+      "sha256": "af8ceb54b98eb68054462126051763bb329d344d5b4f4eada86c547da43cc39d"
     }
   }
 }

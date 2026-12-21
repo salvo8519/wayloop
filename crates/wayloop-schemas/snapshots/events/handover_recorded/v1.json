@@ -106,10 +106,11 @@
           "type": "string"
         },
         "rulings": {
-          "description": "Rulings of the session; `[]` means none.",
+          "description": "Rulings of the session, at most 64; `[]` means none.",
           "items": {
             "$ref": "#/$defs/Ruling"
           },
+          "maxItems": 64,
           "type": "array"
         },
         "schema_version": {

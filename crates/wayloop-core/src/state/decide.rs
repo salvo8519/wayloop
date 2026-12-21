@@ -1223,8 +1223,10 @@ fn artifact_transitions(
 }
 
 /// `step_started` of a dispatch (I3): the step, its executor, whether it counts a turn, the
-/// attempt, the lens, the verifier, and `items_due` of `review` when the clause of the table that
-/// sets it holds (R70): the items of the kind `requirement` checked and not confirmed.
+/// attempt, the lens, the verifier, `items_due` of `review` when the clause of the table that
+/// sets it holds (R70): the items of the kind `requirement` checked and not confirmed; and for
+/// `verify`, its `items_due`, the items of the kind `file` or `test` checked and not confirmed,
+/// and its `checks`, the `verify_checks` of the recorded policy (R96).
 fn step_started(
     context: &Context<'_>,
     taken: &Transition,
@@ -1247,25 +1249,24 @@ fn step_started(
         });
     let attempt =
         core::num::NonZeroU64::new(context.issue.attempt).unwrap_or(core::num::NonZeroU64::MIN);
+    let verify = step == IssueStep::Verify;
     let items_due = if effect_holds(context, taken.effects, Effect::ItemsDueSet) {
-        let due: Vec<_> = context
-            .issue
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| {
-                item.kind == EvidenceKind::Requirement && item.state == ItemState::Checked
-            })
-            .filter_map(|(i, _)| {
-                u32::try_from(i.saturating_add(1))
-                    .ok()
-                    .and_then(wayloop_schemas::event::checklist::ItemId::from_number)
-            })
-            .collect();
-        Some(SortedSet::new(due).map_err(|_| internal("The items due are not in order."))?)
+        Some(checked_items(context, |kind| {
+            kind == EvidenceKind::Requirement
+        })?)
+    } else if verify {
+        Some(checked_items(context, |kind| {
+            matches!(kind, EvidenceKind::File | EvidenceKind::Test)
+        })?)
     } else {
         None
     };
+    let checks = context
+        .state
+        .policy
+        .as_ref()
+        .filter(|_| verify)
+        .map(|policy| policy.rules.verify_checks.clone());
     Ok(StepStarted {
         step: Step::Issue(step),
         subject: None,
@@ -1278,7 +1279,31 @@ fn step_started(
             .clone()
             .filter(|_| VERIFIED_STEPS.contains(&step)),
         items_due,
+        checks,
     })
+}
+
+/// The items of the issue of `context` of a kind that `kind` accepts, checked and neither
+/// confirmed nor dropped, by identifier: the items due of a dispatch, for their confirmation by
+/// `review` (R70) or their report by `verify` (R96; #426, decided by the maintainer on
+/// 2026-12-21, Q67).
+fn checked_items(
+    context: &Context<'_>,
+    kind: impl Fn(EvidenceKind) -> bool,
+) -> Result<SortedSet<wayloop_schemas::event::checklist::ItemId>, Box<ErrorReport>> {
+    let due: Vec<_> = context
+        .issue
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| kind(item.kind) && item.state == ItemState::Checked)
+        .filter_map(|(i, _)| {
+            u32::try_from(i.saturating_add(1))
+                .ok()
+                .and_then(wayloop_schemas::event::checklist::ItemId::from_number)
+        })
+        .collect();
+    SortedSet::new(due).map_err(|_| internal("The items due are not in order."))
 }
 
 /// Whether `state` is an issue state from which `on` is taken by a row (for `expected` of

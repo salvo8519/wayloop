@@ -14,6 +14,7 @@ use core::num::NonZeroU32;
 
 use super::events::{EVENT_COUNT, EVENTS};
 use super::{CONFIG_SHOW_OUTPUT, STEPS_OUTPUT, USER_CONFIGURATION_TYPE, VERSION_OUTPUT};
+use super::{COUNTER_REVIEW_RESULT_TYPE, STEP_RESULT, VERIFY_RESULT_TYPE};
 use super::{Direction, ENVELOPE, Registered, VALIDATE_OUTPUT, joined, reread, schema_for};
 use crate::ENVELOPE_VERSION;
 use crate::artifact::{
@@ -229,6 +230,45 @@ pub const PULL_REQUEST_RESULT: Contract = Contract {
     }],
 };
 
+/// The contract of the result of an executor step named `$name`, an input of the area
+/// `results` at version 1, read into `$registered` with its rules (SPEC-0002, the frame of a
+/// result; #426, decided by the maintainer on 2026-12-21, Q73).
+macro_rules! step_result {
+    ($name:literal, $registered:expr) => {
+        Contract {
+            area: Area::Results,
+            name: $name,
+            version: NonZeroU32::MIN,
+            files: &[ContractFile {
+                part: Part::Schema,
+                direction: Direction::Input,
+                registered: $registered,
+            }],
+        }
+    };
+}
+
+/// The result of `build` (SPEC-0002 R92 to R95): the step report.
+pub const BUILD_RESULT: Contract = step_result!("build", STEP_RESULT);
+
+/// The result of `checklist` (SPEC-0002 R92 to R95, R97): the step report.
+pub const CHECKLIST_RESULT: Contract = step_result!("checklist", STEP_RESULT);
+
+/// The result of `counter_review` (SPEC-0002 R24, R94): the step report and the objections.
+pub const COUNTER_REVIEW_RESULT: Contract =
+    step_result!("counter_review", COUNTER_REVIEW_RESULT_TYPE);
+
+/// The result of `reanalysis` (SPEC-0002 R92 to R95): the step report.
+pub const REANALYSIS_RESULT: Contract = step_result!("reanalysis", STEP_RESULT);
+
+/// The result of a lens of `review` (SPEC-0002 R92 to R95): the step report; the votes come
+/// with SPEC-0008 and SPEC-0003, by an amendment of version 1 while no release holds it.
+pub const REVIEW_RESULT: Contract = step_result!("review", STEP_RESULT);
+
+/// The result of `verify`, `verification_result` (SPEC-0002 R96): the facts of the checks and
+/// the items of its dispatch.
+pub const VERIFY_RESULT: Contract = step_result!("verify", VERIFY_RESULT_TYPE);
+
 /// The contract of a command named `$name` at `$version`: its canonical input, the type
 /// `$input`, closed, and its envelope with its data, `$output`, open (ADR 0009 C5).
 macro_rules! command {
@@ -354,7 +394,17 @@ const fn contracts_of<const N: usize>(entries: &[CommandEntry], fill: Contract) 
 const CONFIGURATION: [Contract; 2] = [CONFIG_PROJECT, CONFIG_USER];
 
 /// The contracts of [`CONTRACTS`] whose folders sort after `events/`.
-const AFTER_EVENTS: [Contract; 3] = [COMMIT, PULL_REQUEST, PULL_REQUEST_RESULT];
+const AFTER_EVENTS: [Contract; 9] = [
+    COMMIT,
+    PULL_REQUEST,
+    BUILD_RESULT,
+    CHECKLIST_RESULT,
+    COUNTER_REVIEW_RESULT,
+    PULL_REQUEST_RESULT,
+    REANALYSIS_RESULT,
+    REVIEW_RESULT,
+    VERIFY_RESULT,
+];
 
 /// Every contract, as an array.
 const ALL: [Contract;

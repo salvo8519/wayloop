@@ -278,6 +278,26 @@ impl QuestionCategory {
             | Self::LaneOverlap => false,
         }
     }
+
+    /// Whether an agent may raise a question of the category in the result of an executor step:
+    /// the categories of the table Questions raised by an agent, and no category that only the
+    /// engine raises (SPEC-0002 R95, table Questions; #426, decided by the maintainer on
+    /// 2026-12-21, Q65). The schema of the question of a result lists these categories only.
+    #[must_use]
+    pub const fn raised_by_agent(self) -> bool {
+        match self {
+            Self::Decision
+            | Self::IrreversibleAction
+            | Self::SecuritySensitiveAction
+            | Self::OutsideWorktree
+            | Self::BrokenPlan
+            | Self::MethodologyChoice => true,
+            Self::RepeatedFailure
+            | Self::NeedsValidation
+            | Self::InvalidTrackerBlock
+            | Self::LaneOverlap => false,
+        }
+    }
 }
 
 crate::contract_enum! {

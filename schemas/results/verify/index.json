@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "results/verify/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "7f6d3eeb2bb3576ae2689c702c3c2398d9534b082a9bee8a7e2f6dd9171d002e"
+    }
+  }
+}

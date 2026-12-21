@@ -14,7 +14,7 @@ use super::values::{
 use super::{EventKind, Rules, of_an_issue, rule};
 use crate::artifact::{Handover, Ruling};
 use crate::contract::rules;
-use crate::hash::{CommitSha, GateRef, Sha256};
+use crate::hash::{CommitSha, Sha256};
 use crate::state::{Phase, Step};
 use crate::time::Timestamp;
 use crate::tokens::ProviderTokens;
@@ -260,10 +260,6 @@ pub struct RulingRecorded {
     /// count of turns (SPEC-0002 R83).
     #[serde(flatten)]
     pub ruling: Ruling,
-    /// The question gate the ruling answers, by the hash of its `gate_opened` event; absent
-    /// when it answers none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub question: Option<GateRef>,
 }
 
 impl Rules for RulingRecorded {

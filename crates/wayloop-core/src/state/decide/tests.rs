@@ -1076,3 +1076,49 @@ fn ac18_an_issue_outside_every_lane_is_refused_with_not_in_lane_alone() {
 }
 
 pub(crate) mod steps;
+
+#[test]
+fn a_dispatch_of_verify_lists_its_items_due_and_the_checks_of_the_policy() {
+    // R96, the payload of `step_started` (#426, decided by the maintainer on 2026-12-21, Q67 and
+    // Q68): the dispatch of `verify` lists the items it must report, of the kind `file` or
+    // `test`, checked and neither confirmed nor dropped, and the checks of `verify_checks` of the
+    // recorded policy when it starts.
+    use super::super::view::{ItemState, ItemView};
+    use wayloop_schemas::state::{CyclePhase, EvidenceKind};
+    let mut ledger = at_counter_review(&[]);
+    let item = |kind, state| ItemView {
+        phase: CyclePhase::Development,
+        kind,
+        state,
+        checked_by: None,
+        checked_at: Some(IssueStep::Build),
+    };
+    if let Some(issue) = ledger.state.issues.get_mut(&number(ISSUE)) {
+        issue.enter(IssueState::Step(IssueStep::Verify));
+        issue.items = vec![
+            item(EvidenceKind::File, ItemState::Checked),
+            item(EvidenceKind::Requirement, ItemState::Checked),
+            item(EvidenceKind::Test, ItemState::Confirmed),
+            item(EvidenceKind::Test, ItemState::Checked),
+            item(EvidenceKind::Command, ItemState::Checked),
+            item(EvidenceKind::File, ItemState::Dropped),
+        ];
+    }
+    let input = step(&mut ledger, IssueStep::Verify, None);
+    let events = accepted(&mut ledger, &input);
+    let started = payload(&events[0]);
+    assert_eq!(started["step"], "verify");
+    assert_eq!(started["items_due"], json!(["C1", "C4"]));
+    let policy = ledger.state.policy.as_ref().unwrap();
+    assert_eq!(started["checks"], json!(policy.rules.verify_checks));
+    assert_ne!(started["checks"], json!([]));
+    // No other step lists checks.
+    let mut other = at_counter_review(&[]);
+    let input = step(
+        &mut other,
+        IssueStep::CounterReview,
+        Some(("codex", "agent-7")),
+    );
+    let events = accepted(&mut other, &input);
+    assert!(payload(&events[0]).get("checks").is_none());
+}
