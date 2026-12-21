@@ -510,17 +510,23 @@ fn answer(ledger: &mut Ledger, session: &str, started: &Event<EventPayload>, kin
     ledger.push(kind, Some(ISSUE), Some(session), Some(&dispatch), &result);
 }
 
+/// The issue claimed in the session A, and its steps `claim` and `reanalysis` dispatched by the
+/// agent `(claude, agent-1)` and completed.
+fn through_reanalysis(ledger: &mut Ledger) {
+    let first = claim(ledger, SESSION_A);
+    accepted(ledger, &first);
+    for s in [IssueStep::Claim, IssueStep::Reanalysis] {
+        let input = step(ledger, s, None);
+        let started = accepted(ledger, &input);
+        answer(ledger, SESSION_A, &started[0], "step_completed");
+    }
+}
+
 /// The ledger with the issue at `counter_review`, its `reanalysis` dispatched in the session A
 /// of the agent `(claude, agent-1)` and completed.
 pub(crate) fn at_counter_review(limits: &[(LimitKey, u64)]) -> Ledger {
     let mut ledger = ready_with(&items(), limits);
-    let first = claim(&mut ledger, SESSION_A);
-    accepted(&mut ledger, &first);
-    for s in [IssueStep::Claim, IssueStep::Reanalysis] {
-        let input = step(&mut ledger, s, None);
-        let started = accepted(&mut ledger, &input);
-        answer(&mut ledger, SESSION_A, &started[0], "step_completed");
-    }
+    through_reanalysis(&mut ledger);
     assert_eq!(
         issue_state(&ledger),
         IssueState::Step(IssueStep::CounterReview)

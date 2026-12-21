@@ -219,6 +219,7 @@ request of each task (plan rule 8; #471).
   - Verification: TDD, property test (conformance to the model).
   - Depends on: T6a.
   - Also, moved from T6a (#48, decided by the orchestrator on 2026-12-19, approved by the maintainer on 2026-12-20): the lenses that R8 and R11 require by tier, read by `lens_not_expected` (I3), and the verification reserve of a dispatch of `review` (R29, AC79).
+  - In progress on the branch of #48 (T6b), 2026-12-21: built the lenses by tier and the reserve, I46, I5, I28 and I29 (executor failures, results that fail their schema, `checkout_mismatch`), `dispatch_stale` (R21) and `result_kind_mismatch` (R18); the results are types of the core (`state/results.rs`), not contracts, until T2e and SPEC-0008. The conformance on the explored worlds also starts from the explorer's worlds at `review`. Readings of the implementer awaiting the maintainer: the next lens counts the lenses of the step whose result completed, so that a failed lens is dispatched again (R8, Q12); `step_failed.retries` is the count before the failure; a result that fails its schema is rejected with `result_schema` alone; the form of `expected` of `result_kind_mismatch`. Not built: I6 to I14, I27, I38, I48, I50, I52 and the requirements they carry (R9, R10, R24 to R27, R29 and R74 budgets, R68 to R72, R78, R80, R83, R84), which wait for the forms of the results that T2e adds.
   - Size: M. Maintainer (crates).
 
 - [ ] **T7a Decide the pull request and its checks**

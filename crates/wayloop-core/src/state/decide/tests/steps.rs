@@ -24,7 +24,7 @@ use super::super::super::view::lenses;
 use super::super::{Input, Request};
 use super::{
     ISSUE, Ledger, SESSION_A, accepted, answer, claim, command, configuration, issue_state, items,
-    kinds, ledger_of, number, payload, refusal, selected, step,
+    kinds, ledger_of, number, payload, refusal, selected, step, through_reanalysis,
 };
 
 /// The ledger of an area of `tier` with the issue at `review`, its `reanalysis` dispatched and
@@ -36,13 +36,7 @@ pub(crate) fn at_review(tier: RiskTier, limits: &[(LimitKey, u64)]) -> Ledger {
         serde_json::from_value(json!({"name": "core", "paths": ["src/"], "tier": tier})).unwrap(),
     ];
     let mut ledger = ledger_of(&c, &items());
-    let first = claim(&mut ledger, SESSION_A);
-    accepted(&mut ledger, &first);
-    for s in [IssueStep::Claim, IssueStep::Reanalysis] {
-        let input = step(&mut ledger, s, None);
-        let started = accepted(&mut ledger, &input);
-        answer(&mut ledger, SESSION_A, &started[0], "step_completed");
-    }
+    through_reanalysis(&mut ledger);
     let sha = CommitSha::parse(&"a".repeat(40)).unwrap();
     let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
     issue.enter(IssueState::Step(IssueStep::Review));
