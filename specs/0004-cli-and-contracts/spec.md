@@ -266,7 +266,7 @@ Data: `{total, groups, page}`. `total` and each group hold the cost totals `{tok
 
 | Member | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `project` | entry `{format, document, lines, error, foreign_values}` | no | The project file (R34): `format` `document` with `document`, its `lines` and `foreign_values`, or `unreadable` with its `error`, the parts and rules of an entry of `validate`; `foreign_values` lists `{pointer, toml_type}` for each value without a JSON form; absent: there is no project file |
+| `project` | entry `{format, document, lines, error, foreign_values}` | no | The project file (R34): `format` `document` with `document`, its `lines` and `foreign_values`, or `unreadable` with its `error`, the parts and rules of an entry of `validate`, or `unopened` with no other member, a file the channel found and did not open, refused with `input_unreadable` and the reason `state` (R34; proposed in T3 on 2026-12-21, question T3-Q1 of the tasks); `foreign_values` lists `{pointer, toml_type}` for each value without a JSON form; absent: there is no project file |
 | `user` | entry `{format, document, error, foreign_values, reason}` | no | The user file, as `project` without `lines`, or `format` `absent` with `reason` `no_home` when the channel found no place for it (R36); absent: there is no user file |
 | `environment` | object from a variable name to its text | no | The variables whose name starts with `WAYLOOP_` (R35); absent or `{}`: none |
 | `flags` | list of `{key, value}`, both text | no | The values of `--set`, in the order given; a key given twice is refused with `config_schema`, reason `duplicate` |

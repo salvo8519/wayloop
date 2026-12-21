@@ -137,7 +137,7 @@ states.
     every other command) and the member `config` of the cases moved into T3, with their tests of
     this task and `docs/en/concepts/architecture.md`.
 
-- [ ] **T3 Read the configuration files and the environment on the command line**
+- [x] **T3 Read the configuration files and the environment on the command line**
   - Covers: R7 (the places of the files), R34 (the runtime: TOML within `MAX_FILE_BYTES`,
     `MAX_DOCUMENT_BYTES` and `MAX_NESTING`, lines, `foreign_values`, `open_regular` without a
     final link for `wayloop.toml` and with one for the user file), R35 (the command line passes
@@ -187,6 +187,32 @@ states.
   - Depends on: T2; D8; the security-reviewer role on `toml_parser`. Not parallel with T4 (both
     change `crates/wayloop-cli/src/main.rs`); either may go first.
   - Size: M. Maintainer (crates); security review (dependency).
+  - Settled in this task (#56, 2026-12-21): `Schemas::embedded()` loads the two schemas and
+    builds the index of keys once for the process (`OnceLock`), and every call shares it. The
+    entry point is `run(command, input, context, layers)` with `Input` a value, a text or an
+    unreadable input with its reason; the ledger argument of D6 comes with T7, before the layers.
+  - Questions raised by the implementation (2026-12-21), each implemented as recommended until
+    the maintainer answers:
+    - T3-Q1. How do the layers carry a configuration file the runtime found and did not open?
+      At: R34, section config show, `ConfigFile`. Options: (a) a new format `unopened` with no
+      other member, which the core refuses with `input_unreadable`, reason `state`, at
+      `/project` or `/user`; (b) the format `unreadable` with an optional member for the fault,
+      which would give `error` two meanings; (c) the channel writes the envelope itself, which
+      breaks D6 (a channel checks no class). Recommended and implemented: (a), an additive
+      amendment of `commands/config_show` v1, which no release holds.
+    - T3-Q2. What does the command line do with a `WAYLOOP_` variable whose name or value is
+      not Unicode text? At: R35, R40 class 2. Options: (a) stop with `input_unreadable`,
+      reason `state`, its name on standard error and its value nowhere; (b) a member of the
+      environment layer for an unreadable variable (a contract change); (c) a lossy text,
+      which would change a value silently. Recommended and implemented: (a).
+    - T3-Q3. Is a home folder that is set but not an absolute path a home folder? At: section
+      Configuration. Options: (a) no, as for `XDG_CONFIG_HOME`, so the user layer is absent
+      with `no_home`; (b) yes, read relative to the current folder. Recommended and
+      implemented: (a), one rule for every variable of a place.
+    - T3-Q4. Where does a value without a JSON form inside an array go in the document? At:
+      R34. Options: (a) null in its place, so that the pointers of the next elements hold,
+      the schema of the file possibly reporting the null too; (b) left out, which moves the
+      pointers after it. Recommended and implemented: (a).
 
 - [ ] **T4 Pass the settings of the channel in the context and check every command in the order of R40**
   - Covers: R1, R3, R8, R12 (the member `meta.revision` and its setter; the commands that read
