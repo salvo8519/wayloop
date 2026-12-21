@@ -18,12 +18,14 @@ use serde_json::{Value, json};
 use wayloop_schemas::event::checklist::AgentIdentity;
 use wayloop_schemas::event::kinds::{CheckoutAcquired, CheckoutReleased, ReleaseReason};
 use wayloop_schemas::event::machine::{
-    ArtifactStatusChanged, InputName, IssueBlocked, StepStarted,
+    ArtifactStatusChanged, GateOpened, InputName, IssueBlocked, Question, StepStarted,
 };
 use wayloop_schemas::event::values::{Attempts, Lens, SortedSet};
 use wayloop_schemas::event::{Actor, Cause, Event, EventKind, EventPayload, Payload};
 use wayloop_schemas::hash::{DispatchRef, Revision, Sha256};
-use wayloop_schemas::state::{EvidenceKind, IssueState, Step};
+use wayloop_schemas::state::{
+    EvidenceKind, GateKind, HoldReason, IssueState, QuestionCategory, Step,
+};
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::validate::Status;
 use wayloop_schemas::value::{
@@ -39,8 +41,8 @@ use super::model::{Issue, State};
 use super::revision;
 use super::selection::{Outcome, failing_guards, outcome, select};
 use super::transitions::{
-    Effect, InputClass, InputKind, Record, Source, Transition, TransitionId, class, counts_a_turn,
-    row,
+    Asked, Effect, InputClass, InputKind, Record, Source, Transition, TransitionId, class,
+    counts_a_turn, effects_flat, row,
 };
 use super::view::{
     APPROVED, DONE, IssueView, ItemState, SPECIFIED, entry_checklist_missing, view_of,
@@ -49,13 +51,14 @@ use crate::ledger::encode::Last;
 use crate::naming::branch::branch_name;
 use crate::{Error, ErrorReport, Pointer, Reason};
 
-/// The rows that `decide` builds (task T6a); the others come with T6b to T7c.
+/// The rows that `decide` builds (tasks T6a and T6b); the others come with T7a to T7c.
 pub const BUILT: &[TransitionId] = &[
     TransitionId::I0,
     TransitionId::I1,
     TransitionId::I2,
     TransitionId::I3,
     TransitionId::I4,
+    TransitionId::I46,
 ];
 
 /// The steps whose `step_started` names a verifier (the contract of `step_started`; R49, R81);
@@ -533,12 +536,28 @@ fn build(
     taken: &Transition,
     at: &Timestamp,
 ) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
-    let mut drafts: Vec<serde_json::Map<String, Value>> = Vec::new();
-    drafts_of(context, taken, taken.records, at, &mut drafts)?;
-    let mut current = context.state.clone();
-    let mut out = Vec::with_capacity(drafts.len());
-    for draft in drafts {
-        let last = current.last.as_ref().map(|l| Last {
+    let mut sink = Sink {
+        state: context.state.clone(),
+        events: Vec::new(),
+    };
+    record(context, taken, taken.records, at, &mut sink)?;
+    Ok(sink.events)
+}
+
+/// The events of a row as they are built: each draft is finished from the last event and applied
+/// before the next is built, so that an event can name an earlier one (R1; plan, Order inside
+/// `decide`, step 5).
+struct Sink {
+    /// The state after the events built so far.
+    state: State,
+    /// The events built so far, in order.
+    events: Vec<Event<EventPayload>>,
+}
+
+impl Sink {
+    /// Finishes `draft` from the last event, applies it and keeps it.
+    fn push(&mut self, draft: serde_json::Map<String, Value>) -> Result<(), Box<ErrorReport>> {
+        let last = self.state.last.as_ref().map(|l| Last {
             seq: l.seq,
             hash: l.hash.clone(),
         });
@@ -546,39 +565,52 @@ fn build(
         let Some(event) = one.pop() else {
             return Err(internal("A finished draft gave no event."));
         };
-        current = apply(current, &event);
-        out.push(event);
+        self.state = apply(std::mem::take(&mut self.state), &event);
+        self.events.push(event);
+        Ok(())
     }
-    Ok(out)
+
+    /// The gate of the latest `gate_opened` of the row, which its `issue_blocked` names.
+    fn opened_gate(&self) -> Option<wayloop_schemas::hash::GateRef> {
+        self.events
+            .iter()
+            .rev()
+            .find(|e| e.kind == GateOpened::KIND)
+            .map(|e| wayloop_schemas::hash::GateRef::new(e.hash.clone()))
+    }
 }
 
-/// The drafts of `records`, entries of the column Recorded of `taken`, in order: an event, the
+/// The events of `records`, entries of the column Recorded of `taken`, in order: an event, the
 /// artifact transitions of R43, and the records under a clause of the table when the clause holds
 /// on the views before the row.
-fn drafts_of(
+fn record(
     context: &Context<'_>,
     taken: &Transition,
     records: &[Record],
     at: &Timestamp,
-    drafts: &mut Vec<serde_json::Map<String, Value>>,
+    sink: &mut Sink,
 ) -> Result<(), Box<ErrorReport>> {
-    for record in records {
-        if let Record::Event(kind) = record {
-            drafts.extend(event_of(context, taken, kind, at)?);
-        } else if *record == Record::ArtifactTransitions {
-            drafts.extend(artifact_transitions(context, taken.id, at));
-        } else if let Record::If(clause, inner) = record {
+    for entry in records {
+        if let Record::Event(kind) = entry {
+            for draft in event_of(context, taken, kind, at, sink)? {
+                sink.push(draft)?;
+            }
+        } else if *entry == Record::ArtifactTransitions {
+            for draft in artifact_transitions(context, taken.id, at) {
+                sink.push(draft)?;
+            }
+        } else if let Record::If(clause, inner) = entry {
             if clause.holds(
                 context.source,
                 context.on,
                 &context.view,
                 &context.input_view,
             ) {
-                drafts_of(context, taken, inner, at, drafts)?;
+                record(context, taken, inner, at, sink)?;
             }
         } else {
             return Err(internal(&format!(
-                "The record {record:?} of the row {} is built by a later task.",
+                "The record {entry:?} of the row {} is built by a later task.",
                 taken.id.id()
             )));
         }
@@ -604,12 +636,13 @@ fn draft<P: Payload + serde::Serialize>(
     )
 }
 
-/// The drafts of the event of `kind` that the row `taken` records.
+/// The drafts of the event of `kind` that the row `taken` records, after the events of `sink`.
 fn event_of(
     context: &Context<'_>,
     taken: &Transition,
     kind: &EventKind,
     at: &Timestamp,
+    sink: &Sink,
 ) -> Result<Vec<serde_json::Map<String, Value>>, Box<ErrorReport>> {
     let input = context.input;
     if *kind == CheckoutAcquired::KIND {
@@ -636,14 +669,96 @@ fn event_of(
         let Some(reason) = reason else {
             return Err(internal("A row records issue_blocked without a hold."));
         };
-        let blocked = IssueBlocked { reason, gate: None };
+        // A hold `question` names the gate of the question that the row opened before it.
+        let gate = if reason == HoldReason::Question {
+            let Some(gate) = sink.opened_gate() else {
+                return Err(internal("A row holds a question it did not open."));
+            };
+            Some(gate)
+        } else {
+            None
+        };
+        let blocked = IssueBlocked { reason, gate };
         return Ok(vec![draft(context, &engine_actor(), at, &blocked)]);
+    }
+    if *kind == GateOpened::KIND {
+        let opened = gate_opened(context, taken)?;
+        return Ok(vec![draft(context, &engine_actor(), at, &opened)]);
     }
     Err(internal(&format!(
         "The event {} of the row {} is built by a later task.",
         kind.id(),
         taken.id.id()
     )))
+}
+
+/// `gate_opened` of the question that the row `taken` asks (column To, `Effect::Question`).
+fn gate_opened(context: &Context<'_>, taken: &Transition) -> Result<GateOpened, Box<ErrorReport>> {
+    let asked = effects_flat(taken.effects).into_iter().find_map(|e| {
+        if let Effect::Question(asked) = e {
+            Some(asked)
+        } else {
+            None
+        }
+    });
+    let question = match asked {
+        Some(Asked::NoCoverageUnit) => no_coverage_unit(context),
+        Some(other) => {
+            return Err(internal(&format!(
+                "The question {other:?} of the row {} is built by a later task.",
+                taken.id.id()
+            )));
+        }
+        None => return Err(internal("A row records gate_opened without a question.")),
+    };
+    Ok(GateOpened {
+        kind: GateKind::Question,
+        subject: None,
+        question: Some(question),
+        proposal: None,
+        configuration: None,
+    })
+}
+
+/// The question of I46 (R49): the task has no coverage unit, so `review` has nothing to vote on.
+/// It names the requirements the task cites, none of which gives a unit (section Review by risk
+/// tier: no requirement cited, a requirement without acceptance criteria, or a specification
+/// without `coverage_planned`). Free text: an approver's answer is the acknowledgement.
+fn no_coverage_unit(context: &Context<'_>) -> Question {
+    let cited: Vec<String> = task_of(context)
+        .and_then(|t| t.specification.as_ref())
+        .into_iter()
+        .flatten()
+        .flat_map(|c| {
+            let spec = c.spec.as_str();
+            if c.requirements.is_empty() {
+                vec![spec.to_owned()]
+            } else {
+                c.requirements
+                    .iter()
+                    .map(|r| format!("{spec}/{}", r.as_str()))
+                    .collect()
+            }
+        })
+        .collect();
+    let named = if cited.is_empty() {
+        "it cites no requirement".to_owned()
+    } else {
+        format!("no coverage unit is planned for {}", cited.join(", "))
+    };
+    Question {
+        category: QuestionCategory::NeedsValidation,
+        text: wayloop_schemas::value::Text::new(format!(
+            "The task of this issue has no coverage unit, so review has no unit to vote on: \
+             {named}. Answer to acknowledge that the task has no coverage unit; the issue then \
+             moves to pull_request (R49)."
+        )),
+        options: Vec::new(),
+        recommendation: None,
+        redo_turns: None,
+        lane: None,
+        paths: None,
+    }
 }
 
 /// `checkout_acquired` of a claim (R20, section Names of a checkout): the holder and the executor

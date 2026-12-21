@@ -26,7 +26,7 @@ use super::{
 /// The ledger of an area of `tier` with the issue at `review`, its `reanalysis` dispatched and
 /// completed (one turn), and `verified_head` at a commit whose changed paths are recorded, so
 /// that a dispatch of `review` passes `head_not_observed`.
-fn at_review(tier: RiskTier, limits: &[(LimitKey, u64)]) -> Ledger {
+pub(crate) fn at_review(tier: RiskTier, limits: &[(LimitKey, u64)]) -> Ledger {
     let mut c = configuration(limits);
     c.policy.areas = vec![
         serde_json::from_value(json!({"name": "core", "paths": ["src/"], "tier": tier})).unwrap(),
@@ -155,4 +155,28 @@ fn ac79_a_review_covered_by_the_reserve_starts_at_the_limit_of_turns() {
     assert!(!issue.holds.keys().any(|(r, _)| *r == HoldReason::TurnLimit));
     // Its turn is still counted (section Limits and budgets, Units).
     assert_eq!(issue.turns, 2);
+}
+
+#[test]
+fn ac78_a_review_of_a_task_without_a_coverage_unit_asks_the_question_of_i46() {
+    let mut ledger = at_review(RiskTier::Substantial, &[(LimitKey::TurnsPerIssue, 1)]);
+    ledger.state.plan.units.clear();
+    let input = review(&mut ledger, Lens::Proof, "agent-7");
+    // I46 has priority over I4 (second counter-review check N-S1), and over I3.
+    assert_eq!(selected(&ledger, &input), [TransitionId::I46]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["gate_opened", "issue_blocked"]);
+    let opened = payload(&events[0]);
+    assert_eq!(opened["kind"], "question");
+    assert_eq!(opened["question"]["category"], "needs_validation");
+    assert_eq!(opened["question"]["options"], json!([]));
+    let text = opened["question"]["text"].as_str().unwrap();
+    assert!(text.contains("SPEC-0003/R1") && text.contains("SPEC-0001/R2"));
+    let blocked = payload(&events[1]);
+    assert_eq!(blocked["reason"], "question");
+    assert_eq!(blocked["gate"], json!(events[0].hash));
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert!(issue.stage.dispatch().is_none());
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::Review));
+    assert!(issue.holds.keys().any(|(r, _)| *r == HoldReason::Question));
 }

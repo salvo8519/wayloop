@@ -30,6 +30,7 @@ use wayloop_schemas::value::{ActorId, IssueNumber};
 
 use super::super::apply::apply;
 use super::super::config::LimitKey;
+use super::super::decide::tests::steps::at_review;
 use super::super::decide::tests::{
     ISSUE, Ledger, SESSION_A, SESSION_B, at, at_counter_review, claim, command, number, ready,
     recorded_observation, release,
@@ -77,6 +78,9 @@ fn seeds() -> Vec<Seed> {
     }
     release(&mut released);
     released.session(SESSION_B, "agent-2", "codex");
+    // An issue at `review` whose task lost its coverage units after the claim (I46, AC103).
+    let mut without_units = at_review(wayloop_schemas::state::RiskTier::Substantial, &[]);
+    without_units.state.plan.units.clear();
     vec![
         Seed {
             ledger: ready(),
@@ -92,6 +96,10 @@ fn seeds() -> Vec<Seed> {
         },
         Seed {
             ledger: at_counter_review(&[(LimitKey::TurnsPerIssue, 1)]),
+            session: SESSION_A,
+        },
+        Seed {
+            ledger: without_units,
             session: SESSION_A,
         },
     ]
@@ -115,9 +123,20 @@ fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input>
                 }
                 Some(_) | None => None,
             };
+            // The lens that R49 expects of a dispatch of `review` (R8, R11), which the action of
+            // the explorer takes as given.
+            let lens = (view.step == Some(IssueStep::Review))
+                .then(|| {
+                    let n = number(ISSUE);
+                    let issue = ledger.state.issues.get(&n)?;
+                    let tier = super::super::view::tiers(&ledger.state, n, issue).1;
+                    super::super::view::expected_lens(tier, issue.lenses_completed)
+                })
+                .flatten();
             let request = Request {
                 step: view.step,
                 verifier,
+                lens,
                 ..Request::default()
             };
             Some(command(ledger, *name, session, request))
@@ -408,7 +427,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // distinct states expanded, the inputs compared and the refusals among them.
     assert_eq!(
         (report.states, report.checked, report.refusals),
-        (8, 47, 10)
+        (10, 59, 13)
     );
 }
 
@@ -429,6 +448,29 @@ fn drops_the_last_event(
 fn the_conformance_fails_on_a_planted_defect() {
     let report = conform(drops_the_last_event, DEPTH);
     assert_ne!(report.failures, Vec::<String>::new());
+}
+
+/// `decide` with a planted defect: a question is opened without the hold that waits on it.
+fn opens_a_question_without_its_hold(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Result<Vec<Event<EventPayload>>, Box<ErrorReport>> {
+    let mut events = decide(state, input, at)?;
+    let blocked =
+        <wayloop_schemas::event::machine::IssueBlocked as wayloop_schemas::event::Payload>::KIND;
+    events.retain(|e| e.kind != blocked);
+    Ok(events)
+}
+
+#[test]
+fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
+    let report = conform(opens_a_question_without_its_hold, DEPTH);
+    assert!(
+        report.failures.iter().any(|f| f.starts_with("I46")),
+        "{:?}",
+        report.failures
+    );
 }
 
 #[test]
@@ -658,34 +700,99 @@ struct Breadth {
 /// The conformance on the worlds of the breadth-first search of the explorer, to `depth`, under
 /// every configuration of plan rule 10: each world is realised as a state of the engine, and every
 /// action of its environment whose row is built, or that a command the table refuses, is checked.
-fn breadth(depth: u32) -> Breadth {
+fn breadth(depth: u32, later_depth: u32) -> Breadth {
     let mut out = Breadth::default();
     for configuration in super::search::Configuration::all() {
         let base = base(&configuration);
         out.geneses += 1;
         let initial = configuration.initial();
-        let mut seen: BTreeSet<World> = BTreeSet::from([initial.clone()]);
-        let mut frontier = vec![initial];
-        for level in 0..=depth {
-            let mut next = Vec::new();
-            for world in frontier {
-                out.worlds += 1;
-                let all = actions(&world, Defect::None);
-                if level < depth {
-                    for action in &all {
-                        for s in super::search::successors(&world, action, Defect::None) {
-                            if seen.insert(s.world.clone()) {
-                                next.push(s.world);
-                            }
-                        }
-                    }
-                }
-                check_world(&base, &world, &all, &mut out);
+        let mut seen: BTreeSet<World> = BTreeSet::new();
+        let mut seeds = vec![(initial, depth)];
+        seeds.extend(
+            later_seeds(configuration)
+                .into_iter()
+                .map(|w| (w, later_depth)),
+        );
+        for (seed, depth) in seeds {
+            if seen.insert(seed.clone()) {
+                search_from(&base, seed, depth, &mut seen, &mut out);
             }
-            frontier = next;
         }
     }
     out
+}
+
+/// The steps from which the breadth search also starts, so that their rows are reached within
+/// the budget of the search: `claim` to `review` take more than its depth from `open`.
+const LATER_STEPS: [IssueStep; 1] = [IssueStep::Review];
+
+/// The worlds of `configuration` at each of [`LATER_STEPS`], as the explorer reaches them: checked
+/// out, no dispatch, `verify` passed at H1, pushed, with the changed paths observed and reported
+/// there, and the declared items checked by the agent of the explorer at the step that checks
+/// their phase, those that `verify` confirms confirmed once the issue is past `verify`.
+fn later_seeds(configuration: super::search::Configuration) -> Vec<World> {
+    use super::super::checklist::confirmation;
+    use super::super::view::ItemState;
+    use super::model::{AGENT, H1, checked_at};
+    LATER_STEPS
+        .iter()
+        .map(|step| {
+            let mut world = configuration.initial();
+            let state = wayloop_schemas::state::IssueState::Step(*step);
+            let v = &mut world.model;
+            v.state = state;
+            v.checked_out = true;
+            v.verified_head = Some(H1);
+            v.changed_paths_at = Some(H1);
+            for item in &mut v.items {
+                let Some(at) = checked_at(item.phase, state).filter(|at| *at < *step) else {
+                    continue;
+                };
+                let by_verify = confirmation(item.kind, item.phase)
+                    .is_some_and(|c| c.at.contains(&TransitionId::I10));
+                item.state = if by_verify && *step > IssueStep::Verify {
+                    ItemState::Confirmed
+                } else {
+                    ItemState::Checked
+                };
+                item.checked_by = Some(AGENT);
+                item.checked_at = Some(at);
+            }
+            world.remote = Some(H1);
+            world.reported = [None, Some(H1)];
+            world
+        })
+        .collect()
+}
+
+/// The breadth-first search of the conformance from `seed` to `depth`, each world once across the
+/// seeds of its configuration.
+fn search_from(
+    base: &Ledger,
+    seed: World,
+    depth: u32,
+    visited: &mut BTreeSet<World>,
+    out: &mut Breadth,
+) {
+    let mut frontier = vec![seed];
+    for level in 0..=depth {
+        let mut next = Vec::new();
+        for world in frontier {
+            out.worlds += 1;
+            let all = actions(&world, Defect::None);
+            if level < depth {
+                for action in &all {
+                    for s in super::search::successors(&world, action, Defect::None) {
+                        if visited.insert(s.world.clone()) {
+                            next.push(s.world);
+                        }
+                    }
+                }
+            }
+            check_world(base, &world, &all, out);
+        }
+        frontier = next;
+    }
 }
 
 /// The checks of one world: realised, then every action whose outcome the built rows decide.
@@ -756,10 +863,13 @@ fn first_difference(a: &IssueView, b: &IssueView) -> &'static str {
 /// about a minute in a release build (`uv run just explore`).
 const BREADTH_DEPTH: u32 = 8;
 
+/// The depth of the search from each of the later seeds.
+const LATER_DEPTH: u32 = 4;
+
 #[test]
 #[ignore = "the search of every configuration runs in a release build: uv run just explore"]
 fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
-    let found = breadth(BREADTH_DEPTH);
+    let found = breadth(BREADTH_DEPTH, LATER_DEPTH);
     assert_eq!(found.report.failures, Vec::<String>::new());
     let built: BTreeSet<TransitionId> = BUILT.iter().copied().collect();
     assert_eq!(found.report.rows, built, "every built row is taken");
@@ -773,14 +883,15 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
             found.claims_by_r73,
             format!("{:?}", found.unrealisable),
         ),
-        // Measured on 2026-12-20: 34.5 seconds in a release build at depth 8, 74.6 at depth 9.
+        // Measured on 2026-12-20: 34.5 seconds in a release build at depth 8, 74.6 at depth 9;
+        // on 2026-12-21, with the later seeds at depth 4 (T6b): 32.4 seconds.
         (
             32,
-            145_184,
-            145_184,
-            1_435_120,
-            200_832,
-            70_240,
+            168_648,
+            168_648,
+            1_661_440,
+            234_856,
+            76_456,
             "{}".to_owned()
         ),
     );
