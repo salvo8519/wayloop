@@ -450,7 +450,7 @@ fn r21_a_result_of_another_dispatch_is_refused_with_dispatch_stale() {
     assert_eq!(errors[0]["pointer"], "/dispatch");
     assert_eq!(errors[0]["expected"], json!([started.hash]));
     // A result that carries no call records nothing.
-    assert!(decide(&ledger.state, &input, &at()).events.is_empty());
+    assert_eq!(decide(&ledger.state, &input, &at()).events.len(), 0);
     assert_eq!(ledger.state, before);
 }
 
