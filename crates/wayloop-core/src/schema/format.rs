@@ -10,6 +10,7 @@ use wayloop_schemas::event::checklist::{ITEM_PREFIX, ItemId};
 use wayloop_schemas::hash::{CommitSha, Sha256, is_lower_hex};
 // The written forms of numbers are shared with the reading of the contract types, so that the
 // format checker and the types read one rule (ADR 0030).
+use wayloop_schemas::config::VARIABLE_PREFIX;
 use wayloop_schemas::number::{all_digits, is_counter, is_sequence};
 use wayloop_schemas::time::{Fraction, Timestamp, is_date, is_utc_date_time};
 use wayloop_schemas::value::{
@@ -74,6 +75,8 @@ enum Shape {
     Uuid,
     /// A version of Semantic Versioning 2.0.0.
     SemanticVersion,
+    /// A text that starts with a fixed prefix.
+    Prefix(&'static str),
     /// A value of one of the formats, or the word when one is given: a composed format of
     /// [`Format::alternatives`].
     OneOf(&'static [Format], Option<&'static str>),
@@ -116,6 +119,7 @@ const fn shape(format: Format) -> Shape {
         Format::Currency => Shape::Currency,
         Format::Uuid => Shape::Uuid,
         Format::SemanticVersion => Shape::SemanticVersion,
+        Format::WayloopVariable => Shape::Prefix(VARIABLE_PREFIX),
         Format::ArtifactId => Shape::OneOf(Format::ArtifactId.alternatives(), None),
         Format::SubjectId => Shape::OneOf(
             Format::SubjectId.alternatives(),
@@ -290,6 +294,7 @@ impl Shape {
             }
             Shape::Uuid => is_uuid(text),
             Shape::SemanticVersion => is_semantic_version(text),
+            Shape::Prefix(prefix) => text.starts_with(prefix),
             Shape::OneOf(formats, word) => {
                 word == Some(text) || formats.iter().any(|format| accepts(*format, text))
             }
@@ -309,6 +314,8 @@ impl Shape {
             | Shape::Currency
             | Shape::Uuid
             | Shape::SemanticVersion => None,
+            // The name of a variable is written in upper case (R35).
+            Shape::Prefix(_) => Some(text.to_ascii_uppercase()),
             Shape::LanguageTag => Some(text.replace('_', "-")),
             // One spelling of a person: `@` and the user name in lower case.
             Shape::TrackerHandle => Some(format!(

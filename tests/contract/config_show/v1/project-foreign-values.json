@@ -1,0 +1,65 @@
+{
+  "description": "Values without a JSON form, a TOML date and a nan, are refused with config_schema and the reason type at their pointers, with their lines.",
+  "covers": [
+    "SPEC-0004 R34",
+    "SPEC-0004 AC32"
+  ],
+  "input": {
+    "project": {
+      "format": "document",
+      "document": {
+        "budgets": {},
+        "limits": {
+          "attempts": 3
+        }
+      },
+      "lines": {
+        "/budgets": 4,
+        "/budgets/sprint": 5,
+        "/limits": 1,
+        "/limits/attempts": 2,
+        "/limits/lease_minutes": 3
+      },
+      "foreign_values": [
+        {
+          "pointer": "/limits/lease_minutes",
+          "toml_type": "local_date"
+        },
+        {
+          "pointer": "/budgets/sprint",
+          "toml_type": "float"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/errors/0/code": "config_schema",
+      "/error/errors/0/reason": "type",
+      "/error/errors/0/pointer": "/project/document/limits/lease_minutes",
+      "/error/errors/1/code": "config_schema",
+      "/error/errors/1/reason": "type",
+      "/error/errors/1/pointer": "/project/document/budgets/sprint",
+      "/error/errors/0/source": {
+        "file": "wayloop.toml",
+        "line": 3
+      },
+      "/error/errors/1/source": {
+        "file": "wayloop.toml",
+        "line": 5
+      },
+      "/meta/input_hash": "b54abe31b94d500cd0578156568e7b2a0bef15d51587fc338a73b37e29c59dbf"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 2
+    }
+  }
+}

@@ -111,6 +111,9 @@ crate::closed_enum! {
         /// or `<spec>/R<k>/AC<k>`, one of its acceptance criteria, a `coverage-unit` (SPEC-0002,
         /// table Evidence kinds; #393).
         RequirementRef = "requirement-ref",
+        /// The name of an environment variable of the configuration: `WAYLOOP_` and any
+        /// further characters (SPEC-0004 R35).
+        WayloopVariable = "wayloop-variable",
     }
 }
 
@@ -250,6 +253,7 @@ mod tests {
             Format::SubjectId => 35,
             Format::ItemId => 36,
             Format::RequirementRef => 37,
+            Format::WayloopVariable => 38,
         }
     }
 
@@ -307,6 +311,7 @@ mod tests {
                 "subject-id",
                 "item-id",
                 "requirement-ref",
+                "wayloop-variable",
             ]
         );
         for unknown in ["email", "uint32", "", "Date"] {

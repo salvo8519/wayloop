@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "config/user/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "81afdd12cfcd52c49a4415790e6f567424e6a0dd2b1540981af5b8a9a71fa7c2"
+    }
+  }
+}

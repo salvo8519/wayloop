@@ -1,0 +1,43 @@
+{
+  "description": "Variables of a section key, of the key name of the section project and of the root key approvers each give their key with the source environment, a list read as JSON text and a string as the text itself.",
+  "covers": [
+    "SPEC-0004 R35",
+    "SPEC-0004 AC33"
+  ],
+  "input": {
+    "environment": {
+      "WAYLOOP_APPROVERS": "[\"@alice\"]",
+      "WAYLOOP_LIMITS_TURNS_PER_ISSUE": "30",
+      "WAYLOOP_PROJECT_NAME": "demo"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/data/values/0/key": "approvers",
+      "/data/values/0/value": [
+        "@alice"
+      ],
+      "/data/values/0/source": "environment",
+      "/data/values/14/key": "limits.turns_per_issue",
+      "/data/values/14/value": 30,
+      "/data/values/14/source": "environment",
+      "/data/values/20/key": "project.name",
+      "/data/values/20/value": "demo",
+      "/data/values/20/source": "environment",
+      "/meta/input_hash": "023e35f09be9709a03fc3fc6b6db0f53ead4ef3524270b32db72a6d0b61e1028"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/values": 21,
+      "/data/unset": 10,
+      "/diagnostics/warnings": 0
+    }
+  }
+}

@@ -1,4 +1,4 @@
-# Error codes of the ledger and the state machine
+# Error codes of the ledger, the state machine and the configuration
 
 Some codes of the error report of
 [ADR 0009](../project/adr/0009-contract-guidelines.md) (C3) are carried by an event of the
@@ -120,3 +120,27 @@ What each event records of an error:
 The result of the step `pull_request` requires its head, `head_sha`, in its contract
 `schemas/results/pull_request/`: a result without it does not validate against the schema of its
 step.
+
+## Codes of the configuration
+
+`wayloop config show` resolves the configuration from its layers: the flags, the environment,
+the user file, the project file `wayloop.toml` and the defaults (SPEC-0004 R33 to R36). The
+errors of a layer point into the layers, as `/project/document/limit` or
+`/environment/WAYLOOP_LIMITS_ATTEMPTS`; an error of the project file carries `source` `{file:
+"wayloop.toml", line}`, and an error of the user file or of the environment carries no `source`.
+No value of a variable or of a flag appears in any field of an error, `found` included: an error
+at `/environment/<name>` or `/flags/<i>/value` keeps its pointer and `expected`, has a fixed
+message and no `found` (#56, decided by the maintainer on 2026-12-20). The name of every
+variable of the environment layer starts with `WAYLOOP_` (the named format `wayloop-variable`):
+another name is refused as the input of `config show`, with `command_input` and the reason
+`syntax`. A limit or a budget below its minimum is `limit_range`, as above. An absolute minimum
+is checked on every layer that gives a value, even one a higher layer replaces, so that one
+reviewed file gives the same result on every machine; the minimum of a budget of the ledger that
+depends on another budget is checked on the value in force.
+
+| Code | Reason | Severity | Pointer | Meaning |
+| --- | --- | --- | --- | --- |
+| `config_schema` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range` | error | The refused value | A layer breaks its schema: a file that did not parse (`syntax`, at the entry, with its line) or is beyond a bound of size (`length`, without a line); a key `<name>_env` whose variable starts with `WAYLOOP_` (`syntax`); an environment or flags layer beyond 8 MiB counted bytes (`length`, at `/environment` or `/flags`); an unknown section, key or flag key (`unknown_field`, the closest name in `fix`); a value of another type, a TOML date or time and a value without a JSON form included, or a text that does not read as the type of its key (`type`); an output budget below 256 size tokens (`range`); a key given twice in the flags (`duplicate`, at the key of the second) |
+| `config_not_personal` | `conflict` | error | The key | The user file sets a key of the project, at the root or in a section; no `fix` |
+| `config_variable_unknown` | `unknown_field` | warning | `/environment/<name>` | A variable that starts with `WAYLOOP_` names no key; `fix` is the closest name, and the value is never quoted |
+| `user_config_absent` | `missing` | warning | `/user` | The channel found no place for the user file and passed the user layer as absent; the message names the missing variables |

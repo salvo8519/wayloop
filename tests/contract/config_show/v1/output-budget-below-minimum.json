@@ -1,0 +1,37 @@
+{
+  "description": "An output budget below MIN_OUTPUT_BUDGET in a layer is refused with config_schema and the reason range at the pointer of that layer.",
+  "covers": [
+    "SPEC-0004 R27",
+    "SPEC-0004 R40"
+  ],
+  "input": {
+    "user": {
+      "format": "document",
+      "document": {
+        "channel": {
+          "output_budget_tokens": 100
+        }
+      }
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "config_schema",
+      "/error/reason": "range",
+      "/error/pointer": "/user/document/channel/output_budget_tokens",
+      "/meta/input_hash": "a740d4feca8b10960e5b3a2659cf55558c8fa7af582a22c72b78114715da7344"
+    },
+    "absent": [
+      "/data",
+      "/error/source"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "description": "A limit below its minimum given by a flag is refused with limit_range and the reason range at the value of the flag, with no found: no value of a flag appears in any field of an error.",
+  "covers": [
+    "SPEC-0004 R35",
+    "SPEC-0004 R39",
+    "SPEC-0004 AC43"
+  ],
+  "input": {
+    "flags": [
+      {
+        "key": "limits.turns_per_issue",
+        "value": "0"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/errors/0/code": "limit_range",
+      "/error/errors/0/reason": "range",
+      "/error/errors/0/pointer": "/flags/0/value",
+      "/meta/input_hash": "56c4741ff612180482b922f89631c6c035097f1c98bc019766bf5fc226118753"
+    },
+    "absent": [
+      "/data",
+      "/error/found",
+      "/error/errors/0/found"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

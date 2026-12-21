@@ -1,0 +1,58 @@
+{
+  "description": "Project keys in the user file, at the root, in a section and the section project, are each refused with config_not_personal, the reason conflict, their pointer, no fix and no source.",
+  "covers": [
+    "SPEC-0004 R7",
+    "SPEC-0004 R34",
+    "SPEC-0004 AC8",
+    "SPEC-0004 AC32"
+  ],
+  "input": {
+    "user": {
+      "format": "document",
+      "document": {
+        "approvers": [
+          "@alice"
+        ],
+        "channel": {
+          "read_only": true
+        },
+        "limits": {
+          "attempts": 2
+        },
+        "project": {
+          "name": "demo"
+        }
+      }
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/errors/0/code": "config_not_personal",
+      "/error/errors/0/reason": "conflict",
+      "/error/errors/0/pointer": "/user/document/approvers",
+      "/error/errors/1/code": "config_not_personal",
+      "/error/errors/1/reason": "conflict",
+      "/error/errors/1/pointer": "/user/document/limits",
+      "/error/errors/2/code": "config_not_personal",
+      "/error/errors/2/reason": "conflict",
+      "/error/errors/2/pointer": "/user/document/project",
+      "/error/errors_omitted": 0,
+      "/meta/input_hash": "871dc11f344703339d257d69c2a5cb310ac81f4d30f0a6d1937716e595a5b76a"
+    },
+    "absent": [
+      "/data",
+      "/error/errors/0/fix",
+      "/error/errors/0/source",
+      "/error/errors/1/fix",
+      "/error/errors/2/fix"
+    ],
+    "lengths": {
+      "/error/errors": 3
+    }
+  }
+}

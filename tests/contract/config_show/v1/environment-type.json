@@ -1,0 +1,32 @@
+{
+  "description": "A variable whose text does not read as the type of its key is refused with config_schema and the reason type at the variable, without quoting its value.",
+  "covers": [
+    "SPEC-0004 R35",
+    "SPEC-0004 AC33"
+  ],
+  "input": {
+    "environment": {
+      "WAYLOOP_LIMITS_TURNS_PER_ISSUE": "abc"
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "config_schema",
+      "/error/reason": "type",
+      "/error/pointer": "/environment/WAYLOOP_LIMITS_TURNS_PER_ISSUE",
+      "/error/errors_omitted": 0,
+      "/meta/input_hash": "27a25676c5abe850a05f29af0ac695bef9e2ddf015277788d07d5f9ab91ec53e"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

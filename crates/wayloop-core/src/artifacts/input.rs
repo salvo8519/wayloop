@@ -30,6 +30,7 @@ use wayloop_schemas::validate::{
 };
 use wayloop_schemas::value::{IssueNumber, Line, MilestoneId, MilestoneNumber, ProjectPath};
 
+use crate::artifacts::locations::MAX_NESTING;
 use crate::command::COMMAND_INPUT;
 use crate::envelope::without_nulls;
 use crate::{Error, Pointer, Reason, Source};
@@ -394,12 +395,6 @@ impl Entry {
     }
 
     fn line_of(&self, pointer: &str) -> Option<Line> {
-        let mut current = pointer;
-        loop {
-            if let Some(line) = self.lines.get(current) {
-                return Some(*line);
-            }
-            current = current.rfind('/').and_then(|end| current.get(..end))?;
-        }
+        wayloop_schemas::validate::line_of(&self.lines, pointer, MAX_NESTING)
     }
 }

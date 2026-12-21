@@ -1,0 +1,50 @@
+{
+  "$defs": {
+    "ChannelSection": {
+      "additionalProperties": false,
+      "description": "The section `channel`, the settings of the channel that the context of a call overrides (R36).",
+      "properties": {
+        "output_budget_tokens": {
+          "description": "The output budget, in size tokens; the engine checks its minimum, not the schema (R27).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "read_only": {
+          "description": "Whether read-only mode is in force (R25).",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "EmptySection": {
+      "additionalProperties": false,
+      "description": "A section whose owner specification is not approved: it has no member in version 1 and gains its members additively with that specification.",
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "$id": "https://salvo8519.github.io/wayloop/schemas/config/user/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The configuration of a project: the sections of section Configuration of SPEC-0004 and the root key `approvers`. Every member is optional: a key not given takes the value of a lower layer, or its default, or is unset (R36).",
+  "properties": {
+    "channel": {
+      "$ref": "#/$defs/ChannelSection",
+      "description": "The settings of the channel: a personal section."
+    },
+    "executors": {
+      "$ref": "#/$defs/EmptySection",
+      "description": "The executors (SPEC-0008): a personal section with no member in version 1."
+    },
+    "notifications": {
+      "$ref": "#/$defs/EmptySection",
+      "description": "The notifications (SPEC-0007): a personal section with no member in version 1."
+    },
+    "routing": {
+      "$ref": "#/$defs/EmptySection",
+      "description": "The routing of the executors (SPEC-0008): a personal section with no member in version 1."
+    }
+  },
+  "title": "UserConfiguration",
+  "type": "object"
+}

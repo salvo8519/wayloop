@@ -1,0 +1,33 @@
+{
+  "description": "A limit below its minimum given by a variable is refused with limit_range and the reason range at the variable, with no found: no value of a variable appears in any field of an error.",
+  "covers": [
+    "SPEC-0004 R35",
+    "SPEC-0004 AC43"
+  ],
+  "input": {
+    "environment": {
+      "WAYLOOP_LIMITS_ATTEMPTS": "0"
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/errors/0/code": "limit_range",
+      "/error/errors/0/reason": "range",
+      "/error/errors/0/pointer": "/environment/WAYLOOP_LIMITS_ATTEMPTS",
+      "/meta/input_hash": "3f6be25a5d5f5834d3883191c2b3e2713ec2c0ab7004b201c2471e0671039375"
+    },
+    "absent": [
+      "/data",
+      "/error/found",
+      "/error/errors/0/found"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

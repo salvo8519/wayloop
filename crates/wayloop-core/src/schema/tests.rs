@@ -168,6 +168,7 @@ fn oracle_ledger_format(name: &str, text: &str) -> Option<bool> {
             })
             .is_match(text)
         }
+        "wayloop-variable" => text.starts_with("WAYLOOP_"),
         "semantic-version" => {
             // The regular expression that semver.org suggests for Semantic Versioning 2.0.0.
             static SEMVER: OnceLock<Regex> = OnceLock::new();
@@ -1048,7 +1049,18 @@ fn every_named_format_is_known_to_the_interpreter_and_to_the_oracle() {
 }
 
 /// Accepted and refused examples of each named format.
-const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 38] = [
+const FORMAT_EXAMPLES: [(&str, &[&str], &[&str]); 39] = [
+    (
+        "wayloop-variable",
+        &["WAYLOOP_", "WAYLOOP_LIMITS_ATTEMPTS", "WAYLOOP_x"],
+        &[
+            "",
+            "WAYLOOP",
+            "wayloop_limits",
+            "MY_WAYLOOP_X",
+            " WAYLOOP_X",
+        ],
+    ),
     (
         "requirement-ref",
         &["0002/R70", "0002/R70/AC100", "12345/R1", "12345/R1/AC1"],

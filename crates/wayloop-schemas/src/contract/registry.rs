@@ -13,14 +13,15 @@
 use core::num::NonZeroU32;
 
 use super::events::{EVENT_COUNT, EVENTS};
+use super::{CONFIG_SHOW_OUTPUT, STEPS_OUTPUT, USER_CONFIGURATION_TYPE, VERSION_OUTPUT};
 use super::{Direction, ENVELOPE, Registered, VALIDATE_OUTPUT, joined, reread, schema_for};
-use super::{STEPS_OUTPUT, VERSION_OUTPUT};
 use crate::ENVELOPE_VERSION;
 use crate::artifact::{
     ArtifactKind, Brief, Change, CouncilReport, Epic, Gate, Handover, HandoverInput, Milestone,
     Specification, Story, Task,
 };
 use crate::commands::EmptyInput;
+use crate::config::{Configuration, Layers};
 use crate::input::{Commit, PullRequest};
 use crate::result::PullRequestResult;
 use crate::validate::{InputKind, ValidateInput};
@@ -34,6 +35,9 @@ crate::closed_enum! {
         Inputs = "inputs",
         /// The input of a command and its envelope with the data of the command.
         Commands = "commands",
+        /// A configuration file of a project: the project file and the user file (SPEC-0004,
+        /// section Configuration).
+        Config = "config",
         /// The envelope of every command, with data of any shape (ADR 0009 C1).
         Envelope = "envelope",
         /// A kind of ledger event: the header with the payload of the kind (SPEC-0003,
@@ -58,9 +62,12 @@ impl Area {
     pub const fn every_change_is_a_version(self) -> bool {
         match self {
             Area::Events | Area::Ledger => true,
-            Area::Artifacts | Area::Inputs | Area::Commands | Area::Envelope | Area::Results => {
-                false
-            }
+            Area::Artifacts
+            | Area::Inputs
+            | Area::Commands
+            | Area::Config
+            | Area::Envelope
+            | Area::Results => false,
         }
     }
 }
@@ -250,6 +257,11 @@ macro_rules! command {
 pub const VALIDATE: Contract =
     command!("validate", NonZeroU32::MIN, ValidateInput, VALIDATE_OUTPUT);
 
+/// The command `config show` (SPEC-0004, section config show): the layers of the
+/// configuration and the envelope with the effective configuration.
+pub const CONFIG_SHOW: Contract =
+    command!("config_show", NonZeroU32::MIN, Layers, CONFIG_SHOW_OUTPUT);
+
 /// The command `version` (SPEC-0004, section version and steps): the empty object and the
 /// envelope with the name of the engine.
 pub const VERSION: Contract = command!("version", NonZeroU32::MIN, EmptyInput, VERSION_OUTPUT);
@@ -257,6 +269,32 @@ pub const VERSION: Contract = command!("version", NonZeroU32::MIN, EmptyInput, V
 /// The command `steps` (SPEC-0004, section version and steps): the empty object and the
 /// envelope with the steps of the issue cycle.
 pub const STEPS: Contract = command!("steps", NonZeroU32::MIN, EmptyInput, STEPS_OUTPUT);
+
+/// The project file `wayloop.toml` (SPEC-0004, section Configuration; R34): every section and
+/// the root key `approvers`. It follows rule (B) of ADR 0030, as the area `inputs`.
+pub const CONFIG_PROJECT: Contract = Contract {
+    area: Area::Config,
+    name: "project",
+    version: NonZeroU32::MIN,
+    files: &[ContractFile {
+        part: Part::Schema,
+        direction: Direction::Input,
+        registered: registered!(Configuration),
+    }],
+};
+
+/// The user file (SPEC-0004, section Configuration; R34): the personal sections of the one type
+/// of the configuration, generated from it.
+pub const CONFIG_USER: Contract = Contract {
+    area: Area::Config,
+    name: "user",
+    version: NonZeroU32::MIN,
+    files: &[ContractFile {
+        part: Part::Schema,
+        direction: Direction::Input,
+        registered: USER_CONFIGURATION_TYPE,
+    }],
+};
 
 /// The envelope `envelope/result`: the envelope that wraps the result of every command, with
 /// data of any shape, at the version of `meta.envelope_version`. The output snapshot of each
@@ -312,15 +350,20 @@ const fn contracts_of<const N: usize>(entries: &[CommandEntry], fill: Contract) 
     all
 }
 
+/// The contracts of the area `config`, between the commands and `envelope/result`.
+const CONFIGURATION: [Contract; 2] = [CONFIG_PROJECT, CONFIG_USER];
+
 /// The contracts of [`CONTRACTS`] whose folders sort after `events/`.
 const AFTER_EVENTS: [Contract; 3] = [COMMIT, PULL_REQUEST, PULL_REQUEST_RESULT];
 
 /// Every contract, as an array.
-const ALL: [Contract; ARTIFACTS.len() + COMMANDS.len() + 1 + EVENT_COUNT + AFTER_EVENTS.len()] =
+const ALL: [Contract;
+    ARTIFACTS.len() + COMMANDS.len() + CONFIGURATION.len() + 1 + EVENT_COUNT + AFTER_EVENTS.len()] =
     joined(
         &[
             &ARTIFACTS,
             &COMMAND_CONTRACTS,
+            &CONFIGURATION,
             &[RESULT],
             &EVENTS,
             &AFTER_EVENTS,
@@ -433,6 +476,20 @@ pub fn case_path(id: &str, version: NonZeroU32, case: &str) -> String {
     format!("{id}/v{version}/{case}.json")
 }
 
+/// The command `config show` (SPEC-0004, section Commands).
+pub const CONFIG_SHOW_ENTRY: CommandEntry = CommandEntry {
+    contract: &CONFIG_SHOW,
+    reads_ledger: false,
+    changes: &[],
+    runs_loop: false,
+    pageable: None,
+    owner: "SPEC-0004",
+    person_only: false,
+    idempotent: true,
+    destructive: false,
+    status: CommandStatus::Preview,
+};
+
 /// The command `steps` (SPEC-0004, section Commands).
 pub const STEPS_ENTRY: CommandEntry = CommandEntry {
     contract: &STEPS,
@@ -485,6 +542,9 @@ macro_rules! __commands {
     ($callback:ident; $($args:tt)*) => {
         $crate::$callback! {
             $($args)*;
+            /// `config show`: the effective configuration with the source of every value
+            /// (SPEC-0004).
+            ConfigShow = $crate::contract::CONFIG_SHOW_ENTRY,
             /// `steps`: the steps of the issue cycle, in order (SPEC-0004).
             Steps = $crate::contract::STEPS_ENTRY,
             /// `validate`: checks a set of artifacts and inputs (SPEC-0001).
@@ -631,6 +691,7 @@ mod tests {
                 "artifacts",
                 "inputs",
                 "commands",
+                "config",
                 "envelope",
                 "events",
                 "ledger",
@@ -755,6 +816,19 @@ mod tests {
         assert_eq!(
             rows,
             [
+                (
+                    "config_show",
+                    1,
+                    false,
+                    &[][..],
+                    false,
+                    None,
+                    "SPEC-0004",
+                    false,
+                    true,
+                    false,
+                    Preview
+                ),
                 (
                     "steps",
                     1,

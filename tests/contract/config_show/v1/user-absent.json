@@ -1,0 +1,33 @@
+{
+  "description": "A user layer passed as absent with the reason no_home gives the warning user_config_absent at /user, and the command returns its data.",
+  "covers": [
+    "SPEC-0004 R36"
+  ],
+  "input": {
+    "user": {
+      "format": "absent",
+      "reason": "no_home"
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/diagnostics/warnings/0/code": "user_config_absent",
+      "/diagnostics/warnings/0/reason": "missing",
+      "/diagnostics/warnings/0/pointer": "/user",
+      "/meta/input_hash": "f03c743358a9327676325dc5a2ab48853bb4fd9eed79bcfefbc83b2c64481a52"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/values": 19,
+      "/data/unset": 12,
+      "/diagnostics/warnings": 1
+    }
+  }
+}

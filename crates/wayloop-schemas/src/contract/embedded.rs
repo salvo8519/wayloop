@@ -54,6 +54,14 @@ pub const EMBEDDED: &[Embedded] = &[
         text: include_str!("../../snapshots/artifacts/task/v1.json"),
     },
     Embedded {
+        path: "commands/config_show/v1.json",
+        text: include_str!("../../snapshots/commands/config_show/v1.json"),
+    },
+    Embedded {
+        path: "commands/config_show/v1.output.json",
+        text: include_str!("../../snapshots/commands/config_show/v1.output.json"),
+    },
+    Embedded {
         path: "commands/steps/v1.json",
         text: include_str!("../../snapshots/commands/steps/v1.json"),
     },
@@ -76,6 +84,14 @@ pub const EMBEDDED: &[Embedded] = &[
     Embedded {
         path: "commands/version/v1.output.json",
         text: include_str!("../../snapshots/commands/version/v1.output.json"),
+    },
+    Embedded {
+        path: "config/project/v1.json",
+        text: include_str!("../../snapshots/config/project/v1.json"),
+    },
+    Embedded {
+        path: "config/user/v1.json",
+        text: include_str!("../../snapshots/config/user/v1.json"),
     },
     Embedded {
         path: "envelope/result/v1.json",
