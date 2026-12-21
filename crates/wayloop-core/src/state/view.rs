@@ -231,6 +231,9 @@ pub struct Counters {
     pub retries_at_limit: bool,
     /// `agent_questions` is at least `limits.questions_per_issue` (R83).
     pub agent_questions_at_limit: bool,
+    /// The dispatches of `review` of the current pass reach the verification reserve
+    /// ([`review_reserve`]; section Limits and budgets, Units).
+    pub review_reserve_at_limit: bool,
 }
 
 /// The view of one issue: what the selectors, guards and named conditions read of its state
@@ -705,6 +708,37 @@ pub(crate) fn expected_lens(
     lenses(tier).get(dispatched).copied()
 }
 
+/// The verification reserve of an issue of `tier`, in dispatches of `review` of one pass with its
+/// retries (section Limits and budgets, Units): `lenses(tier) x (1 + limits.executor_retries)`
+/// for `substantial`, and for `small`, which runs `review` only while R72 prevents its skip and
+/// then reserves as `substantial`; `lenses(contract) + 1`, the repetition of the panel replacing
+/// the retries (R8, Q12).
+#[must_use]
+pub(crate) fn review_reserve(tier: RiskTier, executor_retries: u64) -> u64 {
+    let lenses = u64::try_from(lenses(tier).len()).unwrap_or(u64::MAX);
+    match tier {
+        RiskTier::Contract => lenses.saturating_add(1),
+        RiskTier::Substantial | RiskTier::Small => {
+            lenses.saturating_mul(executor_retries.saturating_add(1))
+        }
+    }
+}
+
+/// Whether a request of `requested` is a dispatch of `review` covered by the verification
+/// reserve (R28, R29; section Limits and budgets, Units): the issue is at `review`, which it
+/// reaches only after `build`, and the dispatches of the current pass have not reached the
+/// reserve. The one rule, which the projection of an input and the explorer read.
+#[must_use]
+pub(crate) fn covered_by_reserve(
+    requested: Option<IssueStep>,
+    state: IssueState,
+    reserve_at_limit: bool,
+) -> bool {
+    requested == Some(IssueStep::Review)
+        && state == IssueState::Step(IssueStep::Review)
+        && !reserve_at_limit
+}
+
 /// The executor steps of an issue other than `review`, whose agents may not verify a lens of it
 /// (R49).
 const OTHER_EXECUTOR_STEPS: [IssueStep; 4] = [
@@ -761,17 +795,21 @@ pub fn project_input(
     let tier = input.issue.map(|n| tiers(state, n, issue).1);
     out.lens_expected = request.lens.is_some()
         && tier.and_then(|t| expected_lens(t, issue.lenses_completed)) == request.lens;
-    // R28, R29, section Limits and budgets, Units: until the verification reserve enters the state
-    // with SPEC-0006, every dispatch of `review` of an issue whose `build` has completed is
-    // covered by it; an issue reaches `review` only after `build` (I9, I10).
-    out.covered_by_reserve = request.step == Some(IssueStep::Review)
-        && issue.state() == IssueState::Step(IssueStep::Review);
+    // R28, R29, section Limits and budgets, Units: the dispatches of `review` of one pass, within
+    // the reserve of the tier.
+    out.covered_by_reserve = tier.is_some_and(|t| {
+        covered_by_reserve(
+            request.step,
+            issue.state(),
+            reserve_at_limit(state, issue, t),
+        )
+    });
     super::results::project(input, issue, &mut out);
     out
 }
 
 pub(super) use projection::{
-    entry_checklist_missing, lane_occupied, lanes, occupies_lane, tiers, view_of,
+    entry_checklist_missing, lane_occupied, lanes, occupies_lane, reserve_at_limit, tiers, view_of,
 };
 
 /// The computations of the projection.
@@ -873,7 +911,7 @@ mod projection {
             base_moved: issue.base_moved,
             awaited_lane: issue.awaited_lane.is_some(),
             counter_review_skipped: skips(area_tier, IssueStep::CounterReview),
-            counters: counters(state, issue),
+            counters: counters(state, issue, tier),
             budget_available: budget_available(state, task),
             readiness: readiness(state, number, task),
         }
@@ -998,13 +1036,14 @@ mod projection {
     /// no limit is recorded. `attempts_at_limit` reads the failed attempt number of R27; the
     /// consecutive failures of a check depend on the checks an input reports, which the
     /// projection of the input compares (T6a).
-    fn counters(state: &State, issue: &Issue) -> Counters {
+    fn counters(state: &State, issue: &Issue, tier: RiskTier) -> Counters {
         let Some(limits) = state.settings.as_ref().map(|s| &s.limits) else {
             return Counters {
                 turns_at_limit: true,
                 attempts_at_limit: true,
                 retries_at_limit: true,
                 agent_questions_at_limit: true,
+                review_reserve_at_limit: true,
             };
         };
         Counters {
@@ -1012,7 +1051,16 @@ mod projection {
             attempts_at_limit: issue.attempt >= limits.attempts.get().get(),
             retries_at_limit: issue.retries >= limits.executor_retries.get(),
             agent_questions_at_limit: issue.agent_questions >= limits.questions_per_issue.get(),
+            review_reserve_at_limit: reserve_at_limit(state, issue, tier),
         }
+    }
+
+    /// Whether the dispatches of `review` of the current pass of `issue`, of `tier`, reach the
+    /// verification reserve under the recorded limits; at it while no limit is recorded.
+    pub(in super::super) fn reserve_at_limit(state: &State, issue: &Issue, tier: RiskTier) -> bool {
+        state.settings.as_ref().is_none_or(|s| {
+            issue.review_dispatches >= super::review_reserve(tier, s.limits.executor_retries.get())
+        })
     }
 
     /// No budget scope of the issue is exhausted: its own, its sprint and its milestone (R29,

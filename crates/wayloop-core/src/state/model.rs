@@ -393,8 +393,13 @@ pub struct Issue {
     /// The lenses of the current review step whose result completed, in the order of R49: the
     /// next dispatch of `review` is of the lens that follows them (R8, R11, R49). A lens whose
     /// dispatch failed or whose result was rejected is not counted, so that its repetition is of
-    /// the same lens (R8, Q12). Cleared when the issue changes state.
+    /// the same lens (R8, Q12). Cleared by [`Cycle::set_state`](super::rules::Cycle::set_state)
+    /// when the state of the issue changes.
     pub lenses_completed: usize,
+    /// The dispatches of `review` of the current pass, which the verification reserve bounds
+    /// (section Limits and budgets, Units). Cleared with `lenses_completed`, so that a later pass
+    /// of `review` has a reserve of its own.
+    pub review_dispatches: u64,
     /// `pull_request`.
     pub pull_request: Option<PullRequest>,
     /// `checks` of `pull_request`: the conclusions at the recorded head.
@@ -472,6 +477,7 @@ impl Default for Issue {
             panel_repeated: false,
             verifiers: BTreeSet::new(),
             lenses_completed: 0,
+            review_dispatches: 0,
             ran: BTreeMap::new(),
             names: None,
             latest_handover: None,
@@ -550,6 +556,12 @@ impl Cycle for Issue {
     }
 
     fn set_state(&mut self, state: IssueState) {
+        if state != self.state() {
+            // A new review step, or a later pass of `review` (R49; section Limits and budgets,
+            // Units).
+            self.lenses_completed = 0;
+            self.review_dispatches = 0;
+        }
         let held = std::mem::replace(&mut self.stage, Stage::Done);
         self.stage = held.moved_to(state);
     }

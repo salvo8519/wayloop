@@ -27,10 +27,10 @@ use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 use super::super::checklist::{checks_phase, confirmation};
 use super::super::holds;
 use super::super::transitions::{InputClass, InputKind, ResultOutcome, Source, TransitionId};
-use super::super::view::IssueView;
 use super::super::view::{
     Agent, Answer, AnswerOption, Head, HeldQuestion, InputView, ItemState, Tally,
 };
+use super::super::view::{IssueView, covered_by_reserve};
 use super::model::{AGENT, base_input};
 use super::step::Defect;
 
@@ -219,9 +219,9 @@ fn people(world: &World, out: &mut Vec<Action>) {
     out.push(plain(world, InputName::ClaimRequested));
     if v.step().is_some() {
         let mut request = input(world, InputName::StepRequested);
-        // Until the verification reserve enters the state with SPEC-0006, every dispatch of
-        // `review` is covered by it (R28, R29; section Limits and budgets, Units).
-        request.covered_by_reserve = v.step() == Some(IssueStep::Review);
+        // The rule of the core (R28, R29; section Limits and budgets, Units).
+        request.covered_by_reserve =
+            covered_by_reserve(v.step(), v.state, v.counters.review_reserve_at_limit);
         out.push(observed(request));
     }
     if v.state == IssueState::Step(IssueStep::Merge) && !v.merge_gate_passed {

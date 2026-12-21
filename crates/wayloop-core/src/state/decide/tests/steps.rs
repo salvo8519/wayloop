@@ -21,7 +21,7 @@ use super::super::super::model::ChangedPaths;
 use super::super::super::results::{Body, Carried, Output};
 use super::super::super::rules::Cycle;
 use super::super::super::transitions::TransitionId;
-use super::super::super::view::lenses;
+use super::super::super::view::{lenses, review_reserve};
 use super::super::{Input, Request, decide};
 use super::{
     ISSUE, Ledger, SESSION_A, accepted, answer, at, claim, command, configuration, issue_state,
@@ -516,4 +516,60 @@ fn r23_a_result_of_claim_that_fails_its_schema_is_rejected_with_result_schema() 
     let rejected = payload(&events[0]);
     assert_eq!(rejected["errors"].as_array().unwrap().len(), 1);
     assert_eq!(rejected["errors"][0]["code"], "result_schema");
+}
+
+#[test]
+fn units_the_reserve_is_one_pass_of_review_with_its_retries() {
+    // Section Limits and budgets, Units: lenses(tier) x (1 + limits.executor_retries) for
+    // `substantial`, and for `small` while R72 prevents the skip; lenses(contract) + 1.
+    assert_eq!(review_reserve(RiskTier::Substantial, 2), 3);
+    assert_eq!(review_reserve(RiskTier::Small, 2), 3);
+    assert_eq!(review_reserve(RiskTier::Substantial, 0), 1);
+    assert_eq!(review_reserve(RiskTier::Contract, 2), 4);
+}
+
+/// A dispatch of `proof` to `holder` at the limit of turns: the row the selection chooses, and
+/// for I3 the dispatch, failed at once so that the lens is dispatched again.
+fn proof_at_the_limit(ledger: &mut Ledger, holder: &str) -> TransitionId {
+    let input = review(ledger, Lens::Proof, holder);
+    let chosen = selected(ledger, &input);
+    assert_eq!(chosen.len(), 1);
+    if chosen[0] == TransitionId::I3 {
+        let started = accepted(ledger, &input).remove(0);
+        answer(ledger, SESSION_A, &started, "step_retried");
+    }
+    chosen[0]
+}
+
+#[test]
+fn units_the_reserve_covers_one_pass_of_review_and_no_more() {
+    // `substantial` with one retry: a reserve of two dispatches of `review`, at the limit of turns.
+    let limits = [(LimitKey::TurnsPerIssue, 1), (LimitKey::ExecutorRetries, 1)];
+    let mut ledger = at_review(RiskTier::Substantial, &limits);
+    assert_eq!(proof_at_the_limit(&mut ledger, "agent-7"), TransitionId::I3);
+    assert_eq!(proof_at_the_limit(&mut ledger, "agent-8"), TransitionId::I3);
+    // Beyond the bound the dispatch is not covered: the turn limit holds the issue (I4).
+    assert_eq!(proof_at_the_limit(&mut ledger, "agent-9"), TransitionId::I4);
+    // A second pass of review, after a return to `verify`, has a reserve of its own.
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    issue.enter(IssueState::Step(IssueStep::Verify));
+    issue.enter(IssueState::Step(IssueStep::Review));
+    assert_eq!(issue.review_dispatches, 0);
+    assert_eq!(
+        proof_at_the_limit(&mut ledger, "agent-10"),
+        TransitionId::I3
+    );
+}
+
+#[test]
+fn units_the_reserve_of_contract_is_its_panel_and_one_repetition() {
+    let mut ledger = at_review(RiskTier::Contract, &[(LimitKey::TurnsPerIssue, 1)]);
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    issue.review_dispatches = 3;
+    let input = review(&mut ledger, Lens::Presence, "agent-7");
+    assert_eq!(selected(&ledger, &input), [TransitionId::I3]);
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    issue.review_dispatches = 4;
+    let input = review(&mut ledger, Lens::Presence, "agent-7");
+    assert_eq!(selected(&ledger, &input), [TransitionId::I4]);
 }

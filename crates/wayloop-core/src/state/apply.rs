@@ -626,6 +626,9 @@ impl State {
             issue.turns = issue.turns.saturating_add(1);
         }
         issue.attempt = started.attempt.get().get();
+        if step == IssueStep::Review {
+            issue.review_dispatches = issue.review_dispatches.saturating_add(1);
+        }
         issue.verifiers.extend(verifier);
         issue.ran.entry(step).or_default().extend(runner);
         issue.items_due = started
@@ -667,7 +670,6 @@ impl State {
                         issue.verified_head = None;
                     }
                     issue.verifiers.clear();
-                    issue.lenses_completed = 0;
                     issue.enter(IssueState::Step(to));
                 }
             }
@@ -830,9 +832,6 @@ fn next_state(step: IssueStep, skipped: &[IssueStep]) -> IssueState {
 /// passes), the one move of `apply`.
 fn move_to(issue: &mut Issue, to: IssueState) {
     let before = issue.state();
-    if before != to {
-        issue.lenses_completed = 0;
-    }
     issue.enter(to);
     let _gap = issue.later_pass(before, to);
 }

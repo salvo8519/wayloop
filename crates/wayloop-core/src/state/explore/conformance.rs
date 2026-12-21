@@ -235,6 +235,9 @@ fn counters_left_to_the_search(
     if turn {
         c.turns_at_limit = expected.turns_at_limit;
     }
+    if dispatches_review(model, input) {
+        c.review_reserve_at_limit = expected.review_reserve_at_limit;
+    }
     if model.counted.contains(&Effect::AttemptPlusOne) {
         c.attempts_at_limit = expected.attempts_at_limit;
     }
@@ -264,8 +267,19 @@ fn counters_grown(
     let counted = |effect: Effect| u64::from(model.counted.contains(&effect));
     // R23: every `step_completed` resets the retries of the step.
     let retries_before = if completes(model) { 0 } else { before.retries };
+    // A later pass of `review` starts its reserve again (section Limits and budgets, Units).
+    let dispatches_before = if before.state() == after.state() {
+        before.review_dispatches
+    } else {
+        0
+    };
     let expected = [
         ("turns", before.turns + u64::from(turn), after.turns),
+        (
+            "review_dispatches",
+            dispatches_before + u64::from(dispatches_review(model, input)),
+            after.review_dispatches,
+        ),
         (
             "attempt",
             before.attempt + counted(Effect::AttemptPlusOne),
@@ -286,6 +300,12 @@ fn counters_grown(
         .iter()
         .find(|(_, want, got)| want != got)
         .map(|(name, want, got)| format!("{name} is {got}, the model counts {want}"))
+}
+
+/// Whether the model step dispatches `review`, which counts against the verification reserve.
+fn dispatches_review(model: &super::step::Step, input: &Input) -> bool {
+    model.applied.iter().any(|a| a.row.id == TransitionId::I3)
+        && input.request.step == Some(IssueStep::Review)
 }
 
 /// Whether the model step records a `step_completed`.
@@ -732,6 +752,11 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
     } else {
         0
     };
+    issue.review_dispatches = if v.counters.review_reserve_at_limit {
+        super::super::view::review_reserve(v.tier, limits.executor_retries.get())
+    } else {
+        0
+    };
     issue.agent_questions = if v.counters.agent_questions_at_limit {
         limits.questions_per_issue.get()
     } else {
@@ -1008,13 +1033,14 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
             format!("{:?}", found.unrealisable),
         ),
         // Measured on 2026-12-20: 34.5 seconds in a release build at depth 8, 74.6 at depth 9;
-        // on 2026-12-21, with the later seeds at depth 4 and the results of T6b: 36 seconds.
+        // on 2026-12-21, with the later seeds at depth 4 and the results of T6b: 36 seconds; with
+        // the verification reserve bounded to one pass (review of T6b, B1): 46.6 seconds.
         (
             32,
-            167_784,
-            167_784,
-            1_734_624,
-            233_640,
+            173_912,
+            173_912,
+            1_801_920,
+            244_968,
             76_072,
             "{}".to_owned()
         ),
