@@ -328,11 +328,7 @@ fn decided(
             let Some(taken) = row(id) else {
                 return Err(internal("A row of the selection is not in the table."));
             };
-            let refused = InputKind::Refused(if input.name == InputName::VerificationResult {
-                ResultInput::VerificationResult
-            } else {
-                ResultInput::StepResult
-            });
+            let refused = InputKind::Refused(ResultInput::of(input.name));
             build(&context, taken, refused, &codes, at).map(Decision::accepted)
         }
         Outcome::Refused(codes) if class(input.name) == InputClass::Result => {

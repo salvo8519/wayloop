@@ -274,6 +274,18 @@ impl ResultInput {
     /// Every result input, in the order of the table Inputs.
     pub const ALL: [Self; 2] = [Self::StepResult, Self::VerificationResult];
 
+    /// The refused result that a result named `input` is when its step does not take it or it
+    /// fails a guard: a `verification_result`, or a `step_result` for every other result
+    /// (I28, I29). The one mapping, which `decide`, the selection and the explorer read.
+    #[must_use]
+    pub fn of(input: InputName) -> Self {
+        if input == InputName::VerificationResult {
+            Self::VerificationResult
+        } else {
+            Self::StepResult
+        }
+    }
+
     /// The input of the table Inputs.
     #[must_use]
     pub const fn input(self) -> InputName {

@@ -367,11 +367,7 @@ fn taken_as(found: &Outcome, input: &Input, on: InputKind) -> Option<(Transition
         Outcome::Row(id) => Some((*id, on)),
         Outcome::Rejected { row, .. } => Some((
             *row,
-            InputKind::Refused(if input.name == InputName::VerificationResult {
-                super::super::transitions::ResultInput::VerificationResult
-            } else {
-                super::super::transitions::ResultInput::StepResult
-            }),
+            InputKind::Refused(super::super::transitions::ResultInput::of(input.name)),
         )),
         Outcome::Refused(_)
         | Outcome::Ignored(_)

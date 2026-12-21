@@ -150,13 +150,8 @@ pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<
         found = Outcome::Ambiguous(vec![TransitionId::I21, TransitionId::I22]);
     }
     let mut failures: Vec<Failure> = e1(&found).into_iter().collect();
-    let refused = matches!(found, Outcome::Rejected { .. }).then(|| {
-        if input.input == InputName::VerificationResult {
-            InputKind::Refused(ResultInput::VerificationResult)
-        } else {
-            InputKind::Refused(ResultInput::StepResult)
-        }
-    });
+    let refused = matches!(found, Outcome::Rejected { .. })
+        .then(|| InputKind::Refused(ResultInput::of(input.input)));
     let mut next = world.clone();
     if input.input == InputName::PullRequestChecksCompleted {
         next.ci_ran.extend(input.head);
