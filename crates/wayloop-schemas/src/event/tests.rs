@@ -528,3 +528,42 @@ fn an_event_read_through_the_closed_enum_keeps_the_rules_of_its_payload() {
         "{refused}"
     );
 }
+
+#[test]
+fn an_executor_call_is_the_record_without_its_step_and_its_phase() {
+    // SPEC-0002, the frame of a result (#426, decided by the maintainer on 2026-12-21, Q73 and
+    // Q77): the runtime knows the members of `ExecutorCall`; the engine adds `step` and `phase`,
+    // from the dispatch of a result or from the step of a late hand-over.
+    use super::kinds::{ExecutorCall, ExecutorCallRecorded};
+    let call = json!({
+        "role": "implementer", "executor": "claude_code", "model": "model-a", "effort": "high",
+        "model_turns": 3, "tokens_in": 1200, "tokens_out": 300, "duration_ms": 5400,
+        "cost_source": "provider_reported", "cost": {"cost_micros": 12000, "currency": "USD"}
+    });
+    let read: ExecutorCall = serde_json::from_value(call.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), call);
+    let mut recorded = call.clone();
+    recorded["step"] = json!("build");
+    recorded["phase"] = json!("delivery");
+    let record: ExecutorCallRecorded = serde_json::from_value(recorded.clone()).unwrap();
+    assert_eq!(record.call, read);
+    assert_eq!(serde_json::to_value(&record).unwrap(), recorded);
+    let members = |schema: &Value| -> Vec<String> {
+        let mut names: Vec<String> = schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    let of_call = schema_for::<ExecutorCall>(Direction::Input).unwrap();
+    let of_record = schema_for::<ExecutorCallRecorded>(Direction::Input).unwrap();
+    let mut expected = members(&of_call);
+    expected.extend(["phase".to_owned(), "step".to_owned()]);
+    expected.sort_unstable();
+    assert_eq!(members(&of_record), expected);
+    assert!(of_call["properties"].get("step").is_none());
+    assert_eq!(of_call["allOf"], of_record["allOf"]);
+}

@@ -152,7 +152,11 @@ impl State {
                 }
             }
             EventPayload::ExecutorCallRecorded(call) => {
-                let tokens = call.tokens_in.get().saturating_add(call.tokens_out.get());
+                let tokens = call
+                    .call
+                    .tokens_in
+                    .get()
+                    .saturating_add(call.call.tokens_out.get());
                 match self.issue_mut(issue) {
                     Some(i) => {
                         i.provider_tokens =

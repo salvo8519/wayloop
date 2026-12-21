@@ -447,10 +447,14 @@ pub struct Cost {
     pub currency: Currency,
 }
 
-/// `executor_call_recorded`: the cost of one executor call (SPEC-0003 R45).
+/// What the runtime knows of one executor call: the members of `executor_call_recorded` without
+/// `step` and `phase`, which the engine sets, from the dispatch for a result and from the step of
+/// the hand-over for the closing turn of a late hand-over (SPEC-0003 R45; SPEC-0002, the frame of
+/// a result, and R90; #426, decided by the maintainer on 2026-12-21, Q73 and Q77). One type,
+/// flattened into the record, so that the two never differ but by those members.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(transform = executor_call_rules)]
-pub struct ExecutorCallRecorded {
+pub struct ExecutorCall {
     /// The role the executor played, for example `implementer`.
     pub role: RoleName,
     /// The executor that ran the call.
@@ -459,10 +463,6 @@ pub struct ExecutorCallRecorded {
     pub model: ToolName,
     /// The effort asked of the model, as the executor names it, for example `high`.
     pub effort: ToolName,
-    /// The step the call ran.
-    pub step: Step,
-    /// The phase of the project when the call ran.
-    pub phase: Phase,
     /// The turns of the model inside the call, a count; never the turns of an issue.
     pub model_turns: ModelTurns,
     /// The provider tokens of the input of the call.
@@ -479,12 +479,37 @@ pub struct ExecutorCallRecorded {
     pub cost: Option<Cost>,
 }
 
-impl Rules for ExecutorCallRecorded {
-    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+impl ExecutorCall {
+    /// The rule of the call the schema cannot state: no cost from the source `none`.
+    ///
+    /// # Errors
+    ///
+    /// The rule, in words, when a cost is given with the source `none`.
+    pub fn check(&self) -> Result<(), &'static str> {
         rule(
             self.cost.is_none() || self.cost_source != CostSource::None,
             "cost is absent when cost_source is none",
         )
+    }
+}
+
+// What the runtime knows of the call, flattened, with the step and the phase that the engine
+// sets; the rule of the cost comes with the flattened call, stated once.
+/// `executor_call_recorded`: the cost of one executor call (SPEC-0003 R45).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExecutorCallRecorded {
+    /// What the runtime knows of the call.
+    #[serde(flatten)]
+    pub call: ExecutorCall,
+    /// The step the call ran.
+    pub step: Step,
+    /// The phase of the project when the call ran.
+    pub phase: Phase,
+}
+
+impl Rules for ExecutorCallRecorded {
+    fn check(&self, _: Option<IssueNumber>) -> Result<(), &'static str> {
+        self.call.check()
     }
 }
 
