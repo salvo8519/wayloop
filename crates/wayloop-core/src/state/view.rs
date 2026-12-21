@@ -232,7 +232,7 @@ pub struct Counters {
     /// `agent_questions` is at least `limits.questions_per_issue` (R83).
     pub agent_questions_at_limit: bool,
     /// The dispatches of `review` of the current pass reach the verification reserve
-    /// ([`review_reserve`]; section Limits and budgets, Units).
+    /// (`review_reserve`; section Limits and budgets, Units).
     pub review_reserve_at_limit: bool,
 }
 

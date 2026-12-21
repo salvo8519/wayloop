@@ -394,7 +394,7 @@ pub struct Issue {
     /// next dispatch of `review` is of the lens that follows them (R8, R11, R49). A lens whose
     /// dispatch failed or whose result was rejected is not counted, so that its repetition is of
     /// the same lens (R8, Q12). Cleared in one place, the implementation of
-    /// [`Cycle::set_state`](super::rules::Cycle::set_state) for `Issue`, whenever the state of the
+    /// [`Cycle::set_state`] for `Issue`, whenever the state of the
     /// issue changes: a move of a row, the return of a refutation (I52) or the resumption of R91
     /// (I2).
     pub lenses_completed: usize,
