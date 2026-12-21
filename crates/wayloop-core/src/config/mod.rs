@@ -182,7 +182,8 @@ fn resolved(
     with_user: bool,
 ) -> Result<Resolution, Box<Refusal>> {
     let user = layers.user.as_ref().filter(|_| with_user);
-    if let Some(report) = layers::unopened(layers.project.as_ref(), user) {
+    let variables = layers.unreadable_variables.as_deref().unwrap_or_default();
+    if let Some(report) = layers::unopened(layers.project.as_ref(), user, variables) {
         return Err(Box::new(Refusal {
             report,
             warnings: Vec::new(),

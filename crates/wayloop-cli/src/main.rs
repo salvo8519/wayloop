@@ -55,7 +55,7 @@ use wayloop_core::config::{Flag, Layers};
 use wayloop_core::{
     Command, Context, Envelope, Input, Reason, envelope_json, is_default_ignorable, usage_error,
 };
-use wayloop_runtime::config::{Gathered, UserPlace, gather, user_place};
+use wayloop_runtime::config::{Gathered, UserPlace, gather, is_configuration_variable, user_place};
 use wayloop_runtime::project::{self, LoadError};
 use wayloop_runtime::regular::{FinalLink, open_regular};
 
@@ -138,7 +138,10 @@ impl World {
         Self {
             root: PathBuf::from("."),
             user: user_place(|name| std::env::var_os(name), cfg!(windows)),
-            variables: std::env::vars_os().collect(),
+            // The variables of the configuration only (R35): no other is kept or copied.
+            variables: std::env::vars_os()
+                .filter(|(name, _)| is_configuration_variable(name))
+                .collect(),
         }
     }
 }
@@ -220,27 +223,12 @@ fn run(
             notes: Vec::new(),
         }
     } else {
-        match gather(
+        gather(
             &world.root,
             &world.user,
             world.variables.clone(),
             options.flags,
-        ) {
-            Ok(gathered) => gathered,
-            Err(refused) => {
-                let message = format!(
-                    "the variable {} is not text and cannot be read; its value is not shown",
-                    refused.name
-                );
-                let envelope = wayloop_core::run(
-                    command,
-                    Input::Unreadable(Reason::State),
-                    &options.context,
-                    &Layers::default(),
-                );
-                return print(&envelope, out, Some(message));
-            }
-        }
+        )
     };
     let at = Call {
         root: &world.root,

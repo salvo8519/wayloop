@@ -243,6 +243,15 @@
       "$ref": "#/$defs/ConfigFile",
       "description": "The project file `wayloop.toml`; absent: there is no project file."
     },
+    "unreadable_variables": {
+      "description": "The variables of the environment layer whose name starts with `WAYLOOP_` and whose name or value is not Unicode text, by name only, a part of a name that is not text replaced: the channel passes the condition, never the value, and the engine refuses each with `input_unreadable` and the reason `state` at `/environment` (R35; #56, decided by the maintainer on 2026-12-21); absent or `[]`: none.",
+      "items": {
+        "description": "The name of an environment variable of the configuration: `WAYLOOP_` and any further characters (R35).",
+        "format": "wayloop-variable",
+        "type": "string"
+      },
+      "type": "array"
+    },
     "user": {
       "$ref": "#/$defs/ConfigFile",
       "description": "The user file, without `lines`; absent: there is no user file."

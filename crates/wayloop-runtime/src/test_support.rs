@@ -68,10 +68,7 @@ impl TempProject {
             command.env("GIT_CEILING_DIRECTORIES", parent);
         }
         for (name, _) in std::env::vars_os() {
-            if name
-                .as_encoded_bytes()
-                .starts_with(wayloop_schemas::config::VARIABLE_PREFIX.as_bytes())
-            {
+            if crate::config::is_configuration_variable(&name) {
                 command.env_remove(name);
             }
         }

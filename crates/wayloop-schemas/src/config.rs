@@ -430,6 +430,13 @@ pub struct Layers {
     /// The values of `--set`, in the order given; absent or `[]`: none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flags: Option<Vec<Flag>>,
+    /// The variables of the environment layer whose name starts with `WAYLOOP_` and whose name
+    /// or value is not Unicode text, by name only, a part of a name that is not text replaced:
+    /// the channel passes the condition, never the value, and the engine refuses each with
+    /// `input_unreadable` and the reason `state` at `/environment` (R35; #56, decided by the
+    /// maintainer on 2026-12-21); absent or `[]`: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unreadable_variables: Option<Vec<VariableName>>,
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ use wayloop_schemas::config::Flag;
 /// The layers of the project at `root` with the user file at `user`, written as JSON, and the
 /// notes for a person.
 fn read(root: &Path, user: &UserPlace) -> (Value, Vec<String>) {
-    let Gathered { layers, notes } = gather(root, user, Vec::new(), Vec::new()).unwrap();
+    let Gathered { layers, notes } = gather(root, user, Vec::new(), Vec::new());
     (serde_json::to_value(layers).unwrap(), notes)
 }
 
@@ -144,7 +144,7 @@ fn the_variables_and_the_flags_are_layers_in_the_form_of_the_input_of_config_sho
         key: "limits.attempts".to_owned(),
         value: "5".to_owned(),
     }];
-    let gathered = gather(project.root(), &nowhere(&project), variables, flags).unwrap();
+    let gathered = gather(project.root(), &nowhere(&project), variables, flags);
     assert_eq!(
         serde_json::to_value(gathered.layers).unwrap(),
         json!({

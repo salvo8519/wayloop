@@ -34,6 +34,7 @@ The input is the layers, each absent when there is none:
 | `user` | The user file, as `project` without `lines`; or `absent` with the `reason` `no_home` when there is no place for it |
 | `environment` | The variables whose name starts with `WAYLOOP_`, from the name to its text |
 | `flags` | The values of `--set`, each `{key, value}` as text, in the order given |
+| `unreadable_variables` | The names of the variables that start with `WAYLOOP_` and whose name or value is not Unicode text, never their values; each is refused with `input_unreadable`, reason `state`, at `/environment` |
 
 The minimal and maximal inputs are those of the contract cases
 [`minimal.json`](https://github.com/salvo8519/wayloop/blob/main/tests/contract/config_show/v1/minimal.json)
@@ -66,7 +67,7 @@ other key from its file or its default.
 | 0 | The envelope has `data` |
 | 1 | A layer is refused (`config_schema`, `config_not_personal`, `limit_range`), the input breaks its schema (`command_input`), or `--command-version` names a version the engine does not run |
 | 2 | The command line is not understood: an unknown option, a `--set` without `=`, `--set` with `--input` (`usage`) |
-| 3 | A configuration file was found and not opened, or the file of `--input` cannot be read (`input_unreadable`), or standard output cannot be written |
+| 3 | A configuration file was found and not opened, a variable of the configuration is not text, or the file of `--input` cannot be read (`input_unreadable`), or standard output cannot be written |
 | 5 | The engine failed (`internal_error`) |
 
 `config show` returns the errors of every layer, the user file included, where other commands

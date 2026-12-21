@@ -1,6 +1,6 @@
 ---
 source: reference/configuration.md
-source_hash: 2d53886dfa7d
+source_hash: ae6b91b8693e
 ---
 # Configurazione
 
@@ -96,8 +96,9 @@ valore si legge come testo JSON, come `4` o `["@alice"]`. La riga di comando pas
 variabile il cui nome inizia con `WAYLOOP_`, e nessun'altra. Una variabile che non nomina alcuna
 chiave è un avviso, `config_variable_unknown`, con il nome più vicino in `fix`; il comando viene
 eseguito. Una variabile della configurazione il cui nome o valore non è testo Unicode non si può
-leggere: il comando si ferma con `input_unreadable`, motivo `state`, codice di uscita 3, e lo
-standard error nomina la variabile.
+leggere: la riga di comando ne passa solo il nome, e il comando si ferma con `input_unreadable`,
+motivo `state`, su `/environment`, codice di uscita 3, con il messaggio che nomina la variabile e
+mai il suo valore.
 
 Nessun valore di una variabile o di un flag compare in alcun campo di un errore, e l'hash
 dell'input di `config show` non dipende dai valori delle variabili.

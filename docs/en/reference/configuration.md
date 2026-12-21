@@ -85,8 +85,9 @@ Every key `<section>.<key>` has one variable, `WAYLOOP_<SECTION>_<KEY>` in upper
 read as JSON text, such as `4` or `["@alice"]`. The command line passes every variable whose
 name starts with `WAYLOOP_`, and no other. A variable that names no key is a warning,
 `config_variable_unknown`, with the closest name in `fix`; the command runs. A variable of the
-configuration whose name or value is not Unicode text cannot be read: the command stops with
-`input_unreadable`, reason `state`, exit code 3, and standard error names the variable.
+configuration whose name or value is not Unicode text cannot be read: the command line passes
+its name only, and the command stops with `input_unreadable`, reason `state`, at `/environment`,
+exit code 3, the message naming the variable and never its value.
 
 No value of a variable or of a flag appears in any field of an error, and the input hash of
 `config show` does not depend on the values of the variables.

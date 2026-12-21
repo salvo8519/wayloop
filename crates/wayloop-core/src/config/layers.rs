@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use wayloop_schemas::KeptErrors;
 use wayloop_schemas::commands::ConfigSource;
 use wayloop_schemas::config::{
-    ConfigFile, ConfigFileFormat, Environment, Layers, PERSONAL_SECTIONS, TomlType,
+    ConfigFile, ConfigFileFormat, Environment, Layers, PERSONAL_SECTIONS, TomlType, VariableName,
 };
 use wayloop_schemas::validate::Lines;
 use wayloop_schemas::value::{Line, ProjectPath};
@@ -105,13 +105,15 @@ impl File {
     }
 }
 
-/// The refusal of the files the channel found and could not open, `project` and `user`, each
-/// with [`INPUT_UNREADABLE`] and the reason `state` at its entry, before any layer is checked
-/// (R34; R40, class 2); none when the channel opened both. An entry `unopened` that gives
+/// The refusal of the layers the channel could not read, each with [`INPUT_UNREADABLE`] and the
+/// reason `state`, before any layer is checked (R34, R35; R40, class 2): the files `project` and
+/// `user` it found and did not open, at their entries, and the `variables` that are not text,
+/// at `/environment`; none when it read every layer. An entry `unopened` that gives
 /// another member is refused for it too, by the rules of an entry, once this class passed.
 pub(super) fn unopened(
     project: Option<&ConfigFile>,
     user: Option<&ConfigFile>,
+    variables: &[VariableName],
 ) -> Option<ErrorReport> {
     let refused = [(File::Project, project), (File::User, user)]
         .into_iter()
@@ -128,7 +130,27 @@ pub(super) fn unopened(
                 None => error,
             }
         });
-    ErrorReport::from_errors(refused)
+    let mut errors = KeptErrors::default();
+    for error in refused {
+        errors.push(error);
+    }
+    // One error per variable that is not text, at the environment layer, naming the variable
+    // and never its value (R35; #56, decided by the maintainer on 2026-12-21).
+    for name in variables {
+        push(&mut errors, || {
+            Error::new(
+                INPUT_UNREADABLE,
+                format!(
+                    "The variable {} is not Unicode text and cannot be read; its value is not \
+                     shown.",
+                    quoted(name.as_str())
+                ),
+                Pointer::root().join("environment"),
+                Reason::State,
+            )
+        });
+    }
+    errors.into_report()
 }
 
 /// Every layer of `layers`, the user layer `user` in place of its own, checked under `schemas`.

@@ -316,22 +316,23 @@ fn neither_variable_nor_home_folder_gives_the_warning_user_config_absent() {
 
 #[cfg(unix)]
 #[test]
-fn a_variable_of_the_configuration_that_is_not_text_is_named_and_never_shown() {
+fn a_variable_of_the_configuration_that_is_not_text_is_refused_by_the_engine() {
+    // R35 (#56, decided by the maintainer on 2026-12-21): `input_unreadable`, reason `state`, at
+    // /environment, naming the variable and never its value; `config show` reports it the same
+    // way.
     use std::os::unix::ffi::OsStrExt as _;
     let project = TempProject::new("cli-config-bytes", &[]);
     let value = OsStr::from_bytes(b"x9secret\xff");
-    let printed = wayloop(
-        project.root(),
-        &["version"],
-        &[("WAYLOOP_PROJECT_NAME", value)],
-    );
-    assert_eq!(printed.code, 3);
-    assert_eq!(printed.envelope["error"]["code"], "input_unreadable");
-    assert!(
-        printed.stderr.contains("WAYLOOP_PROJECT_NAME"),
-        "{}",
-        printed.stderr
-    );
-    assert!(!printed.stderr.contains("x9secret"));
-    assert!(!printed.envelope.to_string().contains("x9secret"));
+    for args in [&["version"][..], &["config", "show"][..]] {
+        let printed = wayloop(project.root(), args, &[("WAYLOOP_PROJECT_NAME", value)]);
+        assert_eq!(printed.code, 3, "{args:?}");
+        let error = &printed.envelope["error"];
+        assert_eq!(error["code"], "input_unreadable");
+        assert_eq!(error["reason"], "state");
+        assert_eq!(error["pointer"], "/environment");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("WAYLOOP_PROJECT_NAME"), "{message}");
+        assert!(!printed.envelope.to_string().contains("x9secret"));
+        assert!(!printed.stderr.contains("x9secret"));
+    }
 }

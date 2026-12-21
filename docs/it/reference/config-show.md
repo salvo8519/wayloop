@@ -1,6 +1,6 @@
 ---
 source: reference/config-show.md
-source_hash: ca6699ef0558
+source_hash: c4245c9d00cb
 ---
 # wayloop config show
 
@@ -38,6 +38,7 @@ L'input sono i livelli, ciascuno assente quando non c'è:
 | `user` | Il file utente, come `project` senza `lines`; oppure `absent` con il `reason` `no_home` quando non c'è un posto per esso |
 | `environment` | Le variabili il cui nome inizia con `WAYLOOP_`, dal nome al suo testo |
 | `flags` | I valori di `--set`, ciascuno `{key, value}` come testo, nell'ordine dato |
+| `unreadable_variables` | I nomi delle variabili che iniziano con `WAYLOOP_` e il cui nome o valore non è testo Unicode, mai i loro valori; ciascuna è rifiutata con `input_unreadable`, motivo `state`, su `/environment` |
 
 Gli input minimo e massimo sono quelli dei casi di contratto
 [`minimal.json`](https://github.com/salvo8519/wayloop/blob/main/tests/contract/config_show/v1/minimal.json)
@@ -70,7 +71,7 @@ chiave dal suo file o dal suo valore predefinito.
 | 0 | L'envelope ha `data` |
 | 1 | Un livello è rifiutato (`config_schema`, `config_not_personal`, `limit_range`), l'input viola il suo schema (`command_input`), oppure `--command-version` nomina una versione che il motore non esegue |
 | 2 | La riga di comando non è compresa: un'opzione sconosciuta, un `--set` senza `=`, `--set` con `--input` (`usage`) |
-| 3 | Un file di configurazione è stato trovato e non aperto, oppure il file di `--input` non si può leggere (`input_unreadable`), oppure lo standard output non si può scrivere |
+| 3 | Un file di configurazione è stato trovato e non aperto, una variabile della configurazione non è testo, oppure il file di `--input` non si può leggere (`input_unreadable`), oppure lo standard output non si può scrivere |
 | 5 | Il motore ha fallito (`internal_error`) |
 
 `config show` restituisce gli errori di ogni livello, file utente compreso, dove gli altri

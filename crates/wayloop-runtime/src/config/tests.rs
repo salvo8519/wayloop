@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use wayloop_schemas::config::VariableName;
 
-use super::{UserPlace, VariableNotText, environment, user_place};
+use super::{UserPlace, environment, is_configuration_variable, user_place};
 
 /// The lookup of the variables `set`, as the process would give them.
 fn vars(set: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> + use<> {
@@ -81,34 +81,45 @@ fn only_the_variables_that_start_with_wayloop_reach_the_engine() {
         ("HOME", "/home/a"),
     ]
     .map(|(k, v)| (OsString::from(k), OsString::from(v)));
-    let kept = environment(given).unwrap();
+    let kept = environment(given).readable;
     let names: Vec<&str> = kept.0.keys().map(VariableName::as_str).collect();
     assert_eq!(names, ["WAYLOOP_", "WAYLOOP_LIMITS_ATTEMPTS"]);
     assert_eq!(
         kept.0.values().next().map(String::as_str),
         Some("empty name")
     );
+    assert!(is_configuration_variable(
+        OsString::from("WAYLOOP_X").as_os_str()
+    ));
+    assert!(!is_configuration_variable(
+        OsString::from("wayloop_x").as_os_str()
+    ));
 }
 
 #[cfg(unix)]
 #[test]
-fn a_variable_of_the_configuration_that_is_not_text_is_named_and_its_value_never_kept() {
-    // T3: its value is never passed nor quoted; its name is reported.
+fn a_variable_of_the_configuration_that_is_not_text_is_passed_by_name_only() {
+    // R35 (#56, decided by the maintainer on 2026-12-21): the channel passes the condition by
+    // the name of the variable and never its value; the core refuses it.
     use std::os::unix::ffi::OsStringExt as _;
-    let value = OsString::from_vec(vec![b'x', 0xff]);
-    let refused = environment([(OsString::from("WAYLOOP_PROJECT_NAME"), value)]).unwrap_err();
-    assert_eq!(
-        refused,
-        VariableNotText {
-            name: "WAYLOOP_PROJECT_NAME".to_owned()
-        }
-    );
+    let value = OsString::from_vec(b"x9secret\xff".to_vec());
+    let name = OsString::from_vec(b"WAYLOOP_X\xff".to_vec());
+    let read = environment([
+        (OsString::from("WAYLOOP_PROJECT_NAME"), value),
+        (name, OsString::from("x9secret")),
+        (
+            OsString::from("WAYLOOP_LIMITS_ATTEMPTS"),
+            OsString::from("4"),
+        ),
+    ]);
+    let names: Vec<&str> = read.unreadable.iter().map(VariableName::as_str).collect();
+    assert_eq!(names, ["WAYLOOP_PROJECT_NAME", "WAYLOOP_X\u{fffd}"]);
+    assert_eq!(read.readable.0.len(), 1);
+    assert!(!format!("{read:?}").contains("x9secret"));
     // Another variable that is not text is not one of the configuration: left out.
     let other = OsString::from_vec(vec![0xff]);
-    assert!(
-        environment([(OsString::from("LANG"), other)])
-            .unwrap()
-            .0
-            .is_empty()
+    assert_eq!(
+        environment([(OsString::from("LANG"), other)]),
+        super::Variables::default()
     );
 }

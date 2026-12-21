@@ -37,7 +37,8 @@
         "key": "channel.read_only",
         "value": "true"
       }
-    ]
+    ],
+    "unreadable_variables": []
   },
   "expect": {
     "exit_code": 0,
@@ -73,7 +74,7 @@
       "/data/unset/9": "policy.skips",
       "/data/unset/10": "policy.verify_checks",
       "/data/unset/11": "project.name",
-      "/meta/input_hash": "fd333ddb32f54c0f7612ae135166e69884d9a4463a9d529cf2a116bd42f3fbfe"
+      "/meta/input_hash": "0e2d088a297f17bf20f45eca2290407ed61b97227f2715bde94918243c9168b7"
     },
     "absent": [
       "/error"

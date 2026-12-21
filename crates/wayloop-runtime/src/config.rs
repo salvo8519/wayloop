@@ -14,8 +14,9 @@
 //!   counted bytes and `MAX_NESTING` levels (module `toml`); a file that does not exist is no
 //!   layer.
 //! - The environment layer holds every variable whose name starts with `WAYLOOP_`, and no other
-//!   (R35); a variable of that name whose name or value is not Unicode text is reported, by its
-//!   name only, never its value.
+//!   (R35); a variable of that name whose name or value is not Unicode text is passed by its
+//!   name only, in `unreadable_variables`, never its value, and the core refuses it (#56,
+//!   decided by the maintainer on 2026-12-21).
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -90,70 +91,70 @@ pub struct Gathered {
     pub notes: Vec<String>,
 }
 
-/// A variable whose name starts with `WAYLOOP_` and whose name or value is not Unicode text: it
-/// cannot be passed as the text of the environment layer. The value is never kept.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VariableNotText {
-    /// The name, with any part that is not Unicode replaced.
-    pub name: String,
+/// Whether `name` is the name of a variable of the configuration: it starts with `WAYLOOP_`
+/// (R35). The one test of the name, for the command line, which keeps only these variables, and
+/// for the tests, which remove them.
+#[must_use]
+pub fn is_configuration_variable(name: &OsStr) -> bool {
+    name.as_encoded_bytes()
+        .starts_with(VARIABLE_PREFIX.as_bytes())
 }
 
 /// The layers of the configuration of the project at `root`: its project file, the user file at
 /// `user`, the variables of `variables` that start with `WAYLOOP_`, and `flags`, the values of
 /// `--set` in the order given.
-///
-/// # Errors
-///
-/// [`VariableNotText`] for the first variable of the configuration that is not Unicode text.
 pub fn gather(
     root: &Path,
     user: &UserPlace,
     variables: impl IntoIterator<Item = (OsString, OsString)>,
     flags: Vec<Flag>,
-) -> Result<Gathered, VariableNotText> {
-    let environment = environment(variables)?;
+) -> Gathered {
+    let Variables {
+        readable,
+        unreadable,
+    } = environment(variables);
     let mut notes = Vec::new();
     let project = project_file(root, &mut notes);
     let user = user_file(user, &mut notes);
-    Ok(Gathered {
+    Gathered {
         layers: Layers {
             project,
             user,
-            environment: (!environment.0.is_empty()).then_some(environment),
+            environment: (!readable.0.is_empty()).then_some(readable),
             flags: (!flags.is_empty()).then_some(flags),
+            unreadable_variables: (!unreadable.is_empty()).then_some(unreadable),
         },
         notes,
-    })
+    }
 }
 
-/// The variables of `variables` whose name starts with `WAYLOOP_`, and no other (R35).
-///
-/// # Errors
-///
-/// [`VariableNotText`] for the first of them whose name or value is not Unicode text.
-pub fn environment(
-    variables: impl IntoIterator<Item = (OsString, OsString)>,
-) -> Result<Environment, VariableNotText> {
-    let mut kept = Environment::default();
+/// The variables of the configuration read from the process.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Variables {
+    /// Every variable of the configuration whose name and value are text.
+    pub readable: Environment,
+    /// The names of the others, a part that is not text replaced; their values are not kept.
+    pub unreadable: Vec<VariableName>,
+}
+
+/// The variables of `variables` whose name starts with `WAYLOOP_`, and no other (R35), those
+/// whose name or value is not Unicode text by name only.
+pub fn environment(variables: impl IntoIterator<Item = (OsString, OsString)>) -> Variables {
+    let mut kept = Variables::default();
     for (name, value) in variables {
-        if !name
-            .as_encoded_bytes()
-            .starts_with(VARIABLE_PREFIX.as_bytes())
-        {
+        if !is_configuration_variable(&name) {
             continue;
         }
-        let not_text = |name: &OsStr| VariableNotText {
-            name: name.to_string_lossy().into_owned(),
-        };
-        let Some(text) = name.to_str() else {
-            return Err(not_text(&name));
-        };
-        let Ok(value) = value.into_string() else {
-            return Err(not_text(&name));
-        };
-        kept.0.insert(VariableName::new(text), value);
+        match (name.to_str(), value.into_string()) {
+            (Some(text), Ok(value)) => {
+                kept.readable.0.insert(VariableName::new(text), value);
+            }
+            _ => kept
+                .unreadable
+                .push(VariableName::new(name.to_string_lossy())),
+        }
     }
-    Ok(kept)
+    kept
 }
 
 /// The entry of the project file at `root`, none when there is none; a note in `notes` when it
