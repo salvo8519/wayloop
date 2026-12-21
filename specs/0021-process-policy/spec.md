@@ -80,7 +80,11 @@ members of the contract that those rules read. Rollback (#370).
   the gate classes, the content of each profile and the order of the overrides are those of
   SPEC-0002 section Autonomy profiles, never restated here (#372, ADR 0032 D1, decided by the
   maintainer on 2026-11-28; the flat members and the two lists of overrides, SPEC-0002 Q24 and
-  M4, decided by the maintainer on 2026-11-28).
+  M4, decided by the maintainer on 2026-11-28). THE ENGINE SHALL also hold in the policy contract,
+  at its root, `required_checks` and `verify_checks`, the names of checks, sorted, each once,
+  `verify_checks` never empty, whose rules are SPEC-0002 R78 and R87 (#426, decided by the
+  maintainer on 2026-12-21: the members are already in the contract `config/project` v1 and in
+  `policy_set`, and this text names them, SPEC-0002 Q78).
 - **R12**: WHEN the policy is changed through `wayloop.toml`, THE ENGINE SHALL treat a move to a
   narrower profile, an added entry of `kept_gates`, a removed entry of `waived_gates` and a newly
   marked security-sensitive path as tightening, recorded at once, and the opposite changes as
@@ -140,7 +144,9 @@ with `policy_waiver_not_allowed` (SPEC-0002 AC52).
 - `wayloop check [--online] [--pr <n>]`; `wayloop policy generate`; schema of `[policy]`;
   reusable CI workflow.
 - Policy contract: the members `autonomy_profile`, `waived_gates`, `kept_gates` and
-  `security_sensitive_paths` (R11), recorded by `policy_set` (SPEC-0002 section Events). The
+  `security_sensitive_paths` (R11), and `required_checks` and `verify_checks` (names, sorted,
+  each once; `verify_checks` never empty; R11, SPEC-0002 R78 and R87; #426, decided by the
+  maintainer on 2026-12-21), recorded by `policy_set` (SPEC-0002 section Events). The
   profiles `critical` and `delegated`, and every entry of `waived_gates` other than `merge` of
   the tier `small`, are accepted only when the constant `ENABLED_AUTONOMY_PROFILES` of
   `wayloop-core` lists them, widened by the pull request that delivers rollback (#370,

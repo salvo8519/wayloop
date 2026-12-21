@@ -11,9 +11,10 @@ use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{GateKind, IssueState};
 use wayloop_schemas::{
-    CHECKLIST_CONFIRMATION_MISSING, CHECKLIST_ITEM_INVALID, CHECKLIST_ITEMS_UNCHECKED,
-    CHECKS_INCOMPLETE, CONTEXT_NOT_FRESH, ENTRY_CHECKLIST_INCOMPLETE, HEAD_UNCHANGED,
-    QUESTION_BELOW_THRESHOLD, QUESTION_LIMIT, RESULT_HEAD_MISMATCH, VERIFY_CHECKS_EMPTY,
+    CHECK_UNEXPECTED, CHECKLIST_CONFIRMATION_MISSING, CHECKLIST_ITEM_INVALID,
+    CHECKLIST_ITEMS_UNCHECKED, CHECKS_INCOMPLETE, CONTEXT_NOT_FRESH, ENTRY_CHECKLIST_INCOMPLETE,
+    HEAD_UNCHANGED, QUESTION_BELOW_THRESHOLD, QUESTION_LIMIT, RESULT_HEAD_MISMATCH,
+    VERIFY_CHECKS_EMPTY,
 };
 
 use super::checklist;
@@ -98,9 +99,11 @@ wayloop_schemas::closed_enum! {
         /// While `head_pending` is true, the head the result verified is not the recorded head
         /// (I10, Q23).
         VerifiedHeadNotPending = "verified_head_not_pending",
-        /// The result reports every check of `verify_checks` and every item that `verify`
-        /// confirms (R78, I10).
+        /// The result reports every check of `checks` and every item of `items_due` of its
+        /// dispatch (R78, R96, I10).
         ChecksReported = "checks_reported",
+        /// The result names no check that `checks` of its dispatch does not list (R96, I10).
+        ChecksExpected = "checks_expected",
         /// One vote of the lens per coverage unit (R24, I13).
         VotePerUnit = "vote_per_unit",
         /// The evidence of each verdict is produced on the head it judges (SPEC-0003 R17).
@@ -205,6 +208,7 @@ impl GuardId {
             | Self::VerifiedHeadNotPending
             | Self::ResultHeadIsVerified => RESULT_HEAD_MISMATCH.code().clone(),
             Self::ChecksReported => CHECKS_INCOMPLETE,
+            Self::ChecksExpected => CHECK_UNEXPECTED,
             Self::VotePerUnit => codes::VOTE_MISSING,
             Self::VerdictCommitCurrent => codes::VERDICT_COMMIT_STALE,
             Self::VerdictTreeClean => codes::VERDICT_TREE_DIRTY,
@@ -266,6 +270,7 @@ impl GuardId {
             | Self::CitedRequirementsListed
             | Self::VerifiedHeadNotPending
             | Self::ChecksReported
+            | Self::ChecksExpected
             | Self::VotePerUnit
             | Self::VerdictCommitCurrent
             | Self::VerdictTreeClean
@@ -347,6 +352,7 @@ impl GuardId {
                 .as_ref()
                 .is_some_and(|pr| pr.head_pending && Head::same(input.head, Some(pr.head))),
             Self::ChecksReported => input.reports_every_check,
+            Self::ChecksExpected => input.names_only_dispatch_checks,
             Self::VotePerUnit => input.vote_per_unit,
             Self::VerdictCommitCurrent => input.verdict_commit_current,
             Self::VerdictTreeClean => input.verdict_tree_clean,

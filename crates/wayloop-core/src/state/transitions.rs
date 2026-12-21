@@ -1526,6 +1526,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Guard::Check(G::VerifiedHeadNotStale),
             Guard::Check(G::VerifiedHeadNotPending),
             Guard::Check(G::ChecksReported),
+            Guard::Check(G::ChecksExpected),
         ],
         conditions: &[C::StaleHead, C::MovedAfterVerify],
         to: &[

@@ -662,7 +662,7 @@ field, so an agent that sends one, for example `tokens`, is refused with `unknow
 | `files_touched` | list of project paths, in the format `project-path` of `origin.file` (plan, Canonical input of `wayloop validate`) | yes, may be empty | agent | Paths changed by the session, relative to the root of the project; a path with `..` or `\` is refused (decided by the maintainer on 2026-11-24) |
 | `not_done` | list of strings | yes, may be empty | agent | Work left |
 | `open_questions` | list of strings | yes, may be empty | agent | Questions raised |
-| `rulings` | list of objects `{decision, reason, cost_if_wrong}` | yes, may be empty | agent | Rulings of the session (SPEC-0003 R5) |
+| `rulings` | list of objects `{decision, reason, cost_if_wrong}`, at most `RULINGS_MAX` (64), the one bound of every list of rulings (SPEC-0002 R94; #426, decided by the maintainer on 2026-12-21, an amendment of version 1 that no release holds) | yes, may be empty | agent | Rulings of the session (SPEC-0003 R5) |
 | `next_step` | string | yes | agent | First action of the next session |
 | `recorded_at` | date-time in UTC, with the suffix `Z` | yes | engine | When the engine recorded it |
 | `tokens` | integer | yes | engine | Size of the record, within the budget of SPEC-0003 R12; counted by the engine as the length in bytes of the canonical JSON (RFC 8785) of the record without the member `tokens`, divided by four, rounded up (Q6), as SPEC-0003 counts a summary; the count never depends on itself (decided by the maintainer on 2026-11-24) |

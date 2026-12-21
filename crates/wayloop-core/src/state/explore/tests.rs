@@ -599,6 +599,7 @@ fn falsify(guard: GuardId, issue: &mut IssueView, input: &mut InputView) -> bool
         GuardId::ObjectionsRuled => input.objections_ruled = false,
         GuardId::CitedRequirementsListed => input.cited_requirements_listed = false,
         GuardId::ChecksReported => input.reports_every_check = false,
+        GuardId::ChecksExpected => input.names_only_dispatch_checks = false,
         GuardId::VotePerUnit => input.vote_per_unit = false,
         GuardId::VerdictCommitCurrent => input.verdict_commit_current = false,
         GuardId::VerdictTreeClean => input.verdict_tree_clean = false,
@@ -1006,6 +1007,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         schema_valid: _,                     // randomise_unowned
         verification_passed: _,              // Dim::VerificationPassed
         reports_every_check: _,              // guard only
+        names_only_dispatch_checks: _,       // guard only
         checkout_names_match: _,             // guard only
         objections_ruled: _,                 // guard only
         cited_requirements_listed: _,        // guard only
