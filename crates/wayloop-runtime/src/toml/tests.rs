@@ -284,3 +284,24 @@ fn a_document_beyond_its_room_is_refused_for_the_bound_of_a_document() {
     assert_eq!(error.bound, Some(ReadBound::Document));
     assert!(super::parse(&text, MAX_DOCUMENT_BYTES).is_ok());
 }
+
+#[test]
+fn every_pair_under_a_long_header_counts_the_path_of_its_header() {
+    // Review of #56, B1: a pair is placed by walking the path of its header, so each pair
+    // counts the bytes of that path against the room of the document; a long header with many
+    // short pairs stops at the bound of a document instead of costing the length of the header
+    // times the number of pairs.
+    let segment = "k".repeat(2_000);
+    let header = vec![segment.as_str(); 50].join(".");
+    let pairs: String = (0..10_000).map(|i| format!("p{i} = 1\n")).collect();
+    let text = format!("[{header}]\n{pairs}");
+    assert!(text.len() < 300_000);
+    let error = super::parse(&text, MAX_DOCUMENT_BYTES).unwrap_err();
+    assert_eq!(error.bound, Some(ReadBound::Document));
+    // Refused while the pairs are placed, in the order of the file, at one of the first 100
+    // pairs: not after placing them all, when the document is written in the order of its keys.
+    assert!(error.line.get().get() < 100, "{error:?}");
+    // A few pairs under the same header fit.
+    let few: String = (0..3).map(|i| format!("p{i} = 1\n")).collect();
+    assert!(super::parse(&format!("[{header}]\n{few}"), MAX_DOCUMENT_BYTES).is_ok());
+}

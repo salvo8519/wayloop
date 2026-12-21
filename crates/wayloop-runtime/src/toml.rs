@@ -87,6 +87,7 @@ pub(crate) fn parse(text: &str, room: usize) -> Result<Parsed, ParseError> {
         next: 0,
         root: Table::default(),
         current: Vec::new(),
+        current_bytes: 0,
         counted: 0,
         room,
     };
@@ -259,6 +260,9 @@ struct Builder<'a, 's> {
     root: Table,
     /// The keys of the header of the table that key-value pairs go to; empty for the root.
     current: Vec<String>,
+    /// The counted bytes of the path of `current`, which every pair placed under it walks and
+    /// counts, so that the work of a long header with many pairs stays within the room.
+    current_bytes: usize,
     counted: usize,
     room: usize,
 }
@@ -288,7 +292,12 @@ impl Builder<'_, '_> {
 
     /// Counts one value or entry and `text` bytes, refusing more counted bytes than the room.
     fn count(&mut self, text: usize, at: usize) -> Result<(), ParseError> {
-        self.counted = self.counted.saturating_add(counted_bytes(1, text));
+        self.count_bytes(counted_bytes(1, text), at)
+    }
+
+    /// Counts `bytes` counted bytes, refusing more counted bytes than the room.
+    fn count_bytes(&mut self, bytes: usize, at: usize) -> Result<(), ParseError> {
+        self.counted = self.counted.saturating_add(bytes);
         if self.counted > self.room {
             return Err(beyond_bound(
                 at,
@@ -395,6 +404,9 @@ impl Builder<'_, '_> {
             },
         }
         self.count(0, at)?;
+        self.current_bytes = keys.iter().fold(0usize, |total, (key, _)| {
+            total.saturating_add(counted_bytes(1, key.len()))
+        });
         self.current = keys.into_iter().map(|(key, _)| key).collect();
         Ok(())
     }
@@ -403,6 +415,8 @@ impl Builder<'_, '_> {
     /// `path`.
     fn key_value_at(&mut self, path: &[String], keys: &[Key]) -> Result<(), ParseError> {
         let at = keys.first().map_or_else(|| self.here(), |(_, at)| *at);
+        // The pair walks the path of its header: its bytes are counted for every pair.
+        self.count_bytes(self.current_bytes, at)?;
         let headed: Vec<Key> = path.iter().map(|key| (key.clone(), at)).collect();
         let value = self.value()?;
         let (table, level) = descend(&mut self.root, 1, &headed, false)?;
