@@ -471,3 +471,16 @@ fn r18_a_result_its_step_does_not_accept_is_rejected_with_result_kind_mismatch()
     assert_eq!(error["pointer"], "");
     assert_eq!(error["expected"], json!(["step_result"]));
 }
+
+#[test]
+fn r23_a_result_of_claim_that_fails_its_schema_is_rejected_with_result_schema() {
+    // I5 checks the schema of the result as every result row does (#48, decided by the
+    // maintainer on 2026-12-21).
+    let (mut ledger, started) = claim_dispatched(&[]);
+    let input = result(&started, InputName::StepResult, invalid(), None);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["result_rejected"]);
+    let rejected = payload(&events[0]);
+    assert_eq!(rejected["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(rejected["errors"][0]["code"], "result_schema");
+}

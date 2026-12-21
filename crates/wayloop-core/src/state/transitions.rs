@@ -1446,7 +1446,12 @@ pub const TRANSITIONS: &[Transition] = &[
         from: &[CLAIM],
         input: &[InputKind::StepResult(ResultOutcome::Completed)],
         prefix: Prefix::Result,
-        guards: &[Guard::Check(G::CheckoutNamesMatch)],
+        // `result_schema`: the one rule for every result (R23; #48, decided by the maintainer
+        // on 2026-12-21).
+        guards: &[
+            Guard::Check(G::ResultSchemaValid),
+            Guard::Check(G::CheckoutNamesMatch),
+        ],
         to: &[to(IssueStep::Reanalysis)],
         effects: &[Effect::DispatchClosed],
         records: &[ev!(StepCompleted)],

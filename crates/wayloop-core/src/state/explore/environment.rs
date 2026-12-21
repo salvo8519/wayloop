@@ -348,10 +348,6 @@ fn results(world: &World, out: &mut Vec<Action>) {
     out.push(observed(failure));
     let mut refused = completed(world, step);
     refused.schema_valid = false;
-    // A result that does not validate reports no names of a checkout: I5, which has no guard
-    // `result_schema`, rejects it with `checkout_mismatch` (#48, T6b, an open question of the
-    // guard of I5 under R23).
-    refused.checkout_names_match = step != IssueStep::Claim;
     out.push(if step == IssueStep::Verify {
         refused.input = InputName::VerificationResult;
         observed(refused)
