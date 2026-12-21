@@ -116,7 +116,7 @@ fn the_user_file_is_read_through_a_link_and_without_lines() {
         layers,
         json!({"user": {"format": "document", "document": {"channel": {"read_only": true}}}})
     );
-    assert!(notes.is_empty());
+    assert_eq!(notes, Vec::<String>::new());
     // A folder in place of the user file is not opened, and its note names its path.
     let place = UserPlace::At(project.root().join("home"));
     let (layers, notes) = read(project.root(), &place);
