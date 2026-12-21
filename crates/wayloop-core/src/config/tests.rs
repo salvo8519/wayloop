@@ -216,12 +216,8 @@ fn the_input_hash_of_config_show_never_depends_on_the_value_of_a_variable() {
     // AC43 (R41), and the value of a variable appears nowhere in the envelope (AC33).
     let run = |environment: Value| {
         let input = json!({"environment": environment});
-        let envelope = crate::run(
-            Command::ConfigShow,
-            crate::Input::Value(&input),
-            &Context::default(),
-            &crate::config::Layers::default(),
-        );
+        let envelope =
+            crate::test_support::run_value(Command::ConfigShow, &input, Context::default());
         crate::envelope_json(&envelope).unwrap()
     };
     let hash = |text: &str| {

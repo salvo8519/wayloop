@@ -43,3 +43,25 @@ mod tests {
         assert_eq!(random.next(), 3_203_168_211_198_807_973);
     }
 }
+
+/// The envelope of `command` run by the entry point on the input value `input`, with `context`
+/// and no layer of the configuration.
+pub(crate) fn run_value(
+    command: crate::Command,
+    input: &serde_json::Value,
+    context: crate::Context,
+) -> crate::Envelope<serde_json::Value> {
+    let layers = crate::config::Layers::default();
+    crate::run(command, crate::Input::Value(input), &context, &layers)
+}
+
+/// The envelope of `command` run by the entry point on the input text `text`, with `context`
+/// and no layer of the configuration.
+pub(crate) fn run_text(
+    command: crate::Command,
+    text: &[u8],
+    context: crate::Context,
+) -> crate::Envelope<serde_json::Value> {
+    let layers = crate::config::Layers::default();
+    crate::run(command, crate::Input::Text(text), &context, &layers)
+}

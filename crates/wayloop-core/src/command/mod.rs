@@ -276,12 +276,7 @@ mod tests {
 
     /// The envelope of `command` run on `input` with the default context, as written.
     fn written(command: Command, input: &serde_json::Value) -> (serde_json::Value, u8) {
-        let envelope = crate::run(
-            command,
-            crate::Input::Value(input),
-            &Context::default(),
-            &crate::config::Layers::default(),
-        );
+        let envelope = crate::test_support::run_value(command, input, Context::default());
         let code = envelope.exit_code().code();
         (serde_json::to_value(&envelope).unwrap(), code)
     }

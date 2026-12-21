@@ -404,20 +404,21 @@ mod tests {
     fn a_value_beyond_the_bound_of_an_input_is_refused_before_any_check() {
         // #416: the entry point refuses an input value larger than the bound, with `length` at
         // the root, and runs no check.
-        use serde_json::json;
-        let input = beyond_the_bound();
-        let envelope = super::run(
-            super::Command::Validate,
-            crate::Input::Value(&input),
-            &super::Context::default(),
-            &crate::config::Layers::default(),
-        );
+        let written = refused_for_length(&beyond_the_bound());
+        assert_eq!(written["diagnostics"]["checks"], serde_json::json!([]));
+    }
+
+    /// The envelope of `validate` on `input`, written as JSON, once checked to refuse the input
+    /// with `command_input` and `length` at the root, exit code 1.
+    fn refused_for_length(input: &serde_json::Value) -> serde_json::Value {
+        let validate = super::Command::Validate;
+        let envelope = crate::test_support::run_value(validate, input, super::Context::default());
         let written = serde_json::to_value(&envelope).unwrap();
         assert_eq!(written["error"]["code"], "command_input");
         assert_eq!(written["error"]["reason"], "length");
         assert_eq!(written["error"]["pointer"], "");
-        assert_eq!(written["diagnostics"]["checks"], json!([]));
         assert_eq!(envelope.exit_code().code(), 1);
+        written
     }
 
     #[test]
@@ -428,40 +429,20 @@ mod tests {
         // Not `json!`, which would copy the value by recursion.
         let mut input = serde_json::json!({"documents": []});
         input["x"] = nested_value(200_000);
-        let envelope = super::run(
-            super::Command::Validate,
-            crate::Input::Value(&input),
-            &super::Context::default(),
-            &crate::config::Layers::default(),
-        );
-        let written = serde_json::to_value(&envelope).unwrap();
-        assert_eq!(written["error"]["code"], "command_input");
-        assert_eq!(written["error"]["reason"], "length");
-        assert_eq!(written["error"]["pointer"], "");
+        let written = refused_for_length(&input);
         assert_eq!(written["error"]["errors_omitted"], 0);
-        assert_eq!(envelope.exit_code().code(), 1);
         dismantle(input["x"].take());
     }
 
     #[test]
     fn a_refused_version_and_a_value_beyond_the_bound_are_reported_together() {
-        // #416, audit: `run` reports both errors, the version first, as `run_json` does.
+        // #416, audit: `run` reports both errors, the version first, for a value and for its text.
         let input = beyond_the_bound();
         let context =
             super::Context::default().with_command_version(core::num::NonZeroU32::new(9).unwrap());
-        let by_value = super::run(
-            super::Command::Validate,
-            crate::Input::Value(&input),
-            &context,
-            &crate::config::Layers::default(),
-        );
+        let by_value = crate::test_support::run_value(super::Command::Validate, &input, context);
         let text = serde_json::to_vec(&input).unwrap();
-        let by_text = super::run(
-            super::Command::Validate,
-            crate::Input::Text(&text),
-            &context,
-            &crate::config::Layers::default(),
-        );
+        let by_text = crate::test_support::run_text(super::Command::Validate, &text, context);
         for envelope in [by_value, by_text] {
             let written = serde_json::to_value(&envelope).unwrap();
             let reasons: Vec<&str> = written["error"]["errors"]

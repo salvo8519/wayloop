@@ -28,7 +28,7 @@ use crate::command::COMMAND_INPUT;
 use crate::envelope::without_nulls;
 use crate::schema::Scope;
 use crate::schema::tests::oracle;
-use crate::{Code, Command, Context, Error, INTERNAL_ERROR, IssueStep, Pointer, Reason, run};
+use crate::{Code, Command, Context, Error, INTERNAL_ERROR, IssueStep, Pointer, Reason};
 
 // Helpers -------------------------------------------------------------------------------------
 
@@ -2265,11 +2265,10 @@ fn every_error_of_a_document_carries_its_index_and_errors_of_the_input_none() {
     ])));
     let documents: Vec<Option<u64>> = validation.errors.iter().map(Error::document).collect();
     assert_eq!(documents, [Some(1), Some(2)]);
-    let envelope = run(
+    let envelope = crate::test_support::run_value(
         Command::Validate,
-        crate::Input::Value(&json!({"documents": [], "adrs": [0]})),
-        &Context::default(),
-        &crate::config::Layers::default(),
+        &json!({"documents": [], "adrs": [0]}),
+        Context::default(),
     );
     let Some(report) = envelope.outcome().report() else {
         panic!("refused expected");
@@ -2447,11 +2446,10 @@ fn the_schema_keys_lines_by_pointers_and_takes_line_numbers_from_1() {
 #[test]
 fn the_entry_point_reports_the_dry_run_of_the_context_and_hashes_the_input() {
     let input = json!({"documents": [entry(brief())]});
-    let envelope = run(
+    let envelope = crate::test_support::run_value(
         Command::Validate,
-        crate::Input::Value(&input),
-        &Context::default().with_dry_run(true),
-        &crate::config::Layers::default(),
+        &input,
+        Context::default().with_dry_run(true),
     );
     assert!(envelope.meta().dry_run());
     assert_eq!(envelope.command(), "validate");
@@ -2462,11 +2460,10 @@ fn the_entry_point_reports_the_dry_run_of_the_context_and_hashes_the_input() {
     );
     let text = serde_json::to_vec(&input).unwrap();
     assert_eq!(
-        run(
+        crate::test_support::run_text(
             Command::Validate,
-            crate::Input::Text(&text),
-            &Context::default().with_dry_run(true),
-            &crate::config::Layers::default()
+            &text,
+            Context::default().with_dry_run(true)
         ),
         envelope
     );
@@ -2475,12 +2472,7 @@ fn the_entry_point_reports_the_dry_run_of_the_context_and_hashes_the_input() {
 #[test]
 fn a_refused_input_runs_no_check_of_the_documents() {
     let input = json!({"documents": [entry(json!({"kind": "ticket"}))], "adrs": [-1]});
-    let envelope = run(
-        Command::Validate,
-        crate::Input::Value(&input),
-        &Context::default(),
-        &crate::config::Layers::default(),
-    );
+    let envelope = crate::test_support::run_value(Command::Validate, &input, Context::default());
     let Some(report) = envelope.outcome().report() else {
         panic!("refused expected");
     };
@@ -2490,12 +2482,7 @@ fn a_refused_input_runs_no_check_of_the_documents() {
     );
     assert_eq!(envelope.diagnostics().checks(), []);
     let input = json!({"documents": [{"format": "markdown", "text": "x", "origin": {}}]});
-    let envelope = run(
-        Command::Validate,
-        crate::Input::Value(&input),
-        &Context::default(),
-        &crate::config::Layers::default(),
-    );
+    let envelope = crate::test_support::run_value(Command::Validate, &input, Context::default());
     assert_eq!(envelope.exit_code().code(), 1);
     assert_eq!(envelope.diagnostics().not_done(), []);
 }
@@ -2503,12 +2490,8 @@ fn a_refused_input_runs_no_check_of_the_documents() {
 #[test]
 fn an_input_that_is_not_an_object_is_refused_with_type_at_the_root() {
     for input in [json!([]), json!(null), json!("documents")] {
-        let envelope = run(
-            Command::Validate,
-            crate::Input::Value(&input),
-            &Context::default(),
-            &crate::config::Layers::default(),
-        );
+        let envelope =
+            crate::test_support::run_value(Command::Validate, &input, Context::default());
         let Some(report) = envelope.outcome().report() else {
             panic!("refused expected");
         };
@@ -2540,11 +2523,10 @@ fn identifier_errors_come_after_the_schema_errors_of_their_document() {
 #[test]
 fn without_a_requested_version_the_current_one_runs_and_is_listed_as_a_default() {
     // ADR 0028 as amended on 2026-11-20.
-    let envelope = run(
+    let envelope = crate::test_support::run_value(
         Command::Validate,
-        crate::Input::Value(&json!({"documents": []})),
-        &Context::default(),
-        &crate::config::Layers::default(),
+        &json!({"documents": []}),
+        Context::default(),
     );
     assert_eq!(envelope.exit_code().code(), 0);
     let [default] = envelope.meta().defaults_applied() else {
@@ -2554,11 +2536,10 @@ fn without_a_requested_version_the_current_one_runs_and_is_listed_as_a_default()
     assert_eq!(default.value(), &json!(1));
     assert_eq!(default.pointer(), &Pointer::root());
     let one = core::num::NonZeroU32::MIN;
-    let requested = run(
+    let requested = crate::test_support::run_value(
         Command::Validate,
-        crate::Input::Value(&json!({"documents": []})),
-        &Context::default().with_command_version(one),
-        &crate::config::Layers::default(),
+        &json!({"documents": []}),
+        Context::default().with_command_version(one),
     );
     assert_eq!(requested.meta().defaults_applied(), []);
     assert_eq!(requested.meta().command_version(), one);
@@ -2571,21 +2552,11 @@ fn an_unknown_requested_version_is_refused_with_the_known_versions() {
     // With text that is not JSON, the syntax error follows the version in the same report.
     for (envelope, count) in [
         (
-            run(
-                Command::Validate,
-                crate::Input::Value(&json!({"documents": []})),
-                &context,
-                &crate::config::Layers::default(),
-            ),
+            crate::test_support::run_value(Command::Validate, &json!({"documents": []}), context),
             1,
         ),
         (
-            run(
-                Command::Validate,
-                crate::Input::Text(b"{"),
-                &context,
-                &crate::config::Layers::default(),
-            ),
+            crate::test_support::run_text(Command::Validate, b"{", context),
             2,
         ),
     ] {
@@ -2603,12 +2574,7 @@ fn an_unknown_requested_version_is_refused_with_the_known_versions() {
         assert_eq!(envelope.meta().defaults_applied(), []);
     }
     // Text that is not JSON with no version requested: the default is still listed.
-    let envelope = run(
-        Command::Validate,
-        crate::Input::Text(b"{"),
-        &Context::default(),
-        &crate::config::Layers::default(),
-    );
+    let envelope = crate::test_support::run_text(Command::Validate, b"{", Context::default());
     assert_eq!(envelope.meta().defaults_applied().len(), 1);
 }
 
@@ -2676,12 +2642,8 @@ fn a_file_origin_outside_the_project_is_refused() {
         let input = json!({"documents": [
             {"format": "markdown", "text": "x", "origin": {"file": file}}
         ]});
-        let envelope = run(
-            Command::Validate,
-            crate::Input::Value(&input),
-            &Context::default(),
-            &crate::config::Layers::default(),
-        );
+        let envelope =
+            crate::test_support::run_value(Command::Validate, &input, Context::default());
         let Some(report) = envelope.outcome().report() else {
             panic!("refused expected for {file}");
         };

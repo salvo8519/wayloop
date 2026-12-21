@@ -3,35 +3,33 @@
 use serde_json::{Value, json};
 use wayloop_core::artifacts::locations::{MAX_DOCUMENT_BYTES, MAX_NESTING};
 use wayloop_schemas::config::TomlType;
-use wayloop_schemas::validate::{ParseError, ReadBound};
+use wayloop_schemas::validate::ReadBound;
 
 use super::Parsed;
 
-/// `text` parsed with the room of a document.
-fn parse(text: &str) -> Result<Parsed, ParseError> {
-    super::parse(text, MAX_DOCUMENT_BYTES)
-}
-
+/// `text` read within the room of a document, which must succeed.
 fn parsed(text: &str) -> Parsed {
-    parse(text).unwrap_or_else(|e| panic!("{text:?}: {e:?}"))
+    super::parse(text, MAX_DOCUMENT_BYTES).unwrap_or_else(|e| panic!("{text:?}: {e:?}"))
 }
 
+/// The document of `text`, as a JSON value.
 fn document(text: &str) -> Value {
     Value::Object(parsed(text).document)
 }
 
-/// The line and the message of the refusal of `text`.
+/// The line and the message of the refusal of `text`, a refusal of its syntax, not of a bound.
 fn refused(text: &str) -> (u64, String) {
-    let error = parse(text).map(|p| p.document).unwrap_err();
+    let Err(error) = super::parse(text, MAX_DOCUMENT_BYTES) else {
+        panic!("{text:?} was accepted");
+    };
     assert_eq!(error.bound, None, "{text:?}");
     (error.line.get().get(), error.message)
 }
 
 /// The lines of `text`, by pointer.
 fn lines(text: &str) -> Vec<(String, u64)> {
-    parsed(text)
-        .lines
-        .0
+    let lines = parsed(text).lines.0;
+    lines
         .into_iter()
         .map(|(pointer, line)| (pointer.as_str().to_owned(), line.get().get()))
         .collect()
@@ -231,7 +229,7 @@ fn values_nested_deeper_than_the_bound_are_refused() {
         "[".repeat(MAX_NESTING - 1),
         "]".repeat(MAX_NESTING - 1)
     );
-    assert!(parse(&within).is_ok());
+    parsed(&within);
     let beyond = format!(
         "a = {}1{}\n",
         "[".repeat(MAX_NESTING),
@@ -241,7 +239,7 @@ fn values_nested_deeper_than_the_bound_are_refused() {
     assert_eq!(at, 1);
     assert!(message.contains("nested deeper"), "{message}");
     let keys = |n: usize| vec!["k"; n].join(".");
-    assert!(parse(&format!("[{}]\n", keys(MAX_NESTING - 1))).is_ok());
+    parsed(&format!("[{}]\n", keys(MAX_NESTING - 1)));
     for text in [
         format!("[{}]\n", keys(MAX_NESTING)),
         format!("{} = 1\n", keys(MAX_NESTING + 1)),

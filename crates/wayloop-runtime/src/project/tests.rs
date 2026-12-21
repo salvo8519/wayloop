@@ -1014,13 +1014,7 @@ fn the_set_is_bounded_by_the_bytes_read_and_built() {
     assert!(message.contains("the document would take"), "{message}");
     // Every file not loaded for the set is one error of the envelope (#416).
     let input = serde_json::to_value(&short).unwrap();
-    let envelope = serde_json::to_value(run(
-        Command::Validate,
-        wayloop_core::Input::Value(&input),
-        &Context::default(),
-        &wayloop_core::config::Layers::default(),
-    ))
-    .unwrap();
+    let envelope = validated(&input);
     assert_eq!(
         envelope["error"]["errors"].as_array().unwrap().len(),
         1,
@@ -1060,13 +1054,7 @@ fn after_the_first_file_beyond_the_set_every_later_file_is_refused_for_the_set()
     assert_eq!(bounds, [None, Some(ReadBound::Set), Some(ReadBound::Set)]);
     assert_eq!(bounded.documents[0].format, EntryFormat::Document);
     let input = serde_json::to_value(&bounded).unwrap();
-    let envelope = serde_json::to_value(run(
-        Command::Validate,
-        wayloop_core::Input::Value(&input),
-        &Context::default(),
-        &wayloop_core::config::Layers::default(),
-    ))
-    .unwrap();
+    let envelope = validated(&input);
     let errors = envelope["error"]["errors"].as_array().unwrap();
     assert_eq!(errors.len(), 1, "{envelope}");
     assert_eq!(errors[0]["document"], 1, "{envelope}");
@@ -1519,4 +1507,11 @@ fn a_roadmap_file_that_cannot_be_parsed_is_reported_with_its_line() {
             "{name}"
         );
     }
+}
+
+/// The envelope of `validate` on `input`, with no layer of the configuration, written as JSON.
+fn validated(input: &serde_json::Value) -> serde_json::Value {
+    let layers = wayloop_core::config::Layers::default();
+    let input = wayloop_core::Input::Value(input);
+    serde_json::to_value(run(Command::Validate, input, &Context::default(), &layers)).unwrap()
 }
