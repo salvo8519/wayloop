@@ -2763,7 +2763,8 @@ fn every_form_of_a_result_is_accepted_and_reads_back_into_its_type() {
         assert_eq!(errors(&contract, &document), [], "{}", contract.name);
         let read = contract.files[0].registered.reread;
         assert_eq!(read(&document).unwrap(), document, "{}", contract.name);
-        // The optional members left out: no question, no ruling of an objection, no first error.
+        // The one optional member of the root of a step result left out: no question. The
+        // members left out of an objection and of a verification are read by the cases below.
         let mut minimal = document.clone();
         if let Some(members) = minimal.as_object_mut() {
             members.remove("question");
@@ -3006,6 +3007,36 @@ fn the_lists_of_a_result_are_bounded_by_one_constant_each() {
     assert_eq!(
         found(&errors(&BUILD_RESULT, &declared)),
         [("/declared".to_owned(), Reason::Length)]
+    );
+    // The marks of a result and the entries of a verification: at the bound accepted, one
+    // beyond refused with `length`. Identifiers from C1, so that each list is sorted.
+    let marks = |n: usize| -> Value {
+        (1..=n)
+            .map(|k| json!({"item": format!("C{k}"), "mark": "confirmed"}))
+            .collect()
+    };
+    let mut at_bound = step_report();
+    at_bound["marks"] = marks(ISSUE_ITEMS_MAX);
+    assert_eq!(errors(&BUILD_RESULT, &at_bound), []);
+    let mut beyond = step_report();
+    beyond["marks"] = marks(ISSUE_ITEMS_MAX + 1);
+    assert_eq!(
+        found(&errors(&BUILD_RESULT, &beyond)),
+        [("/marks".to_owned(), Reason::Length)]
+    );
+    let entries = |n: usize| -> Value {
+        (1..=n)
+            .map(|k| json!({"item": format!("C{k}"), "kind": "file", "present": true}))
+            .collect()
+    };
+    let mut at_bound = verification();
+    at_bound["items"] = entries(ISSUE_ITEMS_MAX);
+    assert_eq!(errors(&VERIFY_RESULT, &at_bound), []);
+    let mut beyond = verification();
+    beyond["items"] = entries(ISSUE_ITEMS_MAX + 1);
+    assert_eq!(
+        found(&errors(&VERIFY_RESULT, &beyond)),
+        [("/items".to_owned(), Reason::Length)]
     );
     let handover = json!({
         "schema_version": 1, "step": "build", "files_touched": [], "not_done": [],
@@ -3308,4 +3339,30 @@ fn every_first_error_is_bounded_by_one_constant() {
         found(&errors(&contract, &failed(&beyond))),
         [("/payload/note/first_error".to_owned(), Reason::Length)]
     );
+}
+
+#[test]
+fn the_four_results_of_one_type_share_one_version() {
+    // Q73: `reanalysis`, `checklist`, `build` and `review` hold the step report only, one type
+    // registered under four contracts, whose version the type writes once.
+    let shared = [
+        REANALYSIS_RESULT,
+        CHECKLIST_RESULT,
+        BUILD_RESULT,
+        REVIEW_RESULT,
+    ];
+    for contract in shared {
+        assert_eq!(contract.version, BUILD_RESULT.version, "{}", contract.name);
+        assert_eq!(
+            contract.files[0].registered.name, "StepResult",
+            "{}",
+            contract.name
+        );
+        assert_eq!(
+            payload_schema_of(&contract)["properties"]["schema_version"]["const"],
+            json!(contract.version.get()),
+            "{}",
+            contract.name
+        );
+    }
 }

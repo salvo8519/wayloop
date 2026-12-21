@@ -276,7 +276,7 @@ macro_rules! registered {
 
 /// The result of `reanalysis`, `checklist`, `build` and `review`, one type for the four
 /// contracts, read with its rules (SPEC-0002 R92 to R95).
-const STEP_RESULT: Registered = registered!(result StepResult);
+const STEP_RESULT_TYPE: Registered = registered!(result StepResult);
 
 /// The result of `counter_review`, read with its rules (SPEC-0002 R24, R94).
 const COUNTER_REVIEW_RESULT_TYPE: Registered = registered!(result CounterReviewResult);
@@ -470,7 +470,7 @@ const TYPES_AFTER_EVENTS: [Registered; 68] = [
     registered!(SpecificationStatus),
     registered!(Status),
     registered!(Step),
-    STEP_RESULT,
+    STEP_RESULT_TYPE,
     registered!(StepsData),
     registered!(StopReason),
     registered!(Story),

@@ -14,7 +14,7 @@ use core::num::NonZeroU32;
 
 use super::events::{EVENT_COUNT, EVENTS};
 use super::{CONFIG_SHOW_OUTPUT, STEPS_OUTPUT, USER_CONFIGURATION_TYPE, VERSION_OUTPUT};
-use super::{COUNTER_REVIEW_RESULT_TYPE, STEP_RESULT, VERIFY_RESULT_TYPE};
+use super::{COUNTER_REVIEW_RESULT_TYPE, STEP_RESULT_TYPE, VERIFY_RESULT_TYPE};
 use super::{Direction, ENVELOPE, Registered, VALIDATE_OUTPUT, joined, reread, schema_for};
 use crate::ENVELOPE_VERSION;
 use crate::artifact::{
@@ -249,21 +249,21 @@ macro_rules! step_result {
 }
 
 /// The result of `build` (SPEC-0002 R92 to R95): the step report.
-pub const BUILD_RESULT: Contract = step_result!("build", STEP_RESULT);
+pub const BUILD_RESULT: Contract = step_result!("build", STEP_RESULT_TYPE);
 
 /// The result of `checklist` (SPEC-0002 R92 to R95, R97): the step report.
-pub const CHECKLIST_RESULT: Contract = step_result!("checklist", STEP_RESULT);
+pub const CHECKLIST_RESULT: Contract = step_result!("checklist", STEP_RESULT_TYPE);
 
 /// The result of `counter_review` (SPEC-0002 R24, R94): the step report and the objections.
 pub const COUNTER_REVIEW_RESULT: Contract =
     step_result!("counter_review", COUNTER_REVIEW_RESULT_TYPE);
 
 /// The result of `reanalysis` (SPEC-0002 R92 to R95): the step report.
-pub const REANALYSIS_RESULT: Contract = step_result!("reanalysis", STEP_RESULT);
+pub const REANALYSIS_RESULT: Contract = step_result!("reanalysis", STEP_RESULT_TYPE);
 
 /// The result of a lens of `review` (SPEC-0002 R92 to R95): the step report; the votes come
 /// with SPEC-0008 and SPEC-0003, by an amendment of version 1 while no release holds it.
-pub const REVIEW_RESULT: Contract = step_result!("review", STEP_RESULT);
+pub const REVIEW_RESULT: Contract = step_result!("review", STEP_RESULT_TYPE);
 
 /// The result of `verify`, `verification_result` (SPEC-0002 R96): the facts of the checks and
 /// the items of its dispatch.
