@@ -390,6 +390,11 @@ pub struct Issue {
     /// `verifiers`: the agents of the lenses dispatched in the current review step, and those of
     /// `build` and `counter_review`.
     pub verifiers: BTreeSet<Agent>,
+    /// The lenses of the current review step whose result completed, in the order of R49: the
+    /// next dispatch of `review` is of the lens that follows them (R8, R11, R49). A lens whose
+    /// dispatch failed or whose result was rejected is not counted, so that its repetition is of
+    /// the same lens (R8, Q12). Cleared when the issue changes state.
+    pub lenses_completed: usize,
     /// `pull_request`.
     pub pull_request: Option<PullRequest>,
     /// `checks` of `pull_request`: the conclusions at the recorded head.
@@ -466,6 +471,7 @@ impl Default for Issue {
             retries: 0,
             panel_repeated: false,
             verifiers: BTreeSet::new(),
+            lenses_completed: 0,
             ran: BTreeMap::new(),
             names: None,
             latest_handover: None,

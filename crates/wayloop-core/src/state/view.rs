@@ -678,6 +678,33 @@ pub(crate) const LENS_ORDER: [wayloop_schemas::event::values::Lens; 3] = [
     wayloop_schemas::event::values::Lens::Proof,
 ];
 
+/// The lens of the one verifier of `review` of the tiers `substantial` and `small` (R11, R72):
+/// `proof`, the last lens of the order.
+const ONE_VERIFIER: &[wayloop_schemas::event::values::Lens] =
+    LENS_ORDER.split_at(LENS_ORDER.len() - 1).1;
+
+/// The lenses of `review` that R8 and R11 dispatch for `tier`, in the order of R49 (section Review
+/// by risk tier): the panel of the three lenses for `contract`, the lens `proof` alone for
+/// `substantial`, and for `small` the same as `substantial`, since `review` runs for `small` only
+/// when R72 prevents its skip, and then as for `substantial`.
+#[must_use]
+pub(crate) const fn lenses(tier: RiskTier) -> &'static [wayloop_schemas::event::values::Lens] {
+    match tier {
+        RiskTier::Contract => &LENS_ORDER,
+        RiskTier::Substantial | RiskTier::Small => ONE_VERIFIER,
+    }
+}
+
+/// The lens that R49 expects of the next dispatch of `review` of an issue of `tier` after
+/// `dispatched` lenses of the step; none once every lens of the tier is dispatched.
+#[must_use]
+pub(crate) fn expected_lens(
+    tier: RiskTier,
+    dispatched: usize,
+) -> Option<wayloop_schemas::event::values::Lens> {
+    lenses(tier).get(dispatched).copied()
+}
+
 /// The executor steps of an issue other than `review`, whose agents may not verify a lens of it
 /// (R49).
 const OTHER_EXECUTOR_STEPS: [IssueStep; 4] = [
@@ -729,14 +756,21 @@ pub fn project_input(
             }
             Some(_) | None => true,
         };
-    // R49: the next lens of the current review step, one lens per verifier dispatched in it.
-    out.lens_expected =
-        request.lens.is_some() && LENS_ORDER.get(issue.verifiers.len()).copied() == request.lens;
+    // R49: the next lens that R8 and R11 dispatch for the tier of the issue, one lens per verifier
+    // dispatched in the current review step.
+    let tier = input.issue.map(|n| tiers(state, n, issue).1);
+    out.lens_expected = request.lens.is_some()
+        && tier.and_then(|t| expected_lens(t, issue.lenses_completed)) == request.lens;
+    // R28, R29, section Limits and budgets, Units: until the verification reserve enters the state
+    // with SPEC-0006, every dispatch of `review` of an issue whose `build` has completed is
+    // covered by it; an issue reaches `review` only after `build` (I9, I10).
+    out.covered_by_reserve = request.step == Some(IssueStep::Review)
+        && issue.state() == IssueState::Step(IssueStep::Review);
     out
 }
 
 pub(super) use projection::{
-    entry_checklist_missing, lane_occupied, lanes, occupies_lane, view_of,
+    entry_checklist_missing, lane_occupied, lanes, occupies_lane, tiers, view_of,
 };
 
 /// The computations of the projection.
@@ -777,8 +811,7 @@ mod projection {
             .tasks
             .get(&number)
             .and_then(|id| state.plan.items.get(id));
-        let area_tier = area_tier(rules, task);
-        let tier = changed_tier(rules, issue, area_tier);
+        let (area_tier, tier) = tiers(state, number, issue);
         let skips = |tier: RiskTier, step: IssueStep| {
             tier == RiskTier::Small
                 || rules.is_some_and(|r| {
@@ -875,6 +908,23 @@ mod projection {
             head_pending: pr.head_pending,
             seen_checks: by_head(&pr.seen_checks, conclusions),
         }
+    }
+
+    /// The tier of the area of the task of the issue `number` and the tier of the issue (section
+    /// Risk tier), computed here once for the view of the issue and for the projection of an input.
+    pub(in super::super) fn tiers(
+        state: &State,
+        number: IssueNumber,
+        issue: &Issue,
+    ) -> (RiskTier, RiskTier) {
+        let rules = state.policy.as_ref().map(|p| &p.rules);
+        let task = state
+            .plan
+            .tasks
+            .get(&number)
+            .and_then(|id| state.plan.items.get(id));
+        let area = area_tier(rules, task);
+        (area, changed_tier(rules, issue, area))
     }
 
     /// The tier of the area of the task in the recorded policy; the highest tier while the area

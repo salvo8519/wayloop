@@ -667,6 +667,7 @@ impl State {
                         issue.verified_head = None;
                     }
                     issue.verifiers.clear();
+                    issue.lenses_completed = 0;
                     issue.enter(IssueState::Step(to));
                 }
             }
@@ -678,7 +679,10 @@ impl State {
                     // I44: same state.
                     issue.pull_request_pass_completed = true;
                     issue.pull_request_step_completed = true;
-                } else if step != IssueStep::Review || last_lens {
+                } else if step == IssueStep::Review && !last_lens {
+                    // R49: a lens before the last keeps the issue at `review`.
+                    issue.lenses_completed = issue.lenses_completed.saturating_add(1);
+                } else {
                     let to = next_state(step, completed.skipped.as_slice());
                     if to == IssueState::Step(IssueStep::PullRequest) {
                         issue.pull_request_pass_completed = false;
@@ -826,6 +830,9 @@ fn next_state(step: IssueStep, skipped: &[IssueStep]) -> IssueState {
 /// passes), the one move of `apply`.
 fn move_to(issue: &mut Issue, to: IssueState) {
     let before = issue.state();
+    if before != to {
+        issue.lenses_completed = 0;
+    }
     issue.enter(to);
     let _gap = issue.later_pass(before, to);
 }

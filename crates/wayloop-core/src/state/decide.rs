@@ -406,8 +406,8 @@ fn guard_error(context: &Context<'_>, guard: GuardId) -> Result<Error, Box<Error
             .ok_or_else(|| internal("head_not_observed with no verified head."))?;
         error.with_expected([sha.as_str()])
     } else if guard == GuardId::LensExpected {
-        let next = super::view::LENS_ORDER.get(context.issue.verifiers.len());
-        error.with_expected(next.map(|l| l.id()))
+        let next = super::view::expected_lens(context.view.tier, context.issue.lenses_completed);
+        error.with_expected(next.map(Lens::id))
     } else if guard == GuardId::CounterReviewerIndependent {
         error.with_pointers([Pointer::root().join(IssueStep::Reanalysis.id())])
     } else {

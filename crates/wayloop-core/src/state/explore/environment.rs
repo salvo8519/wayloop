@@ -218,7 +218,11 @@ fn people(world: &World, out: &mut Vec<Action>) {
     let v = &world.model;
     out.push(plain(world, InputName::ClaimRequested));
     if v.step().is_some() {
-        out.push(plain(world, InputName::StepRequested));
+        let mut request = input(world, InputName::StepRequested);
+        // Until the verification reserve enters the state with SPEC-0006, every dispatch of
+        // `review` is covered by it (R28, R29; section Limits and budgets, Units).
+        request.covered_by_reserve = v.step() == Some(IssueStep::Review);
+        out.push(observed(request));
     }
     if v.state == IssueState::Step(IssueStep::Merge) && !v.merge_gate_passed {
         out.push(Action::ApproveMerge);

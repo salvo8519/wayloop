@@ -964,13 +964,14 @@ fn b1_head_not_observed_expects_the_verified_head() {
 
 #[test]
 fn b1_lens_not_expected_expects_the_next_lens() {
-    let (ledger, input) = at_review_without_paths(wayloop_schemas::event::values::Lens::Proof);
+    // The tier `substantial` of the area dispatches the lens `proof` alone (R11, T6b).
+    let (ledger, input) = at_review_without_paths(wayloop_schemas::event::values::Lens::Presence);
     let errors = refusal(&ledger, &input);
     let error = errors
         .iter()
         .find(|e| e["code"] == "lens_not_expected")
         .unwrap();
-    assert_eq!(error["expected"], json!(["presence"]));
+    assert_eq!(error["expected"], json!(["proof"]));
 }
 
 #[test]
@@ -1040,3 +1041,5 @@ fn ac18_an_issue_outside_every_lane_is_refused_with_not_in_lane_alone() {
         );
     }
 }
+
+mod steps;
