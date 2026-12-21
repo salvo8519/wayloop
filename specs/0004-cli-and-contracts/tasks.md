@@ -191,28 +191,25 @@ states.
     builds the index of keys once for the process (`OnceLock`), and every call shares it. The
     entry point is `run(command, input, context, layers)` with `Input` a value, a text or an
     unreadable input with its reason; the ledger argument of D6 comes with T7, before the layers.
-  - Questions raised by the implementation (2026-12-21), each implemented as recommended until
-    the maintainer answers:
-    - T3-Q1. How do the layers carry a configuration file the runtime found and did not open?
-      At: R34, section config show, `ConfigFile`. Options: (a) a new format `unopened` with no
-      other member, which the core refuses with `input_unreadable`, reason `state`, at
-      `/project` or `/user`; (b) the format `unreadable` with an optional member for the fault,
-      which would give `error` two meanings; (c) the channel writes the envelope itself, which
-      breaks D6 (a channel checks no class). Recommended and implemented: (a), an additive
-      amendment of `commands/config_show` v1, which no release holds.
-    - T3-Q2. What does the command line do with a `WAYLOOP_` variable whose name or value is
-      not Unicode text? At: R35, R40 class 2. Options: (a) stop with `input_unreadable`,
-      reason `state`, its name on standard error and its value nowhere; (b) a member of the
-      environment layer for an unreadable variable (a contract change); (c) a lossy text,
-      which would change a value silently. Recommended and implemented: (a).
-    - T3-Q3. Is a home folder that is set but not an absolute path a home folder? At: section
-      Configuration. Options: (a) no, as for `XDG_CONFIG_HOME`, so the user layer is absent
-      with `no_home`; (b) yes, read relative to the current folder. Recommended and
-      implemented: (a), one rule for every variable of a place.
-    - T3-Q4. Where does a value without a JSON form inside an array go in the document? At:
-      R34. Options: (a) null in its place, so that the pointers of the next elements hold,
-      the schema of the file possibly reporting the null too; (b) left out, which moves the
-      pointers after it. Recommended and implemented: (a).
+  - Questions raised by the implementation, answered (#56, decided by the maintainer on
+    2026-12-21), each written into the specification at its place:
+    - T3-Q1. A configuration file the runtime found and did not open is the format `unopened`
+      of its entry, with no other member, refused with `input_unreadable`, reason `state`
+      (R34, section config show).
+    - T3-Q2. A `WAYLOOP_` variable whose name or value is not Unicode text is passed by its name
+      only in `unreadable_variables`; the core refuses it with `input_unreadable`, reason
+      `state`, at `/environment`, naming the variable and never its value; `config show` reports
+      it the same way; the channel decides nothing (R35, section config show).
+    - T3-Q3. A home folder that is set but not an absolute path is absent, as for
+      `XDG_CONFIG_HOME`; the message of `user_config_absent` says that no home folder holds an
+      absolute path (section Configuration).
+    - T3-Q4. A value without a JSON form in a list is null in its place, with one error naming
+      it: the schema reports no second error at a pointer of `foreign_values` (R34).
+  - Review of #56 (2026-12-21), fixed in the same pull request: the path of a header counted
+    for every pair under it (B1); every format of a project file in `expected` (B2); one message
+    per file not opened (S3); the message of the parser quoted in a `syntax` error (S4); the
+    feature `unsafe` of `toml_parser` banned in `deny.toml`; the memory of a parse and the limit
+    of `open_regular` on Windows stated; the command line keeps only the `WAYLOOP_` variables.
 
 - [ ] **T4 Pass the settings of the channel in the context and check every command in the order of R40**
   - Covers: R1, R3, R8, R12 (the member `meta.revision` and its setter; the commands that read
