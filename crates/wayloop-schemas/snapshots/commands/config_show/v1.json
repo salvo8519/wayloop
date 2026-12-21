@@ -62,7 +62,7 @@
           }
         }
       ],
-      "description": "The entry of a configuration file (R34): `format` chooses which other members are given: `document` (with `lines` for the project file, and `foreign_values`), `unreadable` (with `error`) or, for the user file only, `absent` (with `reason`).",
+      "description": "The entry of a configuration file (R34): `format` chooses which other members are given: `document` (with `lines` for the project file, and `foreign_values`), `unreadable` (with `error`), `unopened` (with no other member) or, for the user file only, `absent` (with `reason`).",
       "properties": {
         "document": {
           "$ref": "#/$defs/FreeDocument",
@@ -98,11 +98,12 @@
       "type": "object"
     },
     "ConfigFileFormat": {
-      "description": "What the entry of a configuration file holds; it chooses which other members are given.\n\n- `document`: The file parsed: its JSON value in `document`, with `lines` for the project file and `foreign_values` for the values without a JSON form.\n- `unreadable`: The file did not parse, or is beyond a bound of size: what the parser reported, in `error`.\n- `absent`: The user file only: the channel found no place for it, the reason in `reason` (R36).",
+      "description": "What the entry of a configuration file holds; it chooses which other members are given.\n\n- `document`: The file parsed: its JSON value in `document`, with `lines` for the project file and `foreign_values` for the values without a JSON form.\n- `unreadable`: The file did not parse, or is beyond a bound of size: what the parser reported, in `error`.\n- `absent`: The user file only: the channel found no place for it, the reason in `reason` (R36).\n- `unopened`: The channel found the file and did not open it: a symbolic link in place of the project file, which is not followed, something other than a regular file, or a file the platform did not let it open; no other member (R34). The engine refuses it with `input_unreadable` and the reason `state` (#56, T3).",
       "enum": [
         "document",
         "unreadable",
-        "absent"
+        "absent",
+        "unopened"
       ],
       "type": "string"
     },

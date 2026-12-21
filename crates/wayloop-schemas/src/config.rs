@@ -293,17 +293,24 @@ crate::contract_enum! {
         /// The user file only: the channel found no place for it, the reason in `reason`
         /// (R36).
         Absent = "absent",
+        /// The channel found the file and did not open it: a symbolic link in place of the
+        /// project file, which is not followed, something other than a regular file, or a file
+        /// the platform did not let it open; no other member (R34). The engine refuses it with
+        /// `input_unreadable` and the reason `state` (#56, T3).
+        Unopened = "unopened",
     }
 }
 
 impl ConfigFileFormat {
-    /// The member that an entry of this format requires.
+    /// The member that an entry of this format requires, beside `format`; none for
+    /// `unopened`.
     #[must_use]
-    pub const fn content(self) -> &'static str {
+    pub const fn content(self) -> Option<&'static str> {
         match self {
-            ConfigFileFormat::Document => "document",
-            ConfigFileFormat::Unreadable => "error",
-            ConfigFileFormat::Absent => "reason",
+            ConfigFileFormat::Document => Some("document"),
+            ConfigFileFormat::Unreadable => Some("error"),
+            ConfigFileFormat::Absent => Some("reason"),
+            ConfigFileFormat::Unopened => None,
         }
     }
 
@@ -315,6 +322,7 @@ impl ConfigFileFormat {
             ConfigFileFormat::Document => &["document", "foreign_values", "format", "lines"],
             ConfigFileFormat::Unreadable => &["error", "format"],
             ConfigFileFormat::Absent => &["format", "reason"],
+            ConfigFileFormat::Unopened => &["format"],
         }
     }
 }
@@ -356,7 +364,8 @@ pub struct ForeignValue {
 
 /// The entry of a configuration file (R34): `format` chooses which other members are given:
 /// `document` (with `lines` for the project file, and `foreign_values`), `unreadable` (with
-/// `error`) or, for the user file only, `absent` (with `reason`).
+/// `error`), `unopened` (with no other member) or, for the user file only, `absent` (with
+/// `reason`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(transform = config_file_rules)]
 pub struct ConfigFile {
@@ -382,8 +391,16 @@ pub struct ConfigFile {
 /// The member each format requires.
 fn config_file_rules(schema: &mut Schema) {
     for format in ConfigFileFormat::ALL {
-        rules::require_if_equals(schema, "format", format.id(), &[format.content()]);
+        if let Some(content) = format.content() {
+            rules::require_if_equals(schema, "format", format.id(), &[content]);
+        }
     }
+}
+
+crate::positive_integer! {
+    /// The number of errors a refused user file would have given, from 1, those beyond the
+    /// errors a report lists included: the `found` of the warning `user_config_ignored` (R36).
+    pub struct IgnoredErrors;
 }
 
 /// One `--set <key>=<value>` of the command line, both as text (R39).
