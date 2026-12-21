@@ -334,7 +334,12 @@ impl Builder<'_, '_> {
                     self.current = path;
                     placed?;
                 }
-                _ => return Err(fault(at, "the file is not valid TOML")),
+                _ => {
+                    return Err(fault(
+                        at,
+                        "a statement is neither a header nor a key-value pair",
+                    ));
+                }
             }
         }
         Ok(())
@@ -707,15 +712,10 @@ fn date_time(text: &str) -> TomlType {
     }
 }
 
-/// The refusal at line `at` of text that is not TOML, with what the parser reported.
+/// The refusal at line `at` of text that is not TOML, with what the parser reported; the core
+/// says that the file is not valid TOML.
 fn invalid(at: usize, error: &toml_parser::ParseError) -> ParseError {
-    fault(
-        at,
-        format!(
-            "the file is not valid TOML: {}",
-            quoted(error.description())
-        ),
-    )
+    fault(at, quoted(error.description()))
 }
 
 /// The refusal of a value nested beyond [`MAX_NESTING`] at line `at`.

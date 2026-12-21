@@ -205,8 +205,8 @@ fn resolved(
     }
 }
 
-/// The configuration given to a command other than `config show` as the fifth argument of the
-/// entry point, checked at class 2 of R40: the warnings of its layers, or its refusal. When
+/// The configuration given to a command other than `config show` as the layers argument of the
+/// entry point (the fifth of plan D6 once T7 adds the ledger; the last today), checked at class 2 of R40: the warnings of its layers, or its refusal. When
 /// `ignores_user_file` holds (`version`, `steps` and `validate`, R36) and the user file alone is
 /// refused, the layers are resolved again without it, with one warning
 /// [`USER_CONFIG_IGNORED`] first; the user file alone is resolved apart, so that `found` counts

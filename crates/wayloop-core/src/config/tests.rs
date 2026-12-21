@@ -414,7 +414,7 @@ fn every_command_but_three_is_refused_for_a_refused_user_file() {
         .filter(|c| c.ignores_refused_user_file())
         .collect();
     assert_eq!(
-        ignoring,
+        ignoring.as_slice(),
         [Command::Steps, Command::Validate, Command::Version]
     );
 }
@@ -450,4 +450,95 @@ fn a_refused_version_stops_before_the_configuration() {
         written["meta"]["input_hash"],
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     );
+}
+
+/// The errors of `value` under the embedded schemas, written as JSON.
+fn errors_of(value: &Value) -> Vec<Value> {
+    let refused = refused(value, Schemas::embedded().unwrap());
+    refused["errors"].as_array().unwrap().clone()
+}
+
+#[test]
+fn a_project_file_never_absent_lists_every_format_it_may_have() {
+    // Review of #56, B2: `unopened` is a format of the project file too.
+    let errors = errors_of(&json!({"project": {"format": "absent", "reason": "no_home"}}));
+    let format = errors
+        .iter()
+        .find(|e| e["pointer"] == "/project/format")
+        .unwrap();
+    assert_eq!(
+        format["expected"],
+        json!(["document", "unreadable", "unopened"])
+    );
+}
+
+#[test]
+fn an_unopened_file_is_refused_with_a_message_of_its_own() {
+    // Review of #56, S3: only the project file can be a link that is not followed.
+    let errors = errors_of(&json!({
+        "project": {"format": "unopened"},
+        "user": {"format": "unopened"}
+    }));
+    let message = |pointer: &str| {
+        let error = errors.iter().find(|e| e["pointer"] == pointer).unwrap();
+        assert_eq!(
+            (&error["code"], &error["reason"]),
+            (&json!("input_unreadable"), &json!("state"))
+        );
+        error["message"].as_str().unwrap().to_owned()
+    };
+    assert!(message("/project").contains("wayloop.toml"));
+    let user = message("/user");
+    assert!(
+        !user.contains("wayloop.toml") && !user.contains("symbolic link"),
+        "{user}"
+    );
+}
+
+#[test]
+fn a_file_that_did_not_parse_reports_what_the_parser_found() {
+    // Review of #56, S4: the message of the parser, quoted within the bound of a quote, with its
+    // line; a file holds no secret (R34).
+    let errors = errors_of(&json!({"project": {
+        "format": "unreadable",
+        "error": {"line": 3, "message": "the file is not valid TOML: expected `=`"}
+    }}));
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(message.contains("expected `=`"), "{message}");
+    assert!(!message.contains("nesting"), "{message}");
+    assert_eq!(errors[0]["source"]["line"], 3);
+    let long = "x".repeat(10_000);
+    let errors = errors_of(&json!({"user": {
+        "format": "unreadable",
+        "error": {"line": 1, "message": long}
+    }}));
+    assert!(errors[0]["message"].as_str().unwrap().len() < 1_000);
+}
+
+#[test]
+fn the_warning_of_no_home_says_that_no_home_folder_holds_an_absolute_path() {
+    // Q3 and review of #56, S5 (decided by the maintainer on 2026-12-21).
+    let resolution = resolved(&json!({"user": {"format": "absent", "reason": "no_home"}}));
+    let message = resolution.warnings[0].message();
+    assert!(
+        message.contains("no home folder holds an absolute path"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_value_without_a_json_form_in_a_list_gives_one_error() {
+    // Q4 and review of #56, S2 (decided by the maintainer on 2026-12-21): the null the runtime
+    // writes in its place is not reported a second time by the schema.
+    let errors = errors_of(&json!({"project": {
+        "format": "document",
+        "document": {"policy": {"required_checks": ["build", null]}},
+        "foreign_values": [{"pointer": "/policy/required_checks/1", "toml_type": "float"}]
+    }}));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0]["pointer"],
+        "/project/document/policy/required_checks/1"
+    );
+    assert_eq!(errors[0]["reason"], "type");
 }

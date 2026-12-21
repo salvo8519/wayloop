@@ -198,30 +198,32 @@ fn refused_version(
     context: Context,
 ) -> Envelope<Value> {
     let version = command.version();
-    let (report, meta) = match input {
-        Input::Value(value) => {
-            let beyond = command::bounds::beyond_bounds(value).map(ErrorReport::single);
-            let hashed = command::hashed(command, value);
-            let meta = envelope::meta(version, &hashed, context.dry_run(), Vec::new());
-            (with_refused_version(stop, beyond), meta)
-        }
+    let dry_run = context.dry_run();
+    let stopped = |report, bytes: &[u8]| {
+        let meta = envelope::meta_of_bytes(version, bytes, dry_run, Vec::new());
+        Envelope::new(command.id(), reported(report), Diagnostics::default(), meta)
+    };
+    // Text is read as JSON first, so that a value and its text take one branch below.
+    let parsed;
+    let value = match input {
+        Input::Value(value) => value,
         Input::Text(text) => match parse_json(text) {
             Ok(value) => {
-                let beyond = command::bounds::beyond_bounds(&value).map(ErrorReport::single);
-                let hashed = command::hashed(command, &value);
-                let meta = envelope::meta(version, &hashed, context.dry_run(), Vec::new());
-                (with_refused_version(stop, beyond), meta)
+                parsed = value;
+                &parsed
             }
-            Err(report) => {
-                let meta = envelope::meta_of_bytes(version, text, context.dry_run(), Vec::new());
-                (with_refused_version(stop, Some(*report)), meta)
-            }
+            Err(report) => return stopped(with_refused_version(stop, Some(*report)), text),
         },
-        Input::Unreadable(_) => {
-            let meta = envelope::meta_of_bytes(version, b"", context.dry_run(), Vec::new());
-            (stop, meta)
-        }
+        Input::Unreadable(_) => return stopped(stop, b""),
     };
+    let beyond = command::bounds::beyond_bounds(value).map(ErrorReport::single);
+    let report = with_refused_version(stop, beyond);
+    let meta = envelope::meta(
+        version,
+        &command::hashed(command, value),
+        dry_run,
+        Vec::new(),
+    );
     Envelope::new(command.id(), reported(report), Diagnostics::default(), meta)
 }
 
