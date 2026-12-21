@@ -102,8 +102,12 @@ wayloop_schemas::closed_enum! {
         /// The result reports every check of `checks` and every item of `items_due` of its
         /// dispatch (R78, R96, I10).
         ChecksReported = "checks_reported",
-        /// The result names no check that `checks` of its dispatch does not list (R96, I10).
+        /// The `verification_result` names no check that `checks` of its dispatch does not
+        /// list, passing or failing (R96, I10, I11).
         ChecksExpected = "checks_expected",
+        /// The `verification_result` names no item outside `items_due` of its dispatch, and each
+        /// item of its kind, passing or failing (R96, I10, I11).
+        VerifiedItemsDue = "verified_items_due",
         /// One vote of the lens per coverage unit (R24, I13).
         VotePerUnit = "vote_per_unit",
         /// The evidence of each verdict is produced on the head it judges (SPEC-0003 R17).
@@ -173,7 +177,9 @@ impl GuardId {
         match self {
             Self::DispatchCurrent => codes::DISPATCH_STALE,
             Self::ContextFresh => CONTEXT_NOT_FRESH,
-            Self::ChecklistItemsAdmitted | Self::RefutationAdmitted => CHECKLIST_ITEM_INVALID,
+            Self::ChecklistItemsAdmitted | Self::RefutationAdmitted | Self::VerifiedItemsDue => {
+                CHECKLIST_ITEM_INVALID
+            }
             Self::ItemsDueAnswered => CHECKLIST_CONFIRMATION_MISSING,
             Self::ResultSchemaValid => codes::RESULT_SCHEMA,
             Self::SessionOpen => codes::SESSION_NOT_OPEN,
@@ -271,6 +277,7 @@ impl GuardId {
             | Self::VerifiedHeadNotPending
             | Self::ChecksReported
             | Self::ChecksExpected
+            | Self::VerifiedItemsDue
             | Self::VotePerUnit
             | Self::VerdictCommitCurrent
             | Self::VerdictTreeClean
@@ -353,6 +360,7 @@ impl GuardId {
                 .is_some_and(|pr| pr.head_pending && Head::same(input.head, Some(pr.head))),
             Self::ChecksReported => input.reports_every_check,
             Self::ChecksExpected => input.names_only_dispatch_checks,
+            Self::VerifiedItemsDue => input.names_only_items_due,
             Self::VotePerUnit => input.vote_per_unit,
             Self::VerdictCommitCurrent => input.verdict_commit_current,
             Self::VerdictTreeClean => input.verdict_tree_clean,

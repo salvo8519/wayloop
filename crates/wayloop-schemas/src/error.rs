@@ -869,9 +869,9 @@ pub const VERIFY_CHECKS_EMPTY: Code = Code::new("verify_checks_empty");
 /// `expected`. It carries no `found`.
 pub const CHECKS_INCOMPLETE: Code = Code::new("checks_incomplete");
 
-/// The code of a passing `verification_result` that names a check that `checks` of its dispatch
-/// does not list (SPEC-0002 R96, I10, Errors; #426, decided by the maintainer on 2026-12-21,
-/// Q74): recorded by `result_rejected` with the reason `enum` and the checks of the dispatch in
+/// The code of a `verification_result`, passing or failing, that names a check that `checks` of
+/// its dispatch does not list (SPEC-0002 R96, I10, I11, Errors; #426, decided by the maintainer
+/// on 2026-12-21, Q74): recorded by `result_rejected` with the reason `enum` and the checks of the dispatch in
 /// `expected`. One meaning: a check the dispatch did not ask for. It carries no `found`.
 pub const CHECK_UNEXPECTED: Code = Code::new("check_unexpected");
 
