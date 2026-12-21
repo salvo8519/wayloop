@@ -86,6 +86,21 @@ pub fn require_member_of_each(schema: &mut Schema, when: &str, members: &[(&str,
     }
 }
 
+/// Requires the members `then` whenever every member of `when` equals its value, for example
+/// `artifact` when the `target` of a planned change is `tracker` and its `action` is `create`.
+pub fn require_if_all(schema: &mut Schema, when: &[(&str, &str)], then: &[&str]) {
+    let tests: Map<String, Value> = when
+        .iter()
+        .map(|(member, value)| ((*member).to_owned(), json!({"const": value})))
+        .collect();
+    let required: Vec<&str> = when.iter().map(|(member, _)| *member).collect();
+    push(
+        schema,
+        json!({"properties": tests, "required": required}),
+        then,
+    );
+}
+
 /// Requires the members `then` whenever the member `when` equals one of `values`, for example
 /// `issue` when `status` is `implementing` or `done`.
 pub fn require_if_in(schema: &mut Schema, when: &str, values: &[&str], then: &[&str]) {

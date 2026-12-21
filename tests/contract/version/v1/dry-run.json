@@ -1,0 +1,30 @@
+{
+  "description": "A dry run of version, a command that changes nothing: it runs as usual and gives its data, with meta.dry_run true and no meta.revision, since it reads no state.",
+  "covers": [
+    "SPEC-0004 R12",
+    "SPEC-0004 R26",
+    "SPEC-0004 AC38"
+  ],
+  "context": {
+    "dry_run": true
+  },
+  "input": {},
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "version",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": true,
+      "/data/name": "wayloop",
+      "/meta/input_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "absent": [
+      "/error",
+      "/meta/revision"
+    ],
+    "lengths": {
+      "/diagnostics/warnings": 0
+    }
+  }
+}

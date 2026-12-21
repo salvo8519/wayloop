@@ -312,6 +312,13 @@
           "maxLength": 64,
           "minLength": 64,
           "type": "string"
+        },
+        "revision": {
+          "description": "The revision of the ledger the result read: the hash of its latest event, or of the last valid event while the chain is broken or the ledger regressed (ADR 0009 C6; SPEC-0004 R12, SPEC-0003 R33). Absent for a command that reads no state.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
         }
       },
       "required": [

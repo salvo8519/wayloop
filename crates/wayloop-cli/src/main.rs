@@ -5,8 +5,10 @@
 //! the core maps the first words of the command line to a command by the longest prefix
 //! (`Command::from_words`, plan of SPEC-0004, D2); when no prefix names one, the usage envelope
 //! names the first word. `wayloop --version` is the alias of `wayloop version` (SPEC-0004 Q2).
-//! Every command takes its canonical input from `--input <file|->` and the requested version
-//! from `--command-version <n>`; without `--input`, `config show` sends the layers of the
+//! Every command takes its canonical input from `--input <file|->`, the requested version from
+//! `--command-version <n>` and a dry run from `--dry-run` (SPEC-0004 R26, R39); the context also
+//! says whether the channel is a person at an interactive terminal, true when standard input is
+//! a terminal (R19), which the engine reads to refuse a `person_only` command; without `--input`, `config show` sends the layers of the
 //! configuration it reads, and a command other than `validate` sends the empty object, the input
 //! of `version` and `steps`.
 //!
@@ -44,7 +46,7 @@
 
 use core::num::NonZeroU32;
 use std::ffi::OsString;
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -63,17 +65,17 @@ use wayloop_runtime::regular::{FinalLink, open_regular};
 const VERSION_FLAG: &str = "--version";
 
 /// The options of every command, for a person.
-const OPTIONS: &str =
-    "[--input <file|->] [--command-version <n>] [--set <section>.<key>=<value>]...";
+const OPTIONS: &str = "[--input <file|->] [--command-version <n>] [--dry-run] \
+     [--set <section>.<key>=<value>]...";
 
 /// The options of `validate`, for a person.
-const VALIDATE_OPTIONS: &str = "The options are --input <file|->, --base <ref> and \
-     --command-version <n>, each once, and --set <section>.<key>=<value>, once per key; paths \
+const VALIDATE_OPTIONS: &str = "The options are --input <file|->, --base <ref>, \
+     --command-version <n> and --dry-run, each once, and --set <section>.<key>=<value>, once per key; paths \
      and --base without --input.";
 
 /// The options of every other command, for a person.
-const COMMAND_OPTIONS: &str = "The options are --input <file|-> and --command-version <n>, \
-     each once, and --set <section>.<key>=<value>, once per key; config show takes --set \
+const COMMAND_OPTIONS: &str = "The options are --input <file|->, --command-version <n> and \
+     --dry-run, each once, and --set <section>.<key>=<value>, once per key; config show takes --set \
      without --input.";
 
 /// The usage error of a `--set` without `=` (R39).
@@ -124,14 +126,24 @@ impl Failure {
 }
 
 /// What the command line reads around the command: the folder of the project, the place of the
-/// user file and the environment variables, from the process in `main` and given by the tests.
+/// user file, the environment variables and whether standard input is a terminal, from the
+/// process in `main` and given by the tests.
 struct World {
     root: PathBuf,
     user: UserPlace,
     variables: Vec<(OsString, OsString)>,
+    /// Whether standard input is an interactive terminal: the channel is then a person's
+    /// (SPEC-0004 R19), passed as `person_terminal` in the context.
+    terminal: bool,
 }
 
 impl World {
+    /// `context`, the context of the options of the command line, with what the world says of
+    /// the channel: a person at an interactive terminal when standard input is one (R19).
+    const fn context(&self, context: Context) -> Context {
+        context.with_person_terminal(self.terminal)
+    }
+
     /// The world of this process: its current folder, the user file at the place its variables
     /// give, and its variables.
     fn of_process() -> Self {
@@ -142,6 +154,7 @@ impl World {
             variables: std::env::vars_os()
                 .filter(|(name, _)| is_configuration_variable(name))
                 .collect(),
+            terminal: io::stdin().is_terminal(),
         }
     }
 }
@@ -233,7 +246,7 @@ fn run(
     let at = Call {
         root: &world.root,
         command,
-        context: options.context,
+        context: world.context(options.context),
         layers: &gathered.layers,
         notes: &gathered.notes,
     };
@@ -299,7 +312,7 @@ struct Options<'a> {
     reference: Option<&'a str>,
     /// The paths named, for `validate` only.
     paths: Vec<&'a str>,
-    /// The context, with the version of `--command-version`.
+    /// The context, with the version of `--command-version` and the dry run of `--dry-run`.
     context: Context,
     /// The values of `--set`, in the order given.
     flags: Vec<Flag>,
@@ -325,7 +338,7 @@ impl<'a> Options<'a> {
             context: Context::default(),
             flags: Vec::new(),
         };
-        let mut version_given = false;
+        let (mut version_given, mut dry_run_given) = (false, false);
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -343,6 +356,10 @@ impl<'a> Options<'a> {
                         .ok_or("--command-version takes an integer from 1.")?;
                     options.context = options.context.with_command_version(version);
                     version_given = true;
+                }
+                "--dry-run" if !dry_run_given => {
+                    options.context = options.context.with_dry_run(true);
+                    dry_run_given = true;
                 }
                 "--set" => {
                     let set = args.next().ok_or(SET_WITHOUT_VALUE)?;
@@ -504,7 +521,7 @@ fn write(out: &mut impl Write, text: &str) -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Failure, PathBuf, UserPlace, World, run};
+    use super::{Context, Failure, PathBuf, UserPlace, World, run};
     use serde_json::Value;
     use std::io::{self, Write};
     use std::process::ExitCode;
@@ -515,6 +532,7 @@ mod tests {
             root: PathBuf::from("/nonexistent/wayloop/project"),
             user: UserPlace::At(PathBuf::from("/nonexistent/wayloop/config.toml")),
             variables: Vec::new(),
+            terminal: false,
         }
     }
 
@@ -600,6 +618,46 @@ mod tests {
             let (unknown, code) = envelope(&[command, "--command-version", "2"], b"");
             assert_eq!(code, ExitCode::from(1), "{command}");
             assert_eq!(unknown["error"]["reason"], "enum", "{command}");
+        }
+    }
+
+    #[test]
+    fn the_dry_run_flag_reaches_the_context_once() {
+        // SPEC-0004 R26, R39: `--dry-run` is a generic flag; a command that changes nothing
+        // runs as usual with `meta.dry_run` true. Given twice, it is a usage error.
+        for args in [
+            &["version", "--dry-run"][..],
+            &["validate", "--dry-run", "--input", "-"],
+        ] {
+            let (value, code) = envelope(args, br#"{"documents": []}"#.as_slice());
+            assert_eq!(code, ExitCode::SUCCESS, "{args:?}: {value}");
+            assert_eq!(value["meta"]["dry_run"], true, "{args:?}");
+            assert!(value.get("data").is_some(), "{args:?}");
+        }
+        let (value, code) = envelope(&["version"], b"");
+        assert_eq!(
+            (value["meta"]["dry_run"].clone(), code),
+            (Value::Bool(false), ExitCode::SUCCESS)
+        );
+        let (value, code) = envelope(&["version", "--dry-run", "--dry-run"], b"");
+        assert_eq!(code, ExitCode::from(2));
+        assert_eq!(value["error"]["code"], "usage");
+    }
+
+    #[test]
+    fn the_terminal_of_standard_input_is_the_person_terminal_of_the_context() {
+        // SPEC-0004 R19: the command line passes `person_terminal` when its standard input is a
+        // terminal, and keeps the other settings of the options; the engine decides the refusal
+        // of a `person_only` command (`wayloop_core::command::checks`).
+        let options = Context::default().with_dry_run(true);
+        for terminal in [false, true] {
+            let world = World {
+                terminal,
+                ..empty()
+            };
+            let context = world.context(options);
+            assert_eq!(context.person_terminal(), terminal);
+            assert!(context.dry_run());
         }
     }
 

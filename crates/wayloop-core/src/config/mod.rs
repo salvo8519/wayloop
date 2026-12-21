@@ -206,9 +206,19 @@ fn resolved(
     }
 }
 
+/// What class 2 of R40 lets through: the warnings of the layers, and whether their effective
+/// configuration sets read-only mode (`channel.read_only`, R25), which the context overrides.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Checked {
+    /// The warnings of the layers, in the order found.
+    pub(crate) warnings: Vec<Error>,
+    /// Whether `channel.read_only` is true in the effective configuration.
+    pub(crate) read_only: bool,
+}
+
 /// The configuration given to a command other than `config show` as the layers argument of the
 /// entry point (the fifth of plan D6 once T7 adds the ledger; the last today), checked at class
-/// 2 of R40: the warnings of its layers, or its refusal. When
+/// 2 of R40: the warnings of its layers with the read-only mode they set, or its refusal. When
 /// `ignores_user_file` holds (`version`, `steps` and `validate`, R36) and the user file alone is
 /// refused, the layers are resolved again without it, with one warning
 /// [`USER_CONFIG_IGNORED`] first; the user file alone is resolved apart, so that `found` counts
@@ -218,10 +228,7 @@ fn resolved(
 ///
 /// The [`Refusal`] of the configuration; a failure of the engine, when the embedded schemas
 /// cannot be loaded, as a refusal whose report holds the internal error.
-pub(crate) fn checked(
-    layers: &Layers,
-    ignores_user_file: bool,
-) -> Result<Vec<Error>, Box<Refusal>> {
+pub(crate) fn checked(layers: &Layers, ignores_user_file: bool) -> Result<Checked, Box<Refusal>> {
     let schemas = Schemas::embedded().map_err(|failure| {
         Box::new(Refusal {
             report: ErrorReport::single(*failure),
@@ -229,7 +236,7 @@ pub(crate) fn checked(
         })
     })?;
     let refusal = match resolve(layers, schemas) {
-        Ok(resolution) => return Ok(resolution.warnings),
+        Ok(resolution) => return Ok(Checked::of(resolution, schemas)),
         Err(refusal) => refusal,
     };
     let user = layers
@@ -249,13 +256,23 @@ pub(crate) fn checked(
     let ignored = ignored(&of_user.report);
     match resolved(layers, schemas, false) {
         Ok(resolution) => {
-            let mut warnings = vec![ignored];
-            warnings.extend(resolution.warnings);
-            Ok(warnings)
+            let mut checked = Checked::of(resolution, schemas);
+            checked.warnings.insert(0, ignored);
+            Ok(checked)
         }
         Err(mut refusal) => {
             refusal.warnings.insert(0, ignored);
             Err(refusal)
+        }
+    }
+}
+
+impl Checked {
+    /// The warnings of `resolution` and the read-only mode of its configuration.
+    fn of(resolution: Resolution, schemas: &Schemas) -> Self {
+        Self {
+            read_only: limits::read_only(&resolution.data, &schemas.keys),
+            warnings: resolution.warnings,
         }
     }
 }

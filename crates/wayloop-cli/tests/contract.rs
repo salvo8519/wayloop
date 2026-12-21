@@ -189,17 +189,62 @@ fn bytes(case: &Value) -> Vec<u8> {
     }
 }
 
+/// The members of `context` a case may give (SPEC-0004, section Contract runner): those of
+/// the context of the entry point that exist today; `output_budget` comes with T7.
+const CONTEXT_MEMBERS: [&str; 4] = ["command_version", "dry_run", "read_only", "person_terminal"];
+
+/// The members of `context` the command line has no flag for: read-only mode comes from
+/// `channel.read_only` of its configuration, and `person_terminal` from its standard input
+/// (SPEC-0004 R19, R25, R39).
+const CONTEXT_WITHOUT_FLAG: [&str; 2] = ["read_only", "person_terminal"];
+
 /// The requested version of the command, from the member `context` of the case.
 fn version(case: &Value) -> Option<NonZeroU32> {
     let version = case.get("context")?.get("command_version")?.as_u64()?;
     NonZeroU32::new(u32::try_from(version).unwrap())
 }
 
+/// The boolean `member` of the context of the case; false when absent.
+fn flag(case: &Value, member: &str) -> Option<bool> {
+    case.get("context")?.get(member)?.as_bool()
+}
+
+/// The context of the entry point for the case, from its member `context`.
+fn context(case: &Value) -> Context {
+    let mut context = Context::default();
+    if let Some(version) = version(case) {
+        context = context.with_command_version(version);
+    }
+    if let Some(read_only) = flag(case, "read_only") {
+        context = context.with_read_only(read_only);
+    }
+    context
+        .with_dry_run(flag(case, "dry_run").unwrap_or(false))
+        .with_person_terminal(flag(case, "person_terminal").unwrap_or(false))
+}
+
 /// The arguments of the binary for the case, after `<command> --input <path>`.
 fn context_args(case: &Value) -> Vec<String> {
-    version(case).map_or_else(Vec::new, |v| {
+    let mut args = version(case).map_or_else(Vec::new, |v| {
         vec!["--command-version".to_owned(), v.to_string()]
-    })
+    });
+    if flag(case, "dry_run") == Some(true) {
+        args.push("--dry-run".to_owned());
+    }
+    args
+}
+
+/// Whether the case runs on the built binary too: not when it gives `config`, whose layers the
+/// binary reads from its files and its environment, nor a member of `context` that has no flag,
+/// nor when its command is `person_only`, whose binary cases need a terminal (SPEC-0004 plan,
+/// D9; the pseudo-terminal comes with the runner crate, T10).
+fn runs_on_the_binary(case: &Case) -> bool {
+    let without_flag = case.document.get("context").is_some_and(|context| {
+        CONTEXT_WITHOUT_FLAG
+            .iter()
+            .any(|member| context.get(member).is_some())
+    });
+    case.document.get("config").is_none() && !without_flag && !case.command.entry().person_only
 }
 
 /// The layers of the configuration of the case, from its member `config`; none without it.
@@ -211,9 +256,7 @@ fn layers(case: &Value) -> Layers {
 
 /// The envelope of the entry point for the case.
 fn envelope(case: &Case) -> Envelope<Value> {
-    let context = version(&case.document).map_or_else(Context::default, |v| {
-        Context::default().with_command_version(v)
-    });
+    let context = context(&case.document);
     let layers = layers(&case.document);
     let text = bytes(&case.document);
     let from_bytes = run(case.command, Input::Text(&text), &context, &layers);
@@ -311,6 +354,58 @@ fn binary(args: &[&str], stdin: &[u8]) -> (String, i32) {
 fn every_case_meets_its_expectation_on_the_entry_point() {
     for case in cases() {
         check_expectation(&case.label(), &case.document, &envelope(&case));
+    }
+}
+
+#[test]
+fn every_envelope_has_the_members_of_adr_0009_c1() {
+    // AC38 (R1, R3): `command`, exactly one of `data` and `error`, `diagnostics` with its three
+    // lists and `meta` with its members, every default listed with its pointer, value and
+    // reason; `meta.revision` only for a command that reads the ledger (R12), so for none of the
+    // commands that exist.
+    let meta_members = [
+        "engine_version",
+        "envelope_version",
+        "command_version",
+        "input_hash",
+        "dry_run",
+        "defaults_applied",
+    ];
+    for case in cases() {
+        let name = case.label();
+        let written = written(&case);
+        assert_eq!(written["command"], case.command.id(), "{name}");
+        let given = ["data", "error"].map(|m| written.get(m).is_some());
+        assert_eq!(given.iter().filter(|g| **g).count(), 1, "{name}: {written}");
+        for list in ["warnings", "not_done", "checks"] {
+            assert!(written["diagnostics"][list].is_array(), "{name}: {list}");
+        }
+        let meta = written["meta"].as_object().unwrap();
+        for member in meta_members {
+            assert!(meta.contains_key(member), "{name}: meta.{member}");
+        }
+        assert_eq!(
+            meta.contains_key("revision"),
+            case.command.entry().reads_ledger,
+            "{name}: meta.revision"
+        );
+        assert_eq!(
+            meta["dry_run"],
+            flag(&case.document, "dry_run").unwrap_or(false),
+            "{name}"
+        );
+        for default in meta["defaults_applied"].as_array().unwrap() {
+            for member in ["pointer", "value", "reason"] {
+                assert!(default.get(member).is_some(), "{name}: {default}");
+            }
+        }
+        // The default of the version is listed exactly when the context requests none.
+        let version_default = meta["defaults_applied"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["reason"] == "current_command_version");
+        assert_eq!(version_default, version(&case.document).is_none(), "{name}");
     }
 }
 
@@ -534,11 +629,9 @@ fn the_binary_prints_the_envelope_of_the_entry_point_byte_for_byte() {
     let dir = std::env::temp_dir().join(format!("wayloop-contract-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // A case with `config` gives the entry point layers the binary reads from its files and its
-    // environment, which the runner leaves empty: it runs on the entry point only.
-    for case in cases()
-        .into_iter()
-        .filter(|c| c.document.get("config").is_none())
-    {
+    // environment, which the runner leaves empty, and a member of `context` without a flag has
+    // no form on the command line: such cases run on the entry point only.
+    for case in cases().into_iter().filter(runs_on_the_binary) {
         let name = case.label();
         let expected = envelope(&case);
         let text = format!("{}\n", envelope_json(&expected).unwrap());
@@ -645,6 +738,15 @@ fn a_case_names_what_it_covers_and_nothing_else() {
         let (name, case) = (found.label(), &found.document);
         let keys: Vec<&String> = case.as_object().unwrap().keys().collect();
         assert!(keys.iter().all(|k| allowed.contains(&k.as_str())), "{name}");
+        if let Some(context) = case.get("context") {
+            let members = context.as_object().unwrap();
+            assert!(
+                members
+                    .keys()
+                    .all(|k| CONTEXT_MEMBERS.contains(&k.as_str())),
+                "{name}: context"
+            );
+        }
         assert!(case["description"].is_string(), "{name}");
         assert_ne!(
             case["covers"].as_array().unwrap().len(),

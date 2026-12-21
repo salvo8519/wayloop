@@ -1,0 +1,27 @@
+{
+  "description": "The context of a person at an interactive terminal: steps is not person_only, so it runs as on every other channel.",
+  "covers": [
+    "SPEC-0004 R19",
+    "SPEC-0004 R40"
+  ],
+  "context": {
+    "person_terminal": true
+  },
+  "input": {},
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "steps",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/data/issue_steps/0": "claim",
+      "/meta/input_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "absent": [
+      "/error",
+      "/meta/revision"
+    ],
+    "lengths": {}
+  }
+}

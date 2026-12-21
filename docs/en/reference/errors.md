@@ -1,4 +1,4 @@
-# Error codes of the ledger, the state machine and the configuration
+# Error codes of the ledger, the state machine, the channel and the configuration
 
 Some codes of the error report of
 [ADR 0009](../project/adr/0009-contract-guidelines.md) (C3) are carried by an event of the
@@ -121,6 +121,21 @@ What each event records of an error:
 The result of the step `pull_request` requires its head, `head_sha`, in its contract
 `schemas/results/pull_request/`: a result without it does not validate against the schema of its
 step.
+
+## Codes of the channel
+
+Every command is checked in one order, each class of checks stopping the command so that no
+later class runs (SPEC-0004 R40): the version of the command requested by the context, the
+layers of the configuration, a command that only a person may run, read-only mode, the reading
+of the input and its bounds, then the input schema and the rules of the command. A refused
+version is the one exception: its report also lists the errors of reading the input text with
+the code `command_input`, such as `syntax` for text that is not JSON. A command refused before
+its input is read has the input hash of no bytes.
+
+| Code | Reason | Severity | Pointer | Meaning |
+| --- | --- | --- | --- | --- |
+| `person_only` | `state` | error | `""` | A command that only a person at an interactive terminal may run was sent through another channel; the command line is a person's terminal when its standard input is a terminal; exit code 1 |
+| `read_only` | `state` | error | `""` | Read-only mode is in force, set by the context of the channel, else by `channel.read_only` of the configuration, and the command changes files, the tracker or the ledger; a command that changes nothing runs as usual; exit code 1 |
 
 ## Codes of the configuration
 

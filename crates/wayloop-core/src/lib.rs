@@ -59,6 +59,7 @@ use core::num::NonZeroU32;
 use serde::Serialize;
 use serde_json::Value;
 
+pub use command::checks::{PERSON_ONLY, READ_ONLY};
 pub use command::{COMMAND_INPUT, CURRENT_COMMAND_VERSION, Command, Context, parse_json};
 pub use envelope::envelope_json;
 pub use naming::unicode::is_default_ignorable;
@@ -95,23 +96,29 @@ pub enum Input<'a> {
 /// output contract. It never panics: a refused input and a failure of the engine are outcomes of
 /// the envelope, whose [`Envelope::exit_code`] the command line exits with.
 ///
-/// The checks follow the order of R40, each class stopping the command. (1) The version of the
-/// command comes from the context (ADR 0028, amended on 2026-11-20): when the channel requests
-/// none, the current version runs and is listed in `meta.defaults_applied` with the pointer
-/// `""`, since the version is a setting of the context and has no place in the input; a version
-/// the engine does not run is refused with [`COMMAND_INPUT`], reason `enum`, the known versions
-/// in `expected` and the pointer `""`, followed in the same report by the errors of reading the
-/// input with the code [`COMMAND_INPUT`], and its envelope reports the current version in
-/// `meta.command_version`. (2) The configuration in `layers`, in the form of the input of
-/// `config show` (R36), for every command but `config show`, whose layers are its input
-/// (`config::checked`): a refused configuration returns its errors with no input read, and
-/// `meta.input_hash` is the SHA-256 of no bytes; its warnings come first among the warnings of
-/// the command. (5) The input: an input of more than [`command::bounds::MAX_INPUT_BYTES`]
-/// counted bytes, or with a value at [`command::bounds::MAX_INPUT_NESTING`] levels, is refused
-/// with [`COMMAND_INPUT`], reason `length` at the root, and no check runs (#416). Then the
-/// command runs; `meta.input_hash` is the SHA-256 of the canonical JSON of the input without its
-/// members set to null, and the defaults the command applies to the documents of the input
-/// follow the default of the version, each with its `document`.
+/// The checks follow the order of R40, each class stopping the command; classes 1 to 4 are in
+/// [`command::checks`]. (1) The version of the command comes from the context (ADR 0028, amended
+/// on 2026-11-20): when the channel requests none, the current version runs and is listed in
+/// `meta.defaults_applied` with the pointer `""`, since the version is a setting of the context
+/// and has no place in the input; a version the engine does not run is refused with
+/// [`COMMAND_INPUT`], reason `enum`, the known versions in `expected` and the pointer `""`,
+/// followed in the same report by the errors of reading the input with the code
+/// [`COMMAND_INPUT`], and its envelope reports the current version in `meta.command_version`.
+/// (2) The configuration in `layers`, in the form of the input of `config show` (R36), for every
+/// command but `config show`, whose layers are its input (`config::checked`): a refused
+/// configuration returns its errors with no input read; its warnings come first among the
+/// warnings of the command. (3) A `person_only` command without `person_terminal` in the context
+/// is refused with [`command::checks::PERSON_ONLY`]. (4) In read-only mode, set by the context,
+/// else by `channel.read_only` of the configuration, a command that changes files, the tracker
+/// or the ledger is refused with [`command::checks::READ_ONLY`] (R25). A command stopped at
+/// classes 2 to 4 read no input, and `meta.input_hash` is the SHA-256 of no bytes. (5) The
+/// input: an input of more than [`command::bounds::MAX_INPUT_BYTES`] counted bytes, or with a
+/// value at [`command::bounds::MAX_INPUT_NESTING`] levels, is refused with [`COMMAND_INPUT`],
+/// reason `length` at the root, and no check runs (#416). (6) Then the command runs;
+/// `meta.input_hash` is the SHA-256 of the canonical JSON of the input without its members set
+/// to null, and the defaults the command applies to the documents of the input follow the
+/// default of the version, each with its `document`. `meta.dry_run` is the dry run of the
+/// context: a command that changes nothing runs as usual (R26).
 #[must_use]
 pub fn run(
     command: Command,
@@ -119,21 +126,16 @@ pub fn run(
     context: &Context,
     layers: &config::Layers,
 ) -> Envelope<Value> {
-    let (version, defaults) = match requested(command, *context) {
-        Ok(requested) => requested,
-        Err(stop) => return refused_version(command, *stop, input, *context),
-    };
-    let mut warnings = Vec::new();
-    if command != Command::ConfigShow {
-        match config::checked(layers, command.ignores_refused_user_file()) {
-            Ok(found) => warnings = found,
-            Err(refusal) => {
-                let meta = envelope::meta_of_bytes(version, b"", context.dry_run(), defaults);
-                let diagnostics = Diagnostics::new(refusal.warnings, Vec::new(), Vec::new());
-                return Envelope::new(command.id(), reported(refusal.report), diagnostics, meta);
-            }
-        }
-    }
+    let admitted =
+        match command::checks::admitted(command.entry(), command.layering(), *context, layers) {
+            Ok(admitted) => admitted,
+            Err(stop) => return stopped_before_input(command, *stop, input, *context),
+        };
+    let command::checks::Admitted {
+        version,
+        defaults,
+        mut warnings,
+    } = admitted;
     let (outcome, diagnostics, meta) = match input {
         Input::Unreadable(reason) => {
             let meta = envelope::meta_of_bytes(version, b"", context.dry_run(), defaults);
@@ -159,6 +161,30 @@ pub fn run(
         )
     };
     Envelope::new(command.id(), outcome, diagnostics, meta)
+}
+
+/// The envelope of `command` stopped at one of the classes 1 to 4 of R40 by `stop`: a refused
+/// version with the errors of reading `input`, or a refusal of classes 2 to 4 with no input
+/// read, so that `meta.input_hash` is the SHA-256 of no bytes.
+fn stopped_before_input(
+    command: Command,
+    stop: command::checks::Stop,
+    input: Input<'_>,
+    context: Context,
+) -> Envelope<Value> {
+    match stop {
+        command::checks::Stop::Version(report) => refused_version(command, report, input, context),
+        command::checks::Stop::Refused {
+            version,
+            defaults,
+            warnings,
+            report,
+        } => {
+            let meta = envelope::meta_of_bytes(version, b"", context.dry_run(), defaults);
+            let diagnostics = Diagnostics::new(warnings, Vec::new(), Vec::new());
+            Envelope::new(command.id(), reported(report), diagnostics, meta)
+        }
+    }
 }
 
 /// The outcome, the diagnostics and the meta of `version` of `command` on `input`, a value: an
@@ -293,36 +319,6 @@ fn with_refused_version(stop: ErrorReport, input: Option<ErrorReport>) -> ErrorR
     }
     let errors = stop.errors().chain(input.errors()).cloned();
     ErrorReport::from_errors(errors).unwrap_or(stop)
-}
-
-/// The version of `command` the context requests, with the default applied when it requests
-/// none, or the refusal of a version the engine does not run; a failure of the engine when the
-/// default cannot be written, never a default dropped.
-fn requested(
-    command: Command,
-    context: Context,
-) -> Result<(NonZeroU32, Vec<DefaultApplied>), Box<ErrorReport>> {
-    let current = command.version();
-    let Some(version) = context.command_version() else {
-        let Some(default) =
-            DefaultApplied::new(Pointer::root(), current.get(), CURRENT_COMMAND_VERSION)
-        else {
-            let message = "The default version of the command is written as null.";
-            return Err(Box::new(ErrorReport::single(Error::internal(message))));
-        };
-        let message = format!("No version of the command was requested: version {current} runs.");
-        return Ok((current, vec![default.with_message(message)]));
-    };
-    if command.runs(version) {
-        return Ok((version, Vec::new()));
-    }
-    let known: Vec<u32> = command.entry().versions().map(NonZeroU32::get).collect();
-    let message = format!(
-        "The command {command} has no version {version}; the versions it runs are 1 to {current}."
-    );
-    Err(Box::new(ErrorReport::single(
-        Error::new(COMMAND_INPUT, message, Pointer::root(), Reason::Enum).with_expected(known),
-    )))
 }
 
 /// The envelope of a channel that was not used as documented, for example a command line its

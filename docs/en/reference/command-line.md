@@ -8,8 +8,8 @@ engine writes. It decides nothing itself
 ## Commands
 
 ```console
-$ wayloop <command words> [--input <file|->] [--command-version <n>] [--set <section>.<key>=<value>]...
-$ wayloop validate [<path>...] [--base <ref>] [--command-version <n>] [--set <section>.<key>=<value>]...
+$ wayloop <command words> [--input <file|->] [--command-version <n>] [--dry-run] [--set <section>.<key>=<value>]...
+$ wayloop validate [<path>...] [--base <ref>] [--command-version <n>] [--dry-run] [--set <section>.<key>=<value>]...
 $ wayloop --version
 ```
 
@@ -20,12 +20,23 @@ A command is named by its words, its identifier split at the underscores: `confi
 | --- | --- |
 | `--input <file\|->` | The canonical input of the command as JSON, from a file or from standard input (`-`). A file named here may be a symbolic link, which is followed |
 | `--command-version <n>` | The version of the command to run, from 1; without it the current version runs and is listed in `meta.defaults_applied` |
+| `--dry-run` | Apply no change, with `meta.dry_run` true; a command that changes nothing, as every command of the [reference](index.md) does, runs as usual |
 | `--set <section>.<key>=<value>` | One key of the configuration for this call, a layer above the environment; once per key ([Configuration](configuration.md#flags)) |
 | `--base <ref>`, `<path>...` | `validate` only, without `--input` ([wayloop validate](validate.md)) |
 
-`--input` and `--command-version` are given at most once. Without `--input`, `validate` reads
+`--input`, `--command-version` and `--dry-run` are given at most once. Without `--input`, `validate` reads
 the artifacts of the project, `config show` sends the layers of the configuration as its input,
 and every other command sends the empty object.
+
+## The context
+
+The command line passes the settings of the channel to the engine with the command: the
+requested version, the dry run, and whether the channel is a person at an interactive terminal,
+true when standard input is a terminal. A command that only a person may run is refused with
+`person_only` on any other channel. Read-only mode has no option: `--set channel.read_only=true`,
+the variable `WAYLOOP_CHANNEL_READ_ONLY` or the key in a configuration file sets it, and a
+command that changes files, the tracker or the ledger is then refused with `read_only`
+([Error codes](errors.md#codes-of-the-channel)).
 
 ## The configuration
 
@@ -44,7 +55,7 @@ it, and the command exits with the exit code of the envelope
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Success: the envelope has `data` |
-| 1 | The input or the configuration is refused |
+| 1 | The input, the configuration or the request in its context is refused (`person_only`, `read_only`) |
 | 2 | The command line is not understood (`usage`): an unknown option, an option given twice, a `--set` without `=`, two forms of the input together |
 | 3 | The environment: an input, a file or a variable cannot be read (`input_unreadable`), or standard output cannot be written |
 | 5 | The engine failed (`internal_error`) |

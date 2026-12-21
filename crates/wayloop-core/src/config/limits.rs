@@ -9,9 +9,9 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use wayloop_schemas::commands::ConfigSource;
+use wayloop_schemas::commands::{ConfigShowData, ConfigSource};
 
-use super::environment::Key;
+use super::environment::{Key, Keys};
 use super::layers::Given;
 use super::{DEFAULT_OUTPUT_BUDGET, MIN_OUTPUT_BUDGET};
 use crate::state::config::{
@@ -53,6 +53,19 @@ pub(super) fn default_of(key: &Key) -> Option<Value> {
             .map(|(_, value)| value),
         _ => None,
     }
+}
+
+/// Whether read-only mode is in force in `data`, the effective configuration: the value of
+/// `channel.read_only`, false when it is not a boolean, which the schema of every layer refuses
+/// (R25).
+pub(super) fn read_only(data: &ConfigShowData, keys: &Keys) -> bool {
+    let key = keys
+        .all()
+        .iter()
+        .find(|k| k.section.as_deref() == Some(CHANNEL) && k.member == READ_ONLY);
+    key.and_then(|key| data.values.iter().find(|v| v.key == key.name))
+        .and_then(|value| value.value.as_bool())
+        .unwrap_or(false)
 }
 
 /// The error of `value`, given by a layer for `key` at `pointer`, below the absolute minimum of
