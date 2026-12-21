@@ -293,8 +293,8 @@ fn every_pair_under_a_long_header_counts_the_path_of_its_header() {
     // times the number of pairs.
     let segment = "k".repeat(2_000);
     let header = vec![segment.as_str(); 50].join(".");
-    let pairs: String = (0..10_000).map(|i| format!("p{i} = 1\n")).collect();
-    let text = format!("[{header}]\n{pairs}");
+    let many = pairs(10_000);
+    let text = format!("[{header}]\n{many}");
     assert!(text.len() < 300_000);
     let error = super::parse(&text, MAX_DOCUMENT_BYTES).unwrap_err();
     assert_eq!(error.bound, Some(ReadBound::Document));
@@ -302,6 +302,15 @@ fn every_pair_under_a_long_header_counts_the_path_of_its_header() {
     // pairs: not after placing them all, when the document is written in the order of its keys.
     assert!(error.line.get().get() < 100, "{error:?}");
     // A few pairs under the same header fit.
-    let few: String = (0..3).map(|i| format!("p{i} = 1\n")).collect();
+    let few = pairs(3);
     assert!(super::parse(&format!("[{header}]\n{few}"), MAX_DOCUMENT_BYTES).is_ok());
+}
+
+/// `n` pairs `p<i> = 1`, one per line.
+fn pairs(n: usize) -> String {
+    use core::fmt::Write as _;
+    (0..n).fold(String::new(), |mut text, i| {
+        let _ = writeln!(text, "p{i} = 1");
+        text
+    })
 }
