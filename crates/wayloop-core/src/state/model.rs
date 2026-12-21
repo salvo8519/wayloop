@@ -393,12 +393,14 @@ pub struct Issue {
     /// The lenses of the current review step whose result completed, in the order of R49: the
     /// next dispatch of `review` is of the lens that follows them (R8, R11, R49). A lens whose
     /// dispatch failed or whose result was rejected is not counted, so that its repetition is of
-    /// the same lens (R8, Q12). Cleared by [`Cycle::set_state`](super::rules::Cycle::set_state)
-    /// when the state of the issue changes.
+    /// the same lens (R8, Q12). Cleared in one place, the implementation of
+    /// [`Cycle::set_state`](super::rules::Cycle::set_state) for `Issue`, whenever the state of the
+    /// issue changes: a move of a row, the return of a refutation (I52) or the resumption of R91
+    /// (I2).
     pub lenses_completed: usize,
     /// The dispatches of `review` of the current pass, which the verification reserve bounds
-    /// (section Limits and budgets, Units). Cleared with `lenses_completed`, so that a later pass
-    /// of `review` has a reserve of its own.
+    /// (section Limits and budgets, Units). Cleared with `lenses_completed`, in the same place,
+    /// so that a later pass of `review` has a reserve of its own.
     pub review_dispatches: u64,
     /// `pull_request`.
     pub pull_request: Option<PullRequest>,

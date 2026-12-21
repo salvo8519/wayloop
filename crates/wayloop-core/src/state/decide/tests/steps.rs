@@ -643,3 +643,22 @@ fn s3_a_result_of_claim_that_carries_a_call_is_refused_at_call() {
     );
     assert_eq!(refused_shape(&ledger, &input), conflict_at("/call"));
 }
+
+#[test]
+fn s4_the_resumption_of_r91_clears_the_counts_of_the_review_step() {
+    // An issue at `review`, one lens completed and two dispatches of its pass, released without a
+    // pull request while the base of its lane moved: the next claim resumes it at `build` (I2,
+    // R91), and a later review step starts again from the first lens and a full reserve.
+    let mut ledger = at_review(RiskTier::Contract, &[]);
+    super::release(&mut ledger);
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    issue.lenses_completed = 1;
+    issue.review_dispatches = 2;
+    issue.base_moved = true;
+    let again = claim(&mut ledger, SESSION_A);
+    assert_eq!(selected(&ledger, &again), [TransitionId::I2]);
+    accepted(&mut ledger, &again);
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::Build));
+    assert_eq!((issue.lenses_completed, issue.review_dispatches), (0, 0));
+}
