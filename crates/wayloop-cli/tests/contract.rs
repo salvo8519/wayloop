@@ -4,7 +4,10 @@
 //! The runner reads the cases of every version of every command of the registry,
 //! `wayloop_schemas::contract::COMMANDS`, and fails on a folder of `tests/contract/` that names
 //! no command or no version of it (SPEC-0004 R19, R37). Each case is sent to the entry point of
-//! the core, with the context it names, and to the built binary. The test checks the
+//! the core, with the context it names and the layers of the configuration of its member
+//! `config`, and to the built binary, run in an empty working folder with an empty home folder
+//! and no `WAYLOOP_` variable, so that it reads no configuration; a case with `config` goes to
+//! the entry point only, since the binary reads its layers from its files and its environment. The test checks the
 //! expectation of the case on the envelope of the entry point; checks that envelope against the
 //! open output snapshot of its command version, and, for the current version, against the
 //! schema of the same type generated for the input direction, where every object is closed, so
@@ -31,10 +34,12 @@ use core::num::NonZeroU32;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
+use wayloop_core::config::Layers;
 use wayloop_core::schema::Schema;
-use wayloop_core::{Code, Command, Context, Envelope, envelope_json, run, run_json};
+use wayloop_core::{Code, Command, Context, Envelope, Input, envelope_json, run};
 use wayloop_schemas::contract::{
     ContractFile, Direction, EXAMPLE_CASES, Part, VALIDATE, case_path,
 };
@@ -197,14 +202,23 @@ fn context_args(case: &Value) -> Vec<String> {
     })
 }
 
+/// The layers of the configuration of the case, from its member `config`; none without it.
+fn layers(case: &Value) -> Layers {
+    case.get("config").map_or_else(Layers::default, |config| {
+        serde_json::from_value(config.clone()).unwrap()
+    })
+}
+
 /// The envelope of the entry point for the case.
 fn envelope(case: &Case) -> Envelope<Value> {
     let context = version(&case.document).map_or_else(Context::default, |v| {
         Context::default().with_command_version(v)
     });
-    let from_bytes = run_json(case.command, &bytes(&case.document), &context);
+    let layers = layers(&case.document);
+    let text = bytes(&case.document);
+    let from_bytes = run(case.command, Input::Text(&text), &context, &layers);
     if let Some(input) = case.document.get("input") {
-        let from_value = run(case.command, input, &context);
+        let from_value = run(case.command, Input::Value(input), &context, &layers);
         assert_eq!(from_value, from_bytes, "the value and its text disagree");
     }
     from_bytes
@@ -251,10 +265,31 @@ fn check_expectation(name: &str, case: &Value, envelope: &Envelope<Value>) {
     }
 }
 
-/// Runs the binary with `args`, `stdin` on its standard input; gives its standard output and
-/// exit code.
+/// A new empty folder of this process named `name`, for the working folder or the home folder of
+/// the binary: numbered, since the tests run the binary in parallel.
+fn empty_folder(name: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let process = std::process::id();
+    let dir = std::env::temp_dir().join(format!("wayloop-contract-{process}-{number}-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Runs the binary with `args`, `stdin` on its standard input, in an empty working folder, with
+/// an empty home folder and no other variable than the search path, so that it reads no
+/// configuration (SPEC-0004 plan, D9); gives its standard output and exit code.
 fn binary(args: &[&str], stdin: &[u8]) -> (String, i32) {
-    let mut child = Process::new(env!("CARGO_BIN_EXE_wayloop"))
+    let mut process = Process::new(env!("CARGO_BIN_EXE_wayloop"));
+    process.env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        process.env("PATH", path);
+    }
+    let (cwd, home) = (empty_folder("cwd"), empty_folder("home"));
+    let mut child = process
+        .current_dir(&cwd)
+        .env("HOME", &home)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -263,6 +298,9 @@ fn binary(args: &[&str], stdin: &[u8]) -> (String, i32) {
         .unwrap();
     child.stdin.take().unwrap().write_all(stdin).unwrap();
     let output = child.wait_with_output().unwrap();
+    for folder in [cwd, home] {
+        std::fs::remove_dir_all(folder).unwrap();
+    }
     (
         String::from_utf8(output.stdout).unwrap(),
         output.status.code().unwrap(),
@@ -392,7 +430,10 @@ fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
     let (mut json, mut text) = (0, 0);
     for case in cases() {
         let name = case.label();
-        let hashed = if let Some(input) = case.document.get("input") {
+        let hashed = if refused_configuration(&case) {
+            // No input was read (SPEC-0004 R36): the hash of no bytes.
+            String::new()
+        } else if let Some(input) = case.document.get("input") {
             let mut written = String::new();
             canonical(&hashed_input(case.command, input), &mut written);
             json += 1;
@@ -459,6 +500,19 @@ fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
     );
 }
 
+/// Whether the case expects its command refused for the layers of its member `config` (R36,
+/// R40 class 2): its first error points into the layers, which a command other than `config
+/// show` reads before its input, so no input was read.
+fn refused_configuration(case: &Case) -> bool {
+    let pointer = case.document["expect"]["values"]["/error/pointer"].as_str();
+    case.document.get("config").is_some()
+        && pointer.is_some_and(|p| {
+            ["/project", "/user", "/environment", "/flags"]
+                .iter()
+                .any(|layer| p == *layer || p.starts_with(&format!("{layer}/")))
+        })
+}
+
 /// The input whose canonical JSON a case of `command` hashes: the input itself, except for
 /// `config show`, whose hash leaves out the value of every variable of `environment`, each
 /// replaced by the empty string (SPEC-0004 R41), written apart from the core as the oracle.
@@ -479,7 +533,12 @@ fn hashed_input(command: Command, input: &Value) -> Value {
 fn the_binary_prints_the_envelope_of_the_entry_point_byte_for_byte() {
     let dir = std::env::temp_dir().join(format!("wayloop-contract-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for case in cases() {
+    // A case with `config` gives the entry point layers the binary reads from its files and its
+    // environment, which the runner leaves empty: it runs on the entry point only.
+    for case in cases()
+        .into_iter()
+        .filter(|c| c.document.get("config").is_none())
+    {
         let name = case.label();
         let expected = envelope(&case);
         let text = format!("{}\n", envelope_json(&expected).unwrap());
@@ -505,6 +564,28 @@ fn the_binary_prints_the_envelope_of_the_entry_point_byte_for_byte() {
         );
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_case_with_config_runs_on_the_entry_point_only() {
+    // SPEC-0004 plan D9, T3: the layers of `config` reach the entry point; the binary reads its
+    // own, none in the folders of the runner, so it would give another envelope.
+    let with_config: Vec<Case> = cases()
+        .into_iter()
+        .filter(|c| c.document.get("config").is_some())
+        .collect();
+    assert_ne!(with_config.len(), 0);
+    for case in with_config {
+        let name = case.label();
+        let expected = format!("{}\n", envelope_json(&envelope(&case)).unwrap());
+        let mut args: Vec<&str> = case.command.entry().words().collect();
+        args.extend(["--input", "-"]);
+        let (stdout, _) = binary(&args, &bytes(&case.document));
+        assert_ne!(
+            stdout, expected,
+            "{name}: the layers of the case change nothing"
+        );
+    }
 }
 
 #[test]
@@ -554,6 +635,7 @@ fn a_case_names_what_it_covers_and_nothing_else() {
         "description",
         "covers",
         "context",
+        "config",
         "input",
         "input_text",
         "expect",

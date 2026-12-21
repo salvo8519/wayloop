@@ -1,0 +1,53 @@
+{
+  "description": "With a refused user file and a refused project file, steps drops the user file with one warning user_config_ignored and is refused for the errors of the project file only.",
+  "covers": [
+    "SPEC-0004 R36",
+    "SPEC-0004 R40"
+  ],
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "limit": {}
+      },
+      "lines": {
+        "/limit": 1
+      }
+    },
+    "user": {
+      "format": "document",
+      "document": {
+        "approvers": [
+          "@alice"
+        ],
+        "limits": {
+          "attempts": 3
+        }
+      }
+    }
+  },
+  "input": {},
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "steps",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "config_schema",
+      "/error/reason": "unknown_field",
+      "/error/pointer": "/project/document/limit",
+      "/diagnostics/warnings/0/code": "user_config_ignored",
+      "/diagnostics/warnings/0/reason": "conflict",
+      "/diagnostics/warnings/0/found": 2,
+      "/meta/input_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1,
+      "/diagnostics/warnings": 1
+    }
+  }
+}

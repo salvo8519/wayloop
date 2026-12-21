@@ -1,0 +1,43 @@
+{
+  "description": "A user file that sets two project keys is ignored by version, which returns its data with one warning user_config_ignored: found counts the two errors the file would have given, the reason is that of the first, and no value is quoted.",
+  "covers": [
+    "SPEC-0004 R36",
+    "SPEC-0004 R40",
+    "SPEC-0004 AC8"
+  ],
+  "config": {
+    "user": {
+      "format": "document",
+      "document": {
+        "approvers": [
+          "@alice"
+        ],
+        "limits": {
+          "attempts": 3
+        }
+      }
+    }
+  },
+  "input": {},
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "version",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/data/name": "wayloop",
+      "/diagnostics/warnings/0/code": "user_config_ignored",
+      "/diagnostics/warnings/0/reason": "conflict",
+      "/diagnostics/warnings/0/pointer": "/user",
+      "/diagnostics/warnings/0/found": 2,
+      "/meta/input_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/diagnostics/warnings": 1
+    }
+  }
+}

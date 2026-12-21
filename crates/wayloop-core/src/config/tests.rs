@@ -16,7 +16,7 @@ fn layers(value: &Value) -> Layers {
 /// The resolution of `value` under the embedded schemas, which must succeed.
 fn resolved(value: &Value) -> Resolution {
     let schemas = Schemas::embedded().unwrap();
-    resolve(&layers(value), &schemas).unwrap_or_else(|r| panic!("{:?}", r.report))
+    resolve(&layers(value), schemas).unwrap_or_else(|r| panic!("{:?}", r.report))
 }
 
 /// The value and the source of `key` in `resolution`.
@@ -190,7 +190,7 @@ fn a_layer_of_text_beyond_the_counted_bytes_of_a_document_is_refused() {
         (json!({"environment": variables}), "/environment"),
         (json!({"flags": flags}), "/flags"),
     ] {
-        let refusal = resolve(&layers(&input), &schemas).unwrap_err();
+        let refusal = resolve(&layers(&input), schemas).unwrap_err();
         let error = serde_json::to_value(&refusal.report).unwrap();
         assert_eq!(
             (&error["code"], &error["reason"], &error["pointer"]),
@@ -216,7 +216,12 @@ fn the_input_hash_of_config_show_never_depends_on_the_value_of_a_variable() {
     // AC43 (R41), and the value of a variable appears nowhere in the envelope (AC33).
     let run = |environment: Value| {
         let input = json!({"environment": environment});
-        let envelope = crate::run(Command::ConfigShow, &input, &Context::default());
+        let envelope = crate::run(
+            Command::ConfigShow,
+            crate::Input::Value(&input),
+            &Context::default(),
+            &crate::config::Layers::default(),
+        );
         crate::envelope_json(&envelope).unwrap()
     };
     let hash = |text: &str| {
@@ -245,7 +250,7 @@ fn a_budget_of_the_ledger_is_compared_with_the_default_it_depends_on() {
     let schemas = Schemas::embedded().unwrap();
     let input = json!({"project": {"format": "document",
         "document": {"ledger_budgets": {"session": 300}}}});
-    let error = refused(&input, &schemas);
+    let error = refused(&input, schemas);
     assert_eq!(error["code"], "limit_range");
     assert_eq!(error["pointer"], "/project/document/ledger_budgets/session");
     assert_eq!(error["found"], 300);
@@ -271,14 +276,14 @@ fn an_error_of_a_variable_or_a_flag_never_quotes_its_value() {
         ),
     ];
     for (input, value) in &cases {
-        let error = refused(input, &schemas);
+        let error = refused(input, schemas);
         let text = error.to_string();
         assert!(!text.contains(value), "{text}");
         assert!(error.get("found").is_none(), "{text}");
     }
     // `expected` is kept: the accepted values are not the value given.
     let (input, _) = &cases[2];
-    let error = refused(input, &schemas);
+    let error = refused(input, schemas);
     assert_eq!(error["reason"], "enum");
     assert!(
         error["expected"].as_array().is_some_and(|e| !e.is_empty()),
@@ -297,7 +302,7 @@ fn an_absolute_minimum_is_checked_on_every_layer_and_a_relative_one_on_the_value
         "project": {"format": "document", "document": {"limits": {"attempts": 0}}},
         "environment": {"WAYLOOP_LIMITS_ATTEMPTS": "4"},
     });
-    let error = refused(&overridden, &schemas);
+    let error = refused(&overridden, schemas);
     assert_eq!(error["code"], "limit_range");
     assert_eq!(error["pointer"], "/project/document/limits/attempts");
     let relative = json!({
@@ -305,7 +310,7 @@ fn an_absolute_minimum_is_checked_on_every_layer_and_a_relative_one_on_the_value
             "document": {"ledger_budgets": {"handover": 1000, "session": 300}}},
         "environment": {"WAYLOOP_LEDGER_BUDGETS_SESSION": "1100"},
     });
-    let error = refused(&relative, &schemas);
+    let error = refused(&relative, schemas);
     assert_eq!(error["code"], "limit_range");
     assert_eq!(
         error["pointer"],
@@ -324,7 +329,7 @@ fn an_absolute_minimum_is_checked_on_every_layer_and_a_relative_one_on_the_value
     );
     let budget = json!({"flags": [{"key": "channel.output_budget_tokens", "value": "100"}],
         "project": {"format": "document", "document": {"channel": {"output_budget_tokens": 10}}}});
-    let error = refused(&budget, &schemas);
+    let error = refused(&budget, schemas);
     let pointers: Vec<&str> = error["errors"]
         .as_array()
         .unwrap()
@@ -350,7 +355,7 @@ fn the_rules_of_an_entry_count_only_the_errors_of_that_entry() {
         "project": {"format": "document", "document": unknown},
         "user": {"format": "document", "document": {"channelz": {}}},
     });
-    let error = refused(&input, &Schemas::embedded().unwrap());
+    let error = refused(&input, Schemas::embedded().unwrap());
     let kept = error["errors"].as_array().map_or(0, Vec::len);
     assert_eq!(kept, wayloop_schemas::contract::rules::REPORT_ERRORS_MAX);
     assert_eq!(error["errors_omitted"], json!(121 - kept));
@@ -370,4 +375,83 @@ fn config_show_lists_the_policy_defaults_that_genesis_applies() {
             (&value, ConfigSource::Default)
         );
     }
+}
+
+#[test]
+fn the_schemas_of_the_configuration_are_loaded_once_and_shared() {
+    // T3 (review of #56): the index of keys is built once for the process.
+    let first = Schemas::embedded().unwrap();
+    let second = Schemas::embedded().unwrap();
+    assert!(core::ptr::eq(first, second));
+}
+
+#[test]
+fn a_refused_user_file_is_ignored_with_one_warning_that_counts_every_error() {
+    // R36: one warning per file, never one per error; `found` counts the errors beyond the
+    // report too, the reason is that of the first, and no value is quoted.
+    use wayloop_schemas::contract::rules::REPORT_ERRORS_MAX;
+    let many = REPORT_ERRORS_MAX + 5;
+    let channel: serde_json::Map<String, Value> = (0..many)
+        .map(|i| (format!("x9key{i:04}"), json!("x9value")))
+        .collect();
+    let user = json!({"user": {"format": "document", "document": {"channel": channel}}});
+    let warnings = super::checked(&layers(&user), true).unwrap();
+    let [warning] = warnings.as_slice() else {
+        panic!("{warnings:?}");
+    };
+    let written = serde_json::to_value(warning).unwrap();
+    assert_eq!(written["code"], "user_config_ignored");
+    assert_eq!(written["reason"], "unknown_field");
+    assert_eq!(written["pointer"], "/user");
+    assert_eq!(written["found"], many);
+    assert!(!written.to_string().contains("x9value"));
+    // A command that does not ignore it is refused for its errors.
+    let refusal = super::checked(&layers(&user), false).unwrap_err();
+    assert_eq!(refusal.report.first().code(), &super::CONFIG_SCHEMA);
+}
+
+#[test]
+fn every_command_but_three_is_refused_for_a_refused_user_file() {
+    // R36, Q21: `version`, `steps` and `validate` only.
+    let ignoring: Vec<Command> = Command::ALL
+        .into_iter()
+        .filter(|c| c.ignores_refused_user_file())
+        .collect();
+    assert_eq!(
+        ignoring,
+        [Command::Steps, Command::Validate, Command::Version]
+    );
+}
+
+#[test]
+fn a_refused_version_stops_before_the_configuration() {
+    // R40: the errors of class 1 stop the command; class 2 does not run.
+    let refused = layers(&json!({"project": {"format": "unopened"}}));
+    let nine = core::num::NonZeroU32::new(9).unwrap();
+    let context = Context::default().with_command_version(nine);
+    let envelope = crate::run(
+        Command::Version,
+        crate::Input::Value(&json!({})),
+        &context,
+        &refused,
+    );
+    let written = serde_json::to_value(&envelope).unwrap();
+    assert_eq!(written["error"]["code"], "command_input");
+    assert_eq!(written["error"]["reason"], "enum");
+    assert_eq!(written["error"]["errors"].as_array().unwrap().len(), 1);
+    // With the version it runs, the unopened file stops the command with exit code 3, before
+    // its input, which is not read: the hash of no bytes.
+    let envelope = crate::run(
+        Command::Version,
+        crate::Input::Text(b"{"),
+        &Context::default(),
+        &refused,
+    );
+    let written = serde_json::to_value(&envelope).unwrap();
+    assert_eq!(envelope.exit_code().code(), 3);
+    assert_eq!(written["error"]["code"], "input_unreadable");
+    assert_eq!(
+        written["meta"]["input_hash"],
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
 }
