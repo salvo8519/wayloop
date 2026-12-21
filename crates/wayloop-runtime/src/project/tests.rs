@@ -65,7 +65,12 @@ impl Project {
     /// The envelope of the entry point for the input of the project.
     fn envelope(&self) -> Value {
         let input = serde_json::to_value(self.input()).unwrap();
-        let envelope = run(Command::Validate, &input, &Context::default());
+        let envelope = run(
+            Command::Validate,
+            wayloop_core::Input::Value(&input),
+            &Context::default(),
+            &wayloop_core::config::Layers::default(),
+        );
         serde_json::from_str(&wayloop_core::envelope_json(&envelope).unwrap()).unwrap()
     }
 }
@@ -711,8 +716,9 @@ fn the_examples_of_the_pull_request_and_the_commit_load_into_the_documents_of_th
     ]);
     let envelope = run(
         Command::Validate,
-        &json!({"documents": invalid}),
+        wayloop_core::Input::Value(&json!({"documents": invalid})),
         &Context::default(),
+        &wayloop_core::config::Layers::default(),
     );
     let envelope = serde_json::to_value(envelope).unwrap();
     let allowed = [
@@ -788,8 +794,9 @@ fn the_shared_naming_cases_give_the_reasons_the_script_gives() {
     let count = documents.len();
     let envelope = run(
         Command::Validate,
-        &json!({"documents": documents}),
+        wayloop_core::Input::Value(&json!({"documents": documents})),
         &Context::default(),
+        &wayloop_core::config::Layers::default(),
     );
     let envelope = serde_json::to_value(envelope).unwrap();
     let found = reasons_by_document(&envelope, count);
@@ -1007,8 +1014,13 @@ fn the_set_is_bounded_by_the_bytes_read_and_built() {
     assert!(message.contains("the document would take"), "{message}");
     // Every file not loaded for the set is one error of the envelope (#416).
     let input = serde_json::to_value(&short).unwrap();
-    let envelope =
-        serde_json::to_value(run(Command::Validate, &input, &Context::default())).unwrap();
+    let envelope = serde_json::to_value(run(
+        Command::Validate,
+        wayloop_core::Input::Value(&input),
+        &Context::default(),
+        &wayloop_core::config::Layers::default(),
+    ))
+    .unwrap();
     assert_eq!(
         envelope["error"]["errors"].as_array().unwrap().len(),
         1,
@@ -1048,8 +1060,13 @@ fn after_the_first_file_beyond_the_set_every_later_file_is_refused_for_the_set()
     assert_eq!(bounds, [None, Some(ReadBound::Set), Some(ReadBound::Set)]);
     assert_eq!(bounded.documents[0].format, EntryFormat::Document);
     let input = serde_json::to_value(&bounded).unwrap();
-    let envelope =
-        serde_json::to_value(run(Command::Validate, &input, &Context::default())).unwrap();
+    let envelope = serde_json::to_value(run(
+        Command::Validate,
+        wayloop_core::Input::Value(&input),
+        &Context::default(),
+        &wayloop_core::config::Layers::default(),
+    ))
+    .unwrap();
     let errors = envelope["error"]["errors"].as_array().unwrap();
     assert_eq!(errors.len(), 1, "{envelope}");
     assert_eq!(errors[0]["document"], 1, "{envelope}");
@@ -1246,7 +1263,12 @@ fn the_living_specification_of_the_artifact_model_normalises_with_no_error() {
     let m0 = changed(&m0, "council_report", None);
     let documents = input["documents"].as_array_mut().unwrap();
     documents.push(json!({"format": "document", "document": m0}));
-    let envelope = run(Command::Validate, &input, &Context::default());
+    let envelope = run(
+        Command::Validate,
+        wayloop_core::Input::Value(&input),
+        &Context::default(),
+        &wayloop_core::config::Layers::default(),
+    );
     let envelope = serde_json::to_value(&envelope).unwrap();
     assert_eq!(envelope.get("error"), None, "{envelope}");
     assert!(ran(&envelope, "adr_citations"), "{envelope}");

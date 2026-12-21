@@ -56,7 +56,10 @@ impl TempProject {
     /// `program`, run in the root, with `GIT_CEILING_DIRECTORIES` set to the folder that holds
     /// the root, so that git never finds a repository above the project, the temporary folder
     /// of a machine inside a repository included, and without the variables of
-    /// `LOCAL_GIT_VARIABLES`, through `without_local_git`.
+    /// `LOCAL_GIT_VARIABLES`, through `without_local_git`. It reads no configuration of the
+    /// person who runs the tests (SPEC-0004 R7, R35): no variable that starts with `WAYLOOP_`,
+    /// and `XDG_CONFIG_HOME` at a folder of the project that does not exist, so that no user
+    /// file is found.
     #[must_use]
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut command = Command::new(program);
@@ -64,6 +67,15 @@ impl TempProject {
         if let Some(parent) = self.0.parent() {
             command.env("GIT_CEILING_DIRECTORIES", parent);
         }
+        for (name, _) in std::env::vars_os() {
+            if name
+                .as_encoded_bytes()
+                .starts_with(wayloop_schemas::config::VARIABLE_PREFIX.as_bytes())
+            {
+                command.env_remove(name);
+            }
+        }
+        command.env(crate::config::XDG_CONFIG_HOME, self.0.join(".no-config"));
         command
     }
 

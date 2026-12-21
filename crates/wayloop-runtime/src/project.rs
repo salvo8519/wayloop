@@ -282,7 +282,11 @@ pub fn roadmap(root: &Path) -> Roadmap {
         Ok(Reach::Other) => return unreadable(RoadmapFault::NotAFile, None, None),
         Err(error) => return failed(error.error()),
     }
-    let content = match read(&root.join(ROADMAP_FILE), &Budget::new(MAX_FILE_BYTES)) {
+    let content = match read(
+        &root.join(ROADMAP_FILE),
+        &Budget::new(MAX_FILE_BYTES),
+        FinalLink::Refuse,
+    ) {
         Ok(content) => content,
         Err(error) => return failed(&error),
     };
@@ -327,7 +331,7 @@ fn refused_set(refused: Refused) -> LoadError {
 
 /// What is at a path below the root, reached segment by segment without following a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reach {
+pub(crate) enum Reach {
     /// Every segment is what it must be.
     Real,
     /// A segment does not exist.
@@ -342,7 +346,11 @@ enum Reach {
 /// and is not a symbolic link, every segment but the last is a folder, and `is` accepts the
 /// last, for example [`fs::Metadata::is_dir`] for a folder or [`fs::Metadata::is_file`] for a
 /// regular file; otherwise the first segment that is not.
-fn reach(root: &Path, path: &str, is: fn(&fs::Metadata) -> bool) -> Result<Reach, ReadError> {
+pub(crate) fn reach(
+    root: &Path,
+    path: &str,
+    is: fn(&fs::Metadata) -> bool,
+) -> Result<Reach, ReadError> {
     let mut at = root.to_path_buf();
     let mut segments = path.split('/').peekable();
     while let Some(segment) = segments.next() {
@@ -458,7 +466,8 @@ pub(crate) fn load_within(
                 refused,
             });
         }
-        let content = read(&resolved, &budget).map_err(|e| ReadError::new(&path, e))?;
+        let content =
+            read(&resolved, &budget, FinalLink::Refuse).map_err(|e| ReadError::new(&path, e))?;
         documents.push(budget.entry(file, content));
     }
     Ok(ValidateInput {
@@ -561,12 +570,13 @@ impl Budget {
 
 /// The content of the regular file at `path`, reading at most one byte beyond the smaller of
 /// [`MAX_FILE_BYTES`] and the bytes left of `budget`, and nothing once `budget` is spent; a path
-/// that is not a regular file is refused before any byte is read, and a path whose last
-/// component is a symbolic link is not followed on Unix
-/// ([`open_regular`](crate::regular::open_regular) with [`FinalLink::Refuse`]): both callers
-/// pass a path of the project already checked to be no link.
-fn read(path: &Path, budget: &Budget) -> io::Result<Content> {
-    let mut file = crate::regular::open_regular(path, FinalLink::Refuse)?;
+/// that is not a regular file is refused before any byte is read, and with
+/// [`FinalLink::Refuse`] a path whose last component is a symbolic link is not followed on Unix
+/// ([`open_regular`](crate::regular::open_regular)): a path of the project is one already
+/// checked to be no link, and a file of a person (the user file of the configuration) is read
+/// with [`FinalLink::Follow`].
+pub(crate) fn read(path: &Path, budget: &Budget, link: FinalLink) -> io::Result<Content> {
+    let mut file = crate::regular::open_regular(path, link)?;
     if let Some(refused) = budget.spent() {
         return Ok(refused);
     }
@@ -646,7 +656,7 @@ fn unreadable(entry: DocumentEntry, error: ParseError) -> DocumentEntry {
 
 /// The text of `content`; a refusal at line 1 when it is beyond the bound of a file or of its
 /// set, or when it is not UTF-8, at the line of the first byte that is not.
-fn text(content: Content) -> Result<String, ParseError> {
+pub(crate) fn text(content: Content) -> Result<String, ParseError> {
     let bytes = match content {
         Content::Bytes(bytes) => bytes,
         Content::TooLarge => {
