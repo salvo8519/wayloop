@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 9395b7e6c779
+source_hash: fa70a622aae7
 ---
 # Riferimento
 
@@ -12,14 +12,19 @@ di Wayloop. Non c'è ancora una release; ciò che viene dopo è nella [roadmap](
 Il binario `wayloop` costruito da `crates/wayloop-cli` risponde ai comandi qui sotto, i comandi
 del registro del motore. Ognuno stampa un envelope su una riga dello standard output, con
 `data` quando riesce e `error` altrimenti, ed esce con il codice di uscita dell'envelope. Ognuno
-prende il suo input da `--input <file|->` e la versione del comando da `--command-version <n>`;
-senza `--input`, `version` e `steps` inviano l'oggetto vuoto e `validate` legge il progetto.
+prende il suo input da `--input <file|->`, la versione del comando da `--command-version <n>` e
+chiavi della configurazione da `--set <section>.<key>=<value>`; senza `--input`, `version` e
+`steps` inviano l'oggetto vuoto, `validate` legge il progetto e `config show` invia i livelli
+della configurazione. Ogni comando legge prima la configurazione
+([Configurazione](configuration.md)); le opzioni e l'output sono descritti in
+[La riga di comando](command-line.md).
 
 | Comando | Dati | Pagina |
 | --- | --- | --- |
 | `wayloop version` (anche `wayloop --version`) | Il nome del motore; la sua versione è `meta.engine_version` | [wayloop version e wayloop steps](version.md) |
 | `wayloop steps` | Gli identificativi dei passi del ciclo di un'issue, in ordine | [wayloop version e wayloop steps](version.md) |
 | `wayloop validate` | La validazione di un insieme di artefatti e di input | [wayloop validate](validate.md) |
+| `wayloop config show` | Il valore di ogni chiave della configurazione con la sua fonte, e le chiavi senza valore | [wayloop config show](config-show.md) |
 
 Un comando di più parole, come `config show`, si nomina con le sue parole, il suo identificativo
 `config_show` diviso ai trattini bassi; l'identificativo scritto come una parola sola non nomina
@@ -30,7 +35,7 @@ d'uso sullo standard error ed esce con codice 2:
 
 ```console
 $ cargo run -q -p wayloop-cli 2>&1 >/dev/null
-wayloop: No command was given. Commands: steps, validate, version, each with [--input <file|->] [--command-version <n>]; validate also [<path>...] [--base <ref>] without --input.
+wayloop: No command was given. Commands: config show, steps, validate, version, each with [--input <file|->] [--command-version <n>] [--set <section>.<key>=<value>]...; validate also [<path>...] [--base <ref>] without --input.
 ```
 
 Quando lo standard output non si può scrivere, per esempio perché l'estremità in lettura di

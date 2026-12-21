@@ -6,8 +6,18 @@
 //! (`Command::from_words`, plan of SPEC-0004, D2); when no prefix names one, the usage envelope
 //! names the first word. `wayloop --version` is the alias of `wayloop version` (SPEC-0004 Q2).
 //! Every command takes its canonical input from `--input <file|->` and the requested version
-//! from `--command-version <n>`; without `--input`, a command other than `validate` sends the
-//! empty object, the input of `version` and `steps`.
+//! from `--command-version <n>`; without `--input`, `config show` sends the layers of the
+//! configuration it reads, and a command other than `validate` sends the empty object, the input
+//! of `version` and `steps`.
+//!
+//! The configuration (SPEC-0004 R7, R34 to R36, R39): the command line reads the project file
+//! `wayloop.toml` of the current folder, the user file at the place of section Configuration,
+//! every environment variable whose name starts with `WAYLOOP_` and no other, and the values of
+//! `--set <section>.<key>=<value>`, given once per key in the order given, with `wayloop-runtime`,
+//! and passes them to the entry point as its layers; `config show` takes them as its input
+//! instead, and with `--input` it reads nothing else, so `--set` is then a usage error (two forms
+//! together). Why a file was not opened, with its path, goes to standard error when the command
+//! does not succeed.
 //!
 //! `wayloop validate [<path>...] [--base <ref>] [--command-version <n>]` reads the stored
 //! artifacts of the project in the current folder with `wayloop-runtime`: every artifact at the
@@ -33,17 +43,19 @@
 )]
 
 use core::num::NonZeroU32;
+use std::ffi::OsString;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::Value;
 use wayloop_core::artifacts::locations::{self, Refused};
 use wayloop_core::command::bounds::MAX_INPUT_BYTES;
+use wayloop_core::config::{Flag, Layers};
 use wayloop_core::{
-    Command, Context, Envelope, Reason, envelope_json, input_unreadable, is_default_ignorable,
-    run_json, usage_error,
+    Command, Context, Envelope, Input, Reason, envelope_json, is_default_ignorable, usage_error,
 };
+use wayloop_runtime::config::{Gathered, UserPlace, gather, user_place};
 use wayloop_runtime::project::{self, LoadError};
 use wayloop_runtime::regular::{FinalLink, open_regular};
 
@@ -51,15 +63,21 @@ use wayloop_runtime::regular::{FinalLink, open_regular};
 const VERSION_FLAG: &str = "--version";
 
 /// The options of every command, for a person.
-const OPTIONS: &str = "[--input <file|->] [--command-version <n>]";
+const OPTIONS: &str =
+    "[--input <file|->] [--command-version <n>] [--set <section>.<key>=<value>]...";
 
 /// The options of `validate`, for a person.
 const VALIDATE_OPTIONS: &str = "The options are --input <file|->, --base <ref> and \
-     --command-version <n>, each once; paths and --base without --input.";
+     --command-version <n>, each once, and --set <section>.<key>=<value>, once per key; paths \
+     and --base without --input.";
 
 /// The options of every other command, for a person.
 const COMMAND_OPTIONS: &str = "The options are --input <file|-> and --command-version <n>, \
-     each once.";
+     each once, and --set <section>.<key>=<value>, once per key; config show takes --set \
+     without --input.";
+
+/// The usage error of a `--set` without `=` (R39).
+const SET_WITHOUT_VALUE: &str = "--set takes <section>.<key>=<value>, with =.";
 
 /// The usage line, for a person, on standard error: every command of the registry by its
 /// words, with the options of every command and those of `validate`.
@@ -105,10 +123,31 @@ impl Failure {
     }
 }
 
+/// What the command line reads around the command: the folder of the project, the place of the
+/// user file and the environment variables, from the process in `main` and given by the tests.
+struct World {
+    root: PathBuf,
+    user: UserPlace,
+    variables: Vec<(OsString, OsString)>,
+}
+
+impl World {
+    /// The world of this process: its current folder, the user file at the place its variables
+    /// give, and its variables.
+    fn of_process() -> Self {
+        Self {
+            root: PathBuf::from("."),
+            user: user_place(|name| std::env::var_os(name), cfg!(windows)),
+            variables: std::env::vars_os().collect(),
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut stdout = io::stdout().lock();
-    let (code, message) = match run(&args, &mut io::stdin().lock(), &mut stdout) {
+    let world = World::of_process();
+    let (code, message) = match run(&args, &world, &mut io::stdin().lock(), &mut stdout) {
         Ok(ran) => (ran.code, ran.message),
         Err(failure) => {
             let message = match &failure {
@@ -144,8 +183,14 @@ fn printable(text: &str) -> String {
         .collect()
 }
 
-/// Runs one command, reading standard input from `stdin`, and writes its JSON result to `out`.
-fn run(args: &[String], stdin: &mut impl Read, out: &mut impl Write) -> Result<Ran, Failure> {
+/// Runs one command in `world`, reading standard input from `stdin`, and writes its JSON result
+/// to `out`.
+fn run(
+    args: &[String],
+    world: &World,
+    stdin: &mut impl Read,
+    out: &mut impl Write,
+) -> Result<Ran, Failure> {
     let first = args.first().map(String::as_str);
     let named = if first == Some(VERSION_FLAG) {
         Some((Command::Version, 1))
@@ -168,25 +213,90 @@ fn run(args: &[String], stdin: &mut impl Read, out: &mut impl Write) -> Result<R
         Ok(options) => options,
         Err(detail) => return usage(command.id(), detail, out),
     };
+    // `config show` with `--input` takes its layers whole from the input and reads nothing.
+    let gathered = if command == Command::ConfigShow && options.input.is_some() {
+        Gathered {
+            layers: Layers::default(),
+            notes: Vec::new(),
+        }
+    } else {
+        match gather(
+            &world.root,
+            &world.user,
+            world.variables.clone(),
+            options.flags,
+        ) {
+            Ok(gathered) => gathered,
+            Err(refused) => {
+                let message = format!(
+                    "the variable {} is not text and cannot be read; its value is not shown",
+                    refused.name
+                );
+                let envelope = wayloop_core::run(
+                    command,
+                    Input::Unreadable(Reason::State),
+                    &options.context,
+                    &Layers::default(),
+                );
+                return print(&envelope, out, Some(message));
+            }
+        }
+    };
+    let at = Call {
+        root: &world.root,
+        command,
+        context: options.context,
+        layers: &gathered.layers,
+        notes: &gathered.notes,
+    };
     match options.input {
-        Some(path) => from_input(command, path, options.context, stdin, out),
-        None if options.project => from_project(
-            command,
-            &options.paths,
-            options.reference,
-            options.context,
-            out,
-        ),
+        Some(path) => from_input(&at, path, stdin, out),
+        None if options.project => from_project(&at, &options.paths, options.reference, out),
+        // `config show`: its layers are its input (SPEC-0004 R39).
+        None if command == Command::ConfigShow => {
+            let input = serde_json::to_value(&gathered.layers)
+                .map_err(|e| Failure::Input(e.to_string()))?;
+            at.print_run(Input::Value(&input), out, None)
+        }
         // A command without a member in its input: the empty object (SPEC-0004, section
         // version and steps).
-        None => {
-            let envelope = wayloop_core::run(
-                command,
-                &Value::Object(serde_json::Map::new()),
-                &options.context,
-            );
-            print(&envelope, out, None)
-        }
+        None => at.print_run(
+            Input::Value(&Value::Object(serde_json::Map::new())),
+            out,
+            None,
+        ),
+    }
+}
+
+/// A command to run, with its context, the layers of the configuration and the notes of the
+/// files that were not opened.
+struct Call<'a> {
+    /// The folder of the project.
+    root: &'a Path,
+    command: Command,
+    context: Context,
+    layers: &'a Layers,
+    notes: &'a [String],
+}
+
+impl Call<'_> {
+    /// Runs the command on `input` and prints its envelope, with `message` for a person and the
+    /// notes of the files not opened when the command did not succeed (exit codes 0 and 4 print
+    /// nothing on standard error, R39).
+    fn print_run(
+        &self,
+        input: Input<'_>,
+        out: &mut impl Write,
+        message: Option<String>,
+    ) -> Result<Ran, Failure> {
+        let envelope = wayloop_core::run(self.command, input, &self.context, self.layers);
+        let quiet = matches!(envelope.exit_code().code(), 0 | 4);
+        let lines: Vec<String> = message
+            .into_iter()
+            .chain(self.notes.iter().cloned())
+            .collect();
+        let message = (!quiet && !lines.is_empty()).then(|| lines.join("; "));
+        print(&envelope, out, message)
     }
 }
 
@@ -203,12 +313,16 @@ struct Options<'a> {
     paths: Vec<&'a str>,
     /// The context, with the version of `--command-version`.
     context: Context,
+    /// The values of `--set`, in the order given.
+    flags: Vec<Flag>,
 }
 
 impl<'a> Options<'a> {
     /// The options of `command` in `args`, or the detail of the usage error: an option given
-    /// twice, unknown or without its value, and for `validate` paths or `--base` with
-    /// `--input`; `--base` and paths belong to `validate` only.
+    /// twice, unknown or without its value, a `--set` without `=`, for `validate` paths or
+    /// `--base` with `--input`, and for `config show` `--set` with `--input`; `--base` and
+    /// paths belong to `validate` only. A key given twice in `--set` is the engine's to refuse
+    /// (R39).
     fn parse(command: Command, args: &'a [String]) -> Result<Self, &'static str> {
         let (project, refused) = if command == Command::Validate {
             (true, VALIDATE_OPTIONS)
@@ -221,6 +335,7 @@ impl<'a> Options<'a> {
             reference: None,
             paths: Vec::new(),
             context: Context::default(),
+            flags: Vec::new(),
         };
         let mut version_given = false;
         let mut args = args.iter();
@@ -241,6 +356,14 @@ impl<'a> Options<'a> {
                     options.context = options.context.with_command_version(version);
                     version_given = true;
                 }
+                "--set" => {
+                    let set = args.next().ok_or(SET_WITHOUT_VALUE)?;
+                    let (key, value) = set.split_once('=').ok_or(SET_WITHOUT_VALUE)?;
+                    options.flags.push(Flag {
+                        key: key.to_owned(),
+                        value: value.to_owned(),
+                    });
+                }
                 path if options.project && !path.starts_with("--") => options.paths.push(path),
                 _ => return Err(refused),
             }
@@ -248,15 +371,17 @@ impl<'a> Options<'a> {
         if options.input.is_some() && (!options.paths.is_empty() || options.reference.is_some()) {
             return Err(refused);
         }
+        if command == Command::ConfigShow && options.input.is_some() && !options.flags.is_empty() {
+            return Err(refused);
+        }
         Ok(options)
     }
 }
 
-/// Validates the canonical input read from the file `path`, or from `stdin` for `-`.
+/// Runs the command on the canonical input read from the file `path`, or from `stdin` for `-`.
 fn from_input(
-    command: Command,
+    at: &Call<'_>,
     path: &str,
-    context: Context,
     stdin: &mut impl Read,
     out: &mut impl Write,
 ) -> Result<Ran, Failure> {
@@ -274,27 +399,25 @@ fn from_input(
     };
     if let Err(error) = read {
         return unreadable(
-            command,
+            at,
             &error,
             format!("cannot read the input {path}: {error}"),
             out,
         );
     }
-    let envelope = run_json(command, &bytes, &context);
-    print(&envelope, out, None)
+    at.print_run(Input::Text(&bytes), out, None)
 }
 
 /// Validates the stored artifacts of the project in the current folder: those at the
 /// locations of the core, or the files at `paths`, against the statuses of the git reference
 /// `reference`, or of the default branch when it is `None`.
 fn from_project(
-    command: Command,
+    at: &Call<'_>,
     paths: &[&str],
     reference: Option<&str>,
-    context: Context,
     out: &mut impl Write,
 ) -> Result<Ran, Failure> {
-    let root = Path::new(".");
+    let (command, root) = (at.command, at.root);
     let loaded = if paths.is_empty() {
         project::discovered_input(root)
     } else {
@@ -319,18 +442,17 @@ fn from_project(
         }
         Err(LoadError::Read(error)) => {
             let message = format!("cannot read {error}");
-            return unreadable(command, error.error(), message, out);
+            return unreadable(at, error.error(), message, out);
         }
         Err(LoadError::Base(error)) => {
             let message = format!("cannot read {error}");
             let kind = io::Error::from(error.kind());
-            return unreadable(command, &kind, message, out);
+            return unreadable(at, &kind, message, out);
         }
     };
     // By value: the typed input is freed before the command runs.
     let input = serde_json::to_value(input).map_err(|e| Failure::Input(e.to_string()))?;
-    let envelope = wayloop_core::run(command, &input, &context);
-    print(&envelope, out, None)
+    at.print_run(Input::Value(&input), out, None)
 }
 
 /// Prints the usage envelope of a set of paths that is `refused`, at the path `path` when one
@@ -353,7 +475,7 @@ fn refuse(
 /// Prints the envelope of an input or a file that cannot be read, with `message` for a
 /// person. The envelope holds no path and no message of the platform (SPEC-0004 R15).
 fn unreadable(
-    command: Command,
+    at: &Call<'_>,
     error: &io::Error,
     message: String,
     out: &mut impl Write,
@@ -363,7 +485,7 @@ fn unreadable(
     } else {
         Reason::State
     };
-    print(&input_unreadable(command, reason), out, Some(message))
+    at.print_run(Input::Unreadable(reason), out, Some(message))
 }
 
 /// Prints the envelope of a command line that is not understood, with the usage line.
@@ -394,15 +516,24 @@ fn write(out: &mut impl Write, text: &str) -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Failure, run};
+    use super::{Failure, PathBuf, UserPlace, World, run};
     use serde_json::Value;
     use std::io::{self, Write};
     use std::process::ExitCode;
 
+    /// A world without configuration: no project file, no user file and no variable.
+    fn empty() -> World {
+        World {
+            root: PathBuf::from("/nonexistent/wayloop/project"),
+            user: UserPlace::At(PathBuf::from("/nonexistent/wayloop/config.toml")),
+            variables: Vec::new(),
+        }
+    }
+
     fn with_stdin(args: &[&str], stdin: &[u8]) -> Result<(String, ExitCode), Failure> {
         let args: Vec<String> = args.iter().map(ToString::to_string).collect();
         let mut out = Vec::new();
-        let ran = run(&args, &mut &stdin[..], &mut out)?;
+        let ran = run(&args, &empty(), &mut &stdin[..], &mut out)?;
         Ok((String::from_utf8(out).unwrap(), ran.code))
     }
 
@@ -567,7 +698,7 @@ mod tests {
             &["nope"][..],
         ] {
             let args: Vec<String> = args.iter().map(ToString::to_string).collect();
-            let failure = run(&args, &mut &b"{}"[..], &mut Closed).unwrap_err();
+            let failure = run(&args, &empty(), &mut &b"{}"[..], &mut Closed).unwrap_err();
             assert!(matches!(failure, Failure::Output(_)));
             assert_eq!(failure.exit_code(), ExitCode::from(3));
         }
@@ -614,7 +745,7 @@ mod tests {
         let mut source = &stdin[..];
         let args = vec!["validate".to_owned(), "--input".to_owned(), "-".to_owned()];
         let mut out = Vec::new();
-        let ran = run(&args, &mut source, &mut out).unwrap();
+        let ran = run(&args, &empty(), &mut source, &mut out).unwrap();
         assert_eq!(ran.code, ExitCode::from(1));
         // What was not read is left in the source.
         assert_eq!(source.len(), 4095);
