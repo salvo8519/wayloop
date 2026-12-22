@@ -126,7 +126,8 @@ pub fn shape_defect(name: InputName, carried: &Carried) -> Option<&'static str> 
 /// step of the open dispatch it answers: a result of `claim` at another step, a completed step
 /// report at a step whose result is not one, or objections given exactly when the step is not
 /// `counter_review`. The runtime chose the type by the step, so this is a defect of the runtime,
-/// refused as an internal error like [`shape_defect`]; a step report with the outcome
+/// refused as an internal error like [`shape_defect`] (section Input classes; #48, reading
+/// confirmed by the orchestrator on 2026-12-22, after the rule of 2026-12-21); a step report with the outcome
 /// `question_raised` at a step that takes none is a result of a kind its step does not accept
 /// (`result_kind_mismatch`, R18), not a defect.
 #[must_use]

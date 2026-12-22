@@ -444,6 +444,8 @@ detected and what happens when the input does not fit the state.
 | Result | Runtime, for an open dispatch: executor output, check results, a council report or a plan | `dispatch` | `dispatch` | Stale dispatch: refused, only its cost recorded (R21). Invalid, of a kind or outcome its step does not accept, or failing a guard: `result_rejected` (R18, R23), because model output that does not validate becomes an error event (ADR 0003) |
 | Observation | Adapters: tracker, git, plan; persons act through the tracker (ADR 0012) | `external_id`, `actor` when a person acts | `external_id` | Never refused for its state (R32); duplicates ignored (R33); unauthorised actors recorded as `input_ignored` (R14) |
 
+A result whose form its step does not admit, such as a result of `claim` at another step or objections in a result of a step other than `counter_review`, is a defect of the runtime that builds the input, not model output: it is refused as an internal error, never as `result_schema` and never recorded, as I5 refuses a result the runtime built wrong (#48, reading confirmed by the orchestrator on 2026-12-22, after the rule of 2026-12-21).
+
 The ledger records what happened, not what was asked: an accepted input is recorded through the
 events it causes, and a refused command or a stale result is not. An observation always causes
 at least one event, so that its `external_id` is recorded; one that changes nothing is recorded
