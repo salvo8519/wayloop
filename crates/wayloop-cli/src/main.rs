@@ -8,9 +8,9 @@
 //! Every command takes its canonical input from `--input <file|->`, the requested version from
 //! `--command-version <n>` and a dry run from `--dry-run` (SPEC-0004 R26, R39); the context also
 //! says whether the channel is a person at an interactive terminal, true when standard input is
-//! a terminal (R19), which the engine reads to refuse a `person_only` command; without `--input`, `config show` sends the layers of the
-//! configuration it reads, and a command other than `validate` sends the empty object, the input
-//! of `version` and `steps`.
+//! a terminal (R19), which the engine reads to refuse a `person_only` command; without
+//! `--input`, `config show` sends the layers of the configuration it reads, and a command other
+//! than `validate` sends the empty object, the input of `version` and `steps`.
 //!
 //! The configuration (SPEC-0004 R7, R34 to R36, R39): the command line reads the project file
 //! `wayloop.toml` of the current folder, the user file at the place of section Configuration,
@@ -70,13 +70,13 @@ const OPTIONS: &str = "[--input <file|->] [--command-version <n>] [--dry-run] \
 
 /// The options of `validate`, for a person.
 const VALIDATE_OPTIONS: &str = "The options are --input <file|->, --base <ref>, \
-     --command-version <n> and --dry-run, each once, and --set <section>.<key>=<value>, once per key; paths \
-     and --base without --input.";
+     --command-version <n> and --dry-run, each once, and --set <section>.<key>=<value>, once \
+     per key; paths and --base without --input.";
 
 /// The options of every other command, for a person.
 const COMMAND_OPTIONS: &str = "The options are --input <file|->, --command-version <n> and \
-     --dry-run, each once, and --set <section>.<key>=<value>, once per key; config show takes --set \
-     without --input.";
+     --dry-run, each once, and --set <section>.<key>=<value>, once per key; config show takes \
+     --set without --input.";
 
 /// The usage error of a `--set` without `=` (R39).
 const SET_WITHOUT_VALUE: &str = "--set takes <section>.<key>=<value>, with =.";

@@ -7,8 +7,10 @@
 //! the core, with the context it names and the layers of the configuration of its member
 //! `config`, and to the built binary, run in an empty working folder with an empty home folder
 //! and no `WAYLOOP_` variable, so that it reads no configuration; a case with `config` goes to
-//! the entry point only, since the binary reads its layers from its files and its environment. The test checks the
-//! expectation of the case on the envelope of the entry point; checks that envelope against the
+//! the entry point only, since the binary reads its layers from its files and its environment,
+//! and so does a case with `context.read_only` or `context.person_terminal`, which the command
+//! line has no flag for. The test checks the expectation of the case on the envelope of the
+//! entry point; checks that envelope against the
 //! open output snapshot of its command version, and, for the current version, against the
 //! schema of the same type generated for the input direction, where every object is closed, so
 //! that the engine writes no member its contract does not describe; reads each envelope back
