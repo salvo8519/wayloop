@@ -17,7 +17,7 @@ use wayloop_schemas::state::{CyclePhase, EvidenceKind, IssueState};
 use super::transitions::TransitionId;
 use std::collections::BTreeSet;
 
-use super::view::{Answer, Declared, InputView, IssueView, ItemState, ItemView};
+use super::view::{Answer, ChecklistPart, Declared, InputView, IssueView, ItemState, ItemView};
 
 /// Who checks the items of a cycle phase (table Cycle phases, column Items checked by).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,42 +245,79 @@ pub fn items_admitted(issue: &IssueView, input: &InputView) -> bool {
             .all(|(at, answer)| answer_admitted(&issue.items, &issue.items_due, step, *at, *answer))
 }
 
+/// The positions of the items of `items_due` that a result of `step` with the checklist part
+/// `part` answers neither `confirmed` nor `refuted`, in order (R70); none for a step other than
+/// `review`, which has no item due. The answers are read once into a set, so the scan is linear
+/// in the answers and the items due; the guard and the error of
+/// `checklist_confirmation_missing` read this one list.
+pub fn unanswered_due<'a>(
+    items_due: &'a BTreeSet<usize>,
+    step: Option<IssueStep>,
+    part: &ChecklistPart,
+) -> impl Iterator<Item = usize> + 'a {
+    let review = step == Some(IssueStep::Review);
+    let answered: BTreeSet<usize> = part
+        .answers
+        .iter()
+        .filter(|(_, answer)| review && matches!(answer, Answer::Confirm | Answer::Refute))
+        .map(|(at, _)| *at)
+        .collect();
+    items_due
+        .iter()
+        .copied()
+        .filter(move |at| review && !answered.contains(at))
+}
+
+/// The positions of the items of the cycle phase of `step` that a result with the checklist part
+/// `part` leaves unchecked (R69): the open items of `items` that it does not check, in order,
+/// then its declared items without their check, at the positions they would take after `items`;
+/// none for a step without a cycle phase. The checks are read once into a set, so the scan is
+/// linear in the answers, the items and the declared items; the guard and the error of
+/// `checklist_items_unchecked` read this one list.
+pub fn unchecked_items<'a>(
+    items: &'a [ItemView],
+    step: Option<IssueStep>,
+    part: &'a ChecklistPart,
+) -> impl Iterator<Item = usize> + 'a {
+    let phase = step.and_then(phase_of);
+    let checked: BTreeSet<usize> = part
+        .answers
+        .iter()
+        .filter(|(_, answer)| phase.is_some() && *answer == Answer::Check)
+        .map(|(at, _)| *at)
+        .collect();
+    let open = items
+        .iter()
+        .enumerate()
+        .filter(move |(at, item)| {
+            Some(item.phase) == phase && item.state == ItemState::Open && !checked.contains(at)
+        })
+        .map(|(at, _)| at);
+    let declared = part
+        .declared
+        .iter()
+        .enumerate()
+        .filter(move |(_, d)| Some(d.phase) == phase && !d.checked)
+        .map(|(j, _)| items.len().saturating_add(j));
+    open.chain(declared)
+}
+
 /// R70: a result of a dispatch of `review` answers every item of `items_due` with `confirmed`
 /// or `refuted`; a result of any other step has no item due.
 #[must_use]
 pub fn items_due_answered(issue: &IssueView, input: &InputView) -> bool {
-    input.step != Some(IssueStep::Review)
-        || issue.items_due.iter().all(|due| {
-            input
-                .checklist
-                .answers
-                .iter()
-                .any(|(at, answer)| at == due && matches!(answer, Answer::Confirm | Answer::Refute))
-        })
+    unanswered_due(&issue.items_due, input.step, &input.checklist)
+        .next()
+        .is_none()
 }
 
 /// R69: after the result, every item of the cycle phase of its step is checked: declared and
 /// checked in the result, checked by it, or already checked, confirmed or dropped.
 #[must_use]
 pub fn phase_items_checked(issue: &IssueView, input: &InputView) -> bool {
-    let Some(phase) = input.step.and_then(phase_of) else {
-        return true;
-    };
-    let declared = input
-        .checklist
-        .declared
-        .iter()
-        .all(|item| item.phase != phase || item.checked);
-    let held = issue.items.iter().enumerate().all(|(at, item)| {
-        item.phase != phase
-            || item.state != ItemState::Open
-            || input
-                .checklist
-                .answers
-                .iter()
-                .any(|(answered, answer)| *answered == at && *answer == Answer::Check)
-    });
-    declared && held
+    unchecked_items(&issue.items, input.step, &input.checklist)
+        .next()
+        .is_none()
 }
 
 /// R71: each item the result refutes was checked by another agent, and, when it is confirmed,
@@ -376,7 +413,7 @@ mod tests {
 
     use super::{
         confirmed_or_dropped, items_admitted, items_due_answered, phase_items_checked,
-        refutations_admitted, review_skip_allowed,
+        refutations_admitted, review_skip_allowed, unanswered_due, unchecked_items,
     };
     use crate::state::view::{Agent, Answer, Declared, InputView, IssueView, ItemState, ItemView};
 
@@ -602,6 +639,53 @@ mod tests {
         assert!(
             !review_skip_allowed(&issue),
             "only review confirms a requirement"
+        );
+    }
+
+    #[test]
+    fn the_missing_items_of_many_are_listed_once_in_order() {
+        // R69, R70: the guard and the error read one list, built from one set of the answers;
+        // with many items each is listed once, in the order of the checklist.
+        const MANY: usize = 4_096;
+        let open = item(CyclePhase::Development, EvidenceKind::Test, ItemState::Open);
+        let issue = IssueView {
+            items: vec![open; MANY],
+            items_due: (0..MANY).collect(),
+            ..IssueView::default()
+        };
+        let mut build = result(IssueStep::Build, AUTHOR);
+        build.checklist.answers = (0..MANY).step_by(2).map(|at| (at, Answer::Check)).collect();
+        build.checklist.declared = vec![
+            declared(CyclePhase::Development, true),
+            declared(CyclePhase::Development, false),
+        ];
+        let left: Vec<usize> =
+            unchecked_items(&issue.items, build.step, &build.checklist).collect();
+        let expected: Vec<usize> = (1..MANY).step_by(2).chain([MANY + 1]).collect();
+        assert_eq!(left, expected);
+        assert!(!phase_items_checked(&issue, &build));
+        let mut review = result(IssueStep::Review, VERIFIER);
+        review.checklist.answers = (0..MANY)
+            .filter(|at| at % 3 != 0)
+            .map(|at| {
+                (
+                    at,
+                    if at % 2 == 0 {
+                        Answer::Confirm
+                    } else {
+                        Answer::Refute
+                    },
+                )
+            })
+            .collect();
+        let due: Vec<usize> =
+            unanswered_due(&issue.items_due, review.step, &review.checklist).collect();
+        assert_eq!(due, (0..MANY).step_by(3).collect::<Vec<_>>());
+        assert!(!items_due_answered(&issue, &review));
+        assert_eq!(
+            unanswered_due(&issue.items_due, build.step, &build.checklist).count(),
+            0,
+            "no item is due of another step"
         );
     }
 }

@@ -28,7 +28,9 @@ use wayloop_schemas::{
     CONTEXT_NOT_FRESH, QUESTION_BELOW_THRESHOLD, QUESTION_LIMIT,
 };
 
-use super::checklist::{DeclaredDefect, answer_admitted, declared_defect, declares, phase_of};
+use super::checklist::{
+    DeclaredDefect, answer_admitted, declared_defect, declares, unanswered_due, unchecked_items,
+};
 use super::codes;
 use super::decide::Input;
 use super::model::{Issue, State};
@@ -325,7 +327,11 @@ pub fn rejection_errors(
                 Pointer::root(),
                 Reason::Missing,
             )
-            .with_expected(unchecked(&reading, reported)),
+            .with_expected(ids(unchecked_items(
+                &reading.issue.items,
+                Some(reading.step),
+                &checklist_part(&reading, reported),
+            ))),
         ]);
     }
     if *code == CHECKLIST_CONFIRMATION_MISSING {
@@ -336,7 +342,11 @@ pub fn rejection_errors(
                 at("marks"),
                 Reason::Missing,
             )
-            .with_expected(unanswered(&reading, reported)),
+            .with_expected(ids(unanswered_due(
+                &reading.issue.items_due,
+                Some(reading.step),
+                &checklist_part(&reading, reported),
+            ))),
         ]);
     }
     if *code == codes::OBJECTION_UNRULED {
@@ -398,55 +408,9 @@ pub fn rejection_errors(
     None
 }
 
-/// The identifiers of the items of `items_due` of the dispatch of `review` that the result
-/// answers neither `confirmed` nor `refuted` (R70).
-fn unanswered(reading: &Reading<'_>, reported: &Reported) -> Vec<String> {
-    let answered: BTreeSet<usize> = reported
-        .report
-        .marks
-        .items()
-        .iter()
-        .filter(|m| matches!(m.mark, Mark::Confirmed | Mark::Refuted))
-        .map(|m| position(m.item))
-        .collect();
-    reading
-        .issue
-        .items_due
-        .iter()
-        .filter(|at| !answered.contains(at))
-        .filter_map(|at| id_at(*at))
-        .map(|id| id.to_string())
-        .collect()
-}
-
-/// The identifiers of the items of the phase of the step that the result leaves unchecked
-/// (R69): items of the issue left open, then declared items without their check, under the
-/// identifiers they would take.
-fn unchecked(reading: &Reading<'_>, reported: &Reported) -> Vec<String> {
-    let Some(phase) = phase_of(reading.step) else {
-        return Vec::new();
-    };
-    let checked: BTreeSet<usize> = reported
-        .report
-        .marks
-        .items()
-        .iter()
-        .filter(|m| m.mark == Mark::Checked)
-        .map(|m| position(m.item))
-        .collect();
-    let items = &reading.issue.items;
-    let open = items.iter().enumerate().filter(|(at, item)| {
-        item.phase == phase && item.state == super::view::ItemState::Open && !checked.contains(at)
-    });
-    let declared = reported
-        .report
-        .declared
-        .iter()
-        .enumerate()
-        .filter(|(_, d)| d.target.phase == phase && d.evidence.is_none())
-        .map(|(j, _)| items.len().saturating_add(j));
-    open.map(|(at, _)| at)
-        .chain(declared)
+/// The identifiers of the items at `positions`, in their order.
+fn ids(positions: impl Iterator<Item = usize>) -> Vec<String> {
+    positions
         .filter_map(id_at)
         .map(|id| id.to_string())
         .collect()
