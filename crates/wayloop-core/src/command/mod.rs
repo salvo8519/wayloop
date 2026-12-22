@@ -63,8 +63,8 @@ impl Command {
     /// Whether the engine runs `version` of the command: one of its versions
     /// (`CommandEntry::versions`), since a contract never drops a version (ADR 0030 G5).
     #[must_use]
-    pub fn runs(self, version: NonZeroU32) -> bool {
-        self.entry().versions().any(|v| v == version)
+    pub const fn runs(self, version: NonZeroU32) -> bool {
+        self.entry().runs(version)
     }
 
     /// Whether the command runs without a refused user file, with the warning

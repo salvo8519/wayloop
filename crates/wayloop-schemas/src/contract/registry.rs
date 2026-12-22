@@ -463,6 +463,13 @@ impl CommandEntry {
     pub fn versions(&self) -> impl Iterator<Item = NonZeroU32> {
         (1..=self.version().get()).filter_map(NonZeroU32::new)
     }
+
+    /// Whether the engine runs `version` of the command: one of its [`versions`](Self::versions),
+    /// from 1 to the current one.
+    #[must_use]
+    pub const fn runs(&self, version: NonZeroU32) -> bool {
+        version.get() <= self.version().get()
+    }
 }
 
 /// The contract cases every command version keeps, whose inputs are its minimal and maximal
@@ -638,6 +645,20 @@ mod tests {
 
     fn version(n: u32) -> NonZeroU32 {
         NonZeroU32::new(n).unwrap()
+    }
+
+    #[test]
+    fn a_command_runs_exactly_its_versions() {
+        // Review of #55: one rule for the versions a command runs, read by the core.
+        for entry in COMMANDS {
+            let current = entry.version().get();
+            for n in 1..=current + 2 {
+                let runs = entry.versions().any(|v| v == version(n));
+                assert_eq!(entry.runs(version(n)), runs, "{} v{n}", entry.id());
+            }
+            assert!(entry.runs(version(current)));
+            assert!(!entry.runs(version(current + 1)));
+        }
     }
 
     /// The contract of `path` under `schemas/`, the version and the part of its file.

@@ -171,7 +171,7 @@ fn requested(
         let message = format!("No version of the command was requested: version {current} runs.");
         return Ok((current, vec![default.with_message(message)]));
     };
-    if entry.versions().any(|v| v == version) {
+    if entry.runs(version) {
         return Ok((version, Vec::new()));
     }
     let command = entry.id();
