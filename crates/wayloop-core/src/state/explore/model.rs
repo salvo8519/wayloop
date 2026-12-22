@@ -75,6 +75,13 @@ const PAIRS: [(usize, usize); 10] = [
     (3, 3),
 ];
 
+/// The category of a question that an agent raises and that R83 does not count in
+/// `agent_questions`, nor holds to its threshold and limit (I27).
+pub(crate) const UNCOUNTED_QUESTION: QuestionCategory = QuestionCategory::IrreversibleAction;
+
+/// The categories of [`Dim::Raised`]: one that R83 counts, then one that it does not.
+pub(crate) const RAISED: [QuestionCategory; 2] = [QuestionCategory::Decision, UNCOUNTED_QUESTION];
+
 /// The agent of every result of the model.
 pub(crate) const AGENT: Agent = Agent(1);
 /// An agent other than [`AGENT`], which checked the items of the model.
@@ -155,6 +162,10 @@ wayloop_schemas::closed_enum! {
         Decision = "decision",
         /// The state `changes_requested`.
         ChangesRequested = "changes_requested",
+        /// The category of the question a result raises: `decision`, which R83 counts in
+        /// `agent_questions`, or [`UNCOUNTED_QUESTION`], which it does not (I27). Set before
+        /// [`Dim::Gate`], which sets the category of the question of a gate.
+        Raised = "raised",
         /// The class of the gate the input concerns, and for a question its category.
         Gate = "gate",
         /// The actor is a recorded approver.
@@ -251,6 +262,7 @@ impl Dim {
             | Self::Approver
             | Self::Subject
             | Self::SessionCheckout => 2,
+            Self::Raised => RAISED.len(),
         }
     }
 
@@ -359,6 +371,11 @@ impl Dim {
             Self::Handover => input.handover_carried = on,
             Self::Decision => input.decision_approve = on,
             Self::ChangesRequested => input.changes_requested = on,
+            Self::Raised => {
+                if let Some(question) = input.question.as_mut() {
+                    question.category = RAISED[v];
+                }
+            }
             Self::Gate => {
                 let class = GATES[v];
                 input.gate = Some(class);
@@ -523,6 +540,8 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         SelectorId::DecisionApprove => &[Dim::Decision],
         SelectorId::ChangesRequested => &[Dim::ChangesRequested],
         SelectorId::QuestionGate => &[Dim::Gate],
+        // The category of a question of a gate is that of its class (`Dim::Gate`).
+        SelectorId::QuestionCounted => &[Dim::Raised, Dim::Gate],
         SelectorId::GateClassWaived => &[Dim::Gate, Dim::MergeClass],
         SelectorId::SubjectGuardsHold => &[
             Dim::Gate,

@@ -263,7 +263,8 @@ impl QuestionCategory {
 
     /// Whether a question of the category declares `redo_turns`, the turns a wrong choice would
     /// cost to redo, which the threshold and the limit of R83 read: `decision` and
-    /// `methodology_choice`, and no other category (SPEC-0002 R83, table Questions; #376).
+    /// `methodology_choice`, and no other category (SPEC-0002 R83, table Questions; #376). These
+    /// are also the categories that R83 counts in `agent_questions` (I27).
     #[must_use]
     pub const fn takes_redo_turns(self) -> bool {
         match self {

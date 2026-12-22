@@ -69,12 +69,6 @@ pub fn apply(mut state: State, event: &Event<EventPayload>) -> State {
 /// `behaviour`, `proof` (R49), which every tier that runs `review` dispatches (R8, R11).
 const LAST_LENS: Lens = Lens::Proof;
 
-/// The categories of the questions an agent raises that R83 counts in `agent_questions`.
-const COUNTED_QUESTIONS: [QuestionCategory; 2] = [
-    QuestionCategory::Decision,
-    QuestionCategory::MethodologyChoice,
-];
-
 impl State {
     /// Applies `event` in place (R1).
     #[expect(
@@ -481,7 +475,9 @@ impl State {
                 i.merge_gate = MergeGate::Pending(at);
                 move_to(i, IssueState::Step(IssueStep::Merge));
             }
-            if category.is_some_and(|c| COUNTED_QUESTIONS.contains(&c))
+            // R83 counts the categories that its threshold and its limit read, the selector
+            // `question_counted` of I27.
+            if category.is_some_and(QuestionCategory::takes_redo_turns)
                 && matches!(event.cause, Some(Cause::Result { .. }))
             {
                 i.agent_questions = i.agent_questions.saturating_add(1);

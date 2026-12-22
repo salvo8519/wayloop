@@ -764,7 +764,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // distinct states expanded, the inputs compared and the refusals among them.
     assert_eq!(
         (report.states, report.checked, report.refusals),
-        (28, 196, 40)
+        (31, 222, 46)
     );
 }
 
@@ -1295,14 +1295,15 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // Measured on 2026-12-20: 34.5 seconds in a release build at depth 8, 74.6 at depth 9;
         // on 2026-12-21, with the later seeds at depth 4 and the results of T6b: 36 seconds; with
         // the verification reserve bounded to one pass (review of T6b, B1): 46.6 seconds; on
-        // 2026-12-22, with the step reports of I6 to I9 and I27: 77.9 seconds.
+        // 2026-12-22, with the step reports of I6 to I9 and I27: 77.9 seconds; with a question
+        // of a category that R83 does not count (I27): 75.6 seconds.
         (
             32,
-            173_912,
-            173_912,
-            1_820_992,
-            244_968,
-            76_072,
+            178_552,
+            178_552,
+            1_889_744,
+            252_008,
+            78_312,
             "{}".to_owned()
         ),
     );

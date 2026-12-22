@@ -932,6 +932,9 @@ EFFECT_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "I3": ((r"for a dispatch of `review`, `items_due` set", ("if:review_requested",)),),
     "I10": ((r"`pull_request_pass_completed` cleared when it moves", ("if:review_skipped",)),),
     "I13": ((r"`pull_request_pass_completed` cleared when it moves", ("if:last_lens",)),),
+    # R83: only the questions of the categories `decision` and `methodology_choice` count (#48,
+    # reading confirmed by the orchestrator on 2026-12-22).
+    "I27": ((r"`agent_questions` plus one for those categories", ("if:question_counted",)),),
     "I31": ((r"when a dispatch was open, attempt plus one", ("if:dispatch_is_open",)),),
     "I32": (
         (
