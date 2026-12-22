@@ -218,3 +218,9 @@ opens its own issue labelled `maintenance`.
   when in doubt they run); CodeQL and the scorecard run on `main` once a week, not on every
   merge; a new push to a pull request cancels the runs it supersedes. Checks must stay useful,
   affordable for the runners and maintainable by one person.
+- 2026-12-22, decided by the maintainer (#507): every job of a pull request or of a push to
+  `main` must be able to run, so no such job targets a runner that GitHub often does not
+  acquire. The test of two writers of the ledger (SPEC-0003 AC13) runs on Linux and Windows on
+  pull requests and on `main`, and on macOS on demand before a release, with mutation testing
+  (`maintenance.yml`, `workflow_dispatch`; the `release` skill). Pull request gates stay light;
+  the stricter checks belong to the release.

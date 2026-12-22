@@ -232,6 +232,7 @@ milestones:
           - { issue: 383, title: "Learnings field of the hand-over", spec: "0001", status: open }
           - { issue: 441, title: "Encode, hash, finish and verify ledger lines in the core", spec: "0003", status: done }
           - { issue: 500, title: "Codes of a broken or unsupported ledger exit with code 3", spec: "0004", status: done }
+          - { issue: 507, title: "Test the ledger writer on macOS at release time, not on every pull request", status: done }
       - title: "Command-line interface"
         issue: 23
         labels: ["area:cli"]
