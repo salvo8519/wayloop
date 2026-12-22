@@ -30,6 +30,7 @@ use wayloop_schemas::value::{ActorId, IssueNumber};
 
 use super::super::apply::apply;
 use super::super::config::LimitKey;
+use super::super::decide::tests::refutations::{CHECKER, with_c1};
 use super::super::decide::tests::reports::at_step;
 use super::super::decide::tests::steps::at_review;
 use super::super::decide::tests::{
@@ -133,6 +134,22 @@ fn seeds() -> Vec<Seed> {
             ledger: without_units,
             session: SESSION_A,
         },
+        // An item checked at `reanalysis` by the agent of the session, refuted by the verifier of
+        // `counter_review` (I52, back to `reanalysis`); an item checked at `build` by another
+        // agent, refuted by the agent of `build`, below and at the limit of the attempts (I52
+        // counting an attempt, and I12 in its place).
+        Seed {
+            ledger: with_c1(IssueStep::CounterReview, &[], ("claude", "agent-1")),
+            session: SESSION_A,
+        },
+        Seed {
+            ledger: with_c1(IssueStep::Build, &[], CHECKER),
+            session: SESSION_A,
+        },
+        Seed {
+            ledger: with_c1(IssueStep::Build, &[(LimitKey::Attempts, 1)], CHECKER),
+            session: SESSION_A,
+        },
         // No retry allowed, so that the first failure of a step holds the issue (I29).
         Seed {
             ledger: ledger_of(&configuration(&[(LimitKey::ExecutorRetries, 0)]), &items()),
@@ -192,8 +209,9 @@ fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input>
 /// The concrete result of a result action of the explorer for the open dispatch of the issue in
 /// `ledger`, for the results that the rows built so far decide: an executor failure, a result
 /// that fails its schema, a result of `claim` that reports the names of its checkout, and the
-/// step report of an executor step other than `verify` and `review` (I6 to I9), or a question of
-/// any step (I27); none for another result, whose rows come later (I10 to I14, I52).
+/// step report of an executor step other than `verify` and `review` (I6 to I9), a question of any
+/// step (I27), a `verification_result` (I10 to I12) and a refutation that R71 admits for the agent
+/// of the dispatch (I52); none for another result, whose rows come later (I13, I14, I38).
 fn realise_result(
     ledger: &Ledger,
     kind: InputKind,
@@ -242,7 +260,7 @@ fn realise_result(
             branch: checkout.branch.clone(),
             worktree: checkout.worktree.clone(),
         }
-    } else if refutes
+    } else if (refutes && !refutation_realisable(ledger, issue, view))
         || (outcome == ResultOutcome::Completed
             && (step == IssueStep::Review
                 || !super::super::results::REPORTED_STEPS.contains(&step)))
@@ -253,6 +271,33 @@ fn realise_result(
     };
     let carried = matches!(body, Body::Report(_)).then(|| call(step.id()));
     Some(result_of(at, view.input, body, carried))
+}
+
+/// Whether a refutation of the action `view` means the same for the agent of the open dispatch
+/// of `issue` as for the verifier of the explorer: R71 admits each refuted item for that agent
+/// (the dispatch of a seed is by the agent that checked its items, which may not refute them),
+/// and the step is not `review`, whose result waits for the votes of SPEC-0008 (Q73), read by the
+/// guards of its outcome row I13.
+fn refutation_realisable(
+    ledger: &Ledger,
+    issue: &super::super::model::Issue,
+    view: &super::super::view::InputView,
+) -> bool {
+    use super::super::checklist::refutation_admitted;
+    let Some(dispatch) = issue.stage.dispatch() else {
+        return false;
+    };
+    let agent = dispatch
+        .agent
+        .as_ref()
+        .and_then(|a| ledger.state.agent_index.get(a).copied());
+    dispatch.step != IssueStep::Review
+        && view
+            .checklist
+            .answers
+            .iter()
+            .filter(|(_, a)| *a == super::super::view::Answer::Refute)
+            .all(|(at, _)| refutation_admitted(issue.items.get(*at), agent, Some(dispatch.step)))
 }
 
 /// The commit of the head `head` of the explorer in `issue`: the commit the issue met at that
@@ -859,7 +904,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // distinct states expanded, the inputs compared and the refusals among them.
     assert_eq!(
         (report.states, report.checked, report.refusals),
-        (42, 313, 64)
+        (65, 496, 102)
     );
 }
 
@@ -927,13 +972,16 @@ fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
         dropped.contains("I5") && dropped.contains("I28") && dropped.contains("I29"),
         "{dropped:?}"
     );
-    for row in ["I6", "I7", "I8", "I9", "I10", "I11", "I12", "I27"] {
+    for row in ["I6", "I7", "I8", "I9", "I10", "I11", "I12", "I27", "I52"] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
     assert!(
         unheld.contains("I27") && unheld.contains("I12"),
         "{unheld:?}"
     );
+    // I52 opens no question of its own: a question without its hold is seen on I52 only where I12
+    // decides in its place, a refutation of an item checked at `build` at the limits of R27.
+    assert!(unheld.contains("I52"), "{unheld:?}");
     // The checklist events are a group the model does not hold event by event: dropping them is
     // seen in the projection after `apply`, through the items that the result of `checklist`
     // declares (I8).
@@ -942,6 +990,36 @@ fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
     // The confirmations of a passing verification are events by item, any number of which the
     // events compare: dropping them is seen in the items after `apply` (I10).
     assert!(unlisted.contains("I10"), "{unlisted:?}");
+    // The refutation is the one checklist event of a result that refutes an item: dropping it
+    // leaves the issue where it was, which the projection after `apply` shows (I52).
+    assert!(unlisted.contains("I52"), "{unlisted:?}");
+    // The outcome `changes_requested` returns the issue to the step that checked the refuted
+    // item; recorded as `completed`, it moves the issue forward instead (I52).
+    assert!(
+        failing(completes_a_refuted_step).contains("I52"),
+        "a refutation recorded as a completed step"
+    );
+}
+
+/// `decide` with a planted defect: the `step_completed` of a refutation records the outcome
+/// `completed`, so that the issue moves forward instead of returning to the work (I52).
+fn completes_a_refuted_step(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    let completed =
+        <wayloop_schemas::event::machine::StepCompleted as wayloop_schemas::event::Payload>::KIND;
+    for event in &mut decision.events {
+        if event.kind == completed
+            && let EventPayload::StepCompleted(payload) = &mut event.payload
+            && payload.outcome == wayloop_schemas::event::machine::StepOutcome::ChangesRequested
+        {
+            payload.outcome = wayloop_schemas::event::machine::StepOutcome::Completed;
+        }
+    }
+    decision
 }
 
 /// `decide` with a planted defect: the checklist events of a result are not recorded.
@@ -1408,12 +1486,14 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // of a category that R83 does not count (I27): 75.6 seconds; with the results of `verify`
         // (I10 to I12), the later seed at `verify`, and `result_schema` read first by I10 and
         // I11, which rejects a verification that fails its schema instead of returning to
-        // `build`: 74.9 seconds, measured on 2026-12-22.
+        // `build`: 74.9 seconds, measured on 2026-12-22; with the refutations of I52 before
+        // `review` that R71 admits for the agent of the dispatch (832 more inputs compared),
+        // on 2026-12-23.
         (
             32,
             167_872,
             167_872,
-            1_779_920,
+            1_780_752,
             230_624,
             80_624,
             "{}".to_owned()

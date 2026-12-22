@@ -26,7 +26,8 @@ use wayloop_schemas::event::kinds::{
 };
 use wayloop_schemas::event::machine::{
     ArtifactStatusChanged, AttemptFailed, ExecutorError, FailureCause, FailureSource, GateOpened,
-    InputName, IssueBlocked, Question, StepCompleted, StepFailed, StepRetried, StepStarted,
+    InputName, IssueBlocked, Question, StepCompleted, StepFailed, StepOutcome, StepRetried,
+    StepStarted,
 };
 use wayloop_schemas::event::values::{Attempts, Lens, Retries, RetryNumber, SortedSet, StoredFile};
 use wayloop_schemas::event::{Actor, Cause, Event, EventKind, EventPayload, Payload};
@@ -52,8 +53,8 @@ use super::results::{Body, Carried, Output, form_defect, frame_errors, kind_of, 
 use super::revision;
 use super::selection::{Outcome, failing_guards, outcome, select};
 use super::transitions::{
-    Asked, Effect, InputClass, InputKind, Record, ResultInput, ResultOutcome, Source, Transition,
-    TransitionId, class, counts_a_turn, effects_flat, row,
+    Asked, CHANGES_REQUESTED, Effect, InputClass, InputKind, Record, ResultInput, ResultOutcome,
+    Source, Transition, TransitionId, class, counts_a_turn, effects_flat, row,
 };
 use super::verification::{self, Verdict};
 use super::view::{
@@ -83,6 +84,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I28,
     TransitionId::I29,
     TransitionId::I46,
+    TransitionId::I52,
 ];
 
 /// The steps whose `step_started` names a verifier (the contract of `step_started`; R49, R81);
@@ -335,7 +337,8 @@ fn decided(
         &context.input_view,
     ) {
         Outcome::Row(id) if BUILT.contains(&id) => {
-            build(&context, row_of(id)?, context.on, &[], at).map(Decision::accepted)
+            let taken = at_the_limits(&mut context, row_of(id)?)?;
+            build(&context, taken, context.on, &[], at).map(Decision::accepted)
         }
         Outcome::Rejected { row: id, codes } if BUILT.contains(&id) => {
             let refused = InputKind::Refused(ResultInput::of(input.name));
@@ -375,6 +378,26 @@ fn decided(
             input.name.id()
         ))),
     }
+}
+
+/// I12 in place of `taken` when its effects count an attempt at the limits of R27 under a clause
+/// of the row (I52 returning to `build`), with `taken` as its failing row: the one rule
+/// [`Transition::fails_at_the_limits`], which the model step of the explorer reads as well. A row
+/// whose selector is "limits of R27 not reached" (I11) is replaced by the selection itself.
+fn at_the_limits(
+    context: &mut Context<'_>,
+    taken: &'static Transition,
+) -> Result<&'static Transition, Box<ErrorReport>> {
+    if taken.fails_at_the_limits(
+        context.source,
+        context.on,
+        &context.view,
+        &context.input_view,
+    ) {
+        context.failing = Some(taken);
+        return row_of(TransitionId::I12);
+    }
+    Ok(taken)
 }
 
 /// The context of `input` on `issue`, the issue `number` of `state`, each view and each reading
@@ -974,7 +997,7 @@ fn result_event(
             context,
             &engine,
             at,
-            &attempt_failed(context)?,
+            &attempt_failed(context, row.taken)?,
         )]));
     }
     let known = [
@@ -1021,9 +1044,16 @@ fn result_event(
             retries: Retries::new(context.issue.retries),
         })
     } else {
+        // `changes_requested` is an outcome that only the engine records, for the rows that
+        // return the issue to the work (I14, I52); otherwise the outcome of the result.
+        let outcome = if CHANGES_REQUESTED.contains(&row.taken.id) {
+            StepOutcome::ChangesRequested
+        } else {
+            carried.body.outcome().outcome()
+        };
         json!(StepCompleted {
             step,
-            outcome: carried.body.outcome().outcome(),
+            outcome,
             skipped: skipped(context, row.taken, dispatch.step),
             output: stored(carried).0,
             // I10: the head that `verify` verified, which `apply` sets as `verified_head`.
@@ -1068,35 +1098,72 @@ fn confirmed_by_verify(
         .collect()
 }
 
-/// `attempt_failed` of the failure of the input (R26): its source, the failing checks and items,
-/// and the note of the one generator of the core (Q75). A failing verification (I11) is the only
-/// failure built so far; the failures of later rows come with them.
-fn attempt_failed(context: &Context<'_>) -> Result<AttemptFailed, Box<ErrorReport>> {
-    let (Some(result), Some(verdict)) = (verified(context.input), &context.verdict) else {
-        return Err(internal(
-            "An attempt_failed of a failure other than a verification is built by a later task.",
-        ));
-    };
+/// `attempt_failed` of the failure of the input that the row `taken` records (R26): the source of
+/// the row, the failing checks and items, and the note of the one generator of the core (Q75): a
+/// failing verification (I11), whose verdict names the failing checks and items, and the
+/// refutation of an item checked at `build` (I52, R71), which names none and whose note points to
+/// the refuted items. The failures of later rows come with them.
+fn attempt_failed(
+    context: &Context<'_>,
+    taken: &Transition,
+) -> Result<AttemptFailed, Box<ErrorReport>> {
     let attempt = core::num::NonZeroU64::new(context.issue.attempt)
         .ok_or_else(|| internal("An attempt numbered 0."))?;
-    let source = FailureSource::Verification;
+    let source = failure::source_of(taken.id);
+    let (checks, items, refuted, first_error) =
+        match (source, verified(context.input), &context.verdict) {
+            (Some(FailureSource::Verification), Some(result), Some(verdict)) => (
+                verdict.failing_checks.clone(),
+                verdict.failing_items.clone(),
+                Vec::new(),
+                result.first_error.as_ref(),
+            ),
+            (Some(FailureSource::Checklist), None, None) => {
+                (Vec::new(), Vec::new(), refuted_items(context)?, None)
+            }
+            _not_built => {
+                return Err(internal(&format!(
+                    "The attempt_failed of the row {} is built by a later task.",
+                    taken.id.id()
+                )));
+            }
+        };
+    let Some(source) = source else {
+        return Err(internal("An attempt_failed of a row with no source."));
+    };
     let note = failure::note(&failure::Failure {
         attempt: attempt.get(),
         source,
-        failing_checks: &verdict.failing_checks,
-        failing_items: &verdict.failing_items,
-        first_error: result.first_error.as_ref(),
+        failing_checks: &checks,
+        failing_items: &items,
+        refuted_items: &refuted,
+        first_error,
     });
     Ok(AttemptFailed {
         attempt: Attempts::new(attempt),
         source,
-        failing_checks: SortedSet::new(verdict.failing_checks.clone())
+        failing_checks: SortedSet::new(checks)
             .map_err(|_| internal("The failing checks are not in order."))?,
-        failing_items: SortedSet::new(verdict.failing_items.clone())
+        failing_items: SortedSet::new(items)
             .map_err(|_| internal("The failing items are not in order."))?,
         uncovered_units: None,
         note,
     })
+}
+
+/// The identifiers of the items that the result refutes, in the order of its marks, sorted by
+/// number (R71, R92).
+fn refuted_items(
+    context: &Context<'_>,
+) -> Result<Vec<wayloop_schemas::event::checklist::ItemId>, Box<ErrorReport>> {
+    context
+        .input_view
+        .checklist
+        .answers
+        .iter()
+        .filter(|(_, answer)| *answer == super::view::Answer::Refute)
+        .map(|(at, _)| super::report::id_of(*at))
+        .collect()
 }
 
 /// The draft of an event of validated agent input, by the actor of the input (SPEC-0003,
@@ -1183,7 +1250,14 @@ fn rejected(
     // The report of the schema interpreter is itself bounded (#416), so the list built here is.
     let mut errors: Vec<RejectedError> = Vec::new();
     let mut omitted: u64 = 0;
+    // Two guards of one code (`checklist_item_invalid` of the prefix and of R71, I52) give the
+    // errors of that code once: each reads every entry of the result.
+    let mut done: Vec<&crate::Code> = Vec::new();
     for code in row.rejection {
+        if done.contains(&code) {
+            continue;
+        }
+        done.push(code);
         if *code == codes::RESULT_SCHEMA {
             if let Body::Invalid(report) = &carried.body {
                 errors.extend(report.errors().map(RejectedError::from));

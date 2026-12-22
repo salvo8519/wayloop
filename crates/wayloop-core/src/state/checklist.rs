@@ -17,7 +17,9 @@ use wayloop_schemas::state::{CyclePhase, EvidenceKind, IssueState};
 use super::transitions::TransitionId;
 use std::collections::BTreeSet;
 
-use super::view::{Answer, ChecklistPart, Declared, InputView, IssueView, ItemState, ItemView};
+use super::view::{
+    Agent, Answer, ChecklistPart, Declared, InputView, IssueView, ItemState, ItemView,
+};
 
 /// Who checks the items of a cycle phase (table Cycle phases, column Items checked by).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,15 +331,23 @@ pub fn refutations_admitted(issue: &IssueView, input: &InputView) -> bool {
         .answers
         .iter()
         .filter(|(_, answer)| *answer == Answer::Refute)
-        .all(|(at, _)| {
-            issue.items.get(*at).is_some_and(|item| match item.state {
-                ItemState::Checked => item.checked_by != input.agent,
-                ItemState::Confirmed => {
-                    item.checked_by != input.agent && input.step == Some(IssueStep::Review)
-                }
-                ItemState::Open | ItemState::Dropped => false,
-            })
-        })
+        .all(|(at, _)| refutation_admitted(issue.items.get(*at), input.agent, input.step))
+}
+
+/// R71: whether a result of `step` by `agent` may refute `item`: checked by another agent, and,
+/// when confirmed, refuted by a result of `review`; an open, dropped or undefined item never. The
+/// one reading of a refutation, which the guard of I52 and the errors of its rejection share.
+#[must_use]
+pub fn refutation_admitted(
+    item: Option<&ItemView>,
+    agent: Option<Agent>,
+    step: Option<IssueStep>,
+) -> bool {
+    item.is_some_and(|item| match item.state {
+        ItemState::Checked => item.checked_by != agent,
+        ItemState::Confirmed => item.checked_by != agent && step == Some(IssueStep::Review),
+        ItemState::Open | ItemState::Dropped => false,
+    })
 }
 
 /// R71: the result refutes at least one item.

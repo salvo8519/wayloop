@@ -29,7 +29,8 @@ use wayloop_schemas::{
 };
 
 use super::checklist::{
-    DeclaredDefect, answer_admitted, declared_defect, declares, unanswered_due, unchecked_items,
+    DeclaredDefect, answer_admitted, declared_defect, declares, refutation_admitted,
+    unanswered_due, unchecked_items,
 };
 use super::codes;
 use super::config::internal;
@@ -38,7 +39,7 @@ use super::model::{Issue, State};
 use super::results::{Body, Reported};
 use super::transitions::ResultOutcome;
 use super::view::{
-    Answer, ChecklistPart, Coverage, Declared, InputView, ItemState, QuestionView, coverage,
+    Agent, Answer, ChecklistPart, Coverage, Declared, InputView, ItemState, QuestionView, coverage,
 };
 use crate::{Code, Error, ErrorReport, Pointer, Reason};
 
@@ -48,6 +49,8 @@ use crate::{Code, Error, ErrorReport, Pointer, Reason};
 /// that the coverage of the task is computed once per result.
 pub(crate) struct Reading<'s> {
     step: IssueStep,
+    /// The agent of the open dispatch, which R71 compares with the agent that checked an item.
+    agent: Option<Agent>,
     issue: &'s Issue,
     coverage: Coverage,
     checks: &'s [wayloop_schemas::value::ToolName],
@@ -63,13 +66,19 @@ impl<'s> Reading<'s> {
         ) {
             return None;
         }
-        let step = issue.stage.dispatch()?.step;
+        let dispatch = issue.stage.dispatch()?;
+        let step = dispatch.step;
+        let agent = dispatch
+            .agent
+            .as_ref()
+            .and_then(|a| state.agent_index.get(a).copied());
         let task = input
             .issue
             .and_then(|n| state.plan.tasks.get(&n))
             .and_then(|id| state.plan.items.get(id));
         Some(Self {
             step,
+            agent,
             issue,
             coverage: task.map(|t| coverage(state, t)).unwrap_or_default(),
             checks: state
@@ -553,19 +562,17 @@ fn declared_errors(reading: &Reading<'_>, reported: &Reported, out: &mut Vec<Err
 }
 
 /// The errors of the marks of `reported` that section Checklists does not admit, one per mark:
-/// an act the item does not admit (`state`), or evidence of another form (`enum`).
+/// an act the item does not admit (`state`), a refutation that R71 does not admit (`state`), or
+/// evidence of another form (`enum`).
 fn mark_errors(reading: &Reading<'_>, reported: &Reported, out: &mut Vec<Error>) {
     let (step, issue) = (reading.step, reading.issue);
     for (i, mark) in reported.report.marks.items().iter().enumerate() {
         let here = at("marks").join_index(i);
         let at_item = position(mark.item);
-        if !answer_admitted(
-            &issue.items,
-            &issue.items_due,
-            step,
-            at_item,
-            answer_of(mark.mark),
-        ) {
+        let answer = answer_of(mark.mark);
+        let refused = answer == Answer::Refute
+            && !refutation_admitted(issue.items.get(at_item), reading.agent, Some(step));
+        if refused || !answer_admitted(&issue.items, &issue.items_due, step, at_item, answer) {
             out.push(invalid(
                 "The rules of section Checklists do not let the result act on this item so.",
                 here.join("item"),

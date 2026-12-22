@@ -11,6 +11,23 @@ use wayloop_schemas::event::checklist::ItemId;
 use wayloop_schemas::event::machine::{FailureNote, FailureSource};
 use wayloop_schemas::value::{Text, ToolName};
 
+use super::transitions::TransitionId;
+
+/// The source of the `attempt_failed` of each row built that records one (section Events, the
+/// payload of `attempt_failed`): a failing verification (I11) and the refutation of an item
+/// checked at `build` (I52, R71). The rows of the review, the checks of the pull request, the
+/// merge, the overlap and the lease come with their tasks.
+const SOURCES: [(TransitionId, FailureSource); 2] = [
+    (TransitionId::I11, FailureSource::Verification),
+    (TransitionId::I52, FailureSource::Checklist),
+];
+
+/// The source of the `attempt_failed` that the row `row` records; none for a row not built.
+#[must_use]
+pub fn source_of(row: TransitionId) -> Option<FailureSource> {
+    SOURCES.iter().find(|(r, _)| *r == row).map(|(_, s)| *s)
+}
+
 /// The facts of a failed attempt that its note is written from.
 #[derive(Debug, Clone, Copy)]
 pub struct Failure<'f> {
@@ -22,6 +39,9 @@ pub struct Failure<'f> {
     pub failing_checks: &'f [ToolName],
     /// The failing items, sorted by number.
     pub failing_items: &'f [ItemId],
+    /// The items a verifier refuted, sorted by number, for the source `checklist` (R71); they
+    /// are not failing items, which only the checks name.
+    pub refuted_items: &'f [ItemId],
     /// The first error that the result supplied, when it supplied one (R96: `first_error` of a
     /// `verification_result`).
     pub first_error: Option<&'f Text>,
@@ -70,8 +90,10 @@ fn counted(n: usize, noun: &str) -> String {
 }
 
 /// The note of the failed attempt `failure`. Its `first_error` is the one the result supplied;
-/// otherwise the first failing check by name, then the first failing item by number, and a fixed
-/// text when nothing failed by name (a review, a rejection, the end of a lease).
+/// otherwise the first failing check by name, then the first failing item by number, then the
+/// first refuted item by number, whose reason its `checklist_item_refuted` holds (a reason may be
+/// longer than a `first_error`, so it is pointed to, not copied), and a fixed text when nothing
+/// failed by name (a review, a rejection, the end of a lease).
 #[must_use]
 pub fn note(failure: &Failure<'_>) -> FailureNote {
     let first_error = failure.first_error.cloned().unwrap_or_else(|| {
@@ -79,10 +101,14 @@ pub fn note(failure: &Failure<'_>) -> FailureNote {
             match (
                 failure.failing_checks.first(),
                 failure.failing_items.first(),
+                failure.refuted_items.first(),
             ) {
-                (Some(check), _) => format!("The check {} did not pass.", check.as_str()),
-                (None, Some(item)) => format!("The item {item} did not pass."),
-                (None, None) => "The failure reported no first error.".to_owned(),
+                (Some(check), _, _) => format!("The check {} did not pass.", check.as_str()),
+                (None, Some(item), _) => format!("The item {item} did not pass."),
+                (None, None, Some(item)) => {
+                    format!("The item {item} was refuted; its reason is in checklist_item_refuted.")
+                }
+                (None, None, None) => "The failure reported no first error.".to_owned(),
             },
         )
     });
@@ -119,6 +145,7 @@ mod tests {
             source: FailureSource::Verification,
             failing_checks: &checks,
             failing_items: &items,
+            refuted_items: &[],
             first_error: None,
         };
         let written = note(&failure);
@@ -150,6 +177,13 @@ mod tests {
         assert_eq!(
             review.first_error.as_str(),
             "The failure reported no first error."
+        );
+        // R71: a refutation names no failing item; its note points to the refuted item.
+        failure.source = FailureSource::Checklist;
+        failure.refuted_items = &items;
+        assert_eq!(
+            note(&failure).first_error.as_str(),
+            "The item C3 was refuted; its reason is in checklist_item_refuted."
         );
     }
 }
