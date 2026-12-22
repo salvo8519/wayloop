@@ -1,8 +1,8 @@
 ---
 source: reference/errors.md
-source_hash: 58febaf4cc5e
+source_hash: 41fca49b86d5
 ---
-# Codici di errore del ledger, della macchina a stati e della configurazione
+# Codici di errore del ledger, della macchina a stati, del canale e della configurazione
 
 Alcuni codici del report degli errori dell'[ADR 0009](https://salvo8519.github.io/wayloop/project/adr/0009-contract-guidelines/)
 (C3) sono portati da un evento del ledger anziché dall'envelope di un comando: un risultato o
@@ -125,6 +125,22 @@ Che cosa registra ciascun evento di un errore:
 Il risultato del passo `pull_request` richiede la sua head, `head_sha`, nel suo contratto
 `schemas/results/pull_request/`: un risultato senza di essa non è valido rispetto allo schema del
 suo passo.
+
+## Codici del canale
+
+Ogni comando è controllato in un solo ordine, e ogni classe di controlli ferma il comando, così
+che nessuna classe successiva venga eseguita (SPEC-0004 R40): la versione del comando richiesta
+dal contesto, i livelli della configurazione, un comando che solo una persona può eseguire, la
+modalità di sola lettura, la lettura dell'input e i suoi limiti, poi lo schema di input e le
+regole del comando. Una versione rifiutata è l'unica eccezione: il suo report elenca anche gli
+errori di lettura del testo dell'input con il codice `command_input`, come `syntax` per un testo
+che non è JSON. Un comando rifiutato prima che il suo input sia letto ha l'hash dell'input di
+nessun byte.
+
+| Codice | Motivo | Gravità | Puntatore | Significato |
+| --- | --- | --- | --- | --- |
+| `person_only` | `state` | errore | `""` | Un comando che solo una persona a un terminale interattivo può eseguire è stato inviato da un altro canale; la riga di comando è il terminale di una persona quando il suo standard input è un terminale; codice di uscita 1 |
+| `read_only` | `state` | errore | `""` | È in vigore la modalità di sola lettura, impostata dal contesto del canale, altrimenti da `channel.read_only` della configurazione, e il comando modifica file, il tracker o il ledger; un comando che non modifica nulla viene eseguito come sempre; codice di uscita 1 |
 
 ## Codici della configurazione
 

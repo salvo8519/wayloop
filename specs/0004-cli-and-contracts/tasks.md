@@ -211,7 +211,7 @@ states.
     feature `unsafe` of `toml_parser` banned in `deny.toml`; the memory of a parse and the limit
     of `open_regular` on Windows stated; the command line keeps only the `WAYLOOP_` variables.
 
-- [ ] **T4 Pass the settings of the channel in the context and check every command in the order of R40**
+- [x] **T4 Pass the settings of the channel in the context and check every command in the order of R40**
   - Covers: R1, R3, R8, R12 (the member `meta.revision` and its setter; the commands that read
     state set it from T7), R18, R19 (`person_only` exposed only on an interactive terminal),
     R25, R26 (`PlannedChange` and `data.changes`), R40 (classes 1 to 6, and the place of 7 to
@@ -247,6 +247,21 @@ states.
   - Verification: contract test, TDD.
   - Depends on: T2. Not parallel with T3.
   - Size: M. Maintainer (crates, contract change).
+  - Built in this task (#55, 2026-12-21): the classes 1 to 4 of R40 in
+    `wayloop_core::command::checks`, which read the attributes of a command from its registry
+    entry, so that the entries made in the tests check classes 3 and 4 before a command that
+    changes anything or is `person_only` exists; the read-only mode of the layers is the value
+    of `channel.read_only` in the configuration that class 2 resolves, so a refused user file
+    that `version`, `steps` or `validate` ignore sets no mode. The command line has no flag for
+    `read_only` (R39 lists `--command-version`, `--dry-run` and `--set` only): read-only mode
+    reaches it through `channel.read_only`.
+  - Question raised by the implementation (#55, 2026-12-21), answered:
+    - T4-Q1. A case that gives `context.read_only` or `context.person_terminal` runs on the
+      entry point only, as a case with `config` does, since the built binary cannot express that
+      context (#55, decided by the orchestrator on 2026-12-22; option (a), recommended in the
+      implementation, against (b), the binary without the member). The first command that
+      changes something adds a test of the binary with `--set channel.read_only=true`, so that
+      read-only mode is checked on the command line through its configuration.
 
 - [ ] **T5 Bound and report errors under one set of rules, with exit codes from one table**
   - Covers: R2, R11, R21, R22 for every command; R23 (the table of `wayloop-schemas` and the

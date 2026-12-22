@@ -1,0 +1,31 @@
+{
+  "description": "A dry run of config show, a command that changes nothing: it runs as usual and gives its data, with meta.dry_run true and no meta.revision.",
+  "covers": [
+    "SPEC-0004 R12",
+    "SPEC-0004 R26",
+    "SPEC-0004 AC38"
+  ],
+  "context": {
+    "dry_run": true
+  },
+  "input": {},
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": true,
+      "/data/values/1/key": "channel.read_only",
+      "/data/values/1/value": false,
+      "/meta/input_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "absent": [
+      "/error",
+      "/meta/revision"
+    ],
+    "lengths": {
+      "/data/values": 19
+    }
+  }
+}

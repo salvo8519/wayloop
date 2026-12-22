@@ -1,0 +1,31 @@
+{
+  "description": "A dry run of validate, a command that changes nothing: it runs as usual and gives its data, with meta.dry_run true and no meta.revision.",
+  "covers": [
+    "SPEC-0004 R12",
+    "SPEC-0004 R26",
+    "SPEC-0004 AC38"
+  ],
+  "context": {
+    "dry_run": true
+  },
+  "input": {
+    "documents": []
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": true,
+      "/meta/input_hash": "f332a4181af7c4a82f09927e71369910957b21632a21eb990216dbd59c728dd3"
+    },
+    "absent": [
+      "/error",
+      "/meta/revision"
+    ],
+    "lengths": {
+      "/data/documents": 0
+    }
+  }
+}

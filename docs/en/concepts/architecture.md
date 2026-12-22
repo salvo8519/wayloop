@@ -56,11 +56,18 @@ wayloop-schemas    contract types, no I/O
   not JSON, holds a number beyond a double or repeats a key in one object is refused with the
   reason `syntax`, `range` or `duplicate` before the command runs, and an unreadable input with
   `input_unreadable`. The context carries the settings of the channel: the dry run, written in
-  `meta.dry_run`, and the requested version of the command; without one the current version
-  runs and is listed in `meta.defaults_applied`, and a version the engine does not run is
-  refused (ADR 0028, amended on 2026-11-20). The layers, in the form of the input of
-  `config show`, are checked after the version and before the input, for every command but
-  `config show`, whose layers are its input ([Configuration](../reference/configuration.md)).
+  `meta.dry_run`; the requested version of the command; read-only mode; and whether the channel
+  is a person at an interactive terminal. Without a version the current version runs and is
+  listed in `meta.defaults_applied`, and a version the engine does not run is refused (ADR 0028,
+  amended on 2026-11-20). The engine checks every command in one order, each class stopping it:
+  the version; the layers of the configuration, in the form of the input of `config show`, for
+  every command but `config show`, whose layers are its input
+  ([Configuration](../reference/configuration.md)); a command that only a person may run, sent
+  through another channel (`person_only`); read-only mode, set by the context, else by
+  `channel.read_only`, for a command that changes files, the tracker or the ledger
+  (`read_only`); then the input. The classes of `person_only` and read-only mode read the
+  attributes of the command from its entry in the registry, never from a list of their own
+  ([Error codes](../reference/errors.md#codes-of-the-channel)).
   `wayloop_core::usage_error` builds the envelope of a channel that was not used as
   documented, so that the command line prints an envelope for every outcome.
 - **Allowlisted dependencies.** Each pure crate may depend only on the crates of its reviewed
@@ -315,7 +322,7 @@ diagnostics, the meta and the error report inside it are defined once for every 
 | `data` | The result; present only when the command succeeded |
 | `error` | The error report ([above](#errors-are-values)); present only when the command was refused or failed, and then `data` is absent |
 | `diagnostics` | `warnings` in the shape of an error; `not_done`, one `{check, reason}` for each check not run, with the reason `not_built` (the part of the engine that runs it is not built yet) or `input_absent` (the input it needs was not given); `checks`, the checks run. Each list is always written, `[]` when empty |
-| `meta` | `engine_version`, `envelope_version` (1), `command_version`, `input_hash`, `dry_run` and `defaults_applied`: one `{pointer, value, reason, message, document}` for each default the engine applied, where `reason` is an identifier, `message`, for people, is optional, and `document`, optional, is the index of the document the default belongs to, as in an error |
+| `meta` | `engine_version`, `envelope_version` (1), `command_version`, `input_hash`, `dry_run` and `defaults_applied`: one `{pointer, value, reason, message, document}` for each default the engine applied, where `reason` is an identifier, `message`, for people, is optional, and `document`, optional, is the index of the document the default belongs to, as in an error; and `revision`, the hash of the latest event of the ledger the result read, written only by a command that reads the ledger |
 
 Every identifier in the envelope (a check, a reason, an error code) is a stable `snake_case`
 value, documented with the command that writes it; clients accept values they do not know

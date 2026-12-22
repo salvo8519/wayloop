@@ -5,7 +5,8 @@
 //! them. [`Envelope<D>`] is generic over `D`, the data type of one command, and every other
 //! part of it is defined once here or in the error report (ADR 0030 G1). The envelope is
 //! `{command, data | error, diagnostics {warnings, not_done, checks}, meta {engine_version,
-//! envelope_version, command_version, input_hash, dry_run, defaults_applied}}`. A result that
+//! envelope_version, command_version, input_hash, dry_run, defaults_applied, revision?}}`, where
+//! `revision` is written only by a command that reads state (SPEC-0004 R12). A result that
 //! succeeded has `data` and no `error`; a refused or failed one, and one stopped because the
 //! channel was not used as documented or could not read the input, has `error`, the
 //! [`ErrorReport`], and no `data` (SPEC-0004 R18). A failure is told apart from a refusal by the
@@ -29,7 +30,7 @@ use serde_json::Value;
 
 use crate::contract::rules;
 use crate::error::DOCUMENT_INDEX;
-use crate::hash::Sha256;
+use crate::hash::{Revision, Sha256};
 use crate::{Code, Error, ErrorReport, Pointer, Reason};
 
 /// The channel was not used as documented, for example a command line its adapter does not
@@ -486,6 +487,11 @@ pub struct Meta {
     dry_run: bool,
     /// Every default the engine applied, in order (ADR 0009 C2); `[]` when none.
     defaults_applied: Vec<DefaultApplied>,
+    /// The revision of the ledger the result read: the hash of its latest event, or of the last
+    /// valid event while the chain is broken or the ledger regressed (ADR 0009 C6; SPEC-0004
+    /// R12, SPEC-0003 R33). Absent for a command that reads no state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revision: Option<Revision>,
 }
 
 impl Meta {
@@ -507,7 +513,16 @@ impl Meta {
             input_hash,
             dry_run,
             defaults_applied,
+            revision: None,
         }
+    }
+
+    /// The meta with `revision`, the revision of the ledger the result read (SPEC-0004 R12): set
+    /// by a command that reads state, never by another.
+    #[must_use]
+    pub fn with_revision(mut self, revision: Revision) -> Self {
+        self.revision = Some(revision);
+        self
     }
 
     /// Version of the engine that produced the result.
@@ -544,6 +559,12 @@ impl Meta {
     #[must_use]
     pub fn defaults_applied(&self) -> &[DefaultApplied] {
         &self.defaults_applied
+    }
+
+    /// The revision of the ledger the result read; none for a command that reads no state.
+    #[must_use]
+    pub const fn revision(&self) -> Option<&Revision> {
+        self.revision.as_ref()
     }
 }
 
@@ -956,6 +977,30 @@ mod tests {
                 hash().as_str()
             )
         );
+    }
+
+    #[test]
+    fn the_revision_is_written_last_and_only_when_a_command_read_state() {
+        // SPEC-0004 R12: `meta.revision` is optional and additive, absent for a command that
+        // reads no state, and read back from the text it is written to.
+        let without = meta();
+        assert_eq!(without.revision(), None);
+        assert!(!text(&without).contains("revision"));
+        let revision = crate::hash::Revision::new(Sha256::from_digest(&[7; 32]));
+        let with = meta().with_revision(revision.clone());
+        assert_eq!(with.revision(), Some(&revision));
+        let written = text(&with);
+        assert!(
+            written.ends_with(&format!(
+                r#""defaults_applied":[],"revision":"{}"}}"#,
+                revision.as_str()
+            )),
+            "{written}"
+        );
+        let read: Meta = serde_json::from_str(&written).unwrap();
+        assert_eq!(read, with);
+        let read: Meta = serde_json::from_str(&text(&without)).unwrap();
+        assert_eq!(read, without);
     }
 
     #[test]

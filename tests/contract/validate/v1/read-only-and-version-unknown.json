@@ -1,0 +1,35 @@
+{
+  "description": "An unknown version requested in read-only mode with input text that is not JSON: the report lists enum then syntax and nothing else, since a refused version stops every later class except the reading of the input.",
+  "covers": [
+    "SPEC-0004 R40",
+    "SPEC-0004 AC42"
+  ],
+  "context": {
+    "command_version": 9,
+    "read_only": true
+  },
+  "input_text": "{",
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/error/code": "command_input",
+      "/error/reason": "enum",
+      "/error/pointer": "",
+      "/error/errors/1/code": "command_input",
+      "/error/errors/1/reason": "syntax",
+      "/meta/input_hash": "021fb596db81e6d02bf3d2586ee3981fe519f275c0ac9ca76bbcf2ebb4097d96"
+    },
+    "absent": [
+      "/data",
+      "/meta/revision"
+    ],
+    "lengths": {
+      "/error/errors": 2,
+      "/meta/defaults_applied": 0
+    }
+  }
+}

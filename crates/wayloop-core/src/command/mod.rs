@@ -3,9 +3,11 @@
 //! The enum [`Command`] is declared from the one list of the registry of `wayloop-schemas`
 //! (SPEC-0004 R19, ADR 0030 G5), so that it has exactly the commands of the registry; each
 //! command has its module here, which gives its data (plan of SPEC-0004, D5). The bounds of the
-//! input of every command and the reading of an input sent as JSON text are in [`bounds`].
+//! input of every command and the reading of an input sent as JSON text are in [`bounds`]; the
+//! classes of SPEC-0004 R40 checked before the input is read, in [`checks`].
 
 pub mod bounds;
+pub mod checks;
 mod config_show;
 mod steps;
 mod version;
@@ -61,8 +63,8 @@ impl Command {
     /// Whether the engine runs `version` of the command: one of its versions
     /// (`CommandEntry::versions`), since a contract never drops a version (ADR 0030 G5).
     #[must_use]
-    pub fn runs(self, version: NonZeroU32) -> bool {
-        self.entry().versions().any(|v| v == version)
+    pub const fn runs(self, version: NonZeroU32) -> bool {
+        self.entry().runs(version)
     }
 
     /// Whether the command runs without a refused user file, with the warning
@@ -72,6 +74,19 @@ impl Command {
     #[must_use]
     pub const fn ignores_refused_user_file(self) -> bool {
         matches!(self, Command::Version | Command::Steps | Command::Validate)
+    }
+
+    /// How the command takes the layers of the configuration at class 2 of R40: `config show`
+    /// as its input, the commands of [`Command::ignores_refused_user_file`] without a refused
+    /// user file, every other strictly.
+    pub(crate) const fn layering(self) -> checks::Layering {
+        if matches!(self, Command::ConfigShow) {
+            checks::Layering::AsInput
+        } else if self.ignores_refused_user_file() {
+            checks::Layering::IgnoresRefusedUserFile
+        } else {
+            checks::Layering::Strict
+        }
     }
 
     /// The command whose identifier is `id`.
@@ -119,12 +134,14 @@ fn longest_prefix<S: AsRef<str>>(words: &[S], named: &[&[&str]]) -> Option<(usiz
         .map(|(index, own)| (index, own.len()))
 }
 
-/// The settings of a channel, passed to the entry point with the command (ADR 0028): the
-/// engine computes their effect and reports them in the envelope.
+/// The settings of a channel, passed to the entry point with the command (ADR 0028; SPEC-0004,
+/// section Interfaces): the engine computes their effect and reports them in the envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Context {
     dry_run: bool,
     command_version: Option<NonZeroU32>,
+    read_only: Option<bool>,
+    person_terminal: bool,
 }
 
 impl Context {
@@ -154,6 +171,37 @@ impl Context {
     #[must_use]
     pub const fn dry_run(self) -> bool {
         self.dry_run
+    }
+
+    /// The context with read-only mode set to `read_only` (SPEC-0004 R25): true refuses every
+    /// command that changes files, the tracker or the ledger, and false lifts the mode that
+    /// `channel.read_only` of the configuration sets, since the context wins over it (R36).
+    #[must_use]
+    pub const fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = Some(read_only);
+        self
+    }
+
+    /// The read-only mode the context sets, if any; without one, `channel.read_only` of the
+    /// configuration decides.
+    #[must_use]
+    pub const fn read_only(self) -> Option<bool> {
+        self.read_only
+    }
+
+    /// The context with `person_terminal` set: the channel is a person at an interactive
+    /// terminal, the only channel that runs a `person_only` command (SPEC-0004 R19). The command
+    /// line sets it when its standard input is a terminal; every other channel leaves it unset.
+    #[must_use]
+    pub const fn with_person_terminal(mut self, person_terminal: bool) -> Self {
+        self.person_terminal = person_terminal;
+        self
+    }
+
+    /// Whether the channel is a person at an interactive terminal.
+    #[must_use]
+    pub const fn person_terminal(self) -> bool {
+        self.person_terminal
     }
 }
 
@@ -264,6 +312,19 @@ mod tests {
     fn the_context_carries_the_dry_run_and_the_command_version() {
         assert!(!Context::default().dry_run());
         assert!(Context::default().with_dry_run(true).dry_run());
+        // SPEC-0004, section Interfaces: `read_only` is unset until a channel sets it, and
+        // `person_terminal` is false.
+        assert_eq!(Context::default().read_only(), None);
+        assert_eq!(
+            Context::default().with_read_only(false).read_only(),
+            Some(false)
+        );
+        assert!(!Context::default().person_terminal());
+        assert!(
+            Context::default()
+                .with_person_terminal(true)
+                .person_terminal()
+        );
         assert_eq!(Context::default().command_version(), None);
         let two = core::num::NonZeroU32::new(2).unwrap();
         assert_eq!(

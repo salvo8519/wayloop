@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: b178281e95e6
+source_hash: f51ed139be59
 ---
 # Architettura
 
@@ -60,12 +60,19 @@ wayloop-schemas    tipi dei contratti, niente I/O
   leggere, con il motivo: un testo che non è JSON, contiene un numero oltre un double o ripete
   una chiave nello stesso oggetto è rifiutato con il motivo `syntax`, `range` o `duplicate`
   prima che il comando venga eseguito, e un input illeggibile con `input_unreadable`. Il
-  contesto porta le impostazioni del canale: il dry run, scritto in `meta.dry_run`, e la
-  versione richiesta del comando; senza, viene eseguita la versione corrente ed è elencata in
+  contesto porta le impostazioni del canale: il dry run, scritto in `meta.dry_run`; la versione
+  richiesta del comando; la modalità di sola lettura; e se il canale è una persona a un terminale
+  interattivo. Senza una versione viene eseguita la versione corrente ed è elencata in
   `meta.defaults_applied`, e una versione che il motore non esegue è rifiutata (ADR 0028,
-  modificato il 2026-11-20). I livelli, nella forma dell'input di `config show`, sono
-  controllati dopo la versione e prima dell'input, per ogni comando tranne `config show`, i cui
-  livelli sono il suo input ([Configurazione](../reference/configuration.md)).
+  modificato il 2026-11-20). Il motore controlla ogni comando in un solo ordine, e ogni classe lo
+  ferma: la versione; i livelli della configurazione, nella forma dell'input di `config show`,
+  per ogni comando tranne `config show`, i cui livelli sono il suo input
+  ([Configurazione](../reference/configuration.md)); un comando che solo una persona può
+  eseguire, inviato da un altro canale (`person_only`); la modalità di sola lettura, impostata dal
+  contesto, altrimenti da `channel.read_only`, per un comando che modifica file, il tracker o il
+  ledger (`read_only`); poi l'input. Le classi di `person_only` e della modalità di sola lettura
+  leggono gli attributi del comando dalla sua voce nel registro, mai da un elenco proprio
+  ([Codici di errore](../reference/errors.md#codici-del-canale)).
   `wayloop_core::usage_error` costruisce l'envelope di un canale non usato come documentato,
   così che la riga di comando stampi un envelope per ogni esito.
 - **Dipendenze solo da un elenco approvato.** Ogni crate puro può dipendere solo dai crate
@@ -336,7 +343,7 @@ sola volta per tutti i comandi
 | `data` | Il risultato; presente solo quando il comando è riuscito |
 | `error` | Il report degli errori ([sopra](#gli-errori-sono-valori)); presente solo quando il comando è stato rifiutato o è fallito, e allora `data` è assente |
 | `diagnostics` | `warnings` nella forma di un errore; `not_done`, un `{check, reason}` per ogni controllo non eseguito, con la reason `not_built` (la parte del motore che lo esegue non è ancora costruita) o `input_absent` (l'input che gli serve non è stato fornito); `checks`, i controlli eseguiti. Ogni lista è sempre scritta, `[]` quando è vuota |
-| `meta` | `engine_version`, `envelope_version` (1), `command_version`, `input_hash`, `dry_run` e `defaults_applied`: un `{pointer, value, reason, message, document}` per ogni valore predefinito applicato dal motore, dove `reason` è un identificativo, `message`, per le persone, è facoltativo, e `document`, facoltativo, è l'indice del documento a cui il valore predefinito appartiene, come in un errore |
+| `meta` | `engine_version`, `envelope_version` (1), `command_version`, `input_hash`, `dry_run` e `defaults_applied`: un `{pointer, value, reason, message, document}` per ogni valore predefinito applicato dal motore, dove `reason` è un identificativo, `message`, per le persone, è facoltativo, e `document`, facoltativo, è l'indice del documento a cui il valore predefinito appartiene, come in un errore; e `revision`, l'hash dell'ultimo evento del ledger letto dal risultato, scritto solo da un comando che legge il ledger |
 
 Ogni identificativo nell'envelope (un controllo, una reason, un codice di errore) è un valore
 `snake_case` stabile, documentato con il comando che lo scrive; i client accettano i valori che

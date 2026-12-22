@@ -391,7 +391,7 @@ fn a_refused_user_file_is_ignored_with_one_warning_that_counts_every_error() {
         .map(|i| (format!("x9key{i:04}"), json!("x9value")))
         .collect();
     let user = json!({"user": {"format": "document", "document": {"channel": channel}}});
-    let warnings = super::checked(&layers(&user), true).unwrap();
+    let warnings = super::checked(&layers(&user), true).unwrap().warnings;
     let [warning] = warnings.as_slice() else {
         panic!("{warnings:?}");
     };
