@@ -50,6 +50,10 @@ the tag `v<X.Y.Z>`.
    mutant is fixed with a test, or listed as equivalent with its reason, before the release.
    The floor of SPEC-0002 plan D3 on `state/transitions.rs` and `state/guards.rs` is checked
    here.
+   **macOS.** The same manual run tests the two writers of the ledger on macOS
+   (`ledger-writer-macos`, SPEC-0003 AC13): pull requests and `main` test them on Linux and
+   Windows only (#507). Wait for it; a runner that is not acquired is started again, never
+   skipped.
 7. **Readiness verdict.** Show the checklist. Any fail stops here: name the fix, and hand a
    red run to the `fix-ci` skill.
 8. **Branch and version.** `git switch -c release/v<X.Y.Z> origin/main` (the `release/v*`

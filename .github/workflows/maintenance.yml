@@ -3,7 +3,8 @@ name: Weekly maintenance
 # Early warning, never blocking: tests against the newest compatible dependencies, build, tests
 # and lints with the newest stable Rust (pull requests use the toolchain pinned in
 # rust-toolchain.toml), security advisories, broken links, the required checks of the ruleset
-# and, on demand before a release (workflow_dispatch), mutation testing of the pure crates. A
+# and, on demand before a release (workflow_dispatch), mutation testing of the pure crates and
+# the two writers of the ledger on macOS. A
 # failure opens (or updates) one issue labelled
 # `maintenance`, with the surviving mutants and the new lints in its body; the next green run
 # closes it (scripts/failure_issue.py).
@@ -218,6 +219,23 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           # 2: mutants survived, 3: a mutant timed out; anything else non-zero is a tool failure.
           exit "${STATUS:-1}"
+
+  ledger-writer-macos:
+    # SPEC-0003 AC13 on macOS, at release time only (#507, decided by the maintainer on
+    # 2026-12-22): pull requests and pushes to main run it on Linux and Windows (ci.yml,
+    # ledger-writer), because a macOS runner is often not acquired. The release waits for it.
+    name: Ledger writer · two processes on macos-latest
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # rustup installs the channel of rust-toolchain.toml on the first cargo.
+      - name: Two writers in two worktrees (AC13)
+        run: cargo test --locked -p wayloop-runtime --test two_writers
 
   report:
     name: Open, update or close the maintenance issue

@@ -234,14 +234,17 @@ jobs:
 
   ledger-writer:
     # SPEC-0003 AC13: two processes of a test binary in two worktrees of one clone write the
-    # ledger through the one writer and its lock of the operating system, on each platform.
+    # ledger through the one writer and its lock of the operating system, on Linux and Windows.
+    # macOS runs the same test before a release only (maintenance.yml, ledger-writer-macos): a
+    # macOS runner is often not acquired, which would turn CI red with no defect (#507, decided
+    # by the maintainer on 2026-12-22).
     name: Ledger writer · two processes on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
