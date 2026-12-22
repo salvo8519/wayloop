@@ -525,6 +525,11 @@ fn the_guide_deduces_the_approver_and_the_name_and_never_a_budget() {
         "every placeholder is filled: {}",
         guide.content
     );
+    // The numbers come from their constants, written once.
+    let words = format!("one to {} words", crate::naming::branch::SLUG_MAX_WORDS);
+    assert!(guide.content.contains(&words), "{}", guide.content);
+    let least = format!("whole number from {}.", crate::state::config::BUDGET_MIN);
+    assert!(guide.content.contains(&least), "{}", guide.content);
     // No uncommented budget or check: every line of the sections to fill is a comment.
     for line in guide.content.lines() {
         let line = line.trim();
@@ -561,7 +566,13 @@ fn the_guide_deduces_the_approver_and_the_name_and_never_a_budget() {
 
 #[test]
 fn the_template_of_the_guide_has_each_placeholder_once() {
-    for placeholder in [super::APPROVERS, super::NAME_LINE, super::BUDGET_LINES] {
+    for placeholder in [
+        super::APPROVERS,
+        super::NAME_LINE,
+        super::BUDGET_LINES,
+        super::NAME_WORDS,
+        super::LEAST_BUDGET,
+    ] {
         assert_eq!(
             super::GUIDE.matches(placeholder).count(),
             1,

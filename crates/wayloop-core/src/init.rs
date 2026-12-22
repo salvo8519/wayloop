@@ -35,10 +35,10 @@ use wayloop_schemas::value::{LedgerId, ProjectPath};
 
 use crate::artifacts::locations::{LOCATIONS, Stored};
 use crate::command::{COMMAND_INPUT, Ran, refused_input};
-use crate::naming::branch::slug;
+use crate::naming::branch::{SLUG_MAX_WORDS, slug};
 use crate::state::config::{
-    BUDGETS, BudgetKey, ENABLED_AUTONOMY_PROFILES, POLICY, PROJECT, PROJECT_FILE, PROJECT_NAME,
-    VERIFY_CHECKS, genesis, project_name,
+    BUDGET_MIN, BUDGETS, BudgetKey, ENABLED_AUTONOMY_PROFILES, POLICY, PROJECT, PROJECT_FILE,
+    PROJECT_NAME, VERIFY_CHECKS, genesis, project_name,
 };
 use crate::{Code, DefaultApplied, Diagnostics, Error, ErrorReport, Outcome, Pointer, Reason};
 
@@ -197,8 +197,9 @@ pub struct Guide {
     pub to_fill: Vec<String>,
 }
 
-/// The template of the guide project file, with the placeholders [`APPROVERS`], [`NAME_LINE`]
-/// and [`BUDGET_LINES`], each once.
+/// The template of the guide project file, with the placeholders [`APPROVERS`], [`NAME_LINE`],
+/// [`BUDGET_LINES`], [`NAME_WORDS`] and [`LEAST_BUDGET`], each once, so that the numbers it
+/// states come from their constants.
 const GUIDE: &str = include_str!("../templates/init/wayloop.toml");
 /// The placeholder of the approvers in [`GUIDE`].
 const APPROVERS: &str = "{approvers}";
@@ -206,6 +207,10 @@ const APPROVERS: &str = "{approvers}";
 const NAME_LINE: &str = "{name}";
 /// The placeholder of the lines of the token budgets in [`GUIDE`].
 const BUDGET_LINES: &str = "{budgets}";
+/// The placeholder of the most words of a project name in [`GUIDE`], [`SLUG_MAX_WORDS`].
+const NAME_WORDS: &str = "{name_words}";
+/// The placeholder of the least token budget in [`GUIDE`], [`BUDGET_MIN`].
+const LEAST_BUDGET: &str = "{budget_min}";
 
 /// The guide project file for `input` (#5, decided by the maintainer on 2026-12-22). The core
 /// deduces what it can: the approvers, the person who runs the command; the name of the project,
@@ -235,7 +240,9 @@ pub fn guide(input: &InitInput) -> Result<Guide, Box<Error>> {
     let content = GUIDE
         .replacen(APPROVERS, &format!("\"{}\"", input.run_by.as_str()), 1)
         .replacen(NAME_LINE, &name_line, 1)
-        .replacen(BUDGET_LINES, &budgets.join("\n"), 1);
+        .replacen(BUDGET_LINES, &budgets.join("\n"), 1)
+        .replacen(NAME_WORDS, &SLUG_MAX_WORDS.to_string(), 1)
+        .replacen(LEAST_BUDGET, &BUDGET_MIN.to_string(), 1);
     let mut keys: Vec<(Option<&str>, &str)> = BudgetKey::ALL
         .iter()
         .map(|k| (Some(BUDGETS), k.id()))

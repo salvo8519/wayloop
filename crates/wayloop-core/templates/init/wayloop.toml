@@ -8,12 +8,12 @@
 approvers = [{approvers}]
 
 [project]
-# The name of the project, which names its worktrees: one to five words of lower-case letters
-# and digits joined by single hyphens.
+# The name of the project, which names its worktrees: one to {name_words} words of lower-case
+# letters and digits joined by single hyphens.
 {name}
 
 [budgets]
-# TO FILL: the token budget of each scope, in provider tokens, a whole number from 1.
+# TO FILL: the token budget of each scope, in provider tokens, a whole number from {budget_min}.
 {budgets}
 
 [policy]
