@@ -83,6 +83,15 @@ pub struct Reported {
 }
 
 impl Body {
+    /// The facts of a `verification_result` valid against its schema; none for any other content.
+    #[must_use]
+    pub fn verification(&self) -> Option<&VerifyResult> {
+        match self {
+            Self::Verification(result) => Some(result),
+            Self::Failure(_) | Self::Invalid(_) | Self::Claim { .. } | Self::Report(_) => None,
+        }
+    }
+
     /// The outcome a `step_result` reports; an invalid result reports none that can be read, and
     /// is taken as `completed`, the outcome its rows check the schema of.
     #[must_use]

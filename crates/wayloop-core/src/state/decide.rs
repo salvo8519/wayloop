@@ -409,10 +409,7 @@ fn context_of<'s>(
 
 /// The facts of a `verification_result` that `input` carries, valid against its schema.
 fn verified(input: &Input) -> Option<&VerifyResult> {
-    match &input.result.as_ref()?.body {
-        Body::Verification(result) => Some(result),
-        Body::Failure(_) | Body::Invalid(_) | Body::Claim { .. } | Body::Report(_) => None,
-    }
+    input.result.as_ref()?.body.verification()
 }
 
 /// The defect of the form of a result for the step of the open dispatch it answers
@@ -844,25 +841,14 @@ fn record(
                 at,
                 sink,
             )?;
-        } else if *entry == Record::Chain(TransitionId::I39) {
-            // The shared move of I39 (section The functions of the core) is a step of `apply`
-            // after every event; it records events of its own only through the row I39, which a
-            // later task builds (T7a): a row that the move follows is refused, never decided by
-            // a guess, when the move applied.
-            let moved = sink.state.issues.get(&context.number).is_some_and(|i| {
-                Some(i.state())
-                    != taken.reached(
-                        context.source,
-                        context.on,
-                        &context.view,
-                        &context.input_view,
-                    )
-            });
-            if moved {
-                return Err(internal(
-                    "The shared move of I39 applies after this row, and I39 is built by T7a.",
-                ));
-            }
+        } else if *entry == Record::Chain(TransitionId::I39) && taken.id == TransitionId::I10 {
+            // The shared move of I39 never applies after I10, so it records nothing here: it
+            // needs `moved_after_verify` after the row, the verified head `h` in `heads` and not
+            // the recorded head; I10 sets the verified head to the head `h` its result names and
+            // changes neither `heads` nor the recorded head, and its guard `result_head_mismatch`
+            // refuses exactly that `h` (`stale_head(h)`: `h` in `heads`, not the recorded head).
+            // The conformance compares this with the model on every explored world. The other
+            // rows that chain I39 (I13, I48) come with their tasks.
         } else {
             return Err(internal(&format!(
                 "The record {entry:?} of the row {} is built by a later task.",
@@ -1210,11 +1196,10 @@ fn rejected(
                 return Err(internal("result_schema for a result that validates."));
             }
         } else {
-            errors.extend(
-                rejection_error(context, code)?
-                    .iter()
-                    .map(RejectedError::from),
-            );
+            let room = RESULT_ERRORS_MAX.saturating_sub(errors.len());
+            let (built, beyond) = rejection_error(context, code, room)?;
+            errors.extend(built.iter().map(RejectedError::from));
+            omitted = omitted.saturating_add(beyond);
         }
     }
     let beyond = errors.len().saturating_sub(RESULT_ERRORS_MAX);
@@ -1235,20 +1220,23 @@ fn rejected(
 
 /// The errors of a code of a rejection other than `result_schema`, at the places of the output
 /// they concern (section Errors): one, or one per entry of the checklist part that section
-/// Checklists does not admit (`checklist_item_invalid`, R68, R92).
+/// Checklists does not admit (`checklist_item_invalid`, R68, R92); for a verification, at most
+/// `room` (R96), with the count of the entries not built, which `errors_omitted` counts.
 fn rejection_error(
     context: &Context<'_>,
     code: &crate::Code,
-) -> Result<Vec<Error>, Box<ErrorReport>> {
-    if let Some(result) = verified(context.input)
-        && let Some(errors) = verification::rejection_errors(context.issue, result, code)?
+    room: usize,
+) -> Result<(Vec<Error>, u64), Box<ErrorReport>> {
+    if let (Some(result), Some(verdict)) = (verified(context.input), &context.verdict)
+        && let Some((errors, entries)) = verification::rejection_errors(verdict, result, code, room)
     {
-        return if errors.is_empty() {
+        let beyond = u64::try_from(entries.saturating_sub(errors.len())).unwrap_or(u64::MAX);
+        return if entries == 0 {
             Err(internal(&format!(
                 "The rejection with {code} names no entry of the verification."
             )))
         } else {
-            Ok(errors)
+            Ok((errors, beyond))
         };
     }
     if let Some(Body::Report(reported)) = context.input.result.as_ref().map(|r| &r.body)
@@ -1261,10 +1249,10 @@ fn rejection_error(
                 "The rejection with {code} names no entry of the result."
             )))
         } else {
-            Ok(errors)
+            Ok((errors, 0))
         };
     }
-    single_rejection_error(context, code).map(|e| vec![e])
+    single_rejection_error(context, code).map(|e| (vec![e], 0))
 }
 
 /// The error of a code of a rejection that a result of `claim` or of any kind gives.

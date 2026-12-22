@@ -777,12 +777,11 @@ pub fn project_input(
     issue: &super::model::Issue,
 ) -> InputView {
     let reading = super::report::Reading::of(state, input, issue);
-    let verdict = match input.result.as_ref().map(|r| &r.body) {
-        Some(super::results::Body::Verification(result)) => {
-            super::verification::verdict(issue, result)
-        }
-        Some(_) | None => None,
-    };
+    let verdict = input
+        .result
+        .as_ref()
+        .and_then(|r| r.body.verification())
+        .and_then(|result| super::verification::verdict(issue, result));
     project_input_with(state, input, issue, reading.as_ref(), verdict.as_ref())
 }
 

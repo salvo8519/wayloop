@@ -92,6 +92,17 @@ fn verify_dispatched(limits: &[(LimitKey, u64)]) -> (Ledger, Event<EventPayload>
     (ledger, started)
 }
 
+/// The recorded policy of `ledger` with the `verify_checks` `docs` and `rust`.
+fn docs_and_rust(ledger: &mut Ledger) {
+    if let Some(policy) = ledger.state.policy.as_mut() {
+        policy.rules.verify_checks = wayloop_schemas::event::values::SortedSet::new(vec![
+            ToolName::new("docs"),
+            ToolName::new("rust"),
+        ])
+        .unwrap();
+    }
+}
+
 /// The `verification_result` of the dispatch `started` carrying `body`, with no executor call.
 fn verified(started: &Event<EventPayload>, body: Body) -> super::super::Input {
     result_of(
@@ -284,13 +295,7 @@ fn ac128_a_check_the_policy_adds_during_the_dispatch_is_not_due() {
     // AC128, R78, Q68: the result is judged against the checks of its dispatch, not those of the
     // policy recorded after it started.
     let (mut ledger, started) = verify_dispatched(&[]);
-    if let Some(policy) = ledger.state.policy.as_mut() {
-        policy.rules.verify_checks = wayloop_schemas::event::values::SortedSet::new(vec![
-            ToolName::new("docs"),
-            ToolName::new("rust"),
-        ])
-        .unwrap();
-    }
+    docs_and_rust(&mut ledger);
     let input = verified(&started, passing());
     assert_eq!(selected(&ledger, &input), [TransitionId::I10]);
     let events = accepted(&mut ledger, &input);
@@ -463,4 +468,52 @@ fn i5_r23_a_verification_that_carries_an_executor_call_fails_its_schema_at_call(
         ),
         ("result_schema", "conflict", "/call")
     );
+}
+
+#[test]
+fn r27_of_two_checks_the_passing_one_resets_and_the_failing_one_counts_one_more() {
+    // R27, I11: with `verify_checks` `docs` and `rust`, a verification where `docs` fails and
+    // `rust` passes resets the count of `rust` and adds one to that of `docs`.
+    let mut ledger = at_verify(&[(LimitKey::SameFailure, 5)]);
+    docs_and_rust(&mut ledger);
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    issue.failures.insert(ToolName::new("docs"), 1);
+    issue.failures.insert(ToolName::new("rust"), 2);
+    let input = step(&mut ledger, IssueStep::Verify, None);
+    let started = accepted(&mut ledger, &input).remove(0);
+    let body = verification(
+        &sha('a'),
+        &[("docs", "failure"), ("rust", "success")],
+        &[file("C1", true), passing_test("C2")],
+    );
+    let events = accepted(&mut ledger, &verified(&started, body));
+    assert_eq!(payload(&events[0])["failing_checks"], json!(["docs"]));
+    let failures = &ledger.state.issues[&number(ISSUE)].failures;
+    assert_eq!(failures.get(&ToolName::new("docs")), Some(&2));
+    assert_eq!(failures.get(&ToolName::new("rust")), None);
+}
+
+#[test]
+fn r96_the_errors_of_unexpected_checks_are_bounded_and_copy_the_dispatch_checks_once() {
+    // R96, AGENTS.md (linear work on untrusted input): at most RESULT_ERRORS_MAX errors, the
+    // others counted in `errors_omitted`; the checks of the dispatch only in the first error.
+    use wayloop_schemas::event::kinds::RESULT_ERRORS_MAX;
+    let (mut ledger, started) = verify_dispatched(&[]);
+    let names: Vec<String> = (0..RESULT_ERRORS_MAX + 5)
+        .map(|i| format!("extra-{i:03}"))
+        .collect();
+    let mut checks: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "success")).collect();
+    checks.push(("rust", "success"));
+    let body = verification(&sha('a'), &checks, &[file("C1", true), passing_test("C2")]);
+    let events = accepted(&mut ledger, &verified(&started, body));
+    let errors = rejected(&events);
+    assert_eq!(errors.len(), RESULT_ERRORS_MAX);
+    assert_eq!(errors[0].3, json!(["rust"]));
+    assert_eq!(errors[1].3, Value::Null);
+    assert_eq!(errors[1].2, "/checks/1/name");
+    let found = events
+        .iter()
+        .find(|e| e.kind.id() == "result_rejected")
+        .unwrap();
+    assert_eq!(payload(found)["errors_omitted"], 5);
 }

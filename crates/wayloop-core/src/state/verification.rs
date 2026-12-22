@@ -23,7 +23,7 @@ use wayloop_schemas::{
 use super::model::{Issue, State, VerifyLists};
 use super::report::{id_of, position};
 use super::view::{Answer, Head, InputView, ItemState};
-use crate::{Code, Error, ErrorReport, Pointer, Reason};
+use crate::{Code, Error, Pointer, Reason};
 
 /// Why an entry of `items` of a verification is not admitted (R96, section Errors, row of
 /// `checklist_item_invalid`).
@@ -39,6 +39,9 @@ pub enum EntryDefect {
 /// What a verification says against its dispatch, read once (R96).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Verdict {
+    /// The checks of the dispatch, `checks` of its `step_started`, in order, which
+    /// `check_unexpected` names in its `expected`.
+    pub checks: Vec<ToolName>,
     /// The positions in `checks` of the result of the checks that the dispatch does not list.
     pub unexpected: Vec<usize>,
     /// The positions in `items` of the result of the entries not admitted, with their defect.
@@ -93,11 +96,14 @@ fn confirms(entry: &VerifiedItem) -> bool {
     }
 }
 
-/// The verdict of `result` against `lists`, the lists of the dispatch of `verify` of `issue`.
+/// The verdict of `result` against `verify`, the lists of the dispatch of `verify` of `issue`.
 #[must_use]
-pub fn read(issue: &Issue, lists: &VerifyLists, result: &VerifyResult) -> Verdict {
-    let mut out = Verdict::default();
-    let dispatched = lists.checks.items();
+pub fn read(issue: &Issue, verify: &VerifyLists, result: &VerifyResult) -> Verdict {
+    let mut out = Verdict {
+        checks: verify.checks.items().to_vec(),
+        ..Verdict::default()
+    };
+    let dispatched = verify.checks.items();
     let runs = result.checks.items();
     let run_of = |name: &ToolName| {
         runs.binary_search_by(|r| r.name.as_str().cmp(name.as_str()))
@@ -121,7 +127,7 @@ pub fn read(issue: &Issue, lists: &VerifyLists, result: &VerifyResult) -> Verdic
         .filter(|c| run_of(c).is_none())
         .cloned()
         .collect();
-    let due = lists.items_due.items();
+    let due = verify.items_due.items();
     let entries = result.items.items();
     for (at, entry) in entries.iter().enumerate() {
         let item = issue.items.get(position(entry.item));
@@ -179,8 +185,8 @@ pub fn read(issue: &Issue, lists: &VerifyLists, result: &VerifyResult) -> Verdic
 /// one of `verify` with its lists.
 #[must_use]
 pub fn verdict(issue: &Issue, result: &VerifyResult) -> Option<Verdict> {
-    let lists = issue.stage.dispatch()?.verify.as_ref()?;
-    Some(read(issue, lists, result))
+    let verify = issue.stage.dispatch()?.verify.as_ref()?;
+    Some(read(issue, verify, result))
 }
 
 /// The head that `sha` is for `issue`: the head it met, or the next head it would meet, which no
@@ -194,14 +200,15 @@ fn head_named(issue: &Issue, sha: &CommitSha) -> Head {
 }
 
 /// R27: the failure leaves a check failed on `limits.same_failure` consecutive attempts, its
-/// count before the failure plus this one.
+/// count before the failure plus this one; at the limit while no limit is recorded, as every
+/// counter of the issue (`attempts_at_limit`).
 fn same_failure_at_limit(state: &State, issue: &Issue, failing: &[ToolName]) -> bool {
     let Some(limit) = state
         .settings
         .as_ref()
         .map(|s| s.limits.same_failure.get().get())
     else {
-        return !failing.is_empty();
+        return true;
     };
     failing.iter().any(|check| {
         issue
@@ -242,45 +249,28 @@ pub(super) fn project(
     out.same_failure_at_limit = same_failure_at_limit(state, issue, &verdict.failing_checks);
 }
 
-/// The errors of the rejection of `result` with `code` (section Errors), at the places of the
-/// result they concern; none for a code that the rows of a verification do not give
-/// (`result_schema`, `result_kind_mismatch`, built by `decide` for every result).
-///
-/// # Errors
-///
-/// An internal error when the open dispatch is not one of `verify`, or when an item that an error
-/// names has no identifier `C<k>`.
+/// The errors of the rejection of `result` with `code` (section Errors), from its `verdict`, at
+/// the places of the result they concern, at most `room` of them, with the count of the entries
+/// the code concerns, so that the caller counts those not built in `errors_omitted`; none for a
+/// code that the rows of a verification do not give (`result_schema`, `result_kind_mismatch`,
+/// built by `decide` for every result). The checks of the dispatch are copied once, into the
+/// `expected` of the first error of `check_unexpected`; each later error points to them.
+#[must_use]
 pub fn rejection_errors(
-    issue: &Issue,
+    verdict: &Verdict,
     result: &VerifyResult,
     code: &Code,
-) -> Result<Option<Vec<Error>>, Box<ErrorReport>> {
-    let given = code == RESULT_HEAD_MISMATCH.code()
-        || *code == CHECKS_INCOMPLETE
-        || *code == CHECK_UNEXPECTED
-        || code == CHECKLIST_ITEM_INVALID.code();
-    if !given {
-        return Ok(None);
-    }
-    let Some(verdict) = verdict(issue, result) else {
-        return Err(super::config::internal(
-            "A verification_result read with no dispatch of verify.",
-        ));
-    };
-    let lists = issue
-        .stage
-        .dispatch()
-        .and_then(|d| d.verify.as_ref())
-        .map(|l| l.checks.items())
-        .unwrap_or_default();
+    room: usize,
+) -> Option<(Vec<Error>, usize)> {
     if code == RESULT_HEAD_MISMATCH.code() {
-        return Ok(Some(vec![RESULT_HEAD_MISMATCH.error(
+        let error = RESULT_HEAD_MISMATCH.error(
             "The result names a head that verify must not check: a head of the pull request \
              other than the recorded head, or the recorded head while a new head is pending.",
             Pointer::root().join("head_sha"),
             Reason::State,
             &result.head_sha,
-        )]));
+        );
+        return Some((vec![error], 1));
     }
     if *code == CHECKS_INCOMPLETE {
         let expected = verdict
@@ -288,59 +278,91 @@ pub fn rejection_errors(
             .iter()
             .map(|c| c.as_str().to_owned())
             .chain(verdict.missing_items.iter().map(ToString::to_string));
-        return Ok(Some(vec![
-            Error::new(
-                code.clone(),
-                "A passing result does not report every check and every item due of its \
-                 dispatch.",
-                Pointer::root(),
-                Reason::Missing,
-            )
-            .with_expected(expected),
-        ]));
+        let error = Error::new(
+            code.clone(),
+            "A passing result does not report every check and every item due of its dispatch.",
+            Pointer::root(),
+            Reason::Missing,
+        )
+        .with_expected(expected);
+        return Some((vec![error], 1));
     }
     if *code == CHECK_UNEXPECTED {
-        return Ok(Some(
-            verdict
-                .unexpected
-                .iter()
-                .map(|at| {
+        let errors = verdict
+            .unexpected
+            .iter()
+            .take(room)
+            .enumerate()
+            .map(|(n, at)| {
+                let pointer = Pointer::root().join("checks").join_index(*at).join("name");
+                if n == 0 {
                     Error::new(
                         code.clone(),
                         "The result names a check that its dispatch does not list.",
-                        Pointer::root().join("checks").join_index(*at).join("name"),
+                        pointer,
                         Reason::Enum,
                     )
-                    .with_expected(lists.iter().map(ToolName::as_str))
-                })
-                .collect(),
-        ));
+                    .with_expected(verdict.checks.iter().map(ToolName::as_str))
+                } else {
+                    Error::new(
+                        code.clone(),
+                        "The result names a check that its dispatch does not list; the checks \
+                         of the dispatch are in expected of the first error of this code.",
+                        pointer,
+                        Reason::Enum,
+                    )
+                }
+            })
+            .collect();
+        return Some((errors, verdict.unexpected.len()));
     }
     if code == CHECKLIST_ITEM_INVALID.code() {
-        return Ok(Some(
-            verdict
-                .invalid
-                .iter()
-                .map(|(at, defect)| {
-                    let entry = Pointer::root().join("items").join_index(*at);
-                    match defect {
-                        EntryDefect::NotDue => Error::new(
-                            code.clone(),
-                            "The item is not in items_due of the dispatch of verify.",
-                            entry.join("item"),
-                            Reason::State,
-                        ),
-                        EntryDefect::Kind(kind) => Error::new(
-                            code.clone(),
-                            "The entry is of another kind than its item.",
-                            entry.join("kind"),
-                            Reason::Enum,
-                        )
-                        .with_expected([kind.id()]),
-                    }
-                })
-                .collect(),
+        let errors = verdict
+            .invalid
+            .iter()
+            .take(room)
+            .map(|(at, defect)| {
+                let entry = Pointer::root().join("items").join_index(*at);
+                match defect {
+                    EntryDefect::NotDue => Error::new(
+                        code.clone(),
+                        "The item is not in items_due of the dispatch of verify.",
+                        entry.join("item"),
+                        Reason::State,
+                    ),
+                    EntryDefect::Kind(kind) => Error::new(
+                        code.clone(),
+                        "The entry is of another kind than its item.",
+                        entry.join("kind"),
+                        Reason::Enum,
+                    )
+                    .with_expected([kind.id()]),
+                }
+            })
+            .collect();
+        return Some((errors, verdict.invalid.len()));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use wayloop_schemas::value::ToolName;
+
+    use super::super::model::{Issue, State};
+    use super::same_failure_at_limit;
+
+    #[test]
+    fn r27_with_no_recorded_limit_the_same_failure_is_at_its_limit_as_every_counter() {
+        // As `attempts_at_limit`: while no `limits_set` is recorded, every counter of R27 stands
+        // at its limit, whether the failure names a check or none.
+        let state = State::default();
+        let issue = Issue::default();
+        assert!(same_failure_at_limit(&state, &issue, &[]));
+        assert!(same_failure_at_limit(
+            &state,
+            &issue,
+            &[ToolName::new("rust")]
         ));
     }
-    Ok(None)
 }

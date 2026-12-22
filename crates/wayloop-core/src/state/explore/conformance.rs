@@ -738,12 +738,6 @@ fn check(
                 );
                 return None;
             };
-            // A row that the model chains and that is not built yet (the shared move of I39
-            // after I10): `decide` refuses the input as a failure of the engine that names it,
-            // never decided by a guess, so the sequence ends here, as for a row not built.
-            if model.applied.iter().any(|a| !BUILT.contains(&a.row.id)) {
-                return None;
-            }
             let decision = decider(&ledger.state, input, &at());
             let events = match decision.refusal {
                 None => decision.events,

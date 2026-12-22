@@ -948,14 +948,16 @@ fn removal_effects(issue: &mut Issue, removal: Removal, overlap: Option<&Overlap
 fn attempt_failed(issue: &mut Issue, failed: &AttemptFailed) {
     issue.attempt = failed.attempt.get().get().saturating_add(1);
     let failing = failed.failing_checks.items();
-    // R27: a check that the failing run reports passing has its count reset, and a check it does
-    // not report keeps its count. The run of a verification is the checks of its dispatch, still
-    // open when its `attempt_failed` is applied (I11); a failure that runs no check (`review`,
-    // `merge_rejected`, `checklist`, the end of a lease) changes no count but those it names.
+    // R27, as built: the failure of a verification resets the count of every check of its
+    // dispatch (still open when its `attempt_failed` is applied, I11) that it does not name as
+    // failing, an omitted check included, since `attempt_failed` does not carry the checks that
+    // passed. R27 keeps the count of an omitted check; that behaviour is #505. A failure that runs
+    // no check (`review`, `merge_rejected`, `checklist`, the end of a lease) changes no count but
+    // those it names.
     if failed.source == FailureSource::Verification
-        && let Some(lists) = issue.stage.dispatch().and_then(|d| d.verify.clone())
+        && let Some(verify) = issue.stage.dispatch().and_then(|d| d.verify.clone())
     {
-        for check in lists.checks.items() {
+        for check in verify.checks.items() {
             if failing.binary_search(check).is_err() {
                 let _reset = issue.failures.remove(check);
             }
