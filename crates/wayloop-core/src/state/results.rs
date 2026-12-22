@@ -220,7 +220,13 @@ pub fn kind_of(input: &Input) -> InputKind {
 /// of a result of `claim` (I5), and the facts of a step report (R24, R83, R84, R92 to R95). A
 /// result that does not validate reports no names and no report, so that it is never taken as
 /// the completion of its step.
-pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut InputView) {
+pub(super) fn project(
+    state: &State,
+    input: &Input,
+    issue: &Issue,
+    reading: Option<&super::report::Reading<'_>>,
+    out: &mut InputView,
+) {
     let Some(result) = &input.result else {
         return;
     };
@@ -241,7 +247,9 @@ pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut Inp
                 .is_some_and(|c| c.branch == *branch && c.worktree == *worktree);
         }
         Body::Report(reported) if out.schema_valid => {
-            super::report::project(state, input, issue, reported, out);
+            if let Some(reading) = reading {
+                super::report::project(state, input, reading, reported, out);
+            }
         }
         Body::Report(_) | Body::Failure(_) | Body::Invalid(_) => {}
     }

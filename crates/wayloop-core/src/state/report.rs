@@ -35,14 +35,18 @@ use super::codes;
 use super::config::internal;
 use super::decide::Input;
 use super::model::{Issue, State};
-use super::results::Reported;
+use super::results::{Body, Reported};
 use super::transitions::ResultOutcome;
-use super::view::{Answer, ChecklistPart, Coverage, Declared, InputView, QuestionView, coverage};
+use super::view::{
+    Answer, ChecklistPart, Coverage, Declared, InputView, ItemState, QuestionView, coverage,
+};
 use crate::{Code, Error, ErrorReport, Pointer, Reason};
 
-/// What the rules of a report read of the state once: the step and the agent of the open
-/// dispatch, the coverage of the task, and the checks a `command` item may name.
-struct Reading<'s> {
+/// What the rules of a report read of the state once per result: the step and the agent of the
+/// open dispatch, the coverage of the task, and the checks a `command` item may name. `decide`
+/// builds it once and passes it to the view of the input and to the errors of a rejection, so
+/// that the coverage of the task is computed once per result.
+pub(crate) struct Reading<'s> {
     step: IssueStep,
     issue: &'s Issue,
     coverage: Coverage,
@@ -50,8 +54,15 @@ struct Reading<'s> {
 }
 
 impl<'s> Reading<'s> {
-    /// The reading of a result of the open dispatch of `issue`; none without one.
-    fn of(state: &'s State, input: &Input, issue: &'s Issue) -> Option<Self> {
+    /// The reading of a step report of the open dispatch of `issue`; none for another input or
+    /// without an open dispatch.
+    pub(crate) fn of(state: &'s State, input: &Input, issue: &'s Issue) -> Option<Self> {
+        if !matches!(
+            input.result.as_ref().map(|r| &r.body),
+            Some(Body::Report(_))
+        ) {
+            return None;
+        }
         let step = issue.stage.dispatch()?.step;
         let task = input
             .issue
@@ -215,7 +226,7 @@ fn uncovered(reading: &Reading<'_>, reported: &Reported) -> (Vec<String>, Vec<St
         .items
         .iter()
         .zip(&reading.issue.item_targets)
-        .filter(|(item, _)| item.state != super::view::ItemState::Dropped)
+        .filter(|(item, _)| item.state != ItemState::Dropped)
         .map(|(_, target)| target);
     let declared = reported.report.declared.iter().map(|d| &d.target);
     let mut covered: BTreeSet<&str> = BTreeSet::new();
@@ -258,19 +269,16 @@ fn uncovered(reading: &Reading<'_>, reported: &Reported) -> (Vec<String>, Vec<St
 pub(super) fn project(
     state: &State,
     input: &Input,
-    issue: &Issue,
+    reading: &Reading<'_>,
     reported: &Reported,
     out: &mut InputView,
 ) {
-    let Some(reading) = Reading::of(state, input, issue) else {
-        return;
-    };
     let report = &reported.report;
     out.context_fresh = input.dispatch.as_ref() == Some(&report.context);
-    out.checklist = checklist_part(&reading, reported);
+    out.checklist = checklist_part(reading, reported);
     out.objections_ruled = unruled(reported).next().is_none();
     out.cited_requirements_listed = reading.step != IssueStep::Checklist || {
-        let (units, requirements) = uncovered(&reading, reported);
+        let (units, requirements) = uncovered(reading, reported);
         units.is_empty() && requirements.is_empty()
     };
     let min = state
@@ -321,21 +329,18 @@ fn at(member: &str) -> Pointer {
 }
 
 /// The errors of the rejection of `reported` with `code` (section Errors), at the places of the
-/// result they concern; none for a code that a step report does not give.
+/// result they concern; none for a code that a step report does not give. `part` is the checklist
+/// part of the view of the input, read once ([`project`]).
 ///
 /// # Errors
 ///
 /// An internal error when an item that an error names has no identifier `C<k>`.
-pub fn rejection_errors(
-    state: &State,
-    input: &Input,
-    issue: &Issue,
+pub(crate) fn rejection_errors(
+    reading: &Reading<'_>,
+    part: &ChecklistPart,
     reported: &Reported,
     code: &Code,
 ) -> Result<Option<Vec<Error>>, Box<ErrorReport>> {
-    let Some(reading) = Reading::of(state, input, issue) else {
-        return Ok(None);
-    };
     let report = &reported.report;
     if *code == CONTEXT_NOT_FRESH {
         return Ok(Some(vec![Error::new(
@@ -346,7 +351,7 @@ pub fn rejection_errors(
         )]));
     }
     if code == CHECKLIST_ITEM_INVALID.code() {
-        return Ok(Some(invalid_entries(&reading, reported)));
+        return Ok(Some(invalid_entries(reading, reported)));
     }
     if *code == CHECKLIST_ITEMS_UNCHECKED {
         return Ok(Some(vec![
@@ -359,7 +364,7 @@ pub fn rejection_errors(
             .with_expected(ids(unchecked_items(
                 &reading.issue.items,
                 Some(reading.step),
-                &checklist_part(&reading, reported),
+                part,
             ))?),
         ]));
     }
@@ -374,7 +379,7 @@ pub fn rejection_errors(
             .with_expected(ids(unanswered_due(
                 &reading.issue.items_due,
                 Some(reading.step),
-                &checklist_part(&reading, reported),
+                part,
             ))?),
         ]));
     }
@@ -393,7 +398,7 @@ pub fn rejection_errors(
         ]));
     }
     if *code == codes::CHECKLIST_INCOMPLETE {
-        let (units, requirements) = uncovered(&reading, reported);
+        let (units, requirements) = uncovered(reading, reported);
         return Ok(Some(vec![
             Error::new(
                 code.clone(),
@@ -408,7 +413,7 @@ pub fn rejection_errors(
     Ok(report
         .question
         .as_ref()
-        .and_then(|q| question_errors(issue, &q.0, code)))
+        .and_then(|q| question_errors(reading.issue, &q.0, code)))
 }
 
 /// The errors of the rejection of the question of a step report with `code` (R83, R95, I27);

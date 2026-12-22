@@ -44,7 +44,7 @@ use super::codes;
 use super::config::{engine_actor, finished, header, internal};
 use super::guards::{GuardId, LEVEL_ONE};
 use super::model::{Issue, State};
-use super::report::{checklist_events, rejection_errors, rulings};
+use super::report::{Reading, checklist_events, rejection_errors, rulings};
 use super::results::{Body, Carried, Output, form_defect, frame_errors, kind_of, shape_defect};
 use super::revision;
 use super::selection::{Outcome, failing_guards, outcome, select};
@@ -207,6 +207,8 @@ struct Context<'s> {
     issue: &'s Issue,
     view: IssueView,
     input_view: super::view::InputView,
+    /// The reading of a step report, built once for its view and its errors.
+    reading: Option<Reading<'s>>,
     source: Source,
     on: InputKind,
     cause: Cause,
@@ -264,6 +266,11 @@ pub fn decide(state: &State, input: &Input, at: &Timestamp) -> Decision<Event<Ev
     decided(state, input, at).unwrap_or_else(Decision::refused)
 }
 
+/// The row `id` of the table; an internal error when the selection names a row it does not have.
+fn row_of(id: TransitionId) -> Result<&'static Transition, Box<ErrorReport>> {
+    row(id).ok_or_else(|| internal("A row of the selection is not in the table."))
+}
+
 /// [`decide`], with a refusal that records nothing as the error.
 fn decided(
     state: &State,
@@ -298,12 +305,14 @@ fn decided(
         return Err(internal(defect));
     }
     let view = view_of(state, number, &issue);
-    let input_view = super::view::project_input(state, input, &issue);
+    let reading = Reading::of(state, input, &issue);
+    let input_view = super::view::project_input_with(state, input, &issue, reading.as_ref());
     let context = Context {
         state,
         input,
         number,
         issue: &issue,
+        reading,
         source: Source::Issue(view.state),
         on: kind_of(input),
         view,
@@ -324,17 +333,11 @@ fn decided(
         &context.input_view,
     ) {
         Outcome::Row(id) if BUILT.contains(&id) => {
-            let Some(taken) = row(id) else {
-                return Err(internal("A row of the selection is not in the table."));
-            };
-            build(&context, taken, context.on, &[], at).map(Decision::accepted)
+            build(&context, row_of(id)?, context.on, &[], at).map(Decision::accepted)
         }
         Outcome::Rejected { row: id, codes } if BUILT.contains(&id) => {
-            let Some(taken) = row(id) else {
-                return Err(internal("A row of the selection is not in the table."));
-            };
             let refused = InputKind::Refused(ResultInput::of(input.name));
-            build(&context, taken, refused, &codes, at).map(Decision::accepted)
+            build(&context, row_of(id)?, refused, &codes, at).map(Decision::accepted)
         }
         Outcome::Refused(codes) if class(input.name) == InputClass::Result => {
             let refusal = Box::new(ErrorReport::single(stale_result(&context, &codes)?));
@@ -1083,8 +1086,9 @@ fn rejection_error(
     code: &crate::Code,
 ) -> Result<Vec<Error>, Box<ErrorReport>> {
     if let Some(Body::Report(reported)) = context.input.result.as_ref().map(|r| &r.body)
+        && let Some(reading) = &context.reading
         && let Some(errors) =
-            rejection_errors(context.state, context.input, context.issue, reported, code)?
+            rejection_errors(reading, &context.input_view.checklist, reported, code)?
     {
         return if errors.is_empty() {
             Err(internal(&format!(

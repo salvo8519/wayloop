@@ -770,6 +770,18 @@ pub fn project_input(
     input: &super::decide::Input,
     issue: &super::model::Issue,
 ) -> InputView {
+    let reading = super::report::Reading::of(state, input, issue);
+    project_input_with(state, input, issue, reading.as_ref())
+}
+
+/// [`project_input`] with the reading of a step report already built, `decide` builds it once
+/// and passes it to the errors of a rejection as well.
+pub(crate) fn project_input_with(
+    state: &super::model::State,
+    input: &super::decide::Input,
+    issue: &super::model::Issue,
+    reading: Option<&super::report::Reading<'_>>,
+) -> InputView {
     let request = &input.request;
     let mut out = InputView::new(input.name);
     out.external_id_recorded = input
@@ -817,7 +829,7 @@ pub fn project_input(
             reserve_at_limit(state, issue, t),
         )
     });
-    super::results::project(state, input, issue, &mut out);
+    super::results::project(state, input, issue, reading, &mut out);
     out
 }
 
