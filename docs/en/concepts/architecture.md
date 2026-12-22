@@ -65,8 +65,8 @@ wayloop-schemas    contract types, no I/O
   ([Configuration](../reference/configuration.md)); a command that only a person may run, sent
   through another channel (`person_only`); read-only mode, set by the context, else by
   `channel.read_only`, for a command that changes files, the tracker or the ledger
-  (`read_only`); then the input. These classes read the attributes of the command from its
-  entry in the registry, never from a list of their own
+  (`read_only`); then the input. The classes of `person_only` and read-only mode read the
+  attributes of the command from its entry in the registry, never from a list of their own
   ([Error codes](../reference/errors.md#codes-of-the-channel)).
   `wayloop_core::usage_error` builds the envelope of a channel that was not used as
   documented, so that the command line prints an envelope for every outcome.

@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 9b2c3ad8bd9c
+source_hash: f51ed139be59
 ---
 # Architettura
 
@@ -70,8 +70,8 @@ wayloop-schemas    tipi dei contratti, niente I/O
   ([Configurazione](../reference/configuration.md)); un comando che solo una persona può
   eseguire, inviato da un altro canale (`person_only`); la modalità di sola lettura, impostata dal
   contesto, altrimenti da `channel.read_only`, per un comando che modifica file, il tracker o il
-  ledger (`read_only`); poi l'input. Queste classi leggono gli attributi del comando dalla sua
-  voce nel registro, mai da un elenco proprio
+  ledger (`read_only`); poi l'input. Le classi di `person_only` e della modalità di sola lettura
+  leggono gli attributi del comando dalla sua voce nel registro, mai da un elenco proprio
   ([Codici di errore](../reference/errors.md#codici-del-canale)).
   `wayloop_core::usage_error` costruisce l'envelope di un canale non usato come documentato,
   così che la riga di comando stampi un envelope per ogni esito.

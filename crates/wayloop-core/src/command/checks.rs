@@ -7,9 +7,11 @@
 //! expected revision (9) and the guards (10) follow in that order once the commands that read
 //! and change the ledger exist (plan of SPEC-0004, D6).
 //!
-//! The classes read the attributes of a command from its entry in the registry
-//! ([`CommandEntry`]), never from a list of their own, so that a command added to the registry
-//! is checked by what its entry says (R19).
+//! Classes 3 and 4 read the attributes of a command from its entry in the registry
+//! ([`CommandEntry`]: `person_only` and `changes`), never from a list of their own, so that a
+//! command added to the registry is checked by what its entry says (R19). Class 2 takes the
+//! layers as the `Layering` of the command says, a rule of R36 the core keeps for `config
+//! show`, `version`, `steps` and `validate`.
 
 use core::num::NonZeroU32;
 
