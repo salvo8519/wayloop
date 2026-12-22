@@ -166,7 +166,16 @@ mod tests {
         // SPEC-0004 R19, R38, AC16, AC36 (examples clause); ADR 0024; plan D3.
         let root = cases_root();
         let generated = tools(COMMANDS, &root).unwrap();
-        let versions: usize = COMMANDS.iter().map(|e| e.version().get() as usize).sum();
+        // A `person_only` command has no tool: no channel but the command line exposes it (R19).
+        let versions: usize = COMMANDS
+            .iter()
+            .filter(|e| !e.person_only)
+            .map(|e| e.version().get() as usize)
+            .sum();
+        assert!(
+            COMMANDS.iter().any(|e| e.person_only),
+            "init is person_only"
+        );
         assert_eq!(generated.len(), versions);
         for tool in &generated {
             let name = tool["name"].as_str().unwrap();
@@ -193,7 +202,8 @@ mod tests {
                 "{name}"
             );
         }
-        // Every command of the registry changes nothing today: each is read-only.
+        // Every command a channel exposes changes nothing today: each is read-only; `init`, which
+        // changes files and the ledger, is `person_only` and has no tool.
         assert!(
             generated
                 .iter()

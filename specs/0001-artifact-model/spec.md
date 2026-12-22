@@ -240,7 +240,19 @@ SPEC-0013 is a file `plan/items/<id>.yaml` in the normalised form, validated by 
 schema as the tracker form. When the tracker item is created, the tracker form is the source
 (ADR 0002) and the change that records the issue or milestone number removes the file (R25):
 two writable copies of one item would drift. `wayloop init` creates the folders `plan/briefs/`,
-`plan/council/` and `plan/items/`. The local cache of the tracker is never a source of truth
+`plan/council/` and `plan/items/`. When a ledger exists, `wayloop init` records nothing in it and
+succeeds, its data saying that the ledger exists, after the ledger is loaded, so that a broken or
+unsupported ledger is still reported with its own code; a second run changes nothing (#5,
+decided by the maintainer on 2026-12-22). On every run `wayloop init` checks the configuration,
+a ledger existing or not, creates a missing file of the structure, never writes a file that
+exists, and reports a file of the structure that cannot be written with `storage_failed`; with
+`--input`, an input whose `ledger` or `found` contradicts the disk is refused with
+`command_input`, reason `conflict`, before anything is written (#5, decided by the maintainer on
+2026-12-22). In a repository without `wayloop.toml`, `wayloop init` writes a guide
+`wayloop.toml` alone, with the values it deduces (the approver who runs it, the name of the
+project from the root folder) and every token budget and the checks of `verify` left for the
+person to fill, listed in its data; once they are filled, a second run creates the project (#5,
+decided by the maintainer on 2026-12-22). The local cache of the tracker is never a source of truth
 (ADR 0002).
 
 Milestones of the roadmap file. A project that keeps its plan in the file `roadmap/roadmap.yaml`, as

@@ -1,0 +1,36 @@
+{
+  "description": "A dry run of init on an empty repository lists only the guide wayloop.toml to create and applies nothing.",
+  "covers": [
+    "SPEC-0004 R26",
+    "SPEC-0004 AC24"
+  ],
+  "context": {
+    "person_terminal": true,
+    "dry_run": true
+  },
+  "input": {
+    "run_by": "@maintainer",
+    "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+    "at": "2027-01-15T09:00:00Z",
+    "ledger": "absent",
+    "root_name": "demo"
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "init",
+      "/meta/dry_run": true,
+      "/meta/input_hash": "de67f1bd1ed855831973c2c8407dba03afa93e9026da64ea1ca5ed86b0d58689",
+      "/data/changes/0/target": "file",
+      "/data/changes/0/action": "create",
+      "/data/changes/0/path": "wayloop.toml"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/changes": 1,
+      "/data/to_fill": 6
+    }
+  }
+}

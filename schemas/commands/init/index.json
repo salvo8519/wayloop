@@ -1,0 +1,13 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "commands/init/v1.json",
+      "introduced_in": "unreleased",
+      "output_file": "commands/init/v1.output.json",
+      "output_sha256": "930f028dde1d48e3c68fc9cfef4b2d46f183413a171961f1da587d325f8b541d",
+      "sha256": "0efd99036158e2780d901e9e5de4dab5c971c4c73da49aba83ba00fe8cf1d028"
+    }
+  }
+}

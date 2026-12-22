@@ -198,7 +198,9 @@ runtime applies the plan, or does nothing on a dry run (SPEC-0004 R8), writing o
 project root and never through a symbolic link. The created structure is `plan/briefs/`,
 `plan/council/` and `plan/items/` (each with a short `README.md`, since git keeps no empty
 folder), `specs/_templates/` and `specs/constitution.md`. An empty repository after
-`wayloop init` passes `wayloop validate` (#5). The rest of the template of the #5 addendum
+`wayloop init` passes `wayloop validate` (#5). When a ledger exists, `init` records nothing in
+it and succeeds with the data saying so, after the ledger is loaded (#5, decided by the
+maintainer on 2026-12-22). The rest of the template of the #5 addendum
 (policy registry, labeler, issue forms, required checks, conventions page, CI workflow) is
 built on SPEC-0021 (D8).
 

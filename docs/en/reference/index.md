@@ -10,8 +10,9 @@ of the registry of the engine. Each prints one envelope on one line of standard 
 `data` when it succeeds and `error` otherwise, and exits with the exit code of the envelope. Each
 takes its input from `--input <file|->`, the version of the command from
 `--command-version <n>` and keys of the configuration from `--set <section>.<key>=<value>`;
-without `--input`, `version` and `steps` send the empty object, `validate` reads the project and
-`config show` sends the layers of the configuration. Every command reads the configuration
+without `--input`, `version` and `steps` send the empty object, `validate` reads the project,
+`init` reads what exists of its structure and of its ledger, and `config show` sends the layers
+of the configuration. Every command reads the configuration
 first ([Configuration](configuration.md)); the options and the output are described on
 [The command line](command-line.md).
 
@@ -21,6 +22,7 @@ first ([Configuration](configuration.md)); the options and the output are descri
 | `wayloop steps` | The identifiers of the steps of the issue cycle, in order | [wayloop version and wayloop steps](version.md) |
 | `wayloop validate` | The validation of a set of artifacts and inputs | [wayloop validate](validate.md) |
 | `wayloop config show` | The value of every key of the configuration with its source, and the keys without a value | [wayloop config show](config-show.md) |
+| `wayloop init` | The changes that create the structure of a project and its ledger | [wayloop init](init.md) |
 
 A command of several words, such as `config show`, is named by its words, its identifier
 `config_show` split at the underscores; the identifier written as one word names no command.
@@ -31,7 +33,7 @@ line on standard error, and exits with code 2:
 
 ```console
 $ cargo run -q -p wayloop-cli 2>&1 >/dev/null
-wayloop: No command was given. Commands: config show, steps, validate, version, each with [--input <file|->] [--command-version <n>] [--set <section>.<key>=<value>]...; validate also [<path>...] [--base <ref>] without --input.
+wayloop: No command was given. Commands: config show, init, steps, validate, version, each with [--input <file|->] [--command-version <n>] [--dry-run] [--set <section>.<key>=<value>]...; validate also [<path>...] [--base <ref>] without --input; init also --run-by <handle> without --input.
 ```
 
 When standard output cannot be written, for example because the reading end of a pipe is

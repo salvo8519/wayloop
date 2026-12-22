@@ -14,6 +14,18 @@ pub fn plus_minutes(at: &Timestamp, minutes: u64) -> Option<Timestamp> {
     Timestamp::parse(&text)
 }
 
+/// The instant `seconds` after `1970-01-01T00:00:00Z`, the epoch of the clock of the platform,
+/// in the form of a timestamp: the one conversion of a time read by the runtime from its clock
+/// (SPEC-0003, Clock times); none past the last instant of the form.
+#[must_use]
+pub fn from_unix_seconds(seconds: u64) -> Option<Timestamp> {
+    let epoch = seconds_of(UNIX_EPOCH)?;
+    Timestamp::parse(&text_of(epoch.checked_add(seconds)?)?)
+}
+
+/// The epoch of the clock of the platform.
+const UNIX_EPOCH: &str = "1970-01-01T00:00:00Z";
+
 /// The number of `digits` of `text` at `from`, in decimal.
 fn number(text: &str, from: usize, digits: usize) -> Option<u64> {
     text.get(from..from.checked_add(digits)?)?.parse().ok()

@@ -7,7 +7,8 @@
 //! this crate, and every channel calls it, with the input as a value, as JSON text or as an
 //! input it could not read ([`Input`]). Its commands are the
 //! entries of the registry of `wayloop-schemas` ([`Command`]): [`Command::Validate`], which
-//! validates artifacts against their schemas ([`artifacts`]), [`Command::ConfigShow`], which
+//! validates artifacts against their schemas ([`artifacts`]), [`Command::Init`], which decides
+//! the structure of a project and its genesis ([`init`]), [`Command::ConfigShow`], which
 //! resolves the configuration ([`config`]), [`Command::Version`] and [`Command::Steps`].
 //! `wayloop-runtime` executes the work this crate decides (ADR 0006).
 //!
@@ -44,6 +45,7 @@ pub mod canonical;
 pub mod command;
 pub mod config;
 pub mod envelope;
+pub mod init;
 pub mod ledger;
 mod naming;
 mod policy;
@@ -64,9 +66,9 @@ pub use command::{COMMAND_INPUT, CURRENT_COMMAND_VERSION, Command, Context, pars
 pub use envelope::envelope_json;
 pub use naming::unicode::is_default_ignorable;
 pub use wayloop_schemas::{
-    Check, Code, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, Envelope, Error,
-    ErrorReport, ExitCode, Found, FoundCode, INPUT_UNREADABLE, INTERNAL_ERROR, IssueStep, Meta,
-    NotDone, NotDoneReason, Outcome, Pointer, Reason, Related, Source, USAGE,
+    Check, Code, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, ENVIRONMENT,
+    Envelope, Error, ErrorReport, ExitCode, Found, FoundCode, INPUT_UNREADABLE, INTERNAL_ERROR,
+    IssueStep, Meta, NotDone, NotDoneReason, Outcome, Pointer, Reason, Related, Source, USAGE,
 };
 
 /// The input of a command as a channel has it (plan of SPEC-0004, D6): the canonical input as a
@@ -135,7 +137,10 @@ pub fn run(
         version,
         defaults,
         mut warnings,
+        configuration,
     } = admitted;
+    let configuration = configuration.as_ref();
+    let project_file = config::has_project_file(layers);
     let (outcome, diagnostics, meta) = match input {
         Input::Unreadable(reason) => {
             let meta = envelope::meta_of_bytes(version, b"", context.dry_run(), defaults);
@@ -146,9 +151,15 @@ pub fn run(
                 let meta = envelope::meta_of_bytes(version, text, context.dry_run(), defaults);
                 (reported(*report), Diagnostics::default(), meta)
             }
-            Ok(value) => ran_on(command, version, &value, *context, defaults),
+            Ok(value) => {
+                let configured = (configuration, project_file);
+                ran_on(command, version, &value, *context, defaults, configured)
+            }
         },
-        Input::Value(value) => ran_on(command, version, value, *context, defaults),
+        Input::Value(value) => {
+            let configured = (configuration, project_file);
+            ran_on(command, version, value, *context, defaults, configured)
+        }
     };
     let diagnostics = if warnings.is_empty() {
         diagnostics
@@ -191,13 +202,15 @@ fn stopped_before_input(
 /// input beyond the bounds of an input is refused before any check (#416); otherwise the
 /// defaults of the input itself, `defaults`, come first, then those of the command, for
 /// `validate` those of its documents, in the order of the documents, then in the byte order of
-/// their pointers.
+/// their pointers. `configuration` is the effective configuration of the layers, none for
+/// `config show`, with whether they hold a project file.
 fn ran_on(
     command: Command,
     version: NonZeroU32,
     input: &Value,
     context: Context,
     mut defaults: Vec<DefaultApplied>,
+    (configuration, project_file): (Option<&wayloop_schemas::commands::ConfigShowData>, bool),
 ) -> (Outcome<Value>, Diagnostics, Meta) {
     let (outcome, diagnostics) = if let Some(beyond) = command::bounds::beyond_bounds(input) {
         (
@@ -205,7 +218,8 @@ fn ran_on(
             Diagnostics::default(),
         )
     } else {
-        let (outcome, diagnostics, of_command) = command::ran(command, version, input);
+        let (outcome, diagnostics, of_command) =
+            command::ran(command, version, input, configuration, project_file);
         defaults.extend(of_command);
         (outcome, diagnostics)
     };
@@ -291,13 +305,13 @@ fn is_failure(report: &ErrorReport) -> bool {
     report.first().reason() == Reason::Internal
 }
 
-/// The outcome `report` tells: a failure of the engine when it is one, an input that could not
-/// be read from the environment ([`INPUT_UNREADABLE`], exit code 3) when it is one, a refusal of
-/// the input otherwise; a report that mixes them is itself a failure.
+/// The outcome `report` tells: a failure of the engine when it is one, an error of the
+/// environment (a code of the one table [`ENVIRONMENT`], exit code 3) when it is one, a refusal
+/// of the input otherwise; a report that mixes them is itself a failure.
 pub(crate) fn reported(report: ErrorReport) -> Outcome<Value> {
     let outcome = if is_failure(&report) {
         Outcome::failed(report)
-    } else if report.first().code() == &INPUT_UNREADABLE {
+    } else if ENVIRONMENT.contains(&report.first().code()) {
         Outcome::environment(report)
     } else {
         Outcome::refused(report)
@@ -332,6 +346,21 @@ pub fn usage_error(command: &str, detail: &str) -> Envelope<Value> {
     let error = Error::new(USAGE, detail, Pointer::root(), Reason::Syntax);
     let outcome = Outcome::unusable(ErrorReport::single(error));
     stopped(command, outcome)
+}
+
+/// The envelope of a command whose result `envelope` the runtime could not apply, or whose
+/// environment refused it after the engine decided, for `report`: the storage of a file or of
+/// the ledger failed, or the ledger that exists cannot be read (#5). It keeps the command, the
+/// meta and the warnings of `envelope`, and gives the outcome of `report` in place of its data,
+/// with the exit code of its codes (R23), so that no change is reported as applied.
+#[must_use]
+pub fn not_applied(envelope: &Envelope<Value>, report: ErrorReport) -> Envelope<Value> {
+    Envelope::new(
+        envelope.command(),
+        reported(report),
+        envelope.diagnostics().clone(),
+        envelope.meta().clone(),
+    )
 }
 
 /// The envelope of a command stopped before it ran, with no input received, or a failure when

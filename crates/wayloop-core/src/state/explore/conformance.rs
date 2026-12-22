@@ -672,17 +672,18 @@ fn facts(v: &IssueView) -> impl PartialEq + std::fmt::Debug {
 fn base(configuration: &super::search::Configuration) -> Ledger {
     use super::super::decide::tests::{configuration as with_limits, items, ledger_of};
     let mut c = with_limits(&[]);
+    let policy = c.policy.get_or_insert_default();
     if configuration.gates == 0 {
-        c.policy.waived_gates = Some(Vec::new());
+        policy.waived_gates = Some(Vec::new());
     }
-    if let Some(area) = c.policy.areas.first_mut() {
+    if let Some(area) = policy.areas.iter_mut().flatten().next() {
         area.tier = configuration.tier;
     }
     if configuration.checks {
-        c.policy.required_checks = vec![
+        policy.required_checks = Some(vec![
             wayloop_schemas::value::ToolName::new("docs"),
             wayloop_schemas::value::ToolName::new("rust"),
-        ];
+        ]);
     }
     ledger_of(&c, &items())
 }

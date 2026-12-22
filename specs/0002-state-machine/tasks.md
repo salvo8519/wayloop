@@ -212,6 +212,15 @@ request of each task (plan rule 8; #471).
   - Shared with SPEC-0004 T2 (plan of SPEC-0004, D7): the table of the defaults and minimums of
     the limits and budgets is one table of the core; whichever of this task and SPEC-0004 T2
     lands first defines it, and the other imports it, never writing its own.
+  - One type of the configuration (review of #56, plan of SPEC-0004 D7; done by SPEC-0001 T20,
+    #5, 2026-12-22): `genesis` takes `wayloop_schemas::config::Configuration`, the type of
+    `wayloop.toml`, with the person who runs `wayloop init` as a separate argument, `run_by`; the
+    type of the same name of the core, with its `PolicyConfiguration`, is removed, and the policy
+    checks of R52 read `PolicySection`. The pointers of a refusal are written from the root of
+    that type, so that the name of the project is at `/project/name`, the pointer of its key. A
+    limit or a budget below its minimum cannot be held by the type, whose members are positive
+    integers: the resolution of the configuration refuses it with `limit_range` at class 2 of
+    SPEC-0004 R40, before `genesis` runs, and the tests of `init` check it.
   - Moved to T6b (#48, decided by the orchestrator on 2026-12-19, approved by the maintainer on 2026-12-20): the lenses that R8 and R11 require by tier for `lens_not_expected`, and the verification reserve of a dispatch of `review` (R29, AC79), with the review rows.
   - Done on the branch of #48 (T6a), 2026-12-20: the conformance test runs on the worlds of the breadth-first search of the explorer under the 32 configurations, to depth 8 (145,184 worlds, 1,435,120 inputs compared, 34.5 seconds in a release build); the claims of a task without a coverage unit, which R73 refuses and the model accepts, are compared with R73 (each refused with `entry_checklist_incomplete`) until #485 models the loss of the units after the claim. The work exceeded size M.
   - Size: M. Maintainer (crates).

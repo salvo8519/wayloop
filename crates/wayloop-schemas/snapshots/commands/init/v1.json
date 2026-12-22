@@ -1,0 +1,80 @@
+{
+  "$defs": {
+    "FoundFile": {
+      "additionalProperties": false,
+      "description": "A file of the structure that exists, as the channel found it.",
+      "properties": {
+        "path": {
+          "description": "The path of the file, relative to the root of the project: one of the files of the structure.",
+          "format": "project-path",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The SHA-256 of its bytes; absent when the channel did not hash it: the path is not a regular file, is reached through a symbolic link, cannot be read, or is larger than the bound of a stored file. Such a file is kept, never written.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "LedgerFound": {
+      "description": "Whether the channel found a ledger under the folder `wayloop` of the git common directory, one that it loaded and verified (#5, decided by the maintainer on 2026-12-22).\n\n- `absent`: No segment of a ledger exists: `init` creates the ledger.\n- `present`: A ledger exists and was loaded: `init` records nothing in it.",
+      "enum": [
+        "absent",
+        "present"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://salvo8519.github.io/wayloop/schemas/commands/init/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The input of `init`, version 1.",
+  "properties": {
+    "at": {
+      "description": "The time of the genesis events, read by the channel from its clock, in whole seconds of UTC.",
+      "format": "timestamp",
+      "type": "string"
+    },
+    "found": {
+      "description": "The files of the structure that exist, each once; absent or empty: none exists.",
+      "items": {
+        "$ref": "#/$defs/FoundFile"
+      },
+      "type": "array"
+    },
+    "ledger": {
+      "$ref": "#/$defs/LedgerFound",
+      "description": "Whether a ledger exists."
+    },
+    "ledger_id": {
+      "description": "The identifier of the ledger to create, a UUID chosen by the channel.",
+      "format": "uuid",
+      "maxLength": 36,
+      "minLength": 36,
+      "type": "string"
+    },
+    "root_name": {
+      "description": "The name of the folder at the root of the project, from which `init` deduces the name of the project when it writes the guide project file; absent: the name is left to fill.",
+      "type": "string"
+    },
+    "run_by": {
+      "description": "The tracker handle of the person who runs the command, the approver of the first revision of the configuration (SPEC-0002 R53).",
+      "format": "tracker-handle",
+      "type": "string"
+    }
+  },
+  "required": [
+    "run_by",
+    "ledger_id",
+    "at",
+    "ledger"
+  ],
+  "title": "InitInput",
+  "type": "object"
+}

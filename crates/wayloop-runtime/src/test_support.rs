@@ -108,6 +108,24 @@ impl TempProject {
     }
 }
 
+/// A project file that `wayloop init` accepts: the approvers, the name of the project, every
+/// token budget and the checks of `verify` (SPEC-0002 R53, R78), shared by the tests of `init`
+/// of every crate.
+pub const FILLED_PROJECT_FILE: &str = "approvers = [\"@maintainer\"]\n\n[project]\nname = \
+     \"demo\"\n\n[budgets]\ncouncil = 1000000\nplanning = 1000000\nsprint = 1000000\n\
+     milestone = 1000000\nissue = 1000000\n\n[policy]\nverify_checks = [\"rust\"]\n";
+
+impl TempProject {
+    /// A git repository named `name` that holds `files` and nothing else, for the tests of
+    /// `wayloop init`.
+    #[must_use]
+    pub fn repository(name: &str, files: &[(&str, &[u8])]) -> Self {
+        let project = Self::new(name, files);
+        project.git(&["init", "-q"]);
+        project
+    }
+}
+
 impl Drop for TempProject {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);

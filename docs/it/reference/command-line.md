@@ -1,6 +1,6 @@
 ---
 source: reference/command-line.md
-source_hash: cf780e65e070
+source_hash: 1d46853ab8d1
 ---
 # La riga di comando
 
@@ -14,6 +14,7 @@ scrive. Non decide nulla da sé
 ```console
 $ wayloop <command words> [--input <file|->] [--command-version <n>] [--dry-run] [--set <section>.<key>=<value>]...
 $ wayloop validate [<path>...] [--base <ref>] [--command-version <n>] [--dry-run] [--set <section>.<key>=<value>]...
+$ wayloop init [--run-by <handle>] [--command-version <n>] [--dry-run] [--set <section>.<key>=<value>]...
 $ wayloop --version
 ```
 
@@ -24,12 +25,14 @@ Un comando si nomina con le sue parole, il suo identificativo diviso ai trattini
 | --- | --- |
 | `--input <file\|->` | L'input canonico del comando in JSON, da un file o dallo standard input (`-`). Un file nominato qui può essere un collegamento simbolico, che viene seguito |
 | `--command-version <n>` | La versione del comando da eseguire, da 1; senza, viene eseguita la versione corrente ed è elencata in `meta.defaults_applied` |
-| `--dry-run` | Non applica alcuna modifica, con `meta.dry_run` a true; un comando che non modifica nulla, come ogni comando del [riferimento](index.md), viene eseguito come sempre |
+| `--dry-run` | Non applica alcuna modifica, con `meta.dry_run` a true, ed elenca in `data.changes` le modifiche che il comando farebbe (`init`); un comando che non modifica nulla viene eseguito come sempre |
 | `--set <section>.<key>=<value>` | Una chiave della configurazione per questa chiamata, un livello sopra l'ambiente; una volta per chiave ([Configurazione](configuration.md#flag)) |
 | `--base <ref>`, `<path>...` | Solo `validate`, senza `--input` ([wayloop validate](validate.md)) |
+| `--run-by <handle>` | Solo `init`, senza `--input`: l'handle del tracker della persona che lo esegue ([wayloop init](init.md)) |
 
-`--input`, `--command-version` e `--dry-run` si danno al massimo una volta. Senza `--input`, `validate` legge
-gli artefatti del progetto, `config show` invia come input i livelli della configurazione, e ogni
+`--input`, `--command-version`, `--dry-run` e `--run-by` si danno al massimo una volta. Senza
+`--input`, `validate` legge gli artefatti del progetto, `init` legge ciò che esiste della sua
+struttura e del suo ledger, `config show` invia come input i livelli della configurazione, e ogni
 altro comando invia l'oggetto vuoto.
 
 ## Il contesto

@@ -34,6 +34,10 @@
 //! file that cannot be read (exit code 3) also print an envelope, built by the core; the
 //! message for a person, with the path, goes to standard error.
 //!
+//! `wayloop init [--run-by <handle>]` gathers what exists of the structure of the project and of
+//! its ledger, with the time of the clock and the random bytes of a new ledger identifier, as the
+//! input of `init`, and applies the plan of the core when the envelope succeeds (module `init`).
+//!
 //! No path panics: `println!` would panic when standard output is closed, so the output is
 //! written with `writeln!` and every failure becomes an exit code of ADR 0009 C7, read from the
 //! one table of the numbers, `wayloop_core::ExitCode::code`.
@@ -61,6 +65,8 @@ use wayloop_runtime::config::{Gathered, UserPlace, gather, is_configuration_vari
 use wayloop_runtime::project::{self, LoadError};
 use wayloop_runtime::regular::{FinalLink, open_regular};
 
+mod init;
+
 /// The alias of `wayloop version` (SPEC-0004 Q2).
 const VERSION_FLAG: &str = "--version";
 
@@ -78,6 +84,11 @@ const COMMAND_OPTIONS: &str = "The options are --input <file|->, --command-versi
      --dry-run, each once, and --set <section>.<key>=<value>, once per key; config show takes \
      --set without --input.";
 
+/// The options of `init`, for a person.
+const INIT_OPTIONS: &str = "The options are --run-by <handle>, --input <file|->, \
+     --command-version <n> and --dry-run, each once, and --set <section>.<key>=<value>, once per \
+     key; --run-by without --input.";
+
 /// The usage error of a `--set` without `=` (R39).
 const SET_WITHOUT_VALUE: &str = "--set takes <section>.<key>=<value>, with =.";
 
@@ -90,7 +101,7 @@ fn usage_line() -> String {
         .collect();
     format!(
         "Commands: {}, each with {OPTIONS}; validate also [<path>...] [--base <ref>] without \
-         --input.",
+         --input; init also --run-by <handle> without --input.",
         commands.join(", ")
     )
 }
@@ -135,6 +146,10 @@ struct World {
     /// Whether standard input is an interactive terminal: the channel is then a person's
     /// (SPEC-0004 R19), passed as `person_terminal` in the context.
     terminal: bool,
+    /// The clock, in seconds since 1970, read by `init` for the time of the genesis events.
+    clock: fn() -> Option<u64>,
+    /// The random bytes of the identifier of a new ledger, read by `init`.
+    random: fn() -> io::Result<[u8; 16]>,
 }
 
 impl World {
@@ -155,6 +170,8 @@ impl World {
                 .filter(|(name, _)| is_configuration_variable(name))
                 .collect(),
             terminal: io::stdin().is_terminal(),
+            clock: wayloop_runtime::init::unix_seconds,
+            random: wayloop_runtime::init::random_bytes,
         }
     }
 }
@@ -250,6 +267,9 @@ fn run(
         layers: &gathered.layers,
         notes: &gathered.notes,
     };
+    if command == Command::Init {
+        return init::run(&at, world, (options.input, options.run_by), stdin, out);
+    }
     match options.input {
         Some(path) => from_input(&at, path, stdin, out),
         None if options.project => from_project(&at, &options.paths, options.reference, out),
@@ -316,6 +336,8 @@ struct Options<'a> {
     context: Context,
     /// The values of `--set`, in the order given.
     flags: Vec<Flag>,
+    /// The tracker handle of `--run-by`, for `init` only: the person who runs it.
+    run_by: Option<&'a str>,
 }
 
 impl<'a> Options<'a> {
@@ -325,10 +347,10 @@ impl<'a> Options<'a> {
     /// paths belong to `validate` only. A key given twice in `--set` is the engine's to refuse
     /// (R39).
     fn parse(command: Command, args: &'a [String]) -> Result<Self, &'static str> {
-        let (project, refused) = if command == Command::Validate {
-            (true, VALIDATE_OPTIONS)
-        } else {
-            (false, COMMAND_OPTIONS)
+        let (project, refused) = match command {
+            Command::Validate => (true, VALIDATE_OPTIONS),
+            Command::Init => (false, INIT_OPTIONS),
+            _ => (false, COMMAND_OPTIONS),
         };
         let mut options = Options {
             project,
@@ -337,6 +359,7 @@ impl<'a> Options<'a> {
             paths: Vec::new(),
             context: Context::default(),
             flags: Vec::new(),
+            run_by: None,
         };
         let (mut version_given, mut dry_run_given) = (false, false);
         let mut args = args.iter();
@@ -347,6 +370,9 @@ impl<'a> Options<'a> {
                 }
                 "--base" if options.project && options.reference.is_none() => {
                     options.reference = Some(args.next().ok_or(refused)?.as_str());
+                }
+                "--run-by" if command == Command::Init && options.run_by.is_none() => {
+                    options.run_by = Some(args.next().ok_or(refused)?.as_str());
                 }
                 "--command-version" if !version_given => {
                     let version = args
@@ -373,7 +399,9 @@ impl<'a> Options<'a> {
                 _ => return Err(refused),
             }
         }
-        if options.input.is_some() && (!options.paths.is_empty() || options.reference.is_some()) {
+        let gathered =
+            !options.paths.is_empty() || options.reference.is_some() || options.run_by.is_some();
+        if options.input.is_some() && gathered {
             return Err(refused);
         }
         if command == Command::ConfigShow && options.input.is_some() && !options.flags.is_empty() {
@@ -390,27 +418,33 @@ fn from_input(
     stdin: &mut impl Read,
     out: &mut impl Write,
 ) -> Result<Ran, Failure> {
-    // One byte beyond the bound of the core, which then refuses the input (#416).
-    let limit = u64::try_from(MAX_INPUT_BYTES)
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    let mut bytes = Vec::new();
-    let read = if path == "-" {
-        stdin.take(limit).read_to_end(&mut bytes).map(|_| ())
-    } else {
-        // A file a person names may be a link: it is followed.
-        open_regular(Path::new(path), FinalLink::Follow)
-            .and_then(|file| file.take(limit).read_to_end(&mut bytes).map(|_| ()))
-    };
-    if let Err(error) = read {
-        return unreadable(
+    match read_input(path, stdin) {
+        Ok(bytes) => at.print_run(Input::Text(&bytes), out, None),
+        Err(error) => unreadable(
             at,
             &error,
             format!("cannot read the input {path}: {error}"),
             out,
-        );
+        ),
     }
-    at.print_run(Input::Text(&bytes), out, None)
+}
+
+/// The bytes of the canonical input in the file `path`, or in `stdin` for `-`, read to one byte
+/// beyond the bound of the core, which then refuses the input (#416).
+fn read_input(path: &str, stdin: &mut impl Read) -> io::Result<Vec<u8>> {
+    let limit = u64::try_from(MAX_INPUT_BYTES)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let mut bytes = Vec::new();
+    if path == "-" {
+        stdin.take(limit).read_to_end(&mut bytes)?;
+    } else {
+        // A file a person names may be a link: it is followed.
+        open_regular(Path::new(path), FinalLink::Follow)?
+            .take(limit)
+            .read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
 }
 
 /// Validates the stored artifacts of the project in the current folder: those at the
@@ -533,6 +567,8 @@ mod tests {
             user: UserPlace::At(PathBuf::from("/nonexistent/wayloop/config.toml")),
             variables: Vec::new(),
             terminal: false,
+            clock: || Some(1_800_000_000),
+            random: || Ok([0x5a; 16]),
         }
     }
 

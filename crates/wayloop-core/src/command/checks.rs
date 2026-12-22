@@ -15,6 +15,7 @@
 
 use core::num::NonZeroU32;
 
+use wayloop_schemas::commands::ConfigShowData;
 use wayloop_schemas::contract::CommandEntry;
 
 use super::{COMMAND_INPUT, CURRENT_COMMAND_VERSION, Context};
@@ -52,6 +53,9 @@ pub(crate) struct Admitted {
     pub(crate) defaults: Vec<DefaultApplied>,
     /// The warnings of the layers of the configuration, in the order found.
     pub(crate) warnings: Vec<Error>,
+    /// The effective configuration of the layers; none for `config show`, whose layers are its
+    /// input.
+    pub(crate) configuration: Option<ConfigShowData>,
 }
 
 /// Why a command stopped at one of the classes 1 to 4.
@@ -96,12 +100,12 @@ pub(crate) fn admitted(
             report,
         })
     };
-    let (warnings, read_only_of_layers) = match layering {
-        Layering::AsInput => (Vec::new(), false),
+    let (warnings, read_only_of_layers, configuration) = match layering {
+        Layering::AsInput => (Vec::new(), false, None),
         Layering::IgnoresRefusedUserFile | Layering::Strict => {
             let ignores = layering == Layering::IgnoresRefusedUserFile;
             match config::checked(layers, ignores) {
-                Ok(checked) => (checked.warnings, checked.read_only),
+                Ok(checked) => (checked.warnings, checked.read_only, Some(checked.data)),
                 Err(refusal) => return Err(refused(refusal.warnings, refusal.report)),
             }
         }
@@ -113,6 +117,7 @@ pub(crate) fn admitted(
         version,
         defaults,
         warnings,
+        configuration,
     })
 }
 
@@ -455,7 +460,15 @@ mod tests {
     fn a_dry_run_of_a_command_that_changes_nothing_gives_its_data() {
         // R26: the command runs as usual, with `meta.dry_run` true; nothing reads state, so
         // `meta.revision` is absent (R12).
-        for command in crate::Command::ALL {
+        let changing = crate::Command::ALL
+            .into_iter()
+            .filter(|c| !c.entry().changes_nothing());
+        assert_eq!(changing.collect::<Vec<_>>(), [crate::Command::Init]);
+        // `init` changes files and the ledger: its dry run is in the tests of `init`.
+        for command in crate::Command::ALL
+            .into_iter()
+            .filter(|c| c.entry().changes_nothing())
+        {
             let context = Context::default().with_dry_run(true);
             let input = match command {
                 crate::Command::Validate => json!({"documents": []}),

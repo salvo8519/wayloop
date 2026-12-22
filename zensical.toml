@@ -38,6 +38,7 @@ nav = [
     "reference/configuration.md",
     "reference/validate.md",
     "reference/config-show.md",
+    "reference/init.md",
     "reference/version.md",
     "reference/errors.md",
   ] },

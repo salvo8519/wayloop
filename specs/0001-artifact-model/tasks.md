@@ -186,7 +186,7 @@ Prerequisites outside this specification:
   - Depends on: T14, T15, #229.
   - Size: S. Small tier (CI).
 
-- [ ] **T20 Create the project structure with wayloop init**
+- [x] **T20 Create the project structure with wayloop init**
   - Covers: SPEC-0001 Where artifacts live (folders under `plan/`); #5 as scoped by D8; the
     registry entry of `init` (SPEC-0004 R19, section Commands); SPEC-0004 AC5, and AC23, AC24
     and AC34 for `init`. Issue: closes #5.
@@ -197,21 +197,65 @@ Prerequisites outside this specification:
     configuration, read-only mode, `person_only`, the dry run); SPEC-0002 T6a (`genesis`) and
     #50 (the writer), since `init` records the first `limits_set` and `policy_set` (SPEC-0002
     R53, AC53; SPEC-0004 plan, PQ8; #54, decided by the maintainer on 2026-12-13).
-  - Open question for this task (#50, left to #5 by the maintainer on 2026-12-20): what `init`
-    does when a ledger exists. The writer of #50 writes the genesis event only when no segment
-    exists and otherwise returns `Created::Exists` with nothing written. Options: (a) refuse
-    with a new code, such as `ledger_exists`, exit code 3; (b) succeed with nothing changed,
-    the data saying that the ledger exists, after the ledger is loaded, so that a broken or
-    unsupported ledger is still reported with its own code; (c) succeed only when the existing
-    genesis event names the same project, and refuse otherwise. Recommended: (b), since the
-    tests of this task already ask that a second run change nothing, and a run of `init` in a
-    second clone or after an interruption must not stop the loop; it adds no code.
+  - A ledger that exists (#50, left to #5 by the maintainer on 2026-12-20): option (b), `init`
+    succeeds with nothing changed in the ledger, the data saying that the ledger exists
+    (`ledger_exists`), after the ledger is loaded, so that a broken or unsupported ledger is
+    still reported with its own code; a second run changes nothing; no code is added (#5,
+    decided by the maintainer on 2026-12-22). The options were (a) refuse with a new code,
+    `ledger_exists`, and (c) succeed only when the genesis event names the same project.
+  - Done on the branch of #5, 2026-12-22: the input of `init` v1 is what the channel finds and
+    chooses (`run_by`, `ledger_id`, `at`, `ledger` and `found`), and its data the changes of the
+    run (`changes`, `PlannedChange` of SPEC-0004 R26) with `ledger_exists`; the warning
+    `init_conflict` of Q1 (reason `conflict`, at `/found/<i>`) is added to SPEC-0004, section
+    Errors. The one writer writes the three genesis events in the first segment by one rename,
+    so that no ledger holds `ledger_created` without its configuration (SPEC-0003 R63).
+  - Questions of this task (#5, 2026-12-22), answered by the maintainer on 2026-12-22:
+    - T20-Q1. An empty repository, without `wayloop.toml`: `init` writes a guide
+      `wayloop.toml` and nothing else, no other file and no ledger, with what the core deduces
+      (`approvers` holding the handle of `run_by`; `project.name`, the slug of the name of the
+      root folder by the one slug rule of the names of a checkout, when it is a valid project
+      name) and, as comments marked to fill, every token budget and `policy.verify_checks`,
+      whose names are the project's own; it never chooses a budget. The data member `to_fill`
+      lists the keys still to fill, and the run exits with code 0; a second run before they
+      are filled is refused with the codes of the missing members (`budget_missing`,
+      `verify_checks_empty`, and `project_name_invalid` when the name is left), and after they
+      are filled `init` creates the project. The decision is in the core
+      (`wayloop_core::init::guide`), the text in one embedded file,
+      `crates/wayloop-core/templates/init/wayloop.toml` (#5, decided by the maintainer on
+      2026-12-22). The tests of this task read "an empty folder" as an empty repository: the
+      guide first, then the project once it is filled.
+    - T20-Q2. Who `run_by` is: the member `run_by` of the input, given on the command line by
+      `--run-by <handle>` and refused at `/run_by` when absent; the account that the tracker
+      adapter authenticates (SPEC-0005) may give it once SPEC-0005 delivers it (#5, decided by
+      the maintainer on 2026-12-22). The first of `approvers` was rejected: it records an
+      approval the person did not give.
+    - T20-Q3. The order of R40 for the ledger of `init`: until T7 of SPEC-0004 (#57) adds the
+      ledger argument of D6, the channel passes `ledger` in the input and a ledger that does not
+      load replaces the data of a run the core accepted, so a refusal of `genesis` (class 10)
+      comes before a broken ledger (class 7). A temporary deviation, recorded in SPEC-0004 R40
+      (#5, decided by the maintainer on 2026-12-22).
+    - T20-Q4. A file of the structure that cannot be written: `storage_failed`, exit code 3,
+      with the operation of the file system of the project and the path in `message` (#5,
+      decided by the maintainer on 2026-12-22).
+    - T20-Q5. `init` checks the configuration with `genesis` on every run, a ledger existing or
+      not, so that it accepts the same configurations on every run (#5, decided by the
+      maintainer on 2026-12-22).
+    - T20-Q6. When a ledger exists, a missing file of the structure is still created, so that a
+      run after an interruption completes the structure (#5, decided by the maintainer on
+      2026-12-22).
+    - T20-Q7. `wayloop init --input` applies the run as for a gathered input; when `ledger` or
+      `found` of the input contradicts the disk, the run is refused with `command_input`,
+      reason `conflict`, at `/ledger` or `/found`, before anything is written (#5, decided by
+      the maintainer on 2026-12-22).
+  - Found on the way and filed: the codes of a broken or unsupported ledger exit with code 1,
+    not 3, since the table of exit code 3 does not list them (#500); `init` reports them with
+    exit code 1 until it is fixed.
   - One type of the configuration (review of #56, 2026-12-20; SPEC-0004 plan D7): `genesis`
-    takes its own `state::config::Configuration`, a type of the same name as
+    took its own `state::config::Configuration`, a type of the same name as
     `wayloop_schemas::config::Configuration`, the type of `wayloop.toml` that SPEC-0004 T2
-    defined. When `init` reads `wayloop.toml` it passes that one type to `genesis`, with the
-    person who runs the command, and the type of the core is removed; the change touches
-    `genesis`, its tests and SPEC-0002 T6a, too large for #56.
+    defined. `init` passes that one type to `genesis`, with the person who runs the command,
+    and the type of the core is removed; the change touches `genesis`, its tests and SPEC-0002
+    T6a, too large for #56. Done in this task, in its own commit (#5, 2026-12-22).
   - Size: M. Maintainer (crates, contract change).
 
 - [x] **T21 [P] Document the artifact model**

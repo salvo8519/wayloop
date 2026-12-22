@@ -1,6 +1,10 @@
-//! The configuration of `wayloop init` and its decision, `genesis` (SPEC-0002 R44, R52, R53,
-//! R65, R78; sections The functions of the core, Configuration in the state, Names of a checkout,
+//! The decision of `wayloop init` on its configuration, `genesis` (SPEC-0002 R44, R52, R53, R65,
+//! R78; sections The functions of the core, Configuration in the state, Names of a checkout,
 //! Limits and budgets, Autonomy profiles; SPEC-0003 R37; task T6a).
+//!
+//! `genesis` takes the one type of the configuration, [`Configuration`] of `wayloop-schemas`,
+//! the type of `wayloop.toml`, with the person who runs the command (review of #56; plan of
+//! SPEC-0004, D7; #5): the configuration has no second type in the core.
 //!
 //! The defaults and minimums of the limits and budgets are one table of the core, [`LimitKey`],
 //! [`BudgetKey`] and [`LedgerBudgetKey`]; SPEC-0004 T2 imports it and writes none of its own
@@ -13,9 +17,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
+use wayloop_schemas::config::{Configuration, PolicySection};
 use wayloop_schemas::event::kinds::{Canonicalization, HashAlgorithm, LedgerCreated};
 use wayloop_schemas::event::machine::{
-    GateOverride, LimitsSet, PathTier, PolicyArea, PolicyRules, PolicySet, TierSkip,
+    GateOverride, LimitsSet, PolicyArea, PolicyRules, PolicySet,
 };
 use wayloop_schemas::event::values::{FormatVersion, SortedSet};
 use wayloop_schemas::event::{Actor, ActorKind, Cause, Event, EventPayload, Payload};
@@ -23,7 +28,7 @@ use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::state::{AutonomyProfile, GateKind, RiskTier};
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::{
-    ActorId, EngineVersion, LedgerId, PathPrefix, ProjectName, ToolName, TrackerHandle,
+    ActorId, EngineVersion, LedgerId, PathPrefix, ProjectName, TrackerHandle,
 };
 use wayloop_schemas::{DefaultApplied, DefaultReason, IssueStep};
 
@@ -176,93 +181,14 @@ impl LedgerBudgetKey {
     }
 }
 
-/// The policy given to `wayloop init`, before it is checked: every member as the person wrote it,
-/// a member of the autonomy absent when not given.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PolicyConfiguration {
-    /// The areas, with their paths and tiers.
-    pub areas: Vec<PolicyArea>,
-    /// The tiers of the paths that match each pattern.
-    pub path_tiers: Vec<PathTier>,
-    /// The steps skipped for each tier.
-    pub skips: Vec<TierSkip>,
-    /// The autonomy profile; absent when not given.
-    pub autonomy_profile: Option<AutonomyProfile>,
-    /// The overrides that waive gate classes; absent when not given.
-    pub waived_gates: Option<Vec<GateOverride>>,
-    /// The overrides that keep gate classes; absent when not given.
-    pub kept_gates: Option<Vec<GateOverride>>,
-    /// The prefixes of the security-sensitive paths; absent when not given.
-    pub security_sensitive_paths: Option<Vec<PathPrefix>>,
-    /// The names of the required checks.
-    pub required_checks: Vec<ToolName>,
-    /// The names of the checks of `verify`; empty when not given.
-    pub verify_checks: Vec<ToolName>,
-}
-
-/// The configuration given to `wayloop init` (R53): the values of the project file and the
-/// person who runs the command, read by the person-only command of SPEC-0003, which reads the
-/// file and the clock (section The functions of the core).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Configuration {
-    /// The person who runs `wayloop init`, the approver of the first revision.
-    pub run_by: TrackerHandle,
-    /// The key `project.name`; absent when not given.
-    pub project_name: Option<String>,
-    /// The approvers, as given.
-    pub approvers: Vec<TrackerHandle>,
-    /// The limits given; a limit not given takes its default.
-    pub limits: BTreeMap<LimitKey, u64>,
-    /// The token budgets given, in provider tokens.
-    pub budgets: BTreeMap<BudgetKey, u64>,
-    /// The budgets of the ledger given, in size tokens.
-    pub ledger_budgets: BTreeMap<LedgerBudgetKey, u64>,
-    /// The policy.
-    pub policy: PolicyConfiguration,
-}
-
-impl Configuration {
-    /// The canonical JSON form of the configuration, whose SHA-256 is the `input_hash` of every
-    /// event of `genesis` (R3), and from whose root every pointer of a refusal is written.
-    #[must_use]
-    pub fn document(&self) -> Value {
-        let numbers = |pairs: Vec<(&str, u64)>| -> Value {
-            Value::Object(
-                pairs
-                    .into_iter()
-                    .map(|(k, v)| (k.to_owned(), v.into()))
-                    .collect(),
-            )
-        };
-        let p = &self.policy;
-        let mut policy = json!({
-            "areas": p.areas, "path_tiers": p.path_tiers, "skips": p.skips,
-            "required_checks": p.required_checks, "verify_checks": p.verify_checks,
-        });
-        let optional = [
-            (AUTONOMY_PROFILE, json!(p.autonomy_profile)),
-            (WAIVED_GATES, json!(p.waived_gates)),
-            (KEPT_GATES, json!(p.kept_gates)),
-            (SECURITY_SENSITIVE_PATHS, json!(p.security_sensitive_paths)),
-        ];
-        for (key, value) in optional {
-            if !value.is_null() {
-                set(&mut policy, key, value);
-            }
-        }
-        let mut document = json!({
-            "run_by": self.run_by,
-            "approvers": self.approvers,
-            "limits": numbers(self.limits.iter().map(|(k, v)| (k.id(), *v)).collect()),
-            "budgets": numbers(self.budgets.iter().map(|(k, v)| (k.id(), *v)).collect()),
-            "ledger_budgets": numbers(self.ledger_budgets.iter().map(|(k, v)| (k.id(), *v)).collect()),
-            (POLICY): policy,
-        });
-        if let Some(name) = &self.project_name {
-            set(&mut document, "project_name", json!(name));
-        }
-        document
-    }
+/// The canonical JSON form of the configuration given to `wayloop init`: `configuration` with
+/// the person who runs it, `run_by`, at the root. Its SHA-256 is the `input_hash` of every event
+/// of `genesis` (R3); every pointer of a refusal is written from the root of `configuration`.
+#[must_use]
+pub fn given_document(configuration: &Configuration, run_by: &TrackerHandle) -> Value {
+    let mut document = json!(configuration);
+    set(&mut document, "run_by", json!(run_by));
+    document
 }
 
 /// What `genesis` returns: the three finished events and the defaults it applied, for
@@ -271,6 +197,9 @@ impl Configuration {
 pub struct Genesis {
     /// `ledger_created`, the first `limits_set` and the first `policy_set`, with `seq` 0 to 2.
     pub events: Vec<Event<EventPayload>>,
+    /// The drafts of the same events, without `seq`, `prev_hash` and `hash`, which the one writer
+    /// finishes and writes in the first segment of the ledger (SPEC-0003 R63).
+    pub drafts: Vec<Map<String, Value>>,
     /// The defaults applied, in the order of their pointers in the configuration.
     pub defaults_applied: Vec<DefaultApplied>,
 }
@@ -282,6 +211,21 @@ pub(crate) fn set(object: &mut Value, key: &str, value: Value) {
         members.insert(key.to_owned(), value);
     }
 }
+
+/// The members of `list`, empty when it is not given: the policy records every list.
+fn listed<T: serde::Serialize>(list: Option<&Vec<T>>) -> Value {
+    list.map_or_else(|| json!([]), |items| json!(items))
+}
+
+/// The section of the project in the configuration, and its key of the name (SPEC-0002, Names
+/// of a checkout; SPEC-0004, section Configuration).
+pub(crate) const PROJECT: &str = "project";
+/// The key of the name of the project in its section.
+pub(crate) const PROJECT_NAME: &str = "name";
+/// The section of the token budgets.
+pub(crate) const BUDGETS: &str = "budgets";
+/// The key of the checks of `verify` in the section of the policy.
+pub(crate) const VERIFY_CHECKS: &str = "verify_checks";
 
 /// The pointer `/<a>/<b>...` from the root of the configuration.
 fn at(tokens: &[&str]) -> Pointer {
@@ -431,7 +375,7 @@ fn waivable(enabled: &[AutonomyProfile], question: bool) -> Vec<Value> {
 /// of the merge tiers over the entries that passed. Pointers are written from `/policy`.
 #[must_use]
 pub fn policy_errors(
-    policy: &PolicyConfiguration,
+    policy: &PolicySection,
     profile: AutonomyProfile,
     waived: &[GateOverride],
     kept: &[GateOverride],
@@ -439,7 +383,7 @@ pub fn policy_errors(
     enabled: &[AutonomyProfile],
 ) -> Vec<Error> {
     let mut errors = Vec::new();
-    for (i, skip) in policy.skips.iter().enumerate() {
+    for (i, skip) in policy.skips.iter().flatten().enumerate() {
         for (j, step) in skip.steps.iter().enumerate() {
             if *step != IssueStep::CounterReview {
                 errors.push(
@@ -457,7 +401,9 @@ pub fn policy_errors(
             }
         }
     }
-    errors.extend(overlapping_areas(&policy.areas));
+    errors.extend(overlapping_areas(
+        policy.areas.as_deref().unwrap_or_default(),
+    ));
     let waived_at = at(&[POLICY, WAIVED_GATES]);
     let kept_at = at(&[POLICY, KEPT_GATES]);
     let passed = entry_errors(waived, kept, enabled, &mut errors);
@@ -486,11 +432,11 @@ pub fn policy_errors(
             .with_expected([PROJECT_FILE]),
         );
     }
-    if policy.verify_checks.is_empty() {
+    if policy.verify_checks.as_ref().is_none_or(Vec::is_empty) {
         errors.push(Error::new(
             wayloop_schemas::VERIFY_CHECKS_EMPTY,
             "The policy names no check for verify.",
-            at(&[POLICY, "verify_checks"]),
+            at(&[POLICY, VERIFY_CHECKS]),
             Reason::Missing,
         ));
     }
@@ -659,8 +605,8 @@ fn unordered(
 }
 
 /// The project name and its errors (section Names of a checkout; Q21, N4).
-fn project_name(given: Option<&str>) -> Result<ProjectName, Box<Error>> {
-    let pointer = at(&["project_name"]);
+pub(crate) fn project_name(given: Option<&str>) -> Result<ProjectName, Box<Error>> {
+    let pointer = at(&[PROJECT, PROJECT_NAME]);
     let Some(name) = given else {
         return Err(Box::new(Error::new(
             codes::PROJECT_NAME_INVALID,
@@ -729,8 +675,9 @@ fn settings(
     defaults: &mut Vec<DefaultApplied>,
     errors: &mut Vec<Error>,
 ) -> Value {
+    let approvers = configuration.approvers.as_deref().unwrap_or_default();
     let mut seen: BTreeMap<&TrackerHandle, usize> = BTreeMap::new();
-    for (i, handle) in configuration.approvers.iter().enumerate() {
+    for (i, handle) in approvers.iter().enumerate() {
         if let Some(first) = seen.insert(handle, i) {
             errors.push(
                 Error::new(
@@ -743,7 +690,7 @@ fn settings(
             );
         }
     }
-    if configuration.approvers.is_empty() {
+    if approvers.is_empty() {
         errors.push(Error::new(
             codes::APPROVERS_EMPTY,
             "The configuration names no approver.",
@@ -751,10 +698,15 @@ fn settings(
             Reason::Missing,
         ));
     }
+    let (given_limits, given_budgets, given_ledger) = (
+        json!(configuration.limits),
+        json!(configuration.budgets),
+        json!(configuration.ledger_budgets),
+    );
     let mut limits = Map::new();
     for key in LimitKey::ALL {
         let (default, minimum) = key.bounds();
-        let given = configuration.limits.get(&key).copied();
+        let given = given_limits.get(key.id()).and_then(Value::as_u64);
         let pointer = at(&["limits", key.id()]);
         if let Some(v) = bounded(given, Some(default), minimum, pointer, defaults, errors) {
             limits.insert(key.id().to_owned(), v.into());
@@ -763,8 +715,8 @@ fn settings(
     let mut budgets = Map::new();
     let mut missing = Vec::new();
     for key in BudgetKey::ALL {
-        let pointer = at(&["budgets", key.id()]);
-        let given = configuration.budgets.get(&key).copied();
+        let pointer = at(&[BUDGETS, key.id()]);
+        let given = given_budgets.get(key.id()).and_then(Value::as_u64);
         match bounded(given, None, BUDGET_MIN, pointer, defaults, errors) {
             Some(v) => {
                 budgets.insert(key.id().to_owned(), v.into());
@@ -777,7 +729,7 @@ fn settings(
             Error::new(
                 codes::BUDGET_MISSING,
                 "Every step kind has a token budget, and this one is not given.",
-                at(&["budgets", key.id()]),
+                at(&[BUDGETS, key.id()]),
                 Reason::Missing,
             )
             .with_expected(missing.iter().map(|k| k.id())),
@@ -787,7 +739,7 @@ fn settings(
     let mut valid: BTreeMap<LedgerBudgetKey, u64> = BTreeMap::new();
     for key in LedgerBudgetKey::ALL {
         let pointer = at(&["ledger_budgets", key.id()]);
-        let given = configuration.ledger_budgets.get(&key).copied();
+        let given = given_ledger.get(key.id()).and_then(Value::as_u64);
         let default = Some(key.default_tokens());
         let minimum = ledger_minimum(key, &valid);
         let before = errors.len();
@@ -799,9 +751,9 @@ fn settings(
         }
     }
     json!({
-        "approvers": configuration.approvers.iter().collect::<BTreeSet<_>>(),
+        "approvers": approvers.iter().collect::<BTreeSet<_>>(),
         "limits": limits,
-        "budgets": budgets,
+        (BUDGETS): budgets,
         "ledger_budgets": ledger,
     })
 }
@@ -830,7 +782,8 @@ fn policy(
     defaults: &mut Vec<DefaultApplied>,
     errors: &mut Vec<Error>,
 ) -> Value {
-    let p = &configuration.policy;
+    let p = configuration.policy.clone().unwrap_or_default();
+    let p = &p;
     let fallback = PolicyDefaults::of(enabled);
     let mut default = |key: &str, value: Value| {
         defaults.extend(DefaultApplied::new(
@@ -859,18 +812,23 @@ fn policy(
         p, profile, &waived, &kept, &sensitive, enabled,
     ));
     json!({
-        "areas": p.areas, "path_tiers": p.path_tiers, "skips": p.skips,
+        "areas": listed(p.areas.as_ref()), "path_tiers": listed(p.path_tiers.as_ref()),
+        "skips": listed(p.skips.as_ref()),
         (AUTONOMY_PROFILE): profile, (WAIVED_GATES): waived, (KEPT_GATES): kept,
         (SECURITY_SENSITIVE_PATHS): sensitive,
-        "required_checks": p.required_checks, "verify_checks": p.verify_checks,
+        "required_checks": listed(p.required_checks.as_ref()),
+        (VERIFY_CHECKS): listed(p.verify_checks.as_ref()),
     })
 }
 
 /// The decision of `wayloop init` (R53; section The functions of the core): the configuration
 /// checked in one pass (R44, R52, R53, Names of a checkout, SPEC-0003 R37), then `ledger_created`,
 /// the first `limits_set` and the first `policy_set`, finished with `seq` 0, 1 and 2, every
-/// `recorded_at` equal to `at`, each caused by the `input_hash` of the configuration (R3).
-/// `enabled` is [`ENABLED_AUTONOMY_PROFILES`] at the entry point.
+/// `recorded_at` equal to `at`, each caused by the `input_hash` of the configuration given
+/// ([`given_document`], R3). `configuration` is the effective configuration with only the keys a
+/// layer gives, so that every key it leaves out takes its default here and is listed;
+/// `run_by` is the person who runs the command, the approver of the first revision. `enabled` is
+/// [`ENABLED_AUTONOMY_PROFILES`] at the entry point.
 ///
 /// # Errors
 ///
@@ -878,13 +836,19 @@ fn policy(
 /// engine when an event it built is refused by its own contract.
 pub fn genesis(
     configuration: &Configuration,
+    run_by: &TrackerHandle,
     ledger_id: LedgerId,
     at: &Timestamp,
     enabled: &[AutonomyProfile],
 ) -> Result<Genesis, Box<ErrorReport>> {
     let mut defaults = Vec::new();
     let mut errors = Vec::new();
-    let name = project_name(configuration.project_name.as_deref());
+    let name = project_name(
+        configuration
+            .project
+            .as_ref()
+            .and_then(|p| p.name.as_deref()),
+    );
     let settings = settings(configuration, &mut defaults, &mut errors);
     let mut policy = policy(configuration, enabled, &mut defaults, &mut errors);
     let name = match name {
@@ -904,12 +868,12 @@ pub fn genesis(
     let rules: PolicyRules = read(policy)?;
     let revision = Sha256::from_digest(&sha256(canonical_json(&json!(rules)).as_bytes()));
     let input_hash = Sha256::from_digest(&sha256(
-        canonical_json(&configuration.document()).as_bytes(),
+        canonical_json(&given_document(configuration, run_by)).as_bytes(),
     ));
     let cause = Cause::Command { input_hash };
     let person = Actor {
         kind: ActorKind::Person,
-        id: ActorId::new(configuration.run_by.as_str()),
+        id: ActorId::new(run_by.as_str()),
     };
     let engine = engine_actor();
     let created = LedgerCreated {
@@ -922,12 +886,12 @@ pub fn genesis(
         previous_ledger: None,
     };
     let mut limits_set = settings;
-    set(&mut limits_set, "approved_by", json!(configuration.run_by));
+    set(&mut limits_set, "approved_by", json!(run_by));
     let limits_set: LimitsSet = read(limits_set)?;
     let policy_set = PolicySet {
         policy_revision: revision,
         rules,
-        approved_by: configuration.run_by.clone(),
+        approved_by: run_by.clone(),
         gate: None,
     };
     let drafts = vec![
@@ -935,9 +899,10 @@ pub fn genesis(
         draft::<LimitsSet>(&person, &cause, at, &limits_set),
         draft::<PolicySet>(&person, &cause, at, &policy_set),
     ];
-    let events = finished(drafts, None)?;
+    let events = finished(drafts.clone(), None)?;
     Ok(Genesis {
         events,
+        drafts,
         defaults_applied: defaults,
     })
 }
