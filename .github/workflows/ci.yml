@@ -23,8 +23,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0  # the docs impact and schema snapshot checks compare with the base
-      # The heavy Rust steps run only when the change needs them (#473); the toolchain stays,
-      # since the process tests build the command line.
+      # Three levels (ADR 0033, amendment of #510): a pull request runs the steps its change needs
+      # (outputs of the changes action) and the Rust tests without instrumentation; a push to main
+      # runs every step, with line coverage and its floor; the release runs the rest
+      # (maintenance.yml, the release skill). The toolchain stays, since the process tests build
+      # the command line.
       - id: changes
         uses: ./.github/actions/changes
       - uses: ./.github/actions/rust-toolchain
@@ -41,11 +44,6 @@ jobs:
         run: uv run python scripts/i18n.py check
       - name: Python lint, error handling, format (ruff) and types (mypy strict)
         run: uv run just python github
-      - name: Process scripts tested, line coverage in the summary (pytest-cov)
-        run: |
-          echo '### Line coverage of the process scripts' >> "$GITHUB_STEP_SUMMARY"
-          uv run pytest tests/process --cov=scripts --cov-report=term \
-            --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
       - name: Required checks reported on pull requests
         run: uv run python scripts/required_checks.py check
       - name: Agent mirrors generated from .agents
@@ -113,38 +111,57 @@ jobs:
       - name: Rust lints of each library without its test features (justfile)
         if: steps.changes.outputs.code == 'true'
         run: uv run just lib-lints
-      # The Rust tests run once, instrumented: cargo-llvm-cov 0.9.1, pinned like the other tools.
+      # On a pull request the Rust tests run once, not instrumented, documentation tests included.
+      - name: Rust tests, documentation tests included (pull request)
+        if: github.event_name == 'pull_request' && steps.changes.outputs.code == 'true'
+        run: cargo test --workspace
+      # Outside a pull request they run once, instrumented: cargo-llvm-cov 0.9.1, pinned like the
+      # other tools.
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         id: llvm-cov-install
-        if: steps.changes.outputs.code == 'true'
+        if: github.event_name != 'pull_request'
         continue-on-error: true
         timeout-minutes: 5
         with:
           tool: cargo-llvm-cov@0.9.1
           fallback: none
       - name: Build cargo-llvm-cov from crates.io (download failed)
-        if: steps.changes.outputs.code == 'true' && steps.llvm-cov-install.outcome == 'failure'
+        if: github.event_name != 'pull_request' && steps.llvm-cov-install.outcome == 'failure'
         run: cargo install --locked cargo-llvm-cov@0.9.1
       - name: Rust tests with line coverage (cargo-llvm-cov)
-        if: steps.changes.outputs.code == 'true'
+        if: github.event_name != 'pull_request'
         run: cargo llvm-cov --workspace --no-report
+      - name: Rust documentation tests (not instrumented on stable)
+        if: github.event_name != 'pull_request'
+        run: cargo test --workspace --doc
+      # The full explorer on a pull request only when it touches the state machine; always on main.
       - name: Explorer of the state machine, full enumerations and search in release mode (justfile)
-        if: steps.changes.outputs.code == 'true'
+        if: steps.changes.outputs.state == 'true'
         timeout-minutes: 10
         run: uv run just explore
-      - name: Rust documentation tests (not instrumented on stable)
-        if: steps.changes.outputs.code == 'true'
-        run: cargo test --workspace --doc
       - name: Rust API documentation, broken links refused (justfile)
         if: steps.changes.outputs.code == 'true'
         run: uv run just rustdoc
-      # The debug build of the command line interface is the one the process tests made above;
-      # the statuses are compared with origin/main (fetch-depth 0).
+      # The statuses are compared with origin/main (fetch-depth 0).
       - name: Artifacts of this repository valid (wayloop validate, justfile)
         if: steps.changes.outputs.code == 'true'
         run: uv run just validate
+      # After the Rust tests, so the command line they built serves the tests that run it. Line
+      # coverage of the scripts outside a pull request only.
+      - name: Process scripts tested, line coverage in the summary on main (pytest-cov)
+        if: steps.changes.outputs.scripts == 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            uv run pytest tests/process
+          else
+            echo '### Line coverage of the process scripts' >> "$GITHUB_STEP_SUMMARY"
+            uv run pytest tests/process --cov=scripts --cov-report=term \
+              --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
+          fi
       - name: Rust line coverage in the summary
-        if: steps.changes.outputs.code == 'true'
+        if: github.event_name != 'pull_request'
         run: |
           {
             echo '### Line coverage of the Rust crates'
@@ -153,7 +170,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Line coverage of the pure crates at or above their floor (justfile)
-        if: steps.changes.outputs.code == 'true'
+        if: github.event_name != 'pull_request'
         run: uv run just coverage-floor
 
   workflows:
@@ -207,27 +224,24 @@ jobs:
         run: cargo deny --locked --all-features check
 
   msrv:
+    # On main only (ADR 0033, amendment of #510): a pull request does not wait for it, and a
+    # failure on main opens the failure issue, whose fix comes first.
     name: Minimum supported Rust version
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - id: changes
-        uses: ./.github/actions/changes
       # rust-version of [workspace.package] in Cargo.toml; independent of rust-toolchain.toml.
       - name: Minimum supported Rust version from Cargo.toml
-        if: steps.changes.outputs.code == 'true'
         id: msrv
         run: python3 -c 'import tomllib; print("version=" + tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])' >> "$GITHUB_OUTPUT"
-      - if: steps.changes.outputs.code == 'true'
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - name: Build every crate with the minimum supported version
-        if: steps.changes.outputs.code == 'true'
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
         run: cargo check --workspace --all-targets --locked

@@ -224,3 +224,26 @@ opens its own issue labelled `maintenance`.
   pull requests and on `main`, and on macOS on demand before a release, with mutation testing
   (`maintenance.yml`, `workflow_dispatch`; the `release` skill). Pull request gates stay light;
   the stricter checks belong to the release.
+- 2026-12-22, decided by the maintainer (#510): the checks run at three levels. The required
+  gate of a pull request took about 6.5 minutes on a change of the engine (#506), more than half
+  of it in the full explorer of the state machine (209 seconds) and in the Rust tests
+  instrumented for line coverage (96 seconds).
+  1. **Pull request**, targeted at the change, about one minute for documentation and process
+     files and under 3 minutes for a change of the engine outside the state machine: format,
+     Clippy, contracts, style, roadmap and the other fast steps; the Rust tests of the workspace
+     without instrumentation, documentation tests included; the full explorer only when the
+     change touches `crates/wayloop-core/src/state/` or how the core builds; the tests of the
+     process scripts only when the change touches a file they read. The composite action
+     `.github/actions/changes` decides each of these; when in doubt the check runs. No job
+     targets a runner that GitHub often does not acquire (#507).
+  2. **Push to `main`**: every step of the pull request gate, with the Rust tests instrumented
+     for line coverage and the floor of the pure crates, the line coverage of the process
+     scripts, the minimum supported Rust version and the full explorer, always. A failure opens
+     the failure issue (C4), and its fix comes first.
+  3. **Release**: mutation testing, the two writers of the ledger on macOS, the newest
+     compatible dependencies and the newest stable toolchain (`maintenance.yml`, started by
+     hand), CodeQL, the end-to-end tests of the command line, and a real use of the product as
+     a user would run it (the `release` skill).
+  A defect that only a check of level 2 finds reaches `main` and is found by the run of its
+  merge; a defect that only a check of level 3 finds is found before the release. No check of the
+  inventory was removed. The required check names are unchanged.

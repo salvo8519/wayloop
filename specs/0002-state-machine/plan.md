@@ -504,7 +504,9 @@ task applies them, and the review checks them.
       so that the instrumented run of CI and `just check` stay fast. The full search, with the
       seed, depth and walks above, runs in release mode as its own step of the Rust job of
       `.github/workflows/ci.yml` (`uv run just explore`) and must finish within 5 minutes on the
-      runner of CI; the step has a timeout of 10 minutes. T16 measures the time and the number
+      runner of CI; the step has a timeout of 10 minutes. It runs on every push to `main`, and on
+      a pull request only when the change touches `crates/wayloop-core/src/state/` or how the
+      core builds (#510, decided by the maintainer on 2026-12-22). T16 measures the time and the number
       of model states and reports both in its pull request; when the measure exceeds the budget,
       the depth or the number of walks is lowered in that pull request and this rule amended
       with the measure, never silently. A change of seed, depth or walks is a change of this
