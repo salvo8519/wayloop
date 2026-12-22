@@ -143,6 +143,22 @@ impl Stopped {
         })
     }
 
+    /// The failure of the engine for this stop on lines the engine drafted and has not written,
+    /// such as the genesis events of a new ledger or the events of a command checked before they
+    /// are appended: the engine refuses what it built itself, a defect of the engine (exit code
+    /// 5), named by the code, the pointer and the message of the first error; never an error of
+    /// the ledger, which would exit with 3 (SPEC-0004 R23; #500).
+    #[must_use]
+    pub fn drafted(&self) -> Error {
+        let first = self.report.first();
+        Error::internal(format!(
+            "The engine drafted an event that a reader of the ledger refuses: {} at {}: {}",
+            first.code().id(),
+            first.pointer().as_str(),
+            first.message()
+        ))
+    }
+
     /// Every error of the line that failed, in the order of the checks.
     #[must_use]
     pub const fn report(&self) -> &ErrorReport {

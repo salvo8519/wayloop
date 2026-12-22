@@ -465,6 +465,19 @@ mod tests {
     }
 
     #[test]
+    fn a_report_of_usage_errors_only_is_a_usage_error() {
+        // SPEC-0004 R23: `reported` follows the one rule of `Outcome::of_report` (#500).
+        let usage = Error::new(
+            super::USAGE,
+            "Not understood.",
+            Pointer::root(),
+            Reason::Syntax,
+        );
+        let report = ErrorReport::from_errors([usage.clone(), usage]).unwrap();
+        assert_eq!(reported(report).exit_code().code(), 2);
+    }
+
+    #[test]
     fn a_value_beyond_the_bound_of_an_input_is_refused_before_any_check() {
         // #416: the entry point refuses an input value larger than the bound, with `length` at
         // the root, and runs no check.
