@@ -6,6 +6,7 @@
 
 use serde_json::{Value, json};
 use wayloop_schemas::IssueStep;
+use wayloop_schemas::config::Configuration;
 use wayloop_schemas::event::checklist::AgentIdentity;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::event::{Actor, ActorKind, Cause, Event, EventPayload};
@@ -60,9 +61,10 @@ pub(crate) struct Ledger {
 
 impl Ledger {
     /// The ledger after `genesis` of `configuration`.
-    fn with(configuration: &super::super::config::Configuration) -> Self {
+    fn with(configuration: &Configuration) -> Self {
         let id = serde_json::from_value(json!("5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54")).unwrap();
-        let g = genesis(configuration, id, &at(), ENABLED_AUTONOMY_PROFILES).unwrap();
+        let by = super::super::config::tests::run_by();
+        let g = genesis(configuration, &by, id, &at(), ENABLED_AUTONOMY_PROFILES).unwrap();
         let state = g.events.iter().fold(State::default(), apply);
         Self {
             state,
@@ -182,14 +184,19 @@ const UNITS: &[(&str, &str)] = &[
 ];
 
 /// The configuration with the areas of the plan, `limits` given.
-pub(crate) fn configuration(limits: &[(LimitKey, u64)]) -> super::super::config::Configuration {
+pub(crate) fn configuration(limits: &[(LimitKey, u64)]) -> Configuration {
     let mut c = valid();
-    c.policy.areas = vec![
-        serde_json::from_value(json!({"name": "core", "paths": ["src/"], "tier": "substantial"}))
+    if let Some(policy) = c.policy.as_mut() {
+        policy.areas = Some(vec![
+            serde_json::from_value(
+                json!({"name": "core", "paths": ["src/"], "tier": "substantial"}),
+            )
             .unwrap(),
-    ];
-    c.limits.extend(limits.iter().copied());
-    c
+        ]);
+    }
+    limits.iter().fold(c, |c, (key, value)| {
+        super::super::config::tests::with_key(&c, "limits", key.id(), *value)
+    })
 }
 
 /// The ledger with the plan of [`items`] and the session A open.
@@ -202,10 +209,7 @@ fn ready_with(items: &Value, limits: &[(LimitKey, u64)]) -> Ledger {
 }
 
 /// The ledger of `configuration` with the plan `items` and the session A open.
-pub(crate) fn ledger_of(
-    configuration: &super::super::config::Configuration,
-    items: &Value,
-) -> Ledger {
+pub(crate) fn ledger_of(configuration: &Configuration, items: &Value) -> Ledger {
     let mut ledger = Ledger::with(configuration);
     ledger.planned(items, UNITS);
     ledger.session(SESSION_A, "agent-1", "claude");

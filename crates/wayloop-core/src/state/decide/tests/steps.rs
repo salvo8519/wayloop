@@ -33,9 +33,9 @@ use super::{
 /// that a dispatch of `review` passes `head_not_observed`.
 pub(crate) fn at_review(tier: RiskTier, limits: &[(LimitKey, u64)]) -> Ledger {
     let mut c = configuration(limits);
-    c.policy.areas = vec![
+    c.policy.get_or_insert_default().areas = Some(vec![
         serde_json::from_value(json!({"name": "core", "paths": ["src/"], "tier": tier})).unwrap(),
-    ];
+    ]);
     let mut ledger = ledger_of(&c, &items());
     through_reanalysis(&mut ledger);
     let sha = CommitSha::parse(&"a".repeat(40)).unwrap();
