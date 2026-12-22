@@ -52,6 +52,28 @@ the tag `v<X.Y.Z>`.
    (`ledger-writer-macos`, SPEC-0003 AC13): pull requests and `main` test them on Linux and
    Windows only (#507). Wait for it; a runner that is not acquired is started again, never
    skipped.
+   **Newest dependencies and toolchain.** The same manual run tests the workspace with the
+   newest compatible dependencies (`latest-deps`) and builds, tests and lints it with the newest
+   stable Rust (`latest-toolchain`), with the security advisories and the links. Each job of the
+   run passes, or its finding is fixed or explained by the maintainer.
+   **Main complete.** Step 3 includes the checks that run on `main` only (ADR 0033, amendment
+   of #510): line coverage with its floor, the minimum supported Rust version and the full
+   explorer of the state machine, in the CI run of the head of `main`.
+   **CodeQL.** The last CodeQL run of `main` succeeded
+   (`gh run list --workflow security.yml --branch main --limit 1`; start one with
+   `gh workflow run security.yml` when it is older than the head of `main`), and
+   `gh api repos/salvo8519/wayloop/code-scanning/alerts --jq '[.[] | select(.state=="open")] | length'`
+   is 0, or each open alert is explained by the maintainer. A call refused for lack of
+   permission is reported as not verified.
+   **End-to-end.** The end-to-end tests of the command line (`crates/wayloop-cli/tests`, the
+   contract cases of `tests/contract`) run in `cargo test --workspace` at every level; run them
+   again on the release branch. A dedicated end-to-end suite does not exist yet: report it as
+   not verified beyond these tests.
+   **A real use of the product.** Build the binary (`cargo build --release --locked -p
+   wayloop-cli`), and in a new temporary directory run the commands of the milestone as a user
+   would (`wayloop init`, then `wayloop validate` and each command shipped in the release),
+   reading each output against the documentation. Record the commands and their results in the
+   checklist; any surprise is a fail.
 7. **Readiness verdict.** Show the checklist. Any fail stops here: name the fix, and hand a
    red run to the `fix-ci` skill.
 8. **Branch and version.** `git switch -c release/v<X.Y.Z> origin/main` (the `release/v*`
@@ -88,6 +110,7 @@ the tag `v<X.Y.Z>`.
 - Done: the checklist with pass, fail or not verified per item; the version and its reason;
   the release pull request.
 - Not done or not verified: items checked by hand only, security calls refused, publication
-  and provenance (no release workflow yet).
+  and provenance (no release workflow yet), an end-to-end suite beyond the tests of the command
+  line (none exists yet).
 - Risks: fragments missing or weak, open tasks moved out of the milestone, breaking changes in
   the range.

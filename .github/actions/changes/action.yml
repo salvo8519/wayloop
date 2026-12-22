@@ -1,13 +1,20 @@
-# Whether a change needs the checks of the code (#473): `code` is `true` unless every changed file
-# is documentation or a process file. Outside a pull request, and whenever the base cannot be
-# compared, the answer is `true`: when in doubt, the checks run. The one source of this rule for
-# every workflow. Needs a checkout with the history of the base (fetch-depth 0).
+# What a change touches, so a pull request runs the checks it needs (#473, #510); the one source of
+# this rule for every workflow. Outside a pull request, and whenever the base cannot be compared,
+# every output is `true`: when in doubt, the checks run, and a push to main runs all of them. A
+# path that git quotes (unusual characters) matches no pattern below, so it runs every check.
+# Needs a checkout with the history of the base (fetch-depth 0).
 name: Changes that need the checks of the code
-description: Sets the output `code` to `true` when a change touches more than documentation and process files.
+description: Sets `code`, `state` and `scripts` to `true` when a change needs the checks of the code, the full explorer of the state machine or the tests of the process scripts.
 outputs:
   code:
-    description: "`true` when the checks of the code must run."
+    description: "`true` unless every changed file is documentation or a process file."
     value: ${{ steps.classify.outputs.code }}
+  state:
+    description: "`true` when the change touches the state machine of the core or how it builds (the full explorer)."
+    value: ${{ steps.classify.outputs.state }}
+  scripts:
+    description: "`true` unless every changed file lies outside what the tests of the process scripts read."
+    value: ${{ steps.classify.outputs.scripts }}
 runs:
   using: composite
   steps:
@@ -16,14 +23,40 @@ runs:
       env:
         EVENT: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
+        # Documentation and process files: they never change what the code does.
+        DOCS_AND_PROCESS: '^(docs/|changes/|i18n/|\.agents/|\.claude/|roadmap/|sprints/|[^/]+\.md$)'
+        # The state machine and the files that change how it builds.
+        STATE: '^(crates/wayloop-core/src/state/|crates/wayloop-core/Cargo\.toml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$)'
+        # Files the tests of the process scripts do not read: pages, fragments, translations,
+        # roadmap and sprint entries, hand-overs and the Markdown files at the root. The tests
+        # read the label list of the roadmap (issue forms); a change of it is caught on main.
+        UNREAD: '^(docs/|changes/|i18n/|roadmap/|sprints/|\.agents/journal/|[^/]+\.md$)'
+        # Files inside UNREAD that the tests do read.
+        READ: '^(docs/en/project/|\.agents/journal/_template\.md$|sprints/_template\.yaml$|AGENTS\.md$|CLAUDE\.md$)'
+      # Each grep runs to the end of its input (no `grep -q` in a pipe, which pipefail would turn
+      # into a false negative); `|| true` keeps an empty match from stopping the script.
       run: |
         code=true
-        if [ "$EVENT" = "pull_request" ] && files=$(git diff --name-only "origin/$BASE_REF...HEAD" 2>/dev/null); then
-          # Documentation and process files: they never change what the code does.
-          rest=$(printf '%s\n' "$files" | grep . \
-            | grep -v -E '^(docs/|changes/|i18n/|\.agents/|\.claude/|roadmap/|sprints/)' \
-            | grep -v -E '^[^/]+\.md$' || true)
-          if [ -n "$files" ] && [ -z "$rest" ]; then code=false; fi
+        state=true
+        scripts=true
+        if [ "$EVENT" = "pull_request" ] \
+          && files=$(git diff --name-only "origin/$BASE_REF...HEAD" 2>/dev/null) \
+          && [ -n "$files" ]; then
+          rest=$(printf '%s\n' "$files" | grep -v -E "$DOCS_AND_PROCESS" || true)
+          if [ -z "$rest" ]; then code=false; fi
+          touched=$(printf '%s\n' "$files" | grep -E "$STATE" || true)
+          if [ -z "$touched" ]; then state=false; fi
+          rest=$(printf '%s\n' "$files" | grep -v -E "$UNREAD" || true)
+          read=$(printf '%s\n' "$files" | grep -E "$READ" || true)
+          if [ -z "$rest" ] && [ -z "$read" ]; then scripts=false; fi
         fi
-        echo "code=$code" >> "$GITHUB_OUTPUT"
-        echo "Checks of the code: $code" >> "$GITHUB_STEP_SUMMARY"
+        {
+          echo "code=$code"
+          echo "state=$state"
+          echo "scripts=$scripts"
+        } >> "$GITHUB_OUTPUT"
+        {
+          echo "Checks of the code: $code"
+          echo "Full explorer of the state machine: $state"
+          echo "Tests of the process scripts: $scripts"
+        } >> "$GITHUB_STEP_SUMMARY"
