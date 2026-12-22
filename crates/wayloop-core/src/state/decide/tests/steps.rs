@@ -488,12 +488,12 @@ fn r21_a_stale_result_records_its_cost_with_its_refusal() {
 #[test]
 fn r18_a_result_its_step_does_not_accept_is_rejected_with_result_kind_mismatch() {
     let (mut ledger, started) = claim_dispatched(&[]);
-    let (branch, worktree) = names(&ledger);
-    // A `verification_result` for the dispatch of `claim`, which takes `step_result` only.
+    // A `verification_result` for the dispatch of `claim`, which takes `step_result` only: a
+    // result of a kind its step does not accept, not a defect of the runtime (R18).
     let input = result(
         &started,
         InputName::VerificationResult,
-        Body::Claim { branch, worktree },
+        super::verify::verification(&super::reports::sha('a'), &[("rust", "success")], &[]),
         None,
     );
     let events = accepted(&mut ledger, &input);

@@ -49,7 +49,7 @@ use super::conditions::ConditionId;
 use super::holds::{self, Removal};
 use super::model::{
     Caused, ChangedPaths, Checkout, ChecksWait, ClosedPullRequest, Dispatch, Gate, GateState, Hold,
-    Issue, LastEvent, MergeGate, Overlap, Policy, PullRequest, Session, State,
+    Issue, LastEvent, MergeGate, Overlap, Policy, PullRequest, Session, State, VerifyLists,
 };
 use super::rules::Cycle;
 use super::selectors::SelectorId;
@@ -614,12 +614,21 @@ impl State {
         let Some(issue) = self.issue_mut(event.issue) else {
             return;
         };
+        // The lists that the result of a dispatch of `verify` is judged against (R96, Q68).
+        let verify = match (step, &started.checks, &started.items_due) {
+            (IssueStep::Verify, Some(checks), Some(items_due)) => Some(VerifyLists {
+                checks: checks.clone(),
+                items_due: items_due.clone(),
+            }),
+            _other_step => None,
+        };
         let opened = issue.stage.set_dispatch(Dispatch {
             at: DispatchRef::new(event.hash.clone()),
             step,
             lens: started.lens,
             session: event.session.clone(),
             agent,
+            verify,
         });
         if !opened {
             return;
@@ -662,7 +671,15 @@ impl State {
         {
             let head = issue.head_of(sha);
             issue.verified_head = Some(head);
-            issue.failures.clear();
+            // R27, I10: the counts of the passing checks reset, those of the checks of its
+            // dispatch, which a passing result reports, every one passing (R78); a check that
+            // the verification does not run, a required check of the pull request, keeps its
+            // count.
+            if let Some(lists) = dispatch.as_ref().and_then(|d| d.verify.as_ref()) {
+                for check in lists.checks.items() {
+                    let _reset = issue.failures.remove(check);
+                }
+            }
         }
         match completed.outcome {
             StepOutcome::QuestionRaised => {}
@@ -931,10 +948,27 @@ fn removal_effects(issue: &mut Issue, removal: Removal, overlap: Option<&Overlap
 fn attempt_failed(issue: &mut Issue, failed: &AttemptFailed) {
     issue.attempt = failed.attempt.get().get().saturating_add(1);
     let failing = failed.failing_checks.items();
-    issue.failures.retain(|check, _| failing.contains(check));
+    // R27: a check that the failing run reports passing has its count reset, and a check it does
+    // not report keeps its count. The run of a verification is the checks of its dispatch, still
+    // open when its `attempt_failed` is applied (I11); a failure that runs no check (`review`,
+    // `merge_rejected`, `checklist`, the end of a lease) changes no count but those it names.
+    if failed.source == FailureSource::Verification
+        && let Some(lists) = issue.stage.dispatch().and_then(|d| d.verify.clone())
+    {
+        for check in lists.checks.items() {
+            if failing.binary_search(check).is_err() {
+                let _reset = issue.failures.remove(check);
+            }
+        }
+    }
     for check in failing {
         let count = issue.failures.entry(check.clone()).or_insert(0);
         *count = count.saturating_add(1);
+    }
+    // I11: the failure of a verification is the one event of its row, so it closes the dispatch
+    // it answers (the effect `dispatch_closed`).
+    if failed.source == FailureSource::Verification {
+        let _closed = issue.close_dispatch();
     }
     if failed.source == FailureSource::PullRequestChecks
         && let Some(pr) = issue.pull_request.as_mut()

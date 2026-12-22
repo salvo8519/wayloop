@@ -22,10 +22,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::Seq;
-use wayloop_schemas::event::checklist::{AgentIdentity, ItemTarget};
+use wayloop_schemas::event::checklist::{AgentIdentity, ItemId, ItemTarget};
 use wayloop_schemas::event::kinds::CheckConclusion;
 use wayloop_schemas::event::machine::{PlanItem, PolicyRules, Settings, Sprint};
-use wayloop_schemas::event::values::Lens;
+use wayloop_schemas::event::values::{Lens, SortedSet};
 use wayloop_schemas::hash::{CommitSha, DispatchRef, GateRef, Sha256};
 use wayloop_schemas::state::{
     GateKind, HoldReason, IssueState, QuestionCategory, ReconciliationCode,
@@ -177,6 +177,20 @@ pub struct Dispatch {
     /// Its agent `(executor, holder)`: the verifier it names, or its executor and the holder of
     /// its session (R49, R81), which the checklist events of its result name as `by` (R92).
     pub agent: Option<AgentIdentity>,
+    /// For a dispatch of `verify`, what its result reports (R96): the lists of its
+    /// `step_started`; none for a dispatch of another step.
+    pub verify: Option<VerifyLists>,
+}
+
+/// What a dispatch of `verify` asks its result to report (R78, R96; #426, decided by the
+/// maintainer on 2026-12-21, Q67 and Q68): the lists of its `step_started`, which its result is
+/// judged against, whatever the policy becomes during the dispatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyLists {
+    /// `checks`: the checks of `verify_checks` of the recorded policy when the dispatch started.
+    pub checks: SortedSet<ToolName>,
+    /// `items_due`: the items of the kind `file` or `test` checked and not yet confirmed.
+    pub items_due: SortedSet<ItemId>,
 }
 
 /// Where an issue is in its cycle, with the data each stage may hold (plan rule 3): a checkout

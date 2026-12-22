@@ -849,6 +849,7 @@ fn check_invariants_refuses_each_invariant_of_an_issue_broken_by_hand() {
                 lens: None,
                 session: None,
                 agent: None,
+                verify: None,
             }),
         },
         ..Issue::default()

@@ -888,7 +888,7 @@ impl Transition {
         input: &InputView,
     ) -> bool {
         self.id != TransitionId::I12
-            && issue.counters.attempts_at_limit
+            && SelectorId::AttemptLimitsReached.holds(issue, input)
             && self.counts_attempt(source, on, issue, input)
     }
 
@@ -1564,7 +1564,10 @@ pub const TRANSITIONS: &[Transition] = &[
         input: &[InputKind::Input(In::VerificationResult)],
         prefix: Prefix::Result,
         selectors: &[Select::Is(Sel::VerificationPassed)],
+        // `result_schema`: the one rule for every result, read for I10 and I11 (R23; #48,
+        // decided by the maintainer on 2026-12-21, read by the orchestrator on 2026-12-22).
         guards: &[
+            Guard::Check(G::ResultSchemaValid),
             Guard::Check(G::VerifiedHeadNotStale),
             Guard::Check(G::VerifiedHeadNotPending),
             Guard::Check(G::ChecksReported),
@@ -1599,6 +1602,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::Not(Sel::AttemptLimitsReached),
         ],
         guards: &[
+            Guard::Check(G::ResultSchemaValid),
             Guard::Check(G::ChecksExpected),
             Guard::Check(G::VerifiedItemsDue),
         ],

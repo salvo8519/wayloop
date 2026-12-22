@@ -98,6 +98,21 @@ fn seeds() -> Vec<Seed> {
             ledger: at_step(IssueStep::Build, RiskTier::Substantial, &[]),
             session: SESSION_A,
         },
+        // At `verify` with a `file`, a `test` and a `command` item checked, so that a passing
+        // verification confirms items (I10).
+        Seed {
+            ledger: super::super::decide::tests::verify::at_verify(&[]),
+            session: SESSION_A,
+        },
+        // At the limit of the attempts, so that a failing verification takes I12 (R27).
+        Seed {
+            ledger: at_step(
+                IssueStep::Build,
+                RiskTier::Substantial,
+                &[(LimitKey::Attempts, 1)],
+            ),
+            session: SESSION_A,
+        },
         Seed {
             ledger: ready(),
             session: SESSION_A,
@@ -195,6 +210,14 @@ fn realise_result(
         let failure = Body::Failure(wayloop_schemas::event::machine::ExecutorError::Timeout);
         return Some(result_of(at, view.input, failure, Some(call(step.id()))));
     }
+    if view.input == InputName::VerificationResult {
+        let body = if view.schema_valid {
+            realise_verification(issue, view)?
+        } else {
+            invalid()
+        };
+        return Some(result_of(at, view.input, body, None));
+    }
     if view.input != InputName::StepResult {
         return None;
     }
@@ -230,6 +253,66 @@ fn realise_result(
     };
     let carried = matches!(body, Body::Report(_)).then(|| call(step.id()));
     Some(result_of(at, view.input, body, carried))
+}
+
+/// The commit of the head `head` of the explorer in `issue`: the commit the issue met at that
+/// index, or, for a head it has not met, a commit it never met, which the projection reads as the
+/// next head it would meet (a fresh head of the explorer is named by no recorded fact either).
+fn commit_of(
+    issue: &super::super::model::Issue,
+    head: super::super::view::Head,
+) -> Option<wayloop_schemas::hash::CommitSha> {
+    let at = usize::try_from(head.0).ok()?;
+    issue.shas.get(at).cloned().or_else(|| {
+        wayloop_schemas::hash::CommitSha::parse(&format!("{:040x}", 0xfeed_u32 + head.0))
+    })
+}
+
+/// The `verification_result` that means the action `view` of the explorer for the open dispatch
+/// of `verify` of `issue` (R96): the head it names, every check of the dispatch and every item
+/// due reported, the items passing, and the first check failing when the action does not pass;
+/// none when the guards of R96 that the action reads do not hold, which the environment never
+/// produces.
+fn realise_verification(
+    issue: &super::super::model::Issue,
+    view: &super::super::view::InputView,
+) -> Option<super::super::results::Body> {
+    use serde_json::json;
+    use wayloop_schemas::state::EvidenceKind;
+    if !(view.reports_every_check && view.names_only_dispatch_checks && view.names_only_items_due) {
+        return None;
+    }
+    let lists = issue.stage.dispatch()?.verify.as_ref()?;
+    let checks: Vec<serde_json::Value> = lists
+        .checks
+        .items()
+        .iter()
+        .enumerate()
+        .map(|(at, name)| {
+            let failing = at == 0 && !view.verification_passed;
+            json!({"name": name, "conclusion": if failing { "failure" } else { "success" }})
+        })
+        .collect();
+    let items: Vec<serde_json::Value> = lists
+        .items_due
+        .items()
+        .iter()
+        .map(|id| {
+            let kind = issue.items.get(super::super::report::position(*id))?.kind;
+            Some(if kind == EvidenceKind::File {
+                json!({"item": id.to_string(), "kind": "file", "present": true})
+            } else {
+                json!({"item": id.to_string(), "kind": "test",
+                    "red_commit_ancestor_of_head": true, "red_commit_ancestor_of_base": false,
+                    "at_red_commit": "failed", "at_head": "passed"})
+            })
+        })
+        .collect::<Option<_>>()?;
+    let head = commit_of(issue, view.head?)?;
+    let result = serde_json::from_value(json!({"schema_version": 1, "head_sha": head,
+        "checks": checks, "items": items}))
+    .ok()?;
+    Some(super::super::results::Body::Verification(Box::new(result)))
 }
 
 /// The step report that means the result action `view` of the explorer with `outcome`, for the
@@ -411,6 +494,18 @@ fn same_events(expected: &[super::step::Leaf], found: &[EventKind], call_carried
     let mut rest = found;
     for leaf in expected {
         if !call_carried && leaf.event.as_ref() == Some(&call) {
+            continue;
+        }
+        // An event recorded for each item (`checklist_item_confirmed` of I10, by item
+        // identifier): any number of it, none included, which the projection after `apply`
+        // compares item by item.
+        if let Some(kind) = leaf.event.as_ref().filter(|k| checklist.contains(k)) {
+            while let Some((first, tail)) = rest.split_first() {
+                if first != kind {
+                    break;
+                }
+                rest = tail;
+            }
             continue;
         }
         match &leaf.event {
@@ -643,6 +738,12 @@ fn check(
                 );
                 return None;
             };
+            // A row that the model chains and that is not built yet (the shared move of I39
+            // after I10): `decide` refuses the input as a failure of the engine that names it,
+            // never decided by a guess, so the sequence ends here, as for a row not built.
+            if model.applied.iter().any(|a| !BUILT.contains(&a.row.id)) {
+                return None;
+            }
             let decision = decider(&ledger.state, input, &at());
             let events = match decision.refusal {
                 None => decision.events,
@@ -764,7 +865,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // distinct states expanded, the inputs compared and the refusals among them.
     assert_eq!(
         (report.states, report.checked, report.refusals),
-        (31, 222, 46)
+        (42, 313, 64)
     );
 }
 
@@ -832,15 +933,21 @@ fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
         dropped.contains("I5") && dropped.contains("I28") && dropped.contains("I29"),
         "{dropped:?}"
     );
-    for row in ["I6", "I7", "I8", "I9", "I27"] {
+    for row in ["I6", "I7", "I8", "I9", "I10", "I11", "I12", "I27"] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
-    assert!(unheld.contains("I27"), "{unheld:?}");
+    assert!(
+        unheld.contains("I27") && unheld.contains("I12"),
+        "{unheld:?}"
+    );
     // The checklist events are a group the model does not hold event by event: dropping them is
     // seen in the projection after `apply`, through the items that the result of `checklist`
     // declares (I8).
     let unlisted = failing(drops_the_checklist_events);
     assert!(unlisted.contains("I8"), "{unlisted:?}");
+    // The confirmations of a passing verification are events by item, any number of which the
+    // events compare: dropping them is seen in the items after `apply` (I10).
+    assert!(unlisted.contains("I10"), "{unlisted:?}");
 }
 
 /// `decide` with a planted defect: the checklist events of a result are not recorded.
@@ -966,16 +1073,6 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
             worktree: wayloop_schemas::value::ToolName::new("wayloop-12"),
         }));
     }
-    if let (true, Some(step)) = (v.dispatch_open, v.step()) {
-        let hash = wayloop_schemas::hash::Sha256::from_digest(&[7; 32]);
-        issue.stage.set_dispatch(Dispatch {
-            at: wayloop_schemas::hash::DispatchRef::new(hash),
-            step,
-            lens: None,
-            session: Some(wayloop_schemas::value::SessionId::new(SESSION_A)),
-            agent: Some(agent),
-        });
-    }
     for reason in &v.holds {
         issue.holds.insert((*reason, None), Hold { code: None });
     }
@@ -1018,6 +1115,22 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
     issue.items = v.items.clone();
     issue.item_targets = targets;
     issue.items_due = v.items_due.clone();
+    // The dispatch, after the items, so that a dispatch of `verify` lists what its
+    // `step_started` lists (R96).
+    if let (true, Some(step)) = (v.dispatch_open, v.step()) {
+        let hash = wayloop_schemas::hash::Sha256::from_digest(&[7; 32]);
+        let verify = (step == IssueStep::Verify)
+            .then(|| super::super::decide::verify_lists(ledger.state.policy.as_ref(), issue).ok())
+            .flatten();
+        issue.stage.set_dispatch(Dispatch {
+            at: wayloop_schemas::hash::DispatchRef::new(hash),
+            step,
+            lens: None,
+            session: Some(wayloop_schemas::value::SessionId::new(SESSION_A)),
+            agent: Some(agent),
+            verify,
+        });
+    }
     issue.pull_request_pass_completed = v.pull_request_pass_completed;
     if v.merge_gate_passed {
         issue.merge_gate = MergeGate::Passed;
@@ -1132,11 +1245,12 @@ fn breadth(depth: u32, later_depth: u32) -> Breadth {
 }
 
 /// The steps from which the breadth search also starts, so that their rows are reached within
-/// the budget of the search: `claim` to `review` take more than its depth from `open`.
-const LATER_STEPS: [IssueStep; 1] = [IssueStep::Review];
+/// the budget of the search: `claim` to `review` take more than its depth from `open`; `verify`
+/// for I10 to I12.
+const LATER_STEPS: [IssueStep; 2] = [IssueStep::Verify, IssueStep::Review];
 
 /// The worlds of `configuration` at each of [`LATER_STEPS`], as the explorer reaches them: checked
-/// out, no dispatch, `verify` passed at H1, pushed, with the changed paths observed and reported
+/// out, no dispatch, `verify` passed at H1 when past it, pushed, with the changed paths observed and reported
 /// there, and the declared items checked by the agent of the explorer at the step that checks
 /// their phase, those that `verify` confirms confirmed once the issue is past `verify`.
 fn later_seeds(configuration: super::search::Configuration) -> Vec<World> {
@@ -1151,7 +1265,8 @@ fn later_seeds(configuration: super::search::Configuration) -> Vec<World> {
             let v = &mut world.model;
             v.state = state;
             v.checked_out = true;
-            v.verified_head = Some(H1);
+            // At `verify` for the first time no head is verified yet.
+            v.verified_head = (*step > IssueStep::Verify).then_some(H1);
             v.changed_paths_at = Some(H1);
             for item in &mut v.items {
                 let Some(at) = checked_at(item.phase, state).filter(|at| *at < *step) else {
@@ -1296,14 +1411,17 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // on 2026-12-21, with the later seeds at depth 4 and the results of T6b: 36 seconds; with
         // the verification reserve bounded to one pass (review of T6b, B1): 46.6 seconds; on
         // 2026-12-22, with the step reports of I6 to I9 and I27: 77.9 seconds; with a question
-        // of a category that R83 does not count (I27): 75.6 seconds.
+        // of a category that R83 does not count (I27): 75.6 seconds; with the results of `verify`
+        // (I10 to I12), the later seed at `verify`, and `result_schema` read first by I10 and
+        // I11, which rejects a verification that fails its schema instead of returning to
+        // `build`: 74.9 seconds, measured on 2026-12-22.
         (
             32,
-            178_552,
-            178_552,
-            1_889_744,
-            252_008,
-            78_312,
+            167_872,
+            167_872,
+            1_779_920,
+            230_624,
+            80_624,
             "{}".to_owned()
         ),
     );

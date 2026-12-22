@@ -144,7 +144,7 @@ fn declared_form_defect(item: &DeclaredItem) -> Option<EvidenceForm> {
 }
 
 /// The position of the item `id` in the checklist: `C<k>` at `k - 1`.
-fn position(id: ItemId) -> usize {
+pub(crate) fn position(id: ItemId) -> usize {
     usize::try_from(id.number().get())
         .unwrap_or(usize::MAX)
         .saturating_sub(1)
@@ -153,7 +153,7 @@ fn position(id: ItemId) -> usize {
 /// The identifier of the item at the position `at`. A position beyond the identifiers that
 /// `C<k>` can write is a defect of the engine, since the items of an issue are bounded
 /// (`ISSUE_ITEMS_MAX`, R92): an internal error, never an item left out in silence.
-fn id_of(at: usize) -> Result<ItemId, Box<ErrorReport>> {
+pub(crate) fn id_of(at: usize) -> Result<ItemId, Box<ErrorReport>> {
     u32::try_from(at.saturating_add(1))
         .ok()
         .and_then(ItemId::from_number)

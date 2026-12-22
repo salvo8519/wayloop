@@ -1010,6 +1010,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         reports_every_check: _,              // guard only
         names_only_dispatch_checks: _,       // guard only
         names_only_items_due: _,             // guard only
+        same_failure_at_limit: _,            // Dim::Attempts
         checkout_names_match: _,             // guard only
         objections_ruled: _,                 // guard only
         cited_requirements_listed: _,        // guard only

@@ -334,7 +334,11 @@ impl SelectorId {
             }),
             Self::NoCoverageUnit => issue.no_coverage_unit,
             Self::VerificationPassed => input.verification_passed,
-            Self::AttemptLimitsReached => issue.counters.attempts_at_limit,
+            // R27: the failed attempt number at its limit, or one check failed on
+            // `limits.same_failure` consecutive attempts by this failure.
+            Self::AttemptLimitsReached => {
+                issue.counters.attempts_at_limit || input.same_failure_at_limit
+            }
             Self::RetriesExhausted => issue.counters.retries_at_limit,
             Self::LensPendingOrAllCovered => {
                 !input.last_lens || input.tally == Some(Tally::Covered)

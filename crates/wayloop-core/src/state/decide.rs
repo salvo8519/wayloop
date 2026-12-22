@@ -17,14 +17,16 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use wayloop_schemas::event::checklist::AgentIdentity;
+use wayloop_schemas::event::checklist::{
+    AgentIdentity, ChecklistItemConfirmed, ConfirmationSource,
+};
 use wayloop_schemas::event::kinds::{
     CheckoutAcquired, CheckoutReleased, ExecutorCallRecorded, RESULT_ERRORS_MAX, RejectedError,
     ReleaseReason, ResultRejected, RulingRecorded,
 };
 use wayloop_schemas::event::machine::{
-    ArtifactStatusChanged, ExecutorError, FailureCause, GateOpened, InputName, IssueBlocked,
-    Question, StepCompleted, StepFailed, StepRetried, StepStarted,
+    ArtifactStatusChanged, AttemptFailed, ExecutorError, FailureCause, FailureSource, GateOpened,
+    InputName, IssueBlocked, Question, StepCompleted, StepFailed, StepRetried, StepStarted,
 };
 use wayloop_schemas::event::values::{Attempts, Lens, Retries, RetryNumber, SortedSet, StoredFile};
 use wayloop_schemas::event::{Actor, Cause, Event, EventKind, EventPayload, Payload};
@@ -42,8 +44,9 @@ use wayloop_schemas::{CheckoutHolder, IssueStep};
 use super::apply::apply;
 use super::codes;
 use super::config::{engine_actor, finished, header, internal};
+use super::failure;
 use super::guards::{GuardId, LEVEL_ONE};
-use super::model::{Issue, State};
+use super::model::{Issue, State, VerifyLists};
 use super::report::{Reading, checklist_events, rejection_errors, rulings};
 use super::results::{Body, Carried, Output, form_defect, frame_errors, kind_of, shape_defect};
 use super::revision;
@@ -52,12 +55,14 @@ use super::transitions::{
     Asked, Effect, InputClass, InputKind, Record, ResultInput, ResultOutcome, Source, Transition,
     TransitionId, class, counts_a_turn, effects_flat, row,
 };
+use super::verification::{self, Verdict};
 use super::view::{
     APPROVED, DONE, IssueView, ItemState, SPECIFIED, entry_checklist_missing, view_of,
 };
 use crate::ledger::encode::Last;
 use crate::naming::branch::branch_name;
 use crate::{Error, ErrorReport, Pointer, Reason};
+use wayloop_schemas::result::VerifyResult;
 
 /// The rows that `decide` builds (tasks T6a and T6b); the others come with T7a to T7c.
 pub const BUILT: &[TransitionId] = &[
@@ -71,6 +76,9 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I7,
     TransitionId::I8,
     TransitionId::I9,
+    TransitionId::I10,
+    TransitionId::I11,
+    TransitionId::I12,
     TransitionId::I27,
     TransitionId::I28,
     TransitionId::I29,
@@ -209,6 +217,11 @@ struct Context<'s> {
     input_view: super::view::InputView,
     /// The reading of a step report, built once for its view and its errors.
     reading: Option<Reading<'s>>,
+    /// The verdict of a `verification_result` against its dispatch, read once for its view, its
+    /// errors and its events (R96).
+    verdict: Option<Verdict>,
+    /// The failing row that I12 replaces at the limits of R27, when I12 is selected.
+    failing: Option<&'static Transition>,
     source: Source,
     on: InputKind,
     cause: Cause,
@@ -304,27 +317,16 @@ fn decided(
     if let Some(defect) = runtime_form(input, &issue) {
         return Err(internal(defect));
     }
-    let view = view_of(state, number, &issue);
-    let reading = Reading::of(state, input, &issue);
-    let input_view = super::view::project_input_with(state, input, &issue, reading.as_ref());
-    let context = Context {
-        state,
-        input,
-        number,
-        issue: &issue,
-        reading,
-        source: Source::Issue(view.state),
-        on: kind_of(input),
-        view,
-        input_view,
-        cause,
-    };
+    let mut context = context_of(state, input, number, &issue, cause);
     let chosen = select(
         context.source,
         context.on,
         &context.view,
         &context.input_view,
     );
+    if let [one] = chosen.as_slice() {
+        context.failing = one.failing;
+    }
     match outcome(
         &chosen,
         context.source,
@@ -372,6 +374,44 @@ fn decided(
             "The outcome {other:?} of the input {} is decided by a later task of SPEC-0002.",
             input.name.id()
         ))),
+    }
+}
+
+/// The context of `input` on `issue`, the issue `number` of `state`, each view and each reading
+/// built once (plan, Order inside `decide`, step 0).
+fn context_of<'s>(
+    state: &'s State,
+    input: &'s Input,
+    number: IssueNumber,
+    issue: &'s Issue,
+    cause: Cause,
+) -> Context<'s> {
+    let view = view_of(state, number, issue);
+    let reading = Reading::of(state, input, issue);
+    let verdict = verified(input).and_then(|r| verification::verdict(issue, r));
+    let input_view =
+        super::view::project_input_with(state, input, issue, reading.as_ref(), verdict.as_ref());
+    Context {
+        state,
+        input,
+        number,
+        issue,
+        reading,
+        verdict,
+        failing: None,
+        source: Source::Issue(view.state),
+        on: kind_of(input),
+        view,
+        input_view,
+        cause,
+    }
+}
+
+/// The facts of a `verification_result` that `input` carries, valid against its schema.
+fn verified(input: &Input) -> Option<&VerifyResult> {
+    match &input.result.as_ref()?.body {
+        Body::Verification(result) => Some(result),
+        Body::Failure(_) | Body::Invalid(_) | Body::Claim { .. } | Body::Report(_) => None,
     }
 }
 
@@ -782,6 +822,47 @@ fn record(
             if *kind == row.on {
                 record(context, row, inner, at, sink)?;
             }
+        } else if let Record::FailingRowThrough(kind) = entry {
+            // I12: the events of the failing row up to its event of `kind`, that event included.
+            let Some(failing) = context.failing else {
+                return Err(internal("I12 selected with no failing row."));
+            };
+            let through = failing
+                .records
+                .iter()
+                .position(|r| *r == Record::Event(kind.clone()))
+                .map_or(failing.records.len(), |p| p.saturating_add(1));
+            let failing_row = Row {
+                taken: failing,
+                on: row.on,
+                rejection: row.rejection,
+            };
+            record(
+                context,
+                &failing_row,
+                failing.records.split_at(through).0,
+                at,
+                sink,
+            )?;
+        } else if *entry == Record::Chain(TransitionId::I39) {
+            // The shared move of I39 (section The functions of the core) is a step of `apply`
+            // after every event; it records events of its own only through the row I39, which a
+            // later task builds (T7a): a row that the move follows is refused, never decided by
+            // a guess, when the move applied.
+            let moved = sink.state.issues.get(&context.number).is_some_and(|i| {
+                Some(i.state())
+                    != taken.reached(
+                        context.source,
+                        context.on,
+                        &context.view,
+                        &context.input_view,
+                    )
+            });
+            if moved {
+                return Err(internal(
+                    "The shared move of I39 applies after this row, and I39 is built by T7a.",
+                ));
+            }
         } else {
             return Err(internal(&format!(
                 "The record {entry:?} of the row {} is built by a later task.",
@@ -897,6 +978,19 @@ fn result_event(
             .collect();
         return Ok(Some(drafts));
     }
+    if *kind == ChecklistItemConfirmed::KIND
+        && let Body::Verification(result) = &carried.body
+    {
+        return confirmed_by_verify(context, result, at).map(Some);
+    }
+    if *kind == AttemptFailed::KIND {
+        return Ok(Some(vec![draft(
+            context,
+            &engine,
+            at,
+            &attempt_failed(context)?,
+        )]));
+    }
     let known = [
         ResultRejected::KIND,
         StepRetried::KIND,
@@ -931,7 +1025,9 @@ fn result_event(
         let cause = match carried.body {
             Body::Failure(ExecutorError::Error) => FailureCause::Error,
             Body::Failure(ExecutorError::Timeout) => FailureCause::Timeout,
-            Body::Invalid(_) | Body::Claim { .. } | Body::Report(_) => FailureCause::ResultRejected,
+            Body::Invalid(_) | Body::Claim { .. } | Body::Report(_) | Body::Verification(_) => {
+                FailureCause::ResultRejected
+            }
         };
         json!(StepFailed {
             step,
@@ -944,7 +1040,8 @@ fn result_event(
             outcome: carried.body.outcome().outcome(),
             skipped: skipped(context, row.taken, dispatch.step),
             output: stored(carried).0,
-            head_sha: None,
+            // I10: the head that `verify` verified, which `apply` sets as `verified_head`.
+            head_sha: verified(context.input).map(|r| r.head_sha.clone()),
         })
     };
     Ok(Some(vec![header(
@@ -956,6 +1053,64 @@ fn result_event(
         at,
         &payload,
     )]))
+}
+
+/// `checklist_item_confirmed` of each item that a passing verification confirms, by the engine,
+/// with the head it verified, by item identifier (R70, I10).
+fn confirmed_by_verify(
+    context: &Context<'_>,
+    result: &VerifyResult,
+    at: &Timestamp,
+) -> Result<Vec<serde_json::Map<String, Value>>, Box<ErrorReport>> {
+    let Some(verdict) = &context.verdict else {
+        return Err(internal(
+            "A verification confirms items with no dispatch of verify.",
+        ));
+    };
+    verdict
+        .confirmed
+        .iter()
+        .map(|position| {
+            let confirmed = ChecklistItemConfirmed {
+                item: super::report::id_of(*position)?,
+                source: ConfirmationSource::Engine,
+                by: None,
+                head_sha: Some(result.head_sha.clone()),
+            };
+            Ok(draft(context, &engine_actor(), at, &confirmed))
+        })
+        .collect()
+}
+
+/// `attempt_failed` of the failure of the input (R26): its source, the failing checks and items,
+/// and the note of the one generator of the core (Q75). A failing verification (I11) is the only
+/// failure built so far; the failures of later rows come with them.
+fn attempt_failed(context: &Context<'_>) -> Result<AttemptFailed, Box<ErrorReport>> {
+    let (Some(result), Some(verdict)) = (verified(context.input), &context.verdict) else {
+        return Err(internal(
+            "An attempt_failed of a failure other than a verification is built by a later task.",
+        ));
+    };
+    let attempt = core::num::NonZeroU64::new(context.issue.attempt)
+        .ok_or_else(|| internal("An attempt numbered 0."))?;
+    let source = FailureSource::Verification;
+    let note = failure::note(&failure::Failure {
+        attempt: attempt.get(),
+        source,
+        failing_checks: &verdict.failing_checks,
+        failing_items: &verdict.failing_items,
+        first_error: result.first_error.as_ref(),
+    });
+    Ok(AttemptFailed {
+        attempt: Attempts::new(attempt),
+        source,
+        failing_checks: SortedSet::new(verdict.failing_checks.clone())
+            .map_err(|_| internal("The failing checks are not in order."))?,
+        failing_items: SortedSet::new(verdict.failing_items.clone())
+            .map_err(|_| internal("The failing items are not in order."))?,
+        uncovered_units: None,
+        note,
+    })
 }
 
 /// The draft of an event of validated agent input, by the actor of the input (SPEC-0003,
@@ -1085,6 +1240,17 @@ fn rejection_error(
     context: &Context<'_>,
     code: &crate::Code,
 ) -> Result<Vec<Error>, Box<ErrorReport>> {
+    if let Some(result) = verified(context.input)
+        && let Some(errors) = verification::rejection_errors(context.issue, result, code)?
+    {
+        return if errors.is_empty() {
+            Err(internal(&format!(
+                "The rejection with {code} names no entry of the verification."
+            )))
+        } else {
+            Ok(errors)
+        };
+    }
     if let Some(Body::Report(reported)) = context.input.result.as_ref().map(|r| &r.body)
         && let Some(reading) = &context.reading
         && let Some(errors) =
@@ -1172,10 +1338,14 @@ fn gate_opened(context: &Context<'_>, taken: &Transition) -> Result<GateOpened, 
     });
     let question = match asked {
         Some(Asked::NoCoverageUnit) => no_coverage_unit(context),
+        Some(Asked::Category(QuestionCategory::RepeatedFailure)) => repeated_failure(context),
         Some(Asked::RaisedByTheResult) => {
             let raised = context.input.result.as_ref().and_then(|r| match &r.body {
                 Body::Report(reported) => reported.report.question.as_ref(),
-                Body::Failure(_) | Body::Invalid(_) | Body::Claim { .. } => None,
+                Body::Failure(_)
+                | Body::Invalid(_)
+                | Body::Claim { .. }
+                | Body::Verification(_) => None,
             });
             let Some(raised) = raised else {
                 return Err(internal("A question raised by a result that carries none."));
@@ -1197,6 +1367,29 @@ fn gate_opened(context: &Context<'_>, taken: &Transition) -> Result<GateOpened, 
         proposal: None,
         configuration: None,
     })
+}
+
+/// The question of I12 (R27): the attempt that failed reached the limits of R27, with the options
+/// `retry` and `stop` of table Holds, the one list of the options of the category.
+fn repeated_failure(context: &Context<'_>) -> Question {
+    let options = super::view::AnswerOption::of(QuestionCategory::RepeatedFailure, &context.view)
+        .iter()
+        .map(|o| wayloop_schemas::value::Text::new(o.id()))
+        .collect();
+    Question {
+        category: QuestionCategory::RepeatedFailure,
+        text: wayloop_schemas::value::Text::new(format!(
+            "Attempt {} failed and reached the limits of R27: limits.attempts, or one check \
+             failed on limits.same_failure consecutive attempts. Answer retry to start again \
+             from build at attempt 1 with the failure counts reset, or stop to stop the issue.",
+            context.issue.attempt
+        )),
+        options,
+        recommendation: None,
+        redo_turns: None,
+        lane: None,
+        paths: None,
+    }
 }
 
 /// The question of I46 (R49): the task has no coverage unit, so `review` has nothing to vote on.
@@ -1390,27 +1583,14 @@ fn step_started(
         });
     let attempt =
         core::num::NonZeroU64::new(context.issue.attempt).unwrap_or(core::num::NonZeroU64::MIN);
-    let verify = step == IssueStep::Verify;
-    let items_due = if effect_holds(context, taken.effects, Effect::ItemsDueSet) {
-        Some(checked_items(context, |kind| {
-            kind == EvidenceKind::Requirement
-        })?)
-    } else if verify {
-        Some(checked_items(context, |kind| {
-            matches!(kind, EvidenceKind::File | EvidenceKind::Test)
-        })?)
+    let (items_due, checks) = if effect_holds(context, taken.effects, Effect::ItemsDueSet) {
+        let due = checked_items(context.issue, |kind| kind == EvidenceKind::Requirement)?;
+        (Some(due), None)
+    } else if step == IssueStep::Verify {
+        let lists = verify_lists(context.state.policy.as_ref(), context.issue)?;
+        (Some(lists.items_due), Some(lists.checks))
     } else {
-        None
-    };
-    let checks = if verify {
-        let Some(policy) = context.state.policy.as_ref() else {
-            return Err(internal(
-                "A dispatch of verify selected with no recorded policy.",
-            ));
-        };
-        Some(policy.rules.verify_checks.clone())
-    } else {
-        None
+        (None, None)
     };
     Ok(StepStarted {
         step: Step::Issue(step),
@@ -1433,11 +1613,10 @@ fn step_started(
 /// `review` (R70) or their report by `verify` (R96; #426, decided by the maintainer on
 /// 2026-12-21, Q67).
 fn checked_items(
-    context: &Context<'_>,
+    issue: &Issue,
     kind: impl Fn(EvidenceKind) -> bool,
 ) -> Result<SortedSet<wayloop_schemas::event::checklist::ItemId>, Box<ErrorReport>> {
-    let due: Vec<_> = context
-        .issue
+    let due: Vec<_> = issue
         .items
         .iter()
         .enumerate()
@@ -1449,6 +1628,31 @@ fn checked_items(
         })
         .collect();
     SortedSet::new(due).map_err(|_| internal("The items due are not in order."))
+}
+
+/// The lists of a dispatch of `verify` of `issue` (R96; #426, decided by the maintainer on
+/// 2026-12-21, Q67 and Q68): its `items_due`, the items of the kind `file` or `test` checked and
+/// neither confirmed nor dropped, and its `checks`, the `verify_checks` of the recorded policy
+/// `policy`.
+///
+/// # Errors
+///
+/// An internal error with no recorded policy, or with items due out of order.
+pub fn verify_lists(
+    policy: Option<&super::model::Policy>,
+    issue: &Issue,
+) -> Result<VerifyLists, Box<ErrorReport>> {
+    let Some(policy) = policy else {
+        return Err(internal(
+            "A dispatch of verify selected with no recorded policy.",
+        ));
+    };
+    Ok(VerifyLists {
+        checks: policy.rules.verify_checks.clone(),
+        items_due: checked_items(issue, |kind| {
+            matches!(kind, EvidenceKind::File | EvidenceKind::Test)
+        })?,
+    })
 }
 
 /// Whether `state` is an issue state from which `on` is taken by a row (for `expected` of

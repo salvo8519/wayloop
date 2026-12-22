@@ -5,20 +5,20 @@
 //! of its step (the errors of the schema interpreter, R23, second counter-review B7), the result
 //! of `claim` (I5), or the result of an executor step other than `verify`: its outcome and its
 //! step report, with the objections of `counter_review` (R92 to R95, the contracts of
-//! `wayloop-schemas`, read by [`report`](super::report)). The result of `verify` comes with the
-//! rows I10 and I11.
+//! `wayloop-schemas`, read by [`report`](super::report)), and the facts of a `verification_result`
+//! (R96, read by [`verification`](super::verification), rows I10 to I12).
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::kinds::ExecutorCallRecorded;
 use wayloop_schemas::event::machine::{ExecutorError, InputName};
 use wayloop_schemas::event::values::StoredFile;
-use wayloop_schemas::result::{Objection, StepReport};
+use wayloop_schemas::result::{Objection, StepReport, VerifyResult};
 use wayloop_schemas::value::ToolName;
 
 use super::codes;
 use super::decide::Input;
 use super::model::{Issue, State};
-use super::transitions::{InputKind, ResultOutcome};
+use super::transitions::{InputKind, ResultOutcome, counts_a_turn};
 use super::view::InputView;
 use crate::{Code, Error, ErrorReport, Pointer, Reason};
 
@@ -63,6 +63,9 @@ pub enum Body {
     /// A result of an executor step other than `verify`, valid against the schema of its step
     /// (I6 to I9, I27): its outcome, from the frame of the result, and its document.
     Report(Box<Reported>),
+    /// A `verification_result`, valid against the schema of `results/verify` (R96; I10 to I12):
+    /// facts only, whose outcome the engine decides ([`verification`](super::verification)).
+    Verification(Box<VerifyResult>),
 }
 
 /// The result of an executor step other than `verify` (R92 to R95; #426, decided by the
@@ -85,7 +88,9 @@ impl Body {
     #[must_use]
     pub fn outcome(&self) -> ResultOutcome {
         match self {
-            Self::Failure(_) | Self::Invalid(_) | Self::Claim { .. } => ResultOutcome::Completed,
+            Self::Failure(_) | Self::Invalid(_) | Self::Claim { .. } | Self::Verification(_) => {
+                ResultOutcome::Completed
+            }
             Self::Report(reported) => reported.outcome,
         }
     }
@@ -112,10 +117,18 @@ pub const REPORTED_STEPS: [IssueStep; 5] = [
 #[must_use]
 pub fn shape_defect(name: InputName, carried: &Carried) -> Option<&'static str> {
     let failure = matches!(carried.body, Body::Failure(_));
+    let verification = matches!(carried.body, Body::Verification(_));
     if (name == InputName::ExecutorFailure) != failure {
         Some(
             "The runtime built a result whose content does not match its name: an \
              executor_failure carries a failure, and no other result does.",
+        )
+    } else if verification != (name == InputName::VerificationResult)
+        && !matches!(carried.body, Body::Invalid(_))
+    {
+        Some(
+            "The runtime built a result whose content does not match its name: a \
+             verification_result carries the facts of a verification, and no other result does.",
         )
     } else if !failure && carried.output.is_none() {
         Some(
@@ -154,14 +167,18 @@ pub fn form_defect(step: IssueStep, body: &Body) -> Option<&'static str> {
                  the result of counter_review has them.",
             )
         }
-        Body::Claim { .. } | Body::Report(_) | Body::Failure(_) | Body::Invalid(_) => None,
+        Body::Claim { .. }
+        | Body::Report(_)
+        | Body::Verification(_)
+        | Body::Failure(_)
+        | Body::Invalid(_) => None,
     }
 }
 
 /// The errors of `result_schema` that the frame of a result gives with its document, which the
 /// runtime cannot see when it validates the document alone (R23): an executor call carried by a
-/// result of `claim`, which is not an executor step (I5; #48, reading confirmed by the
-/// orchestrator on 2026-12-21), at `/call`; and the question of a step report, required with the
+/// result of an engine step, `claim`, `verify` or `pull_request`, which runs no executor (I5; #48,
+/// reading confirmed by the orchestrator on 2026-12-21), at `/call`; and the question of a step report, required with the
 /// outcome `question_raised` (`requires`) and refused with any other (`conflict`), at
 /// `/question` (R95). None for an executor failure, decided by I28 and I29, and for a valid
 /// result.
@@ -171,10 +188,13 @@ pub fn frame_errors(name: InputName, carried: &Carried, step: Option<IssueStep>)
     if name == InputName::ExecutorFailure {
         return out;
     }
-    if step == Some(IssueStep::Claim) && carried.call.is_some() {
+    // An engine step (`claim`, `verify`, `pull_request`) runs no executor, so its result carries
+    // no call (I5; the same rule for every engine step, #48, reading of the orchestrator on
+    // 2026-12-22, question (g) of T6b, third part).
+    if step.is_some_and(|s| !counts_a_turn(s)) && carried.call.is_some() {
         out.push(Error::new(
             codes::RESULT_SCHEMA,
-            "A result of claim carries no executor call: claim is not an executor step.",
+            "The result of an engine step carries no executor call: the step runs no executor.",
             Pointer::root().join("call"),
             Reason::Conflict,
         ));
@@ -224,7 +244,10 @@ pub(super) fn project(
     state: &State,
     input: &Input,
     issue: &Issue,
-    reading: Option<&super::report::Reading<'_>>,
+    (reading, verdict): (
+        Option<&super::report::Reading<'_>>,
+        Option<&super::verification::Verdict>,
+    ),
     out: &mut InputView,
 ) {
     let Some(result) = &input.result else {
@@ -251,7 +274,10 @@ pub(super) fn project(
                 super::report::project(state, input, reading, reported, out);
             }
         }
-        Body::Report(_) | Body::Failure(_) | Body::Invalid(_) => {}
+        Body::Verification(verified) if out.schema_valid => {
+            super::verification::project(state, issue, verified, verdict, out);
+        }
+        Body::Report(_) | Body::Verification(_) | Body::Failure(_) | Body::Invalid(_) => {}
     }
 }
 
