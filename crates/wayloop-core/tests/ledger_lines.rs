@@ -21,7 +21,7 @@ use wayloop_core::ledger::{
     LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LINE_LIMIT_BYTES,
     UNSUPPORTED,
 };
-use wayloop_core::{Error, Reason, Source};
+use wayloop_core::{Envelope, Error, ErrorReport, Reason, Source};
 use wayloop_schemas::event::Seq;
 use wayloop_schemas::event::kinds::LINE_LIMIT_MIN_BYTES;
 use wayloop_schemas::event::values::ByteLimit;
@@ -968,10 +968,11 @@ fn ac17_a_line_with_a_broken_code_and_an_unknown_kind_is_broken() {
 }
 
 #[test]
-fn every_code_the_loader_reports_exits_with_code_3_and_keeps_exit_code_1_for_an_input() {
-    // SPEC-0004 R23, R40 class 7 (#500, decided by the maintainer on 2026-12-22): every code of
-    // `BROKEN_CHAIN` and `UNSUPPORTED`, and `event_schema`, reported by the loader of a real
-    // ledger exits with code 3; the same report given for a command input exits with code 1.
+fn every_refusal_of_the_loader_is_located_in_the_ledger_and_exits_with_code_3() {
+    // SPEC-0004 R23, R40 class 7 (#500, decided by the maintainer on 2026-12-22): every error of
+    // every code of `BROKEN_CHAIN` and `UNSUPPORTED`, and `event_schema`, reported by the loader
+    // of a real ledger has a source of kind ledger and exits with code 3, also once its envelope
+    // is written and read back; the same errors without that source exit with code 1.
     let first: Value = serde_json::from_str(ledger(vec![genesis()]).trim_end()).unwrap();
     let previous = first["hash"].as_str().unwrap();
     let after_genesis = |event: Map<String, Value>, seq: u64, prev: &str| {
@@ -1012,10 +1013,23 @@ fn every_code_the_loader_reports_exits_with_code_3_and_keeps_exit_code_1_for_an_
         let verified = verify(&segment(), text.as_bytes());
         let report = verified.stopped().unwrap().report().clone();
         assert!(verified.stopped().unwrap().integrity().is_some(), "{text}");
-        let loaded = wayloop_core::not_loaded(&accepted, report.clone());
+        for error in report.errors() {
+            let located = matches!(error.location(), Some(Source::Ledger { .. }));
+            assert!(located, "{error:?}");
+        }
+        let loaded = wayloop_core::not_applied(&accepted, report.clone());
         assert_eq!(loaded.exit_code().code(), 3, "{text}");
         assert_eq!(loaded.outcome().report(), Some(&report));
-        let input = wayloop_core::not_applied(&accepted, report.clone());
+        let written = serde_json::to_value(&loaded).unwrap();
+        let read: Envelope<Value> = serde_json::from_value(written).unwrap();
+        assert_eq!(read.exit_code().code(), 3, "{text}");
+        let unlocated = report.errors().map(|error| {
+            let mut error = serde_json::to_value(error).unwrap();
+            error.as_object_mut().unwrap().remove("source");
+            serde_json::from_value::<Error>(error).unwrap()
+        });
+        let input = ErrorReport::from_errors(unlocated).unwrap();
+        let input = wayloop_core::not_applied(&accepted, input);
         assert_eq!(input.exit_code().code(), 1, "{text}");
         seen.extend(report.errors().map(|error| error.code().id().to_owned()));
     }

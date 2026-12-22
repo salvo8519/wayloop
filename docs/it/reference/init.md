@@ -1,6 +1,6 @@
 ---
 source: reference/init.md
-source_hash: a732e2f5b600
+source_hash: e657328bb9e8
 ---
 # wayloop init
 
@@ -126,11 +126,12 @@ elenca i sette file e i tre eventi, e non scrive nulla.
 | 0 | L'envelope ha `data`; un file mantenuto è un avviso `init_conflict`; un `wayloop.toml` guida, scritto o, in un'esecuzione di prova, da scrivere, elenca `to_fill` |
 | 1 | La configurazione è rifiutata (dal suo schema, o dai controlli della prima configurazione: `approvers_empty`, `budget_missing`, `limit_range`, `project_name_invalid`, `verify_checks_empty` e i codici della policy), l'input è rifiutato (`command_input`), il canale non è una persona a un terminale interattivo (`person_only`), oppure è in vigore la modalità di sola lettura (`read_only`) |
 | 2 | La riga di comando non è compresa, per esempio `--run-by` con `--input` (`usage`) |
-| 3 | Il progetto non è in un repository git, l'orologio o i byte casuali non si possono leggere, oppure il file di `--input` non si può leggere (`input_unreadable`); un file o il ledger non si può scrivere (`storage_failed`); il ledger è bloccato (`ledger_locked`); oppure lo standard output non si può scrivere |
+| 3 | Il progetto non è in un repository git, l'orologio o i byte casuali non si possono leggere, oppure il file di `--input` non si può leggere (`input_unreadable`); un file o il ledger non si può scrivere (`storage_failed`); il ledger è bloccato (`ledger_locked`); il ledger esiste e non si carica, perché è rotto o questa versione non sa leggerlo (un codice del suo loader, come `ledger_line_malformed` o `ledger_format_unknown`); oppure lo standard output non si può scrivere |
 | 5 | Il motore ha fallito (`internal_error`) |
 
 Un ledger che esiste e non si può caricare è segnalato con il suo codice, come
-`ledger_line_malformed`, con codice di uscita 1, al posto dei dati. Quando una scrittura
+`ledger_line_malformed`, con in `source` la riga del ledger su cui il loader si è fermato e con
+codice di uscita 3, al posto dei dati; non viene scritto nulla. Quando una scrittura
 fallisce, ciò che è stato scritto prima resta, e una seconda esecuzione completa la struttura. I
 codici sono descritti in [Errori](errors.md).
 

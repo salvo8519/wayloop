@@ -119,11 +119,12 @@ lists the seven files and the three events, and writes nothing.
 | 0 | The envelope has `data`; a file kept is a warning `init_conflict`; a guide `wayloop.toml`, written or, on a dry run, to write, lists `to_fill` |
 | 1 | The configuration is refused (by its schema, or by the checks of the first configuration: `approvers_empty`, `budget_missing`, `limit_range`, `project_name_invalid`, `verify_checks_empty` and the codes of the policy), the input is refused (`command_input`), the channel is not a person at an interactive terminal (`person_only`), or read-only mode is in force (`read_only`) |
 | 2 | The command line is not understood, for example `--run-by` with `--input` (`usage`) |
-| 3 | The project is not in a git repository, the clock or the random bytes cannot be read, or the file of `--input` cannot be read (`input_unreadable`); a file or the ledger cannot be written (`storage_failed`); the ledger is locked (`ledger_locked`); or standard output cannot be written |
+| 3 | The project is not in a git repository, the clock or the random bytes cannot be read, or the file of `--input` cannot be read (`input_unreadable`); a file or the ledger cannot be written (`storage_failed`); the ledger is locked (`ledger_locked`); the ledger exists and does not load, because it is broken or this version cannot read it (a code of its loader, such as `ledger_line_malformed` or `ledger_format_unknown`); or standard output cannot be written |
 | 5 | The engine failed (`internal_error`) |
 
 A ledger that exists and cannot be loaded is reported with its own code, such as
-`ledger_line_malformed`, with exit code 1, in place of the data. When a write fails, what was written before stays,
+`ledger_line_malformed`, located at the line of the ledger that stopped the loader in `source`,
+with exit code 3, in place of the data; nothing is written. When a write fails, what was written before stays,
 and a second run completes the structure. The codes are described in [Errors](errors.md).
 
 | Code | Reason | Severity | Pointer | Meaning |

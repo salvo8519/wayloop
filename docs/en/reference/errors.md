@@ -105,10 +105,11 @@ When the loader of the ledger stops on a ledger that is broken or unsupported, e
 reports has exit code 3: `ledger_line_malformed`, `ledger_hash_mismatch`,
 `ledger_sequence_gap`, `ledger_chain_broken`, `ledger_genesis`, `ledger_time_order`,
 `ledger_format_unknown`, `event_kind_unknown`, `event_version_unknown` and `event_schema`
-(SPEC-0003 section Integrity, R22, R23). The exit code comes from the check that reported the
-code, the load of the ledger, and not from the code itself: a code keeps one meaning, so
-`event_schema` reported for an event given in the input of a command keeps exit code 1
-(SPEC-0004 R23, R40 class 7). `wayloop init` on a ledger that exists and does not load is the
+(SPEC-0003 section Integrity, R22, R23). Each of these errors carries in `source` the line of
+the ledger that stopped the loader, and a refusal whose errors all have a code with exit code 3
+or a `source` of kind `ledger` exits with 3, so the exit code is read from the envelope alone,
+on every channel. A code keeps one meaning: `event_schema` reported for an event given in the
+input of a command has no such source and keeps exit code 1 (SPEC-0004 R23, R40 class 7). `wayloop init` on a ledger that exists and does not load is the
 first command that reports them.
 
 Two codes of the checklists are defined with these contracts but are not carried by an event:

@@ -151,7 +151,7 @@ fn applied(
         return envelope;
     }
     if let Some(report) = &found.refused {
-        return wayloop_core::not_loaded(&envelope, report.clone());
+        return wayloop_core::not_applied(&envelope, report.clone());
     }
     let Some(mut value) = given.value() else {
         return envelope;
