@@ -31,7 +31,7 @@ use super::super::view::{
     Agent, Answer, AnswerOption, Head, HeldQuestion, InputView, ItemState, Tally,
 };
 use super::super::view::{IssueView, covered_by_reserve};
-use super::model::{AGENT, base_input};
+use super::model::{AGENT, RAISED, base_input};
 use super::step::Defect;
 
 /// The agent of a verifier, other than [`AGENT`], who may confirm and refute what another agent
@@ -337,12 +337,19 @@ fn results(world: &World, out: &mut Vec<Action>) {
         }
     }
     refutations(world, step, out);
-    let mut question = completed(world, step);
-    question.checklist.answers.clear();
-    out.push(Action::Input(
-        InputKind::StepResult(ResultOutcome::QuestionRaised),
-        question,
-    ));
+    // A question of a category that R83 counts in `agent_questions`, and one of a category an
+    // agent raises that it does not count (I27).
+    for category in RAISED {
+        let mut question = completed(world, step);
+        question.checklist.answers.clear();
+        if let Some(q) = question.question.as_mut() {
+            q.category = category;
+        }
+        out.push(Action::Input(
+            InputKind::StepResult(ResultOutcome::QuestionRaised),
+            question,
+        ));
+    }
     let mut failure = input(world, InputName::ExecutorFailure);
     failure.dispatch_current = true;
     out.push(observed(failure));

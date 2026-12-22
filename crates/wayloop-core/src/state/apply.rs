@@ -69,12 +69,6 @@ pub fn apply(mut state: State, event: &Event<EventPayload>) -> State {
 /// `behaviour`, `proof` (R49), which every tier that runs `review` dispatches (R8, R11).
 const LAST_LENS: Lens = Lens::Proof;
 
-/// The categories of the questions an agent raises that R83 counts in `agent_questions`.
-const COUNTED_QUESTIONS: [QuestionCategory; 2] = [
-    QuestionCategory::Decision,
-    QuestionCategory::MethodologyChoice,
-];
-
 impl State {
     /// Applies `event` in place (R1).
     #[expect(
@@ -429,8 +423,8 @@ impl State {
         };
         if let Some(before) = self.policy.as_ref() {
             for issue in self.issues.values_mut() {
-                for (item, check) in issue.items.iter_mut().zip(&issue.item_checks) {
-                    if let Some(check) = check
+                for (item, target) in issue.items.iter_mut().zip(&issue.item_targets) {
+                    if let Some(check) = &target.check
                         && listed(&before.rules, check)
                         && !listed(&set.rules, check)
                     {
@@ -481,7 +475,9 @@ impl State {
                 i.merge_gate = MergeGate::Pending(at);
                 move_to(i, IssueState::Step(IssueStep::Merge));
             }
-            if category.is_some_and(|c| COUNTED_QUESTIONS.contains(&c))
+            // R83 counts the categories that its threshold and its limit read, the selector
+            // `question_counted` of I27.
+            if category.is_some_and(QuestionCategory::takes_redo_turns)
                 && matches!(event.cause, Some(Cause::Result { .. }))
             {
                 i.agent_questions = i.agent_questions.saturating_add(1);
@@ -613,6 +609,7 @@ impl State {
                 holder,
             })
         });
+        let agent = runner.clone();
         let runner = runner.map(|r| self.agent_of(&r));
         let Some(issue) = self.issue_mut(event.issue) else {
             return;
@@ -622,6 +619,7 @@ impl State {
             step,
             lens: started.lens,
             session: event.session.clone(),
+            agent,
         });
         if !opened {
             return;
@@ -1110,7 +1108,7 @@ fn items_defined(issue: &mut Issue, defined: &ChecklistItemsDefined) {
             checked_by: None,
             checked_at: None,
         });
-        issue.item_checks.push(item.target.check.clone());
+        issue.item_targets.push(item.target.clone());
     }
 }
 

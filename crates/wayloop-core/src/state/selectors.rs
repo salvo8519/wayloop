@@ -128,6 +128,9 @@ wayloop_schemas::closed_enum! {
         ChangesRequested = "changes_requested",
         /// The gate is of the kind `question` (G4).
         QuestionGate = "question_gate",
+        /// The question the result raises is of a category that R83 counts in
+        /// `agent_questions`, `decision` or `methodology_choice` (I27).
+        QuestionCounted = "question_counted",
         /// The gate class of the subject is not in the effective set of person gates (R60) and
         /// outside the floor (R61) (G7).
         GateClassWaived = "gate_class_waived",
@@ -267,6 +270,7 @@ impl SelectorId {
             | Self::DecisionApprove
             | Self::ChangesRequested
             | Self::QuestionGate
+            | Self::QuestionCounted
             | Self::GateClassWaived
             | Self::SubjectGuardsHold
             | Self::CounterReviewRecorded
@@ -376,6 +380,9 @@ impl SelectorId {
             Self::DecisionApprove => input.decision_approve,
             Self::ChangesRequested => input.changes_requested,
             Self::QuestionGate => input.gate.is_some_and(|g| g.kind() == GateKind::Question),
+            Self::QuestionCounted => input
+                .question
+                .is_some_and(|q| q.category.takes_redo_turns()),
             Self::GateClassWaived => input.gate.is_some_and(|g| class_waived(issue, g)),
             Self::SubjectGuardsHold => input.gate.map(GateClass::kind).is_some_and(|kind| {
                 super::guards::subject_guards(kind)

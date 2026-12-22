@@ -807,6 +807,46 @@ impl Transition {
         out
     }
 
+    /// The issue state that the column To of the row reaches for `input` taken as `on` in
+    /// `source`, read on the views before the row: the state of the first target whose clause
+    /// holds, otherwise its one other target, the source for [`Target::Same`]; none for a target
+    /// that the effects of the row compute (I32, I52, I53) or of another machine.
+    #[must_use]
+    pub fn reached(
+        &self,
+        source: Source,
+        on: InputKind,
+        issue: &IssueView,
+        input: &InputView,
+    ) -> Option<IssueState> {
+        let Source::Issue(from) = source else {
+            return None;
+        };
+        let when = self.to.iter().find_map(|t| match t {
+            Target::When(clause, state) if clause.holds(source, on, issue, input) => Some(*state),
+            Target::When(..)
+            | Target::Same
+            | Target::Issue(_)
+            | Target::RefutedStep
+            | Target::HoldsTarget
+            | Target::SelectedRow
+            | Target::Session(_)
+            | Target::Gate(_) => None,
+        });
+        when.or_else(|| {
+            self.to.iter().find_map(|t| match t {
+                Target::Issue(state) => Some(*state),
+                Target::Same => Some(from),
+                Target::When(..)
+                | Target::RefutedStep
+                | Target::HoldsTarget
+                | Target::SelectedRow
+                | Target::Session(_)
+                | Target::Gate(_) => None,
+            })
+        })
+    }
+
     /// Whether the effects of the row count an attempt for `input` taken as `on` in `source`:
     /// [`Effect::AttemptPlusOne`], at its top or under the clauses and inputs that hold.
     #[must_use]
@@ -1283,6 +1323,8 @@ const RELEASE_OF_R88: &[Record] = &[ev!(CheckoutReleased), Record::ArtifactTrans
 const RESUMES: Select = Select::Is(SelectorId::ResumesFromBase);
 /// I13: the result is of the last lens, which moves the issue to `pull_request`.
 const LAST_LENS: Select = Select::Is(SelectorId::LastLens);
+/// I27: `agent_questions` plus one only for the categories that R83 counts.
+const QUESTION_COUNTED: Select = Select::Is(SelectorId::QuestionCounted);
 /// I16, I17: the recorded policy lists a required check.
 const CHECKS_LISTED: Select = Select::Is(SelectorId::RequiredChecksListed);
 /// I20, I15, I26: the issue is at `merge`.
@@ -1943,7 +1985,12 @@ pub const TRANSITIONS: &[Transition] = &[
         input: &[InputKind::StepResult(ResultOutcome::QuestionRaised)],
         prefix: Prefix::ExecutorResult,
         selectors: &[Select::Is(Sel::DispatchIsOpen)],
+        // `result_schema` first: the one rule for every result (R23; #48, decided by the
+        // maintainer on 2026-12-21 for I5), read for I27 (#48, reading confirmed by the
+        // orchestrator on 2026-12-22), so that a question that fails the frame of its result
+        // (R95) is rejected with `result_schema` alone.
         guards: &[
+            Guard::Check(G::ResultSchemaValid),
             Guard::Check(G::QuestionValid),
             Guard::Check(G::QuestionAboveThreshold),
             Guard::Check(G::QuestionWithinLimit),
@@ -1951,7 +1998,7 @@ pub const TRANSITIONS: &[Transition] = &[
         effects: &[
             Effect::DispatchClosed,
             Effect::Question(Asked::RaisedByTheResult),
-            Effect::AgentQuestionsPlusOne,
+            Effect::If(QUESTION_COUNTED, &[Effect::AgentQuestionsPlusOne]),
         ],
         records: &[
             ev!(ExecutorCallRecorded),

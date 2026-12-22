@@ -848,6 +848,7 @@ fn check_invariants_refuses_each_invariant_of_an_issue_broken_by_hand() {
                 step: IssueStep::Merge,
                 lens: None,
                 session: None,
+                agent: None,
             }),
         },
         ..Issue::default()

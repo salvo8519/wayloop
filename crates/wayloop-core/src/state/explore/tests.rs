@@ -1001,7 +1001,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         step: _,                             // Dim::Step
         agent: _,                            // fixed: the agent of the model
         checklist: _,                        // Dim::Refutes; declarations by falsify
-        question: _,                         // randomise_unowned, Dim::Gate
+        question: _,                         // randomise_unowned, Dim::Raised, Dim::Gate
         gate: _,                             // Dim::Gate
         dispatch_current: _,                 // Dim::Dispatch
         context_fresh: _,                    // randomise_unowned
@@ -2126,7 +2126,8 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
 /// changed paths at `verified_head` for a request of `review` (I3, I46), the items a result
 /// refutes (I52), the holds that an observation of changed paths removes (I43, I48, I50 under
 /// I53), the tier and the changed paths under which `verify` skips `review` (I10), and a pull
-/// request that does not close its issue (I15).
+/// request that does not close its issue (I15), and the category of a question that R83 counts
+/// or not (I27).
 fn step_reads(on: InputKind) -> &'static [Dim] {
     [
         (
@@ -2134,7 +2135,7 @@ fn step_reads(on: InputKind) -> &'static [Dim] {
             &[Dim::SessionCheckout, Dim::Dispatch, Dim::Attempts][..],
         ),
         (InputName::StepRequested, &[Dim::MergeFacts, Dim::Heads]),
-        (InputName::StepResult, &[Dim::Items]),
+        (InputName::StepResult, &[Dim::Items, Dim::Raised]),
         (InputName::BranchChangesObserved, &[Dim::Holds]),
         (
             InputName::VerificationResult,

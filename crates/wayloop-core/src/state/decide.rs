@@ -10,7 +10,9 @@
 //! decides whether a member is written is evaluated by the predicate of the table.
 //!
 //! The rows of later tasks (T6b to T7c) are not built yet: an input that selects one is refused
-//! with a failure of the engine that names the row, never decided by a guess.
+//! with a failure of the engine that names the row, never decided by a guess. The step report of
+//! a result is read by [`report`](super::report): its facts, its errors and the payloads of its
+//! rulings and its checklist events.
 
 use std::collections::BTreeSet;
 
@@ -18,7 +20,7 @@ use serde_json::{Value, json};
 use wayloop_schemas::event::checklist::AgentIdentity;
 use wayloop_schemas::event::kinds::{
     CheckoutAcquired, CheckoutReleased, ExecutorCallRecorded, RESULT_ERRORS_MAX, RejectedError,
-    ReleaseReason, ResultRejected,
+    ReleaseReason, ResultRejected, RulingRecorded,
 };
 use wayloop_schemas::event::machine::{
     ArtifactStatusChanged, ExecutorError, FailureCause, GateOpened, InputName, IssueBlocked,
@@ -42,7 +44,8 @@ use super::codes;
 use super::config::{engine_actor, finished, header, internal};
 use super::guards::{GuardId, LEVEL_ONE};
 use super::model::{Issue, State};
-use super::results::{Body, Carried, Output, call_error, call_not_allowed, kind_of, shape_defect};
+use super::report::{Reading, checklist_events, rejection_errors, rulings};
+use super::results::{Body, Carried, Output, form_defect, frame_errors, kind_of, shape_defect};
 use super::revision;
 use super::selection::{Outcome, failing_guards, outcome, select};
 use super::transitions::{
@@ -64,6 +67,11 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I3,
     TransitionId::I4,
     TransitionId::I5,
+    TransitionId::I6,
+    TransitionId::I7,
+    TransitionId::I8,
+    TransitionId::I9,
+    TransitionId::I27,
     TransitionId::I28,
     TransitionId::I29,
     TransitionId::I46,
@@ -199,6 +207,8 @@ struct Context<'s> {
     issue: &'s Issue,
     view: IssueView,
     input_view: super::view::InputView,
+    /// The reading of a step report, built once for its view and its errors.
+    reading: Option<Reading<'s>>,
     source: Source,
     on: InputKind,
     cause: Cause,
@@ -256,6 +266,11 @@ pub fn decide(state: &State, input: &Input, at: &Timestamp) -> Decision<Event<Ev
     decided(state, input, at).unwrap_or_else(Decision::refused)
 }
 
+/// The row `id` of the table; an internal error when the selection names a row it does not have.
+fn row_of(id: TransitionId) -> Result<&'static Transition, Box<ErrorReport>> {
+    row(id).ok_or_else(|| internal("A row of the selection is not in the table."))
+}
+
 /// [`decide`], with a refusal that records nothing as the error.
 fn decided(
     state: &State,
@@ -286,13 +301,18 @@ fn decided(
         )));
     };
     let issue = issue_of(state, number);
+    if let Some(defect) = runtime_form(input, &issue) {
+        return Err(internal(defect));
+    }
     let view = view_of(state, number, &issue);
-    let input_view = super::view::project_input(state, input, &issue);
+    let reading = Reading::of(state, input, &issue);
+    let input_view = super::view::project_input_with(state, input, &issue, reading.as_ref());
     let context = Context {
         state,
         input,
         number,
         issue: &issue,
+        reading,
         source: Source::Issue(view.state),
         on: kind_of(input),
         view,
@@ -313,17 +333,11 @@ fn decided(
         &context.input_view,
     ) {
         Outcome::Row(id) if BUILT.contains(&id) => {
-            let Some(taken) = row(id) else {
-                return Err(internal("A row of the selection is not in the table."));
-            };
-            build(&context, taken, context.on, &[], at).map(Decision::accepted)
+            build(&context, row_of(id)?, context.on, &[], at).map(Decision::accepted)
         }
         Outcome::Rejected { row: id, codes } if BUILT.contains(&id) => {
-            let Some(taken) = row(id) else {
-                return Err(internal("A row of the selection is not in the table."));
-            };
             let refused = InputKind::Refused(ResultInput::of(input.name));
-            build(&context, taken, refused, &codes, at).map(Decision::accepted)
+            build(&context, row_of(id)?, refused, &codes, at).map(Decision::accepted)
         }
         Outcome::Refused(codes) if class(input.name) == InputClass::Result => {
             let refusal = Box::new(ErrorReport::single(stale_result(&context, &codes)?));
@@ -358,6 +372,18 @@ fn decided(
             "The outcome {other:?} of the input {} is decided by a later task of SPEC-0002.",
             input.name.id()
         ))),
+    }
+}
+
+/// The defect of the form of a result for the step of the open dispatch it answers
+/// ([`form_defect`]); none for a stale result, read against a dispatch the issue no longer holds.
+fn runtime_form(input: &Input, issue: &Issue) -> Option<&'static str> {
+    let open = issue.stage.dispatch()?;
+    let carried = input.result.as_ref()?;
+    if input.dispatch.as_ref() == Some(&open.at) {
+        form_defect(open.step, &carried.body)
+    } else {
+        None
     }
 }
 
@@ -739,6 +765,10 @@ fn record(
             for draft in artifact_transitions(context, taken.id, at) {
                 sink.push(draft)?;
             }
+        } else if *entry == Record::ChecklistEvents {
+            for draft in checklist_drafts(context, at)? {
+                sink.push(draft)?;
+            }
         } else if let Record::If(clause, inner) = entry {
             if clause.holds(
                 context.source,
@@ -856,6 +886,17 @@ fn result_event(
     if *kind == ExecutorCallRecorded::KIND {
         return Ok(Some(carried_call(context, at)));
     }
+    if *kind == RulingRecorded::KIND {
+        let Body::Report(reported) = &carried.body else {
+            return Err(internal(
+                "ruling_recorded for a result that is no step report.",
+            ));
+        };
+        let drafts = rulings(reported)
+            .map(|(kind, payload)| by_the_agent(context, &kind, at, &payload))
+            .collect();
+        return Ok(Some(drafts));
+    }
     let known = [
         ResultRejected::KIND,
         StepRetried::KIND,
@@ -890,7 +931,7 @@ fn result_event(
         let cause = match carried.body {
             Body::Failure(ExecutorError::Error) => FailureCause::Error,
             Body::Failure(ExecutorError::Timeout) => FailureCause::Timeout,
-            Body::Invalid(_) | Body::Claim { .. } => FailureCause::ResultRejected,
+            Body::Invalid(_) | Body::Claim { .. } | Body::Report(_) => FailureCause::ResultRejected,
         };
         json!(StepFailed {
             step,
@@ -901,7 +942,7 @@ fn result_event(
         json!(StepCompleted {
             step,
             outcome: carried.body.outcome().outcome(),
-            skipped: Vec::new(),
+            skipped: skipped(context, row.taken, dispatch.step),
             output: stored(carried).0,
             head_sha: None,
         })
@@ -915,6 +956,68 @@ fn result_event(
         at,
         &payload,
     )]))
+}
+
+/// The draft of an event of validated agent input, by the actor of the input (SPEC-0003,
+/// Header: the agent holder for validated agent input): a ruling or a checklist event of a
+/// result.
+fn by_the_agent(
+    context: &Context<'_>,
+    kind: &EventKind,
+    at: &Timestamp,
+    payload: &Value,
+) -> serde_json::Map<String, Value> {
+    header(
+        kind.id(),
+        &context.input.actor,
+        context.input.session.as_ref(),
+        Some(context.number),
+        Some(&context.cause),
+        at,
+        payload,
+    )
+}
+
+/// The drafts of the checklist events of the result (R92), by the agent of its dispatch.
+fn checklist_drafts(
+    context: &Context<'_>,
+    at: &Timestamp,
+) -> Result<Vec<serde_json::Map<String, Value>>, Box<ErrorReport>> {
+    let (Some(Body::Report(reported)), Some(dispatch)) = (
+        context.input.result.as_ref().map(|r| &r.body),
+        context.issue.stage.dispatch(),
+    ) else {
+        return Err(internal(
+            "The checklist events of a result that is no step report of an open dispatch.",
+        ));
+    };
+    Ok(checklist_events(
+        context.issue,
+        dispatch.step,
+        dispatch.agent.as_ref(),
+        reported,
+    )?
+    .iter()
+    .map(|(kind, payload)| by_the_agent(context, kind, at, payload))
+    .collect())
+}
+
+/// The steps that the row `taken` skips after `step` (R25, `step_completed`): those between
+/// `step` and the issue state its column To reaches for the input, in the order of the cycle.
+fn skipped(context: &Context<'_>, taken: &Transition, step: IssueStep) -> Vec<IssueStep> {
+    let Some(IssueState::Step(to)) = taken.reached(
+        context.source,
+        context.on,
+        &context.view,
+        &context.input_view,
+    ) else {
+        return Vec::new();
+    };
+    IssueStep::ALL
+        .iter()
+        .copied()
+        .filter(|s| *s > step && *s < to)
+        .collect()
 }
 
 /// The output of a result as `result_rejected` and `step_completed` record it: the stored file,
@@ -946,14 +1049,17 @@ fn rejected(
                 omitted = omitted.saturating_add(report.omitted().get());
             }
             let step = context.issue.stage.dispatch().map(|d| d.step);
-            if call_not_allowed(context.input.name, carried, step) {
-                errors.push(RejectedError::from(&call_error()));
-            }
+            let frame = frame_errors(context.input.name, carried, step);
+            errors.extend(frame.iter().map(RejectedError::from));
             if errors.is_empty() {
                 return Err(internal("result_schema for a result that validates."));
             }
         } else {
-            errors.push(RejectedError::from(&rejection_error(context, code)?));
+            errors.extend(
+                rejection_error(context, code)?
+                    .iter()
+                    .map(RejectedError::from),
+            );
         }
     }
     let beyond = errors.len().saturating_sub(RESULT_ERRORS_MAX);
@@ -972,9 +1078,34 @@ fn rejected(
     })
 }
 
-/// The error of a code of a rejection other than `result_schema`, at the place of the output it
-/// concerns (section Errors).
-fn rejection_error(context: &Context<'_>, code: &crate::Code) -> Result<Error, Box<ErrorReport>> {
+/// The errors of a code of a rejection other than `result_schema`, at the places of the output
+/// they concern (section Errors): one, or one per entry of the checklist part that section
+/// Checklists does not admit (`checklist_item_invalid`, R68, R92).
+fn rejection_error(
+    context: &Context<'_>,
+    code: &crate::Code,
+) -> Result<Vec<Error>, Box<ErrorReport>> {
+    if let Some(Body::Report(reported)) = context.input.result.as_ref().map(|r| &r.body)
+        && let Some(reading) = &context.reading
+        && let Some(errors) =
+            rejection_errors(reading, &context.input_view.checklist, reported, code)?
+    {
+        return if errors.is_empty() {
+            Err(internal(&format!(
+                "The rejection with {code} names no entry of the result."
+            )))
+        } else {
+            Ok(errors)
+        };
+    }
+    single_rejection_error(context, code).map(|e| vec![e])
+}
+
+/// The error of a code of a rejection that a result of `claim` or of any kind gives.
+fn single_rejection_error(
+    context: &Context<'_>,
+    code: &crate::Code,
+) -> Result<Error, Box<ErrorReport>> {
     if *code == codes::CHECKOUT_MISMATCH {
         let Some(checkout) = context.issue.stage.checkout() else {
             return Err(internal("checkout_mismatch with no checkout."));
@@ -1041,6 +1172,16 @@ fn gate_opened(context: &Context<'_>, taken: &Transition) -> Result<GateOpened, 
     });
     let question = match asked {
         Some(Asked::NoCoverageUnit) => no_coverage_unit(context),
+        Some(Asked::RaisedByTheResult) => {
+            let raised = context.input.result.as_ref().and_then(|r| match &r.body {
+                Body::Report(reported) => reported.report.question.as_ref(),
+                Body::Failure(_) | Body::Invalid(_) | Body::Claim { .. } => None,
+            });
+            let Some(raised) = raised else {
+                return Err(internal("A question raised by a result that carries none."));
+            };
+            raised.0.clone()
+        }
         Some(other) => {
             return Err(internal(&format!(
                 "The question {other:?} of the row {} is built by a later task.",

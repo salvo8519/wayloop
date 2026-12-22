@@ -52,6 +52,7 @@ fn agent(holder: &str) -> Actor {
 
 /// A ledger in memory: the state, and each event appended as the writer would, finished from the
 /// last event and applied.
+#[derive(Clone)]
 pub(crate) struct Ledger {
     pub(crate) state: State,
     pub(crate) commands: u64,
@@ -1079,6 +1080,7 @@ fn ac18_an_issue_outside_every_lane_is_refused_with_not_in_lane_alone() {
     }
 }
 
+pub(crate) mod reports;
 pub(crate) mod steps;
 
 #[test]
