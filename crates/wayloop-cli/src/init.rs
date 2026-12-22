@@ -166,7 +166,10 @@ fn applied(
     };
     match apply(at.root, &plan, storage, schemas) {
         Err(report) => wayloop_core::not_applied(&envelope, *report),
-        Ok(Created::Exists) if !plan.genesis.is_empty() => {
+        // A ledger created by another process between what was found and the write: the writer
+        // wrote nothing under its lock, and the core decides again with the ledger present, so
+        // that the envelope reports the files of this run and no event.
+        Ok(Created::Exists) if plan.creates_ledger() => {
             if let Some(members) = value.as_object_mut() {
                 members.insert("ledger".to_owned(), json!("present"));
             }

@@ -42,10 +42,6 @@ pub const INIT_CONFLICT: Code = Code::new("init_conflict");
 /// The file that describes a folder of the structure, since git keeps no empty folder.
 const README: &str = "README.md";
 
-/// The folder of the templates of a specification below `specs/`, which `wayloop validate`
-/// never reads as a specification.
-const SPEC_TEMPLATES: &str = "_templates";
-
 /// The member of the input that lists the files found.
 const FOUND: &str = "found";
 
@@ -56,23 +52,44 @@ const READMES: [&str; 3] = [
     include_str!("../templates/init/plan/items.md"),
 ];
 
+// Each folder of YAML artifacts has its `README.md`: the counts agree when the crate compiles.
+const _: () = assert!(yaml_locations() == READMES.len());
+
+/// The number of locations of [`LOCATIONS`] whose files are YAML.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "evaluated when compiled: an index out of bounds does not compile"
+)]
+const fn yaml_locations() -> usize {
+    let mut count = 0;
+    let mut i = 0;
+    while i < LOCATIONS.len() {
+        if matches!(LOCATIONS[i].stored(), Stored::Yaml) {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+}
+
 /// The files of the structure below the folder of the specifications, in the order of creation,
-/// each with its path below that folder and its content.
+/// each with its path relative to that folder and its content. `_templates/` is a folder that
+/// `wayloop validate` never reads as a specification.
 const SPECIFICATION_FILES: [(&str, &str); 4] = [
     (
         "constitution.md",
         include_str!("../templates/init/specs/constitution.md"),
     ),
     (
-        "spec.md",
+        "_templates/spec.md",
         include_str!("../templates/init/specs/_templates/spec.md"),
     ),
     (
-        "plan.md",
+        "_templates/plan.md",
         include_str!("../templates/init/specs/_templates/plan.md"),
     ),
     (
-        "tasks.md",
+        "_templates/tasks.md",
         include_str!("../templates/init/specs/_templates/tasks.md"),
     ),
 ];
@@ -107,15 +124,7 @@ pub fn structure() -> &'static [StructureFile] {
                 let folder = l.folder().path();
                 SPECIFICATION_FILES
                     .iter()
-                    .enumerate()
-                    .map(move |(i, (name, content))| {
-                        let path = if i == 0 {
-                            format!("{folder}/{name}")
-                        } else {
-                            format!("{folder}/{SPEC_TEMPLATES}/{name}")
-                        };
-                        (path, *content)
-                    })
+                    .map(move |(path, content)| (format!("{folder}/{path}"), *content))
             });
         yaml.chain(specs)
             .map(|(path, content)| StructureFile {
@@ -165,6 +174,13 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// Whether the run creates the ledger: the one predicate the runtime and the channel read,
+    /// true exactly when the plan holds genesis events.
+    #[must_use]
+    pub fn creates_ledger(&self) -> bool {
+        !self.genesis.is_empty()
+    }
+
     /// The changes of the plan, in the order the runtime applies them (SPEC-0004 R26): each file
     /// to create, then each event to append to a new ledger.
     #[must_use]
@@ -287,17 +303,20 @@ fn found_files<'a>(
     }
 }
 
-/// The error of an `operation` on the file of the structure at `path` that the file system
-/// refused with `detail`, while the runtime applied a plan: the code `storage_failed` of an
-/// operation of the storage, reason `state`, exit code 3, so that one condition has one code
-/// (#5; question T20-Q4 of `tasks.md`). What was written before stays; a second run completes
-/// the structure.
+/// The error of an `operation` on the file of the structure at `path` that the file system of
+/// the project refused with `detail`, while the runtime applied a plan: the code
+/// `storage_failed` of an operation of a storage, reason `state`, exit code 3, so that one
+/// condition has one code (T20-Q4; #5, decided by the maintainer on 2026-12-22). The operations
+/// are those of the file system of the project, not of the storage of the ledger (SPEC-0003
+/// R62): `create_dir`, `create`, `write` and `flush`. What was written before stays; a second
+/// run completes the structure.
 #[must_use]
 pub fn write_failed(operation: &str, path: &ProjectPath, detail: &str) -> Error {
     Error::new(
         crate::ledger::STORAGE_FAILED,
         format!(
-            "The file system refused the operation {operation} on {}: {detail}. Run `wayloop \
+            "The file system of the project refused the operation {operation} on {}: {detail}. \
+             Run `wayloop \
              init` again once the cause is removed.",
             path.as_str()
         ),

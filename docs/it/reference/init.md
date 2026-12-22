@@ -1,6 +1,6 @@
 ---
 source: reference/init.md
-source_hash: 0a3350051c48
+source_hash: ddc9e0ed140b
 ---
 # wayloop init
 
@@ -65,7 +65,10 @@ Un file che esiste non viene mai scritto. Quando ha lo stesso contenuto, non suc
 quando ha un altro contenuto, o non è un file regolare raggiunto senza un collegamento
 simbolico, viene mantenuto e segnalato con l'avviso `init_conflict`, e il resto della struttura
 viene comunque creato. Nessun file viene scritto fuori dalla radice del progetto o attraverso un
-collegamento simbolico.
+collegamento simbolico. Limite noto: ogni cartella è controllata prima che il livello successivo
+sia creato per percorso, quindi un processo eseguito nello stesso momento che sostituisce una
+cartella controllata con un collegamento simbolico può far passare una creazione attraverso di
+esso; un file esistente non viene comunque mai sovrascritto.
 
 Quando un ledger esiste, il comando non vi registra nulla e lo dice con `ledger_exists` vero;
 il ledger viene comunque caricato, così che un ledger rotto o non supportato sia segnalato con
@@ -81,7 +84,7 @@ Senza `--input`, la riga di comando raccoglie l'input:
 | `ledger_id` | L'identificatore del nuovo ledger, un UUID di versione 4 da byte casuali del sistema operativo |
 | `at` | L'ora degli eventi di genesi, dall'orologio, in secondi interi di UTC |
 | `ledger` | `absent`, oppure `present` quando un ledger esiste ed è stato caricato |
-| `found` | I file della struttura che esistono, ciascuno `{path, sha256}`; `sha256` è assente per un percorso che non è un file regolare raggiunto senza un collegamento simbolico, o è più grande di 1 MiB |
+| `found` | I file della struttura che esistono, ciascuno `{path, sha256}`; `sha256` è assente per un percorso che non è un file regolare raggiunto senza un collegamento simbolico, che non si può leggere, o che è più grande di 1 MiB |
 
 Con `--input`, l'input è letto dal file o dallo standard input, e l'esecuzione è applicata
 allo stesso modo. Gli input minimo e massimo sono quelli dei casi di contratto

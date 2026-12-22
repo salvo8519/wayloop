@@ -59,7 +59,10 @@ passes it.
 A file that exists is never written. When it holds the same content, nothing happens; when it
 holds other content, or is not a regular file reached without a symbolic link, it is kept and
 reported with the warning `init_conflict`, and the rest of the structure is still created. No
-file is written outside the root of the project or through a symbolic link.
+file is written outside the root of the project or through a symbolic link. Known limit: each
+folder is checked before the next level is created by its path, so a process that runs at the
+same time and replaces a checked folder by a symbolic link can make one creation go through
+it; an existing file is still never overwritten.
 
 When a ledger exists, the command records nothing in it and says so with `ledger_exists` true;
 the ledger is still loaded, so that a broken or unsupported ledger is reported with its own
@@ -75,7 +78,7 @@ Without `--input`, the command line gathers the input:
 | `ledger_id` | The identifier of the new ledger, a UUID of version 4 from random bytes of the operating system |
 | `at` | The time of the genesis events, from the clock, in whole seconds of UTC |
 | `ledger` | `absent`, or `present` when a ledger exists and was loaded |
-| `found` | The files of the structure that exist, each `{path, sha256}`; `sha256` is absent for a path that is not a regular file reached without a symbolic link, or is larger than 1 MiB |
+| `found` | The files of the structure that exist, each `{path, sha256}`; `sha256` is absent for a path that is not a regular file reached without a symbolic link, that cannot be read, or that is larger than 1 MiB |
 
 With `--input`, the input is read from the file or from standard input, and the run is applied
 the same way. The minimal and maximal inputs are those of the contract cases

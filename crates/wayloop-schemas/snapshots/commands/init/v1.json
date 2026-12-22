@@ -10,7 +10,7 @@
           "type": "string"
         },
         "sha256": {
-          "description": "The SHA-256 of its bytes; absent when the channel did not hash it: the path is not a regular file, is reached through a symbolic link, or is larger than the bound of a stored file. Such a file is kept, never written.",
+          "description": "The SHA-256 of its bytes; absent when the channel did not hash it: the path is not a regular file, is reached through a symbolic link, cannot be read, or is larger than the bound of a stored file. Such a file is kept, never written.",
           "format": "sha256",
           "maxLength": 64,
           "minLength": 64,

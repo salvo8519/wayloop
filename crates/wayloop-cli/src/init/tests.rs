@@ -7,14 +7,9 @@ use std::process::ExitCode;
 
 use serde_json::Value;
 use wayloop_runtime::config::UserPlace;
-use wayloop_runtime::test_support::TempProject;
+use wayloop_runtime::test_support::{FILLED_PROJECT_FILE, TempProject};
 
 use super::super::{World, run};
-
-/// A valid project file: approvers, every budget, the checks of `verify` and the name.
-pub(crate) const PROJECT_FILE: &str = "approvers = [\"@maintainer\"]\n\n[project]\nname = \"demo\"\n\n\
-     [budgets]\ncouncil = 1000000\nplanning = 1000000\nsprint = 1000000\nmilestone = 1000000\n\
-     issue = 1000000\n\n[policy]\nverify_checks = [\"rust\"]\n";
 
 /// The paths of the structure, in the order of creation (plan of SPEC-0001).
 const PATHS: [&str; 7] = [
@@ -27,11 +22,10 @@ const PATHS: [&str; 7] = [
     "specs/_templates/tasks.md",
 ];
 
-/// A git repository with the project file and nothing else.
+/// A git repository with the project file of the tests of `init` and nothing else, from the
+/// one helper of `wayloop_runtime::test_support`.
 fn repository(name: &str) -> TempProject {
-    let project = TempProject::new(name, &[("wayloop.toml", PROJECT_FILE.as_bytes())]);
-    project.git(&["init", "-q"]);
-    project
+    TempProject::repository(name, &[("wayloop.toml", FILLED_PROJECT_FILE.as_bytes())])
 }
 
 /// A person at an interactive terminal in `root`, with no user file and no variable.
@@ -199,7 +193,7 @@ fn without_a_person_or_a_handle_or_a_repository_init_changes_nothing() {
     // No git repository: the git common directory cannot be found, exit code 3.
     let plain = TempProject::new(
         "cli-init-no-git",
-        &[("wayloop.toml", PROJECT_FILE.as_bytes())],
+        &[("wayloop.toml", FILLED_PROJECT_FILE.as_bytes())],
     );
     let world = person(plain.root().to_path_buf());
     let (envelope, code) = init(&world, &["--run-by", "@maintainer"]);
@@ -222,6 +216,7 @@ fn a_broken_ledger_is_reported_with_its_code_and_nothing_is_written() {
         envelope["error"]["code"], "ledger_line_malformed",
         "{envelope}"
     );
-    assert_ne!(code, ExitCode::SUCCESS);
+    // Exit code 1 until #500 gives the codes of a broken ledger exit code 3.
+    assert_eq!(code, ExitCode::from(1));
     assert!(!project.root().join("plan").exists());
 }

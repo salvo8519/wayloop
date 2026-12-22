@@ -14,6 +14,12 @@
 //! time and must then be a folder that is not a link; each file is created only when nothing
 //! exists at its path, a dangling link included (`create_new`, `O_EXCL` on Unix), so that an
 //! existing file is never written.
+//!
+//! Known limit: a folder is checked, then the next level or the file is created by its path. A
+//! process that runs at the same time and replaces a checked folder by a symbolic link between
+//! the check and the creation can make that creation go through the link; the standard library
+//! has no creation relative to an open folder (`openat`) that would close the window. An
+//! existing file is still never overwritten, since `create_new` refuses any path that exists.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
@@ -155,7 +161,7 @@ pub fn apply<S: Storage>(
             )))
         })?;
     }
-    if plan.genesis.is_empty() {
+    if !plan.creates_ledger() {
         return Ok(Created::Exists);
     }
     let timeout = Options::default().lock_timeout;
@@ -165,7 +171,9 @@ pub fn apply<S: Storage>(
 
 /// Creates `file` under `root`: its folders one level at a time, each a folder that is not a
 /// link once created or found, then the file itself, only when nothing exists at its path, and
-/// flushes it. The operation that failed, with its error.
+/// flushes it. The operation that failed, with its error. The known limit of the module holds
+/// here: between the check of a folder and the creation below it, a concurrent process may
+/// replace the folder.
 fn write_new(root: &Path, file: &StructureFile) -> Result<(), (&'static str, io::Error)> {
     let segments: Vec<&str> = file.path.as_str().split('/').collect();
     let folders = segments.len().saturating_sub(1);
@@ -225,6 +233,9 @@ pub fn random_bytes() -> io::Result<[u8; 16]> {
     {
         fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     }
+    // Not covered by the tests, which run on Linux: the branch has no decision, only the
+    // mixing of the random keys of the standard library, and a ledger identifier needs to be
+    // unique, not secret.
     #[cfg(not(unix))]
     {
         use std::hash::{BuildHasher, Hasher};

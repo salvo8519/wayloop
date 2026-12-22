@@ -20,18 +20,12 @@ use std::path::Path;
 use std::process::Output;
 
 use serde_json::Value;
-use wayloop_runtime::test_support::TempProject;
+use wayloop_runtime::test_support::{FILLED_PROJECT_FILE, TempProject};
 
-/// A valid project file: approvers, every budget, the checks of `verify` and the name.
-const PROJECT_FILE: &str = "approvers = [\"@maintainer\"]\n\n[project]\nname = \"demo\"\n\n\
-     [budgets]\ncouncil = 1000000\nplanning = 1000000\nsprint = 1000000\nmilestone = 1000000\n\
-     issue = 1000000\n\n[policy]\nverify_checks = [\"rust\"]\n";
-
-/// A git repository with the project file and nothing else.
+/// A git repository with the project file of the tests of `init` and nothing else, from the
+/// one helper of `wayloop_runtime::test_support`.
 fn repository(name: &str) -> TempProject {
-    let project = TempProject::new(name, &[("wayloop.toml", PROJECT_FILE.as_bytes())]);
-    project.git(&["init", "-q"]);
-    project
+    TempProject::repository(name, &[("wayloop.toml", FILLED_PROJECT_FILE.as_bytes())])
 }
 
 /// The envelope printed in `output` and the exit code.

@@ -30,8 +30,8 @@ pub struct FoundFile {
     /// structure.
     pub path: ProjectPath,
     /// The SHA-256 of its bytes; absent when the channel did not hash it: the path is not a
-    /// regular file, is reached through a symbolic link, or is larger than the bound of a stored
-    /// file. Such a file is kept, never written.
+    /// regular file, is reached through a symbolic link, cannot be read, or is larger than the
+    /// bound of a stored file. Such a file is kept, never written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<Sha256>,
 }
