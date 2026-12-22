@@ -567,7 +567,7 @@ fn ac63_every_file_operation_of_the_writer_goes_through_the_storage() {
         draft.remove(name);
     }
     assert_eq!(
-        create(&memory, schemas(), draft, Duration::ZERO).unwrap(),
+        create(&memory, schemas(), vec![draft], Duration::ZERO).unwrap(),
         Created::Created
     );
     let torn = Memory::new();
@@ -650,7 +650,7 @@ fn ac64_an_interrupted_genesis_leaves_no_segment_and_a_second_one_succeeds() {
     for at in 0.. {
         let memory = Memory::new();
         memory.inject(Fault::Fail(at));
-        let first = create(&memory, schemas(), genesis(), Duration::ZERO);
+        let first = create(&memory, schemas(), vec![genesis()], Duration::ZERO);
         if !memory.died() {
             assert_eq!(first.unwrap(), Created::Created);
             break;
@@ -667,7 +667,7 @@ fn ac64_an_interrupted_genesis_leaves_no_segment_and_a_second_one_succeeds() {
         if segments == 0 {
             assert!(load(&memory, schemas()).is_err(), "{at}");
         }
-        let second = create(&memory, schemas(), genesis(), Duration::ZERO).unwrap();
+        let second = create(&memory, schemas(), vec![genesis()], Duration::ZERO).unwrap();
         assert_eq!(
             second,
             if segments == 0 {
@@ -679,6 +679,35 @@ fn ac64_an_interrupted_genesis_leaves_no_segment_and_a_second_one_succeeds() {
         let loader = load(&memory, schemas()).unwrap();
         assert_eq!(loader.loaded().chain().last().unwrap().seq, Seq::new(0));
     }
+}
+
+#[test]
+fn the_genesis_and_the_first_configuration_are_written_in_one_segment() {
+    // SPEC-0003 R63 with SPEC-0002 R53 (#5): `wayloop init` writes `ledger_created`, the first
+    // `limits_set` and the first `policy_set` by one rename, so that no ledger holds the genesis
+    // event without the configuration recorded with it. The drafts are the first three events
+    // of the fixture, which the writer finishes to the same lines.
+    let drafts: Vec<Map<String, Value>> = events(&valid())
+        .into_iter()
+        .take(3)
+        .map(|event| {
+            let mut draft = object(event);
+            for name in ["seq", "prev_hash", "hash"] {
+                draft.remove(name);
+            }
+            draft
+        })
+        .collect();
+    let memory = Memory::new();
+    let created = create(&memory, schemas(), drafts.clone(), Duration::ZERO).unwrap();
+    assert_eq!(created, Created::Created);
+    let written = memory.file(SEGMENT).unwrap();
+    let three: Vec<&[u8]> = VALID.split_inclusive(|b| *b == b'\n').take(3).collect();
+    assert_eq!(written, three.concat());
+    let loader = load(&memory, schemas()).unwrap();
+    assert_eq!(loader.loaded().chain().last().unwrap().seq, Seq::new(2));
+    let again = create(&memory, schemas(), drafts, Duration::ZERO).unwrap();
+    assert_eq!(again, Created::Exists);
 }
 
 /// The torn bytes of the torn fixture.
@@ -768,7 +797,7 @@ fn ac71_the_default_lease_bounds_the_clock_before_the_first_limits_set() {
         genesis.remove(name);
     }
     genesis.insert("recorded_at".to_owned(), "2027-01-15T12:00:00Z".into());
-    create(&memory, schemas(), genesis, Duration::ZERO).unwrap();
+    create(&memory, schemas(), vec![genesis], Duration::ZERO).unwrap();
     let mut w = writer(&memory);
     let behind = w.write(&ts("2027-01-15T09:59:00Z"), &end(1, None)).unwrap();
     assert_eq!(codes(refused(&behind)), [("clock_behind", Reason::Range)]);

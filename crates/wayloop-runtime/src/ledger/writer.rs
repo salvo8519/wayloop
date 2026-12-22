@@ -398,19 +398,20 @@ impl<'s, S: Storage> Writer<'s, S> {
     }
 }
 
-/// Writes the genesis event `genesis`, a draft without `seq`, `prev_hash` and `hash`, as the
-/// first segment of the ledger in `storage`, under its lock (R57, R63): to a temporary file,
-/// flushed and renamed to the first segment, so that a torn genesis never exists. Nothing is
-/// written when a segment exists.
+/// Writes the events of `genesis`, drafts without `seq`, `prev_hash` and `hash` whose first is
+/// the genesis event, as the first segment of the ledger in `storage`, under its lock (R57, R63):
+/// to a temporary file, flushed and renamed to the first segment, so that neither a torn genesis
+/// nor a ledger with the genesis event and without the configuration that `wayloop init`
+/// records with it (SPEC-0002 R53) ever exists. Nothing is written when a segment exists.
 ///
 /// # Errors
 ///
-/// [`Failure::Refused`] with `ledger_locked`, or with the refusal of the genesis event;
+/// [`Failure::Refused`] with `ledger_locked`, or with the refusal of an event;
 /// [`Failure::Storage`] when an operation fails, after which no segment exists.
 pub fn create<S: Storage>(
     storage: &S,
     schemas: &EventSchemas,
-    genesis: Map<String, Value>,
+    genesis: Vec<Map<String, Value>>,
     lock_timeout: Duration,
 ) -> Result<Created, Failure> {
     let _lock = hold(storage, lock_timeout)?;
@@ -420,9 +421,10 @@ pub fn create<S: Storage>(
     if names.iter().any(|name| layout::segment_seq(name).is_some()) {
         return Ok(Created::Exists);
     }
-    // The genesis event is measured against the least line limit of any ledger; the limit
-    // given here is not read for it (`wayloop_core::ledger::line_limit`).
-    let finished = finish(vec![genesis], None, LINE_LIMIT).map_err(Failure::Refused)?;
+    // The events of the genesis are measured against the least line limit of any ledger, which
+    // the genesis event records; the limit given here is not read for them
+    // (`wayloop_core::ledger::line_limit`).
+    let finished = finish(genesis, None, LINE_LIMIT).map_err(Failure::Refused)?;
     let line: String = finished.iter().map(Finished::line).collect();
     let target = layout::segment(Seq::new(0));
     let mut chain = Chain::new(schemas);
