@@ -320,6 +320,35 @@ mod tests {
     }
 
     #[test]
+    fn an_ignored_user_file_keeps_its_warning_beside_a_later_refusal() {
+        // R36, R40: a refused user file dropped at class 2 gives `user_config_ignored`, which the
+        // refusal `person_only` of class 3 keeps among its warnings.
+        let person = entry(&[], true);
+        let refused: Layers = serde_json::from_value(json!({
+            "user": {"format": "document", "document": {"channel": {"x9key": 1}}}
+        }))
+        .unwrap();
+        let found = admitted(
+            &person,
+            Layering::IgnoresRefusedUserFile,
+            Context::default(),
+            &refused,
+        );
+        let Err(stop) = found else {
+            panic!("admitted: {found:?}");
+        };
+        let Stop::Refused {
+            warnings, report, ..
+        } = *stop
+        else {
+            panic!("{stop:?}");
+        };
+        assert_eq!(report.first().code(), &PERSON_ONLY);
+        let codes: Vec<&str> = warnings.iter().map(|w| w.code().id()).collect();
+        assert_eq!(codes, ["user_config_ignored"]);
+    }
+
+    #[test]
     fn the_classes_one_to_four_stop_in_their_order() {
         // AC42 on an entry made in the test that changes files and is `person_only`: every
         // fault at once gives class 1 only; removing them in the order of R40 reveals each class
