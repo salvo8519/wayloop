@@ -39,7 +39,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::Value;
 use wayloop_core::config::Layers;
 use wayloop_core::schema::Schema;
-use wayloop_core::{Code, Command, Context, Envelope, Input, envelope_json, run};
+use wayloop_core::{
+    CURRENT_COMMAND_VERSION, Code, Command, Context, Envelope, Input, envelope_json, run,
+};
 use wayloop_schemas::contract::{
     ContractFile, Direction, EXAMPLE_CASES, Part, VALIDATE, case_path,
 };
@@ -198,15 +200,31 @@ const CONTEXT_MEMBERS: [&str; 4] = ["command_version", "dry_run", "read_only", "
 /// (SPEC-0004 R19, R25, R39).
 const CONTEXT_WITHOUT_FLAG: [&str; 2] = ["read_only", "person_terminal"];
 
-/// The requested version of the command, from the member `context` of the case.
+/// The requested version of the command, from the member `context` of the case; none when
+/// absent. A value that is not an integer from 1 fails the case, never runs as if absent.
 fn version(case: &Value) -> Option<NonZeroU32> {
-    let version = case.get("context")?.get("command_version")?.as_u64()?;
-    NonZeroU32::new(u32::try_from(version).unwrap())
+    let given = case.get("context")?.get("command_version")?;
+    let version = given
+        .as_u64()
+        .and_then(|v| u32::try_from(v).ok())
+        .and_then(NonZeroU32::new);
+    assert!(
+        version.is_some(),
+        "context.command_version is not an integer from 1: {given}"
+    );
+    version
 }
 
-/// The boolean `member` of the context of the case; false when absent.
+/// The boolean `member` of the context of the case; none when absent. A value that is not a
+/// boolean fails the case, never runs as if absent.
 fn flag(case: &Value, member: &str) -> Option<bool> {
-    case.get("context")?.get(member)?.as_bool()
+    let given = case.get("context")?.get(member)?;
+    let value = given.as_bool();
+    assert!(
+        value.is_some(),
+        "context.{member} is not a boolean: {given}"
+    );
+    value
 }
 
 /// The context of the entry point for the case, from its member `context`.
@@ -404,7 +422,7 @@ fn every_envelope_has_the_members_of_adr_0009_c1() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|d| d["reason"] == "current_command_version");
+            .any(|d| d["reason"] == CURRENT_COMMAND_VERSION.id());
         assert_eq!(version_default, version(&case.document).is_none(), "{name}");
     }
 }
@@ -723,6 +741,32 @@ fn usage_and_unreadable_input_print_an_envelope_with_exit_codes_2_and_3() {
 }
 
 #[test]
+fn a_member_of_the_context_of_another_type_fails_the_case() {
+    // Review of #55: a malformed member never runs as if it were absent.
+    for context in [
+        serde_json::json!({"read_only": "yes"}),
+        serde_json::json!({"dry_run": 1}),
+        serde_json::json!({"person_terminal": null}),
+        serde_json::json!({"command_version": 0}),
+        serde_json::json!({"command_version": "1"}),
+        serde_json::json!({"command_version": 4_294_967_296_u64}),
+    ] {
+        let case = serde_json::json!({"context": context});
+        let read = std::panic::catch_unwind(|| {
+            version(&case);
+            for member in ["dry_run", "read_only", "person_terminal"] {
+                flag(&case, member);
+            }
+        });
+        assert!(read.is_err(), "{context}");
+    }
+    let given = serde_json::json!({"context": {"command_version": 2, "read_only": false}});
+    assert_eq!(version(&given), NonZeroU32::new(2));
+    assert_eq!(flag(&given, "read_only"), Some(false));
+    assert_eq!(flag(&given, "dry_run"), None);
+}
+
+#[test]
 fn a_case_names_what_it_covers_and_nothing_else() {
     let allowed = [
         "description",
@@ -746,6 +790,11 @@ fn a_case_names_what_it_covers_and_nothing_else() {
                     .all(|k| CONTEXT_MEMBERS.contains(&k.as_str())),
                 "{name}: context"
             );
+            // Each member has its type: reading it fails the case otherwise.
+            version(case);
+            for member in ["dry_run", "read_only", "person_terminal"] {
+                flag(case, member);
+            }
         }
         assert!(case["description"].is_string(), "{name}");
         assert_ne!(
