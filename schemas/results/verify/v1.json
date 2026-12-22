@@ -1,0 +1,173 @@
+{
+  "$defs": {
+    "CheckConclusion": {
+      "description": "How a check of one run ended, `conclusion` (SPEC-0003, Payloads). It serialises as its identifier.\n\n- `success`: The check passed.\n- `failure`: The check failed.\n- `cancelled`: The check was cancelled before it ended.\n- `timed_out`: The check ran out of time.",
+      "enum": [
+        "success",
+        "failure",
+        "cancelled",
+        "timed_out"
+      ],
+      "type": "string"
+    },
+    "CheckRun": {
+      "additionalProperties": false,
+      "description": "One check of a run of the checks, by name.",
+      "properties": {
+        "conclusion": {
+          "$ref": "#/$defs/CheckConclusion",
+          "description": "How it ended."
+        },
+        "name": {
+          "description": "The name of the check, as the tracker reports it.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "conclusion"
+      ],
+      "type": "object"
+    },
+    "TestOutcome": {
+      "description": "How a test ran at one commit, `test_outcome` (SPEC-0002 R96; #426, decided by the maintainer on 2026-12-21, Q69). It serialises as its identifier.\n\n- `passed`: The test ran and passed.\n- `failed`: The test ran and failed, or its target failed to build: a red commit that does not compile counts as failed.\n- `not_found`: The file of the test is absent at that commit, or the runner selected no test of that name, so that a runner that passes when a filter selects nothing is not read as a pass.",
+      "enum": [
+        "passed",
+        "failed",
+        "not_found"
+      ],
+      "type": "string"
+    },
+    "VerifiedItem": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "file"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "present"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "test"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "red_commit_ancestor_of_head",
+              "red_commit_ancestor_of_base",
+              "at_red_commit",
+              "at_head"
+            ]
+          }
+        }
+      ],
+      "description": "The facts that `verify` reports for one item of `items_due` of its dispatch (SPEC-0002 R96; #426, decided by the maintainer on 2026-12-21, Q66): facts only, whose outcome the engine decides. The schema lists the kinds `file` and `test` only and requires the members of each; the type refuses the members of the other kind with the reason `conflict`.",
+      "properties": {
+        "at_head": {
+          "$ref": "#/$defs/TestOutcome",
+          "description": "For `test`, how the test ran at the head verified; required for `test`, absent otherwise."
+        },
+        "at_red_commit": {
+          "$ref": "#/$defs/TestOutcome",
+          "description": "For `test`, how the test ran at its `red_commit`; required for `test`, absent otherwise."
+        },
+        "item": {
+          "description": "The item, `C<k>`.",
+          "format": "item-id",
+          "type": "string"
+        },
+        "kind": {
+          "description": "The kind of the item, `file` or `test`, which names the members of its facts.\n\n- `file`: A path of the project is present; checked with the head it was checked at, confirmed by the engine. It proves the presence of the path only, never its content.\n- `test`: A test, by its file and its name, was written first: checked with `red_commit`, a commit of the branch at which it exists and fails, confirmed by the engine.",
+          "enum": [
+            "file",
+            "test"
+          ],
+          "type": "string"
+        },
+        "present": {
+          "description": "For `file`, whether the path exists at the head verified; required for `file`, absent otherwise.",
+          "type": "boolean"
+        },
+        "red_commit_ancestor_of_base": {
+          "description": "For `test`, whether the `red_commit` of its check is an ancestor of the base of the branch, its merge base with the default branch; required for `test`, absent otherwise.",
+          "type": "boolean"
+        },
+        "red_commit_ancestor_of_head": {
+          "description": "For `test`, whether the `red_commit` of its check is an ancestor of the head verified; false when the commit is unknown; required for `test`, absent otherwise.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item",
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://salvo8519.github.io/wayloop/schemas/results/verify/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The result of the step `verify`, `verification_result` (SPEC-0002, Inputs; R96; #426, decided by the maintainer on 2026-12-21, Q66 to Q70): the head it verified, the conclusion of each check of its dispatch and the facts of each item of `items_due` of its dispatch. The runtime reports facts and decides none; the engine decides every outcome.",
+  "properties": {
+    "checks": {
+      "description": "The conclusion of each check of `checks` of the dispatch, sorted by name, each once.",
+      "items": {
+        "$ref": "#/$defs/CheckRun"
+      },
+      "type": "array"
+    },
+    "first_error": {
+      "description": "The first error of the failure, as the runtime saw it, which the engine writes into the `first_error` of the note of `attempt_failed`; absent when nothing failed or the runtime gives none, at most 1,000 characters (Q75).",
+      "maxLength": 1000,
+      "minLength": 1,
+      "type": "string"
+    },
+    "head_sha": {
+      "description": "The head the runtime verified.",
+      "format": "commit-sha",
+      "maxLength": 64,
+      "minLength": 40,
+      "type": "string"
+    },
+    "items": {
+      "description": "The facts of each item of `items_due` of the dispatch, sorted by the number of their items, each once, at most 1,024.",
+      "items": {
+        "$ref": "#/$defs/VerifiedItem"
+      },
+      "maxItems": 1024,
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "Version of the schema of the result the document was written against.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "head_sha",
+    "checks",
+    "items"
+  ],
+  "title": "VerifyResult",
+  "type": "object"
+}

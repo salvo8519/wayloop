@@ -5,7 +5,7 @@
     "1": {
       "file": "events/step_started/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "2e730947b9f7a2e2aa31eabc686f61ad32b11e6bb116c8b388cf65a53bf4ee2d"
+      "sha256": "d512c18276c8f68f8608d3743c35d0a3d0edab7eb285642f5c968cb3fbcf6fea"
     }
   }
 }

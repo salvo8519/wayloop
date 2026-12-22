@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: fa70a622aae7
+source_hash: 1ac61ee24813
 ---
 # Riferimento
 
@@ -75,6 +75,9 @@ nella cartella di ciascun contratto.
 | Envelope del risultato di ogni comando ([ADR 0009](https://salvo8519.github.io/wayloop/project/adr/0009-contract-guidelines/), C1) | `schemas/envelope/result/index.json` |
 | Evento del ledger, un contratto per tipo ([Ledger](../concepts/ledger.md)) | `schemas/events/<kind>/index.json` |
 | Risultato del passo `pull_request`: la pull request e la head del suo branch dopo il passo, obbligatoria | `schemas/results/pull_request/index.json` |
+| Risultato dei passi `reanalysis`, `checklist`, `build` e `review`: il contesto, le decisioni, le voci dichiarate e le marcature sulle voci già definite, e una domanda di un agente | `schemas/results/<step>/index.json` |
+| Risultato del passo `counter_review`: gli stessi membri e le obiezioni, ognuna con la decisione che la risolve | `schemas/results/counter_review/index.json` |
+| Risultato del passo `verify`: la head verificata, la conclusione di ogni controllo del dispatch, i fatti di ogni voce che elenca e il primo errore di un fallimento, al massimo 1.000 caratteri, il limite di ogni `first_error` | `schemas/results/verify/index.json` |
 
 Lo schema di un evento è la sua intestazione, comune a ogni tipo, con il payload del suo tipo e
 le costanti `kind` e `schema_version` del suo contratto. I tipi registrati sono

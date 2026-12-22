@@ -178,7 +178,7 @@ impl GuardId {
             Self::DispatchCurrent => codes::DISPATCH_STALE,
             Self::ContextFresh => CONTEXT_NOT_FRESH,
             Self::ChecklistItemsAdmitted | Self::RefutationAdmitted | Self::VerifiedItemsDue => {
-                CHECKLIST_ITEM_INVALID
+                CHECKLIST_ITEM_INVALID.code().clone()
             }
             Self::ItemsDueAnswered => CHECKLIST_CONFIRMATION_MISSING,
             Self::ResultSchemaValid => codes::RESULT_SCHEMA,

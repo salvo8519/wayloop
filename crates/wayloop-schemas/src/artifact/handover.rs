@@ -22,6 +22,11 @@ crate::positive_integer! {
     pub struct Tokens;
 }
 
+/// The most rulings of one list: the rulings of a hand-over, of a result of an executor step
+/// and of the objections of `counter_review`, one constant for every list of rulings (SPEC-0002
+/// R94; #426, decided by the maintainer on 2026-12-21, Q64).
+pub const RULINGS_MAX: usize = 64;
+
 /// A ruling of a session (SPEC-0003 R5): a decision the agent took, why, and what it costs if
 /// it is wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -46,7 +51,8 @@ pub struct HandoverReport {
     pub not_done: Vec<Text>,
     /// Questions raised; `[]` means none.
     pub open_questions: Vec<Text>,
-    /// Rulings of the session; `[]` means none.
+    /// Rulings of the session, at most 64; `[]` means none.
+    #[schemars(length(max = RULINGS_MAX))]
     pub rulings: Vec<Ruling>,
     /// First action of the next session.
     pub next_step: Text,

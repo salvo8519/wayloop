@@ -20,14 +20,14 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::kinds::Citation;
-use super::values::SortKey;
+use super::values::{SortKey, SortedSet};
 use super::{Rules, of_an_issue, one_member_of, refuse, rule};
 use crate::contract::rules;
 use crate::hash::CommitSha;
 use crate::number::is_counter;
 use crate::state::{CyclePhase, EvidenceKind};
 use crate::value::{
-    ActorId, ExecutorName, IssueNumber, ProjectPath, RequirementRef, Text, ToolName,
+    ActorId, CoverageUnit, ExecutorName, IssueNumber, ProjectPath, RequirementRef, Text, ToolName,
 };
 use crate::{Format, IssueStep, Reason};
 
@@ -150,19 +150,24 @@ pub struct TestTarget {
     pub name: ToolName,
 }
 
-/// An item of the checklist of an issue, as `checklist_items_defined` defines it: its
-/// identifier, its phase, the kind of the evidence it requires, and its target in the one member
-/// of that kind, each member with one meaning and one form (SPEC-0002, Items and table Evidence
-/// kinds; #393, decided by the maintainer on 2026-11-30). The members of the evidence are members
-/// of the item, so that the target of a test, `{file, name}`, stays within the four levels of
-/// objects of ADR 0009 C4. The schema requires the member of the kind; the type refuses every
-/// other member with the reason `conflict`, a rule the subset cannot state.
+/// The most items that the agents may declare for one issue, and so the most entries of the
+/// lists `declared` and `marks` of one result (SPEC-0002 R92; #426, decided by the maintainer on
+/// 2026-12-21, Q71). The items that the engine derives for the phase `review` are not counted:
+/// their number is bounded by the task and the policy.
+pub const ISSUE_ITEMS_MAX: usize = 1_024;
+
+/// What an item is about, without its identifier: its phase, the kind of the evidence it
+/// requires, its target in the one member of that kind, and for a `test` item the coverage units
+/// it verifies (SPEC-0002, Items and table Evidence kinds; R97). One type for the item that
+/// `checklist_items_defined` defines and the item that a result declares, flattened into both,
+/// so that the two never differ but by `id` and `evidence` (#426, decided by the maintainer on
+/// 2026-12-21, Q56). The members of the target are members of the item, so that the target of a
+/// test, `{file, name}`, stays within the four levels of objects of ADR 0009 C4 (#393, decided by
+/// the maintainer on 2026-11-30). The schema of the item that holds it requires the member of the
+/// kind and `covers` for `test` (`ItemTarget::rules`); the type refuses every other member with
+/// the reason `conflict`, a rule the subset cannot state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[schemars(transform = item_rules)]
-pub struct ChecklistItem {
-    /// The identifier of the item, `C` and a number from 1 without a leading zero, assigned by
-    /// the engine.
-    pub id: ItemId,
+pub struct ItemTarget {
     /// The cycle phase that holds the item.
     pub phase: CyclePhase,
     /// The kind of the evidence the item requires.
@@ -185,9 +190,18 @@ pub struct ChecklistItem {
     /// for `requirement`, absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requirement: Option<RequirementRef>,
+    /// For `test`, the coverage units of the task that the test verifies, sorted, each once, at
+    /// least one; required for `test`, absent otherwise (SPEC-0002 R97; #426, decided by the
+    /// maintainer on 2026-12-21, Q60).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub covers: Option<SortedSet<CoverageUnit>>,
 }
 
-impl ChecklistItem {
+/// The member of a `test` item that names the coverage units it verifies.
+const COVERS: &str = "covers";
+
+impl ItemTarget {
     /// The name of the member that holds the target of an item of the kind `kind`.
     #[must_use]
     pub const fn target_member(kind: EvidenceKind) -> &'static str {
@@ -209,21 +223,42 @@ impl ChecklistItem {
         }
     }
 
-    /// The rule of the target: the member of the kind of the item is given, and no other.
-    fn check_target(&self) -> Result<(), &'static str> {
+    /// The rules of the target: the member of the kind of the item is given, and no other, and
+    /// `covers` is given exactly for a `test` item.
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
         one_member_of(
             &EvidenceKind::ALL,
             self.kind,
             |kind| self.target_given(kind),
             "an item gives the target member of its kind and no other",
+        )?;
+        rule(
+            self.covers.is_some() == (self.kind == EvidenceKind::Test),
+            "covers is given exactly for an item of the kind test",
         )
+    }
+
+    /// The rules of the target that the schema of the item holding it states: the target member
+    /// of each kind, and `covers` for `test`, required with it.
+    pub(crate) fn rules(schema: &mut Schema) {
+        let members = EvidenceKind::ALL.map(|kind| (kind.id(), Self::target_member(kind)));
+        rules::require_member_of_each(schema, "kind", &members);
+        rules::require_if_equals(schema, "kind", EvidenceKind::Test.id(), &[COVERS]);
     }
 }
 
-/// The rules of an item the schema states: the target member of each kind is required with it.
-fn item_rules(schema: &mut Schema) {
-    let members = EvidenceKind::ALL.map(|kind| (kind.id(), ChecklistItem::target_member(kind)));
-    rules::require_member_of_each(schema, "kind", &members);
+/// An item of the checklist of an issue, as `checklist_items_defined` defines it: its
+/// identifier and what it is about, each member with one meaning and one form (SPEC-0002, Items
+/// and table Evidence kinds; #393, decided by the maintainer on 2026-11-30; `covers`, #426).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = ItemTarget::rules)]
+pub struct ChecklistItem {
+    /// The identifier of the item, `C` and a number from 1 without a leading zero, assigned by
+    /// the engine.
+    pub id: ItemId,
+    /// What the item is about.
+    #[serde(flatten)]
+    pub target: ItemTarget,
 }
 
 /// `checklist_items_defined`: items of the checklist of the issue of the header, defined in the
@@ -240,9 +275,7 @@ pub struct ChecklistItemsDefined {
 impl Rules for ChecklistItemsDefined {
     fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
         of_an_issue(issue)?;
-        self.items
-            .iter()
-            .try_for_each(ChecklistItem::check_target)?;
+        self.items.iter().try_for_each(|item| item.target.check())?;
         rule(
             self.items
                 .windows(2)
@@ -333,7 +366,7 @@ impl CheckEvidence {
 
     /// The rules of the evidence: the member of its form and no other, and each citation with
     /// its last line not before its first.
-    fn check(&self) -> Result<(), &'static str> {
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
         one_member_of(
             &EvidenceForm::ALL,
             self.form,
@@ -467,5 +500,111 @@ pub struct ChecklistItemRefuted {
 impl Rules for ChecklistItemRefuted {
     fn check(&self, issue: Option<IssueNumber>) -> Result<(), &'static str> {
         of_an_issue(issue)
+    }
+}
+
+/// An item that the result of an executor step declares, without an identifier, which the
+/// engine assigns from the next free one in the order given (SPEC-0002 R92, Q39), and its
+/// evidence when the result checks it in the same result (#426, decided by the maintainer on
+/// 2026-12-21, Q56). The schema requires the target member of the kind; the type refuses every
+/// other member with the reason `conflict`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = ItemTarget::rules)]
+pub struct DeclaredItem {
+    /// What the item is about.
+    #[serde(flatten)]
+    pub target: ItemTarget,
+    /// The evidence of the check this result makes of the item, in the form of its kind;
+    /// present exactly when this result checks the item, which an item of `exploration` or
+    /// `analysis_and_planning` requires (R92).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<CheckEvidence>,
+}
+
+impl DeclaredItem {
+    /// The rules of a declared item: those of its target and of its evidence.
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
+        self.target.check()?;
+        self.evidence.as_ref().map_or(Ok(()), CheckEvidence::check)
+    }
+}
+
+crate::contract_enum! {
+    /// What a result does to an item already defined, `mark`, which names the member of the
+    /// mark that carries it (SPEC-0002 R92; #426, decided by the maintainer on 2026-12-21, Q57).
+    /// It serialises as its identifier.
+    pub enum Mark {
+        /// The result checks the item, with its evidence in `evidence`.
+        Checked = "checked",
+        /// The result confirms the item, a verifier of `review` answering an item due; no
+        /// member (Q59).
+        Confirmed = "confirmed",
+        /// The result refutes the item, with why in `reason` (R71).
+        Refuted = "refuted",
+    }
+}
+
+impl Mark {
+    /// The member that carries the mark, given for this mark and for no other; `None` for
+    /// `confirmed`, which carries none.
+    #[must_use]
+    pub const fn member(self) -> Option<&'static str> {
+        match self {
+            Self::Checked => Some("evidence"),
+            Self::Confirmed => None,
+            Self::Refuted => Some("reason"),
+        }
+    }
+}
+
+/// An act of a result on an item already defined, by its identifier (SPEC-0002 R92; #426,
+/// decided by the maintainer on 2026-12-21, Q57): its evidence for `checked`, its reason for
+/// `refuted`. The schema requires the member of the mark; the type refuses it with any other
+/// mark with the reason `conflict`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = mark_rules)]
+pub struct ItemMark {
+    /// The item acted on, `C<k>`.
+    pub item: ItemId,
+    /// What the result does to it.
+    pub mark: Mark,
+    /// For `checked`, the evidence, in the form of the kind of the item; required for
+    /// `checked`, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<CheckEvidence>,
+    /// For `refuted`, why, in controlled English, 1 to 2,000 characters; required for
+    /// `refuted`, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = REFUTATION_REASON_MAX_CHARS))]
+    pub reason: Option<Text>,
+}
+
+/// The rules of a mark the schema states: the member of each mark is required with it.
+fn mark_rules(schema: &mut Schema) {
+    for mark in Mark::ALL {
+        if let Some(member) = mark.member() {
+            rules::require_if_equals(schema, "mark", mark.id(), &[member]);
+        }
+    }
+}
+
+impl ItemMark {
+    /// The rules of a mark: the member of its mark and no other, and its evidence well formed.
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
+        rule(
+            self.evidence.is_some() == (self.mark == Mark::Checked)
+                && self.reason.is_some() == (self.mark == Mark::Refuted),
+            "a mark gives evidence for checked and reason for refuted, and no other member",
+        )?;
+        self.evidence.as_ref().map_or(Ok(()), CheckEvidence::check)
+    }
+}
+
+/// The marks of a result are ordered by the number of their items.
+impl SortKey for ItemMark {
+    type Key<'a> = NonZeroU32;
+
+    fn sort_key(&self) -> NonZeroU32 {
+        self.item.number()
     }
 }

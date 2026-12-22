@@ -91,8 +91,8 @@ impl Checklist {
             "an item is defined once, with the next free identifier of the issue",
         )?;
         self.items.extend(event.items.iter().map(|item| ItemState {
-            phase: item.phase,
-            kind: item.kind,
+            phase: item.target.phase,
+            kind: item.target.kind,
             checked: false,
             confirmed: false,
             dropped: false,

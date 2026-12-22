@@ -67,7 +67,7 @@ use crate::config::{
 };
 use crate::event::{Actor, ActorKind, EventKind};
 use crate::input::{Commit, PullRequest};
-use crate::result::PullRequestResult;
+use crate::result::{CounterReviewResult, PullRequestResult, StepResult, VerifyResult};
 use crate::state::{
     ActionKind, GateKind, GateState, HoldReason, Integrity, IssueState, Phase, ProjectStep,
     QuestionCategory, ReconciliationCode, Resolution, RiskTier, Step, StopReason,
@@ -265,7 +265,24 @@ macro_rules! registered {
             reread: reread::<$t>,
         }
     };
+    (result $t:ty) => {
+        Registered {
+            name: stringify!($t),
+            schema: schema_for::<$t>,
+            reread: crate::result::reread_result::<$t>,
+        }
+    };
 }
+
+/// The result of `reanalysis`, `checklist`, `build` and `review`, one type for the four
+/// contracts, read with its rules (SPEC-0002 R92 to R95).
+const STEP_RESULT_TYPE: Registered = registered!(result StepResult);
+
+/// The result of `counter_review`, read with its rules (SPEC-0002 R24, R94).
+const COUNTER_REVIEW_RESULT_TYPE: Registered = registered!(result CounterReviewResult);
+
+/// The result of `verify`, read with its rules (SPEC-0002 R96).
+const VERIFY_RESULT_TYPE: Registered = registered!(result VerifyResult);
 
 /// The envelope of any data. The envelope is generic over the data of a command (ADR 0030 G1);
 /// a generic type has no schema until its parameter is given, so it is registered as
@@ -303,11 +320,12 @@ mod registry;
 pub use embedded::EMBEDDED;
 pub use events::{EVENT_COUNT, EVENTS, EventPayload};
 pub use registry::{
-    Area, BRIEF, CHANGE, COMMANDS, COMMIT, CONFIG_PROJECT, CONFIG_SHOW, CONFIG_SHOW_ENTRY,
-    CONFIG_USER, CONTRACTS, COUNCIL_REPORT, Changed, CommandEntry, CommandStatus, Contract,
-    ContractFile, EPIC, EXAMPLE_CASES, Embedded, GATE, HANDOVER, MILESTONE, PULL_REQUEST,
-    PULL_REQUEST_RESULT, Part, SPECIFICATION, STEPS, STEPS_ENTRY, STORY, TASK, VALIDATE,
-    VALIDATE_ENTRY, VERSION, VERSION_ENTRY, case_path,
+    Area, BRIEF, BUILD_RESULT, CHANGE, CHECKLIST_RESULT, COMMANDS, COMMIT, CONFIG_PROJECT,
+    CONFIG_SHOW, CONFIG_SHOW_ENTRY, CONFIG_USER, CONTRACTS, COUNCIL_REPORT, COUNTER_REVIEW_RESULT,
+    Changed, CommandEntry, CommandStatus, Contract, ContractFile, EPIC, EXAMPLE_CASES, Embedded,
+    GATE, HANDOVER, MILESTONE, PULL_REQUEST, PULL_REQUEST_RESULT, Part, REANALYSIS_RESULT,
+    REVIEW_RESULT, SPECIFICATION, STEPS, STEPS_ENTRY, STORY, TASK, VALIDATE, VALIDATE_ENTRY,
+    VERIFY_RESULT, VERSION, VERSION_ENTRY, case_path,
 };
 
 /// `parts` joined in their order into one array of `N` elements, for the lists of the registry
@@ -348,7 +366,7 @@ pub const TYPES: [Registered; TYPES_BEFORE_EVENTS.len() + EVENT_COUNT + TYPES_AF
     );
 
 /// The types of [`TYPES`] whose names sort before the headers of the events.
-const TYPES_BEFORE_EVENTS: [Registered; 45] = [
+const TYPES_BEFORE_EVENTS: [Registered; 46] = [
     registered!(AbsentReason),
     registered!(ActionKind),
     registered!(Actor),
@@ -375,6 +393,7 @@ const TYPES_BEFORE_EVENTS: [Registered; 45] = [
     registered!(CouncilQuestion),
     registered!(CouncilReport),
     registered!(CouncilStatus),
+    COUNTER_REVIEW_RESULT_TYPE,
     registered!(Decision),
     registered!(DefaultApplied),
     registered!(DefaultReason),
@@ -397,7 +416,7 @@ const TYPES_BEFORE_EVENTS: [Registered; 45] = [
 ];
 
 /// The types of [`TYPES`] whose names sort after the headers of the events.
-const TYPES_AFTER_EVENTS: [Registered; 66] = [
+const TYPES_AFTER_EVENTS: [Registered; 68] = [
     registered!(ExtraSection),
     registered!(Flag),
     registered!(ForeignValue),
@@ -451,6 +470,7 @@ const TYPES_AFTER_EVENTS: [Registered; 66] = [
     registered!(SpecificationStatus),
     registered!(Status),
     registered!(Step),
+    STEP_RESULT_TYPE,
     registered!(StepsData),
     registered!(StopReason),
     registered!(Story),
@@ -461,6 +481,7 @@ const TYPES_AFTER_EVENTS: [Registered; 66] = [
     registered!(ValidateData),
     registered!(ValidateInput),
     registered!(Verification),
+    VERIFY_RESULT_TYPE,
     registered!(VersionData),
     registered!(Waiver),
     registered!(WaiverSource),

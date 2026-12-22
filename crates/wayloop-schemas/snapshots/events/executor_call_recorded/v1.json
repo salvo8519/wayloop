@@ -150,13 +150,13 @@
         "executor",
         "model",
         "effort",
-        "step",
-        "phase",
         "model_turns",
         "tokens_in",
         "tokens_out",
         "duration_ms",
-        "cost_source"
+        "cost_source",
+        "step",
+        "phase"
       ],
       "type": "object"
     },

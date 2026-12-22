@@ -24,6 +24,10 @@
 //!   due of `review` and the verifier of `counter_review`, never a member `context`, the
 //!   identifiers of items in the format `item-id` and their targets in one member of the item
 //!   per evidence kind, a requirement in the format `requirement-ref` (#393), and the rules of SPEC-0003 R64 across the checklist events of an issue (AC73);
+//! - the results of the issue cycle (#426; task T2e-1): the result of each executor step, its
+//!   checklist part, its rulings, its question of an agent and the facts of `verify`, each form
+//!   accepted and read back, each invalid form refused with its reason; the lists of the
+//!   dispatch of `verify` in `step_started`, and `ruling_recorded` without a question;
 //! - every member a payload requires is reported `missing` when left out;
 //! - each rule that the subset cannot state is refused by the type with the reason `conflict`
 //!   (ADR 0030 G1, as amended on 2026-11-28), one case per rule. The first clause of AC46, on
@@ -38,15 +42,22 @@ use wayloop_core::ledger::EVENT_SCHEMA;
 use wayloop_core::ledger::checklist::Checklist;
 use wayloop_core::schema::{Schema, contract_schema};
 use wayloop_core::{Error, Pointer, Reason};
-use wayloop_schemas::contract::{Area, CONTRACTS, Contract, EVENTS, PULL_REQUEST_RESULT, Part};
+use wayloop_schemas::artifact::RULINGS_MAX;
+use wayloop_schemas::contract::{
+    Area, BUILD_RESULT, CHECKLIST_RESULT, CONTRACTS, COUNTER_REVIEW_RESULT, Contract, EVENTS,
+    HANDOVER, PULL_REQUEST_RESULT, Part, REANALYSIS_RESULT, REVIEW_RESULT, VERIFY_RESULT,
+};
+use wayloop_schemas::event::checklist::ISSUE_ITEMS_MAX;
 use wayloop_schemas::event::checklist::{
     ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemRefuted, ChecklistItemsDefined,
     ItemId,
 };
 use wayloop_schemas::event::kinds::{CheckConclusion, ReleaseReason};
+use wayloop_schemas::event::machine::FIRST_ERROR_MAX_CHARS;
 use wayloop_schemas::event::refusal_reason;
-use wayloop_schemas::event::values::{Questions, RedoTurns};
+use wayloop_schemas::event::values::{ItemCount, Questions, RedoTurns};
 use wayloop_schemas::hash::CommitSha;
+use wayloop_schemas::state::QuestionCategory;
 use wayloop_schemas::{
     CHECK_UNEXPECTED, CHECKLIST_CONFIRMATION_MISSING, CHECKLIST_ITEM_INVALID,
     CHECKLIST_ITEMS_UNCHECKED, CHECKS_INCOMPLETE, CONTEXT_NOT_FRESH, ENTRY_CHECKLIST_INCOMPLETE,
@@ -223,7 +234,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
             "checklist_items_defined",
             json!({
                 "items": [
-                    {"id": "C9", "phase": "development", "kind": "test", "test": {"file": "tests/record.rs", "name": "records_a_time_entry"}},
+                    {"id": "C9", "phase": "development", "kind": "test", "test": {"file": "tests/record.rs", "name": "records_a_time_entry"}, "covers": ["0002/R70/AC1", "0002/R70/AC2"]},
                     {"id": "C10", "phase": "development", "kind": "command", "check": "rust"},
                     {"id": "C11", "phase": "development", "kind": "file", "path": "crates/a.rs"},
                     {"id": "C12", "phase": "exploration", "kind": "requirement", "requirement": "0009/R6"},
@@ -490,7 +501,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
             "ruling_recorded",
             json!({
                 "decision": "Keep the cache in memory.", "reason": "One process reads it.",
-                "cost_if_wrong": "One migration, about two turns.", "question": GATE
+                "cost_if_wrong": "One migration, about two turns."
             }),
         ),
         (
@@ -2213,6 +2224,10 @@ fn item_with(kind: &str, targets: &Value) -> Value {
     item["id"] = json!("C1");
     item["phase"] = json!("development");
     item["kind"] = json!(kind);
+    // A `test` item names the coverage units it verifies (R97; #426).
+    if kind == "test" && item.get("covers").is_none() {
+        item["covers"] = json!(["0002/R70/AC1"]);
+    }
     event("checklist_items_defined", json!({"items": [item]}))
 }
 
@@ -2542,15 +2557,15 @@ fn ac73_each_rule_of_r64_refuses_its_case_across_the_events_of_an_issue() {
 
 #[test]
 fn the_codes_of_the_checklist_and_of_the_audit_have_their_found_shapes() {
-    // SPEC-0002, Errors (#376): one constant per code; only the two codes of the questions
-    // carry `found`, an integer.
+    // SPEC-0002, Errors (#376): one constant per code; only the two codes of the questions and
+    // `checklist_item_invalid` for the reason `length` (#426, decided by the maintainer on
+    // 2026-12-21, Q71, critic N3) carry `found`, an integer.
     let plain = [
         (&CHECKLIST_ITEMS_UNCHECKED, "checklist_items_unchecked"),
         (
             &CHECKLIST_CONFIRMATION_MISSING,
             "checklist_confirmation_missing",
         ),
-        (&CHECKLIST_ITEM_INVALID, "checklist_item_invalid"),
         (&ENTRY_CHECKLIST_INCOMPLETE, "entry_checklist_incomplete"),
         (&VERIFY_CHECKS_EMPTY, "verify_checks_empty"),
         (&CHECKS_INCOMPLETE, "checks_incomplete"),
@@ -2571,6 +2586,15 @@ fn the_codes_of_the_checklist_and_of_the_audit_have_their_found_shapes() {
     assert_eq!(below.found(), Some(&json!(2)));
     let limit = QUESTION_LIMIT.error("Limit.", at, Reason::Range, &Questions::new(3));
     assert_eq!(limit.found(), Some(&json!(3)));
+    assert_eq!(CHECKLIST_ITEM_INVALID.code().id(), "checklist_item_invalid");
+    let declared = Pointer::parse("/declared").unwrap();
+    let length = CHECKLIST_ITEM_INVALID.error(
+        "Beyond the items of an issue.",
+        declared,
+        Reason::Length,
+        &ItemCount::new(1_025),
+    );
+    assert_eq!(length.found(), Some(&json!(1_025)));
 }
 
 #[test]
@@ -2585,4 +2609,760 @@ fn issue_unblocked_does_not_repeat_the_reason_of_the_last_hold_removed() {
         found(&errors(&contract("issue_unblocked"), &document)),
         [("/payload/removed".to_owned(), Reason::UnknownField)]
     );
+}
+
+// The results of the issue cycle (SPEC-0002 R92 to R97; #426, decided by the maintainer on
+// 2026-12-21, Q56 to Q78): each form is accepted by the snapshot of its contract, by the
+// interpreter and by the oracle, and reads back into its type giving the same JSON; each invalid
+// form is refused, by the schema with the reason of the interpreter, or by the type with the
+// reason of its rule.
+
+/// A full step report: a declared item checked at once, one declared item left open, the three
+/// marks in the order of their items, a ruling and a question of an agent.
+fn step_report() -> Value {
+    json!({
+        "schema_version": 1,
+        "context": HASH,
+        "rulings": [{"decision": "Keep the cache.", "reason": "One reader.", "cost_if_wrong": "One migration."}],
+        "declared": [
+            {"phase": "exploration", "kind": "file", "path": "docs/en/notes/scope.md",
+             "evidence": {"form": "head_sha", "head_sha": HEAD}},
+            {"phase": "development", "kind": "test",
+             "test": {"file": "crates/wayloop-core/tests/state_table.rs", "name": "ac126_declared_and_checked"},
+             "covers": ["0002/R92/AC126"]}
+        ],
+        "marks": [
+            {"item": "C4", "mark": "checked", "evidence": {"form": "red_commit", "red_commit": RED}},
+            {"item": "C7", "mark": "refuted", "reason": "The test asserts the wrong code."},
+            {"item": "C9", "mark": "confirmed"}
+        ],
+        "question": {"category": "decision", "text": "Which store?", "options": ["Memory, cheap.", "Disk, slow."],
+                     "recommendation": "Memory, cheap.", "redo_turns": 4}
+    })
+}
+
+/// The results of the executor steps, by contract, each with a valid document.
+fn step_results() -> Vec<(Contract, Value)> {
+    let mut counter_review = step_report();
+    counter_review["objections"] = json!([
+        {"text": "The cache is not bounded.", "ruling": {"decision": "Bound it at 64.", "reason": "Memory.", "cost_if_wrong": "A resize."}},
+        {"text": "The key is not unique."}
+    ]);
+    vec![
+        (REANALYSIS_RESULT, step_report()),
+        (CHECKLIST_RESULT, step_report()),
+        (BUILD_RESULT, step_report()),
+        (REVIEW_RESULT, step_report()),
+        (COUNTER_REVIEW_RESULT, counter_review),
+        (VERIFY_RESULT, verification()),
+    ]
+}
+
+/// A verification of the checks `clippy` and `unit`, a `file` item and a `test` item.
+fn verification() -> Value {
+    json!({
+        "schema_version": 1,
+        "head_sha": HEAD,
+        "checks": [{"name": "clippy", "conclusion": "success"}, {"name": "unit", "conclusion": "success"}],
+        "items": [
+            {"item": "C5", "kind": "file", "present": true},
+            {"item": "C6", "kind": "test", "red_commit_ancestor_of_head": true,
+             "red_commit_ancestor_of_base": false, "at_red_commit": "failed", "at_head": "passed"}
+        ]
+    })
+}
+
+/// The reason of the refusal of `document` by the type of `contract`, which its schema accepts.
+fn refused_by_type(contract: &Contract, document: &Value) -> Option<Reason> {
+    assert_eq!(
+        errors(contract, document),
+        [],
+        "{}: {document}",
+        contract.name
+    );
+    let read = (contract.files[0].registered.reread)(document);
+    assert!(read.is_err(), "{}: {document}", contract.name);
+    refusal_reason(&read.unwrap_err().to_string())
+}
+
+/// A change of a case: its name, the pointer it changes, and the value written there, or
+/// `None` to remove the member.
+type Change = (&'static str, &'static str, Option<Value>);
+
+/// `document` with `change` applied.
+fn changed(document: &Value, (_, pointer, value): &Change) -> Value {
+    let mut document = document.clone();
+    let (parent, member) = pointer.rsplit_once('/').unwrap();
+    let parent = document.pointer_mut(parent).unwrap();
+    match (parent, value) {
+        (Value::Array(items), Some(value)) => {
+            items[member.parse::<usize>().unwrap()] = value.clone();
+        }
+        (Value::Object(members), Some(value)) => {
+            members.insert(member.to_owned(), value.clone());
+        }
+        (Value::Object(members), None) => {
+            members.remove(member);
+        }
+        (other, _) => panic!("{pointer} in {other}"),
+    }
+    document
+}
+
+/// Each change of `cases` applied to `document` gives the one schema error at its pointer with
+/// its reason.
+fn refused_by_schema(contract: &Contract, document: &Value, cases: &[(Change, &str, Reason)]) {
+    for (change, pointer, reason) in cases {
+        assert_eq!(
+            found(&errors(contract, &changed(document, change))),
+            [((*pointer).to_owned(), *reason)],
+            "{}",
+            change.0
+        );
+    }
+}
+
+/// Each change of `cases` applied to `document` is accepted by the schema and refused by the
+/// type with its reason.
+fn refused_by_rule(contract: &Contract, document: &Value, cases: &[(Change, Reason)]) {
+    for (change, reason) in cases {
+        assert_eq!(
+            refused_by_type(contract, &changed(document, change)),
+            Some(*reason),
+            "{}",
+            change.0
+        );
+    }
+}
+
+#[test]
+fn the_result_of_each_executor_step_is_a_contract_of_the_area_results() {
+    // Q73: one contract per step, named after it, distinct from the project result of P17.
+    let folders: Vec<String> = step_results().iter().map(|(c, _)| c.folder()).collect();
+    assert_eq!(
+        folders,
+        [
+            "results/reanalysis",
+            "results/checklist",
+            "results/build",
+            "results/review",
+            "results/counter_review",
+            "results/verify"
+        ]
+    );
+    for (contract, _) in step_results() {
+        assert!(CONTRACTS.iter().any(|c| c.folder() == contract.folder()));
+        assert_eq!(contract.area, Area::Results);
+    }
+    assert!(!CONTRACTS.iter().any(|c| c.name == "counter_review_report"));
+}
+
+#[test]
+fn every_form_of_a_result_is_accepted_and_reads_back_into_its_type() {
+    for (contract, document) in step_results() {
+        assert_eq!(errors(&contract, &document), [], "{}", contract.name);
+        let read = contract.files[0].registered.reread;
+        assert_eq!(read(&document).unwrap(), document, "{}", contract.name);
+        // The one optional member of the root of a step result left out: no question. The
+        // members left out of an objection and of a verification are read by the cases below.
+        let mut minimal = document.clone();
+        if let Some(members) = minimal.as_object_mut() {
+            members.remove("question");
+        }
+        assert_eq!(read(&minimal).unwrap(), minimal, "{}", contract.name);
+    }
+    let mut failed = verification();
+    failed["first_error"] = json!("error[E0308]: mismatched types");
+    failed["items"][1]["at_red_commit"] = json!("not_found");
+    assert_eq!(errors(&VERIFY_RESULT, &failed), []);
+    assert_eq!(
+        (VERIFY_RESULT.files[0].registered.reread)(&failed).unwrap(),
+        failed
+    );
+}
+
+#[test]
+fn the_step_report_sits_at_the_root_within_four_levels_of_objects() {
+    // ADR 0009 C4, Q73: root, entry, evidence or test, entry of citations.
+    let mut report = step_report();
+    report["marks"][0] = json!({"item": "C4", "mark": "checked", "evidence": {"form": "citations",
+        "citations": [{"role": "code", "file": "src/lib.rs", "line": 1, "end_line": 2}]}});
+    assert_eq!(errors(&BUILD_RESULT, &report), []);
+    let schema = payload_schema_of(&BUILD_RESULT);
+    for member in ["schema_version", "context", "rulings", "declared", "marks"] {
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(member)),
+            "{member}"
+        );
+    }
+    assert!(
+        !schema["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("question"))
+    );
+    assert_eq!(schema["properties"]["rulings"]["maxItems"], 64);
+    assert_eq!(schema["properties"]["declared"]["maxItems"], 1_024);
+    assert_eq!(schema["properties"]["marks"]["maxItems"], 1_024);
+}
+
+/// The input schema of `contract`.
+fn payload_schema_of(contract: &Contract) -> Value {
+    let file = contract.files[0];
+    contract_schema(file.registered, file.direction).unwrap()
+}
+
+#[test]
+fn an_invalid_form_of_the_checklist_part_is_refused_by_its_schema() {
+    // AC126 and AC129 at the level of the contract: the schema refuses with the reasons of the
+    // interpreter.
+    refused_by_schema(
+        &BUILD_RESULT,
+        &step_report(),
+        &[
+            (
+                (
+                    "refuted without reason",
+                    "/marks/1",
+                    Some(json!({"item": "C7", "mark": "refuted"})),
+                ),
+                "/marks/1/reason",
+                Reason::Requires,
+            ),
+            (
+                (
+                    "checked without evidence",
+                    "/marks/0",
+                    Some(json!({"item": "C4", "mark": "checked"})),
+                ),
+                "/marks/0/evidence",
+                Reason::Requires,
+            ),
+            (
+                ("a test item without covers", "/declared/1/covers", None),
+                "/declared/1/covers",
+                Reason::Requires,
+            ),
+            (
+                ("covers empty", "/declared/1/covers", Some(json!([]))),
+                "/declared/1/covers",
+                Reason::Length,
+            ),
+            (
+                (
+                    "not a coverage unit",
+                    "/declared/1/covers",
+                    Some(json!(["0002/R92"])),
+                ),
+                "/declared/1/covers/0",
+                Reason::Syntax,
+            ),
+            (
+                ("an unknown mark", "/marks/2/mark", Some(json!("dropped"))),
+                "/marks/2/mark",
+                Reason::Enum,
+            ),
+            (
+                ("no context", "/context", None),
+                "/context",
+                Reason::Missing,
+            ),
+            (
+                (
+                    "a reason too long",
+                    "/marks/1/reason",
+                    Some(json!("x".repeat(2_001))),
+                ),
+                "/marks/1/reason",
+                Reason::Length,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn an_invalid_form_of_the_checklist_part_is_refused_by_its_type() {
+    // AC126 and AC129 at the level of the contract: the type refuses with `syntax`, `duplicate`
+    // and `conflict` (Q72).
+    let confirmed = |item: &str| json!({"item": item, "mark": "confirmed"});
+    refused_by_rule(
+        &BUILD_RESULT,
+        &step_report(),
+        &[
+            (
+                (
+                    "marks out of order",
+                    "/marks",
+                    Some(json!([confirmed("C9"), confirmed("C4")])),
+                ),
+                Reason::Syntax,
+            ),
+            (
+                (
+                    "a mark repeated",
+                    "/marks",
+                    Some(json!([confirmed("C4"), confirmed("C4")])),
+                ),
+                Reason::Duplicate,
+            ),
+            (
+                (
+                    "C10 before C9",
+                    "/marks",
+                    Some(json!([confirmed("C10"), confirmed("C9")])),
+                ),
+                Reason::Syntax,
+            ),
+            (
+                (
+                    "covers out of order",
+                    "/declared/1/covers",
+                    Some(json!(["0002/R92/AC2", "0002/R92/AC1"])),
+                ),
+                Reason::Syntax,
+            ),
+            (
+                (
+                    "a file item with covers",
+                    "/declared/0/covers",
+                    Some(json!(["0002/R92/AC1"])),
+                ),
+                Reason::Conflict,
+            ),
+            (
+                (
+                    "a confirmation with evidence",
+                    "/marks/2/evidence",
+                    Some(json!({"form": "head_sha", "head_sha": HEAD})),
+                ),
+                Reason::Conflict,
+            ),
+            (
+                (
+                    "a check with a reason",
+                    "/marks/0/reason",
+                    Some(json!("Why.")),
+                ),
+                Reason::Conflict,
+            ),
+            (
+                (
+                    "a refutation with evidence",
+                    "/marks/1/evidence",
+                    Some(json!({"form": "head_sha", "head_sha": HEAD})),
+                ),
+                Reason::Conflict,
+            ),
+            (
+                (
+                    "a declared item with two targets",
+                    "/declared/0/check",
+                    Some(json!("unit")),
+                ),
+                Reason::Conflict,
+            ),
+            (
+                (
+                    "evidence with a member of another form",
+                    "/declared/0/evidence/red_commit",
+                    Some(json!(RED)),
+                ),
+                Reason::Conflict,
+            ),
+            (
+                (
+                    "a recommendation outside the options",
+                    "/question/recommendation",
+                    Some(json!("Neither.")),
+                ),
+                Reason::Conflict,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_lists_of_a_result_are_bounded_by_one_constant_each() {
+    // Q64 and Q71: RULINGS_MAX for every list of rulings and for the objections, ISSUE_ITEMS_MAX
+    // for the declared items and the marks.
+    let ruling = json!({"decision": "D.", "reason": "R.", "cost_if_wrong": "C."});
+    let mut rulings = step_report();
+    rulings["rulings"] = json!(vec![ruling.clone(); RULINGS_MAX + 1]);
+    assert_eq!(
+        found(&errors(&BUILD_RESULT, &rulings)),
+        [("/rulings".to_owned(), Reason::Length)]
+    );
+    let mut objections = step_results().remove(4).1;
+    objections["objections"] = json!(vec![json!({"text": "T."}); RULINGS_MAX + 1]);
+    assert_eq!(
+        found(&errors(&COUNTER_REVIEW_RESULT, &objections)),
+        [("/objections".to_owned(), Reason::Length)]
+    );
+    let item = json!({"phase": "development", "kind": "file", "path": "a.rs"});
+    let mut declared = step_report();
+    declared["declared"] = json!(vec![item; ISSUE_ITEMS_MAX + 1]);
+    assert_eq!(
+        found(&errors(&BUILD_RESULT, &declared)),
+        [("/declared".to_owned(), Reason::Length)]
+    );
+    // The marks of a result and the entries of a verification: at the bound accepted, one
+    // beyond refused with `length`. Identifiers from C1, so that each list is sorted.
+    let marks = |n: usize| -> Value {
+        (1..=n)
+            .map(|k| json!({"item": format!("C{k}"), "mark": "confirmed"}))
+            .collect()
+    };
+    let mut at_bound = step_report();
+    at_bound["marks"] = marks(ISSUE_ITEMS_MAX);
+    assert_eq!(errors(&BUILD_RESULT, &at_bound), []);
+    let mut beyond = step_report();
+    beyond["marks"] = marks(ISSUE_ITEMS_MAX + 1);
+    assert_eq!(
+        found(&errors(&BUILD_RESULT, &beyond)),
+        [("/marks".to_owned(), Reason::Length)]
+    );
+    let entries = |n: usize| -> Value {
+        (1..=n)
+            .map(|k| json!({"item": format!("C{k}"), "kind": "file", "present": true}))
+            .collect()
+    };
+    let mut at_bound = verification();
+    at_bound["items"] = entries(ISSUE_ITEMS_MAX);
+    assert_eq!(errors(&VERIFY_RESULT, &at_bound), []);
+    let mut beyond = verification();
+    beyond["items"] = entries(ISSUE_ITEMS_MAX + 1);
+    assert_eq!(
+        found(&errors(&VERIFY_RESULT, &beyond)),
+        [("/items".to_owned(), Reason::Length)]
+    );
+    let handover = json!({
+        "schema_version": 1, "step": "build", "files_touched": [], "not_done": [],
+        "open_questions": [], "rulings": vec![ruling; RULINGS_MAX + 1], "next_step": "Go on."
+    });
+    let schema =
+        contract_schema(HANDOVER.files[1].registered, HANDOVER.files[1].direction).unwrap();
+    let errors = Schema::load(&schema)
+        .unwrap()
+        .validate(&handover, EVENT_SCHEMA)
+        .kept()
+        .to_vec();
+    assert_eq!(found(&errors), [("/rulings".to_owned(), Reason::Length)]);
+}
+
+#[test]
+fn a_result_raises_only_a_question_of_an_agent() {
+    // R95, Q65: the categories of the engine are refused by the schema with `enum` and the
+    // categories of the agents in `expected`; the members of the engine, `lane` and `paths`, are
+    // unknown to a result.
+    let expected: Vec<&str> = QuestionCategory::ALL
+        .into_iter()
+        .filter(|c| c.raised_by_agent())
+        .map(QuestionCategory::id)
+        .collect();
+    assert_eq!(
+        expected,
+        [
+            "decision",
+            "irreversible_action",
+            "security_sensitive_action",
+            "outside_worktree",
+            "broken_plan",
+            "methodology_choice"
+        ]
+    );
+    for category in QuestionCategory::ALL
+        .into_iter()
+        .filter(|c| !c.raised_by_agent())
+    {
+        let mut document = step_report();
+        document["question"] = json!({"category": category.id(), "text": "Q?", "options": []});
+        let errors = errors(&BUILD_RESULT, &document);
+        let [error] = errors.as_slice() else {
+            panic!("{category:?}: {errors:?}");
+        };
+        assert_eq!(
+            (error.pointer().as_str(), error.reason()),
+            ("/question/category", Reason::Enum)
+        );
+        let accepted: Vec<Value> = expected.iter().map(|c| json!(c)).collect();
+        assert_eq!(error.expected(), Some(accepted.as_slice()), "{category:?}");
+    }
+    let mut lane = step_report();
+    lane["question"]["lane"] = json!("core");
+    assert_eq!(
+        found(&errors(&BUILD_RESULT, &lane)),
+        [("/question/lane".to_owned(), Reason::UnknownField)]
+    );
+    let mut without = step_report();
+    without["question"]
+        .as_object_mut()
+        .unwrap()
+        .remove("redo_turns");
+    assert_eq!(
+        found(&errors(&BUILD_RESULT, &without)),
+        [("/question/redo_turns".to_owned(), Reason::Requires)]
+    );
+    let mut redo = step_report();
+    redo["question"] =
+        json!({"category": "broken_plan", "text": "Q?", "options": [], "redo_turns": 2});
+    assert_eq!(
+        refused_by_type(&BUILD_RESULT, &redo),
+        Some(Reason::Conflict)
+    );
+}
+
+#[test]
+fn an_objection_holds_its_ruling() {
+    // R24 as amended, Q63: the ruling sits inside its objection; one without a ruling is a
+    // form the contract accepts, which the engine judges with the outcome of the result.
+    let (contract, document) = step_results().remove(4);
+    let schema = payload_schema_of(&contract);
+    assert_eq!(schema["properties"]["objections"]["maxItems"], 64);
+    let mut extra = document.clone();
+    extra["objections"][0]["rulings"] = json!([]);
+    assert_eq!(
+        found(&errors(&contract, &extra)),
+        [("/objections/0/rulings".to_owned(), Reason::UnknownField)]
+    );
+    let mut untexted = document;
+    untexted["objections"][1] =
+        json!({"ruling": {"decision": "D.", "reason": "R.", "cost_if_wrong": "C."}});
+    assert_eq!(
+        found(&errors(&contract, &untexted)),
+        [("/objections/1/text".to_owned(), Reason::Missing)]
+    );
+}
+
+#[test]
+fn a_verification_reports_facts_of_the_items_of_its_dispatch() {
+    // R96, Q66 to Q70: facts only, of the kinds `file` and `test`, the members of each kind
+    // required by the schema.
+    let document = verification();
+    refused_by_schema(
+        &VERIFY_RESULT,
+        &document,
+        &[
+            (
+                (
+                    "a command item",
+                    "/items/0",
+                    Some(json!({"item": "C5", "kind": "command"})),
+                ),
+                "/items/0/kind",
+                Reason::Enum,
+            ),
+            (
+                (
+                    "a requirement item",
+                    "/items/0",
+                    Some(json!({"item": "C5", "kind": "requirement"})),
+                ),
+                "/items/0/kind",
+                Reason::Enum,
+            ),
+            (
+                ("a file without present", "/items/0/present", None),
+                "/items/0/present",
+                Reason::Requires,
+            ),
+            (
+                (
+                    "a test without its outcome at the head",
+                    "/items/1/at_head",
+                    None,
+                ),
+                "/items/1/at_head",
+                Reason::Requires,
+            ),
+            (
+                (
+                    "an unknown outcome",
+                    "/items/1/at_head",
+                    Some(json!("skipped")),
+                ),
+                "/items/1/at_head",
+                Reason::Enum,
+            ),
+            (
+                (
+                    "an outcome decided by the runtime",
+                    "/items/0/outcome",
+                    Some(json!("confirmed")),
+                ),
+                "/items/0/outcome",
+                Reason::UnknownField,
+            ),
+            (("no head", "/head_sha", None), "/head_sha", Reason::Missing),
+        ],
+    );
+}
+
+#[test]
+fn a_verification_gives_the_members_of_its_kind_and_sorted_lists() {
+    // R96: the members of the other kind refused by the type, the lists sorted, each once.
+    let document = verification();
+    let check = |name: &str, conclusion: &str| json!({"name": name, "conclusion": conclusion});
+    refused_by_rule(
+        &VERIFY_RESULT,
+        &document,
+        &[
+            (
+                (
+                    "a file with a fact of a test",
+                    "/items/0/at_head",
+                    Some(json!("passed")),
+                ),
+                Reason::Conflict,
+            ),
+            (
+                ("a test with present", "/items/1/present", Some(json!(true))),
+                Reason::Conflict,
+            ),
+            (
+                (
+                    "checks repeated",
+                    "/checks",
+                    Some(json!([check("unit", "success"), check("unit", "failure")])),
+                ),
+                Reason::Duplicate,
+            ),
+            (
+                (
+                    "checks out of order",
+                    "/checks",
+                    Some(json!([
+                        check("unit", "success"),
+                        check("clippy", "success")
+                    ])),
+                ),
+                Reason::Syntax,
+            ),
+            (
+                (
+                    "items out of order",
+                    "/items",
+                    Some(json!([document["items"][1], document["items"][0]])),
+                ),
+                Reason::Syntax,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_dispatch_of_verify_lists_its_checks_and_its_items_due() {
+    // R96, Q67 and Q68: `checks` and `items_due` required for `verify`; `checks` at least one,
+    // sorted, each once, and refused for every other step.
+    let contract = contract("step_started");
+    let verify = json!({"step": "verify", "turn": true, "attempt": 1, "items_due": ["C5", "C6"], "checks": ["clippy", "unit"]});
+    let document = event("step_started", verify.clone());
+    assert_eq!(errors(&contract, &document), []);
+    assert_eq!(
+        (contract.files[0].registered.reread)(&document).unwrap(),
+        document
+    );
+    for (member, reason) in [
+        ("checks", Reason::Requires),
+        ("items_due", Reason::Requires),
+    ] {
+        let mut without = verify.clone();
+        without.as_object_mut().unwrap().remove(member);
+        assert_eq!(
+            found(&errors(&contract, &event("step_started", without))),
+            [(format!("/payload/{member}"), reason)],
+            "{member}"
+        );
+    }
+    let mut empty = verify.clone();
+    empty["checks"] = json!([]);
+    assert_eq!(
+        found(&errors(&contract, &event("step_started", empty))),
+        [("/payload/checks".to_owned(), Reason::Length)]
+    );
+    for (step, extra) in [
+        ("build", json!({"checks": ["unit"]})),
+        ("build", json!({"items_due": []})),
+    ] {
+        let mut payload = json!({"step": step, "turn": true, "attempt": 1});
+        payload
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let document = event("step_started", payload);
+        assert_eq!(errors(&contract, &document), [], "{document}");
+        let refused = (contract.files[0].registered.reread)(&document).unwrap_err();
+        assert_eq!(refusal_reason(&refused.to_string()), Some(Reason::Conflict));
+    }
+}
+
+#[test]
+fn a_ruling_recorded_names_no_question() {
+    // Q62: no input that carries a ruling names a question.
+    let document = event(
+        "ruling_recorded",
+        json!({"decision": "D.", "reason": "R.", "cost_if_wrong": "C.", "question": GATE}),
+    );
+    assert_eq!(
+        found(&errors(&contract("ruling_recorded"), &document)),
+        [("/payload/question".to_owned(), Reason::UnknownField)]
+    );
+}
+
+#[test]
+fn every_first_error_is_bounded_by_one_constant() {
+    // #426, decided by the maintainer on 2026-12-21: the `first_error` of a verification and of
+    // the note of `attempt_failed`, at most FIRST_ERROR_MAX_CHARS characters.
+    let at_bound = "e".repeat(FIRST_ERROR_MAX_CHARS);
+    let beyond = "e".repeat(FIRST_ERROR_MAX_CHARS + 1);
+    let mut verification = verification();
+    verification["first_error"] = json!(at_bound);
+    assert_eq!(errors(&VERIFY_RESULT, &verification), []);
+    verification["first_error"] = json!(beyond);
+    assert_eq!(
+        found(&errors(&VERIFY_RESULT, &verification)),
+        [("/first_error".to_owned(), Reason::Length)]
+    );
+    let failed = |first_error: &str| {
+        event(
+            "attempt_failed",
+            json!({"attempt": 1, "source": "verification", "failing_checks": ["unit"],
+                "failing_items": [], "note": {"tried": "T.", "failed": "F.",
+                "first_error": first_error, "next": "N."}}),
+        )
+    };
+    let contract = contract("attempt_failed");
+    assert_eq!(errors(&contract, &failed(&at_bound)), []);
+    assert_eq!(
+        found(&errors(&contract, &failed(&beyond))),
+        [("/payload/note/first_error".to_owned(), Reason::Length)]
+    );
+}
+
+#[test]
+fn the_four_results_of_one_type_share_one_version() {
+    // Q73: `reanalysis`, `checklist`, `build` and `review` hold the step report only, one type
+    // registered under four contracts, whose version the type writes once.
+    let shared = [
+        REANALYSIS_RESULT,
+        CHECKLIST_RESULT,
+        BUILD_RESULT,
+        REVIEW_RESULT,
+    ];
+    for contract in shared {
+        assert_eq!(contract.version, BUILD_RESULT.version, "{}", contract.name);
+        assert_eq!(
+            contract.files[0].registered.name, "StepResult",
+            "{}",
+            contract.name
+        );
+        assert_eq!(
+            payload_schema_of(&contract)["properties"]["schema_version"]["const"],
+            json!(contract.version.get()),
+            "{}",
+            contract.name
+        );
+    }
 }

@@ -5,7 +5,7 @@
     "1": {
       "file": "events/executor_call_recorded/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "1912616247b4a67af9c5cce7c1ecdbdb47dd99fcfe2d626dcf6488cac394f757"
+      "sha256": "4b9f666a6fe4056a0b8d0f3ad28174898bf5b748b50e9dad62199ab38b35b99b"
     }
   }
 }
