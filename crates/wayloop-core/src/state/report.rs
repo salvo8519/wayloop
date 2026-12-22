@@ -17,7 +17,7 @@ use wayloop_schemas::artifact::Ruling;
 use wayloop_schemas::event::checklist::{
     AgentIdentity, ChecklistItem, ChecklistItemChecked, ChecklistItemConfirmed,
     ChecklistItemRefuted, ChecklistItemsDefined, ConfirmationSource, DeclaredItem, EvidenceForm,
-    ISSUE_ITEMS_MAX, ItemId, ItemTarget, Mark,
+    ISSUE_ITEMS_MAX, ItemId, ItemMark, ItemTarget, Mark,
 };
 use wayloop_schemas::event::kinds::RulingRecorded;
 use wayloop_schemas::event::values::{ItemCount, Questions};
@@ -109,6 +109,26 @@ impl<'s> Reading<'s> {
     fn kind_at(&self, at: usize) -> Option<EvidenceKind> {
         self.issue.items.get(at).map(|item| item.kind)
     }
+
+    /// The form that the evidence of `mark` should have, when it has evidence of another form
+    /// than that of the kind of its item (section Checklists); none when it fits, or when the
+    /// issue does not define the item, which [`answer_admitted`] refuses.
+    fn mark_form_defect(&self, mark: &ItemMark) -> Option<EvidenceForm> {
+        let kind = self.kind_at(position(mark.item))?;
+        mark.evidence
+            .as_ref()
+            .filter(|e| !e.fits(kind))
+            .map(|_| EvidenceForm::of(kind))
+    }
+}
+
+/// The form that the evidence of the declared item `item` should have, when it has evidence of
+/// another form than that of its kind (section Checklists); none when it fits.
+fn declared_form_defect(item: &DeclaredItem) -> Option<EvidenceForm> {
+    item.evidence
+        .as_ref()
+        .filter(|e| !e.fits(item.target.kind))
+        .map(|_| EvidenceForm::of(item.target.kind))
 }
 
 /// The position of the item `id` in the checklist: `C<k>` at `k - 1`.
@@ -168,12 +188,12 @@ fn checklist_part(reading: &Reading<'_>, reported: &Reported) -> ChecklistPart {
     let forms = report
         .declared
         .iter()
-        .all(|d| d.evidence.as_ref().is_none_or(|e| e.fits(d.target.kind)))
-        && report.marks.items().iter().all(|m| {
-            m.evidence
-                .as_ref()
-                .is_none_or(|e| reading.kind_at(position(m.item)).is_none_or(|k| e.fits(k)))
-        });
+        .all(|d| declared_form_defect(d).is_none())
+        && report
+            .marks
+            .items()
+            .iter()
+            .all(|m| reading.mark_form_defect(m).is_none());
     ChecklistPart {
         declared,
         answers,
@@ -426,6 +446,17 @@ fn invalid(message: &str, pointer: Pointer, reason: Reason) -> Error {
     )
 }
 
+/// The error of `checklist_item_invalid` for evidence of another form than `form`, the form of
+/// the kind of the item of the entry at `entry` (section Checklists).
+fn form_error(entry: &Pointer, form: EvidenceForm) -> Error {
+    invalid(
+        "The evidence is not of the form of the kind of the item.",
+        entry.join("evidence").join("form"),
+        Reason::Enum,
+    )
+    .with_expected([form.id()])
+}
+
 /// The errors of `checklist_item_invalid` (R68, R92, R97; section Errors): the bound of the
 /// declared items, then one error for each entry that section Checklists does not admit, at the
 /// pointer of the entry, by the first rule it breaks.
@@ -451,12 +482,10 @@ fn declared_errors(reading: &Reading<'_>, reported: &Reported, out: &mut Vec<Err
     let step = reading.step;
     for (i, item) in reported.report.declared.iter().enumerate() {
         let here = at("declared").join_index(i);
-        let form = item
-            .evidence
-            .as_ref()
-            .filter(|e| !e.fits(item.target.kind))
-            .map(|_| EvidenceForm::of(item.target.kind));
-        match (declared_defect(step, &reading.declared(item)), form) {
+        match (
+            declared_defect(step, &reading.declared(item)),
+            declared_form_defect(item),
+        ) {
             (Some(DeclaredDefect::Phase), _) => {
                 let phases = CyclePhase::ALL
                     .iter()
@@ -481,14 +510,7 @@ fn declared_errors(reading: &Reading<'_>, reported: &Reported, out: &mut Vec<Err
                 here.join("evidence"),
                 Reason::Conflict,
             )),
-            (_, Some(form)) => out.push(
-                invalid(
-                    "The evidence is not of the form of the kind of the item.",
-                    here.join("evidence").join("form"),
-                    Reason::Enum,
-                )
-                .with_expected([form.id()]),
-            ),
+            (_, Some(form)) => out.push(form_error(&here, form)),
             (Some(DeclaredDefect::Target), None) => {
                 let part = reading
                     .target_defect(&item.target)
@@ -511,12 +533,6 @@ fn mark_errors(reading: &Reading<'_>, reported: &Reported, out: &mut Vec<Error>)
     for (i, mark) in reported.report.marks.items().iter().enumerate() {
         let here = at("marks").join_index(i);
         let at_item = position(mark.item);
-        let form = mark
-            .evidence
-            .as_ref()
-            .zip(reading.kind_at(at_item))
-            .filter(|(e, kind)| !e.fits(*kind))
-            .map(|(_, kind)| EvidenceForm::of(kind));
         if !answer_admitted(
             &issue.items,
             &issue.items_due,
@@ -529,15 +545,8 @@ fn mark_errors(reading: &Reading<'_>, reported: &Reported, out: &mut Vec<Error>)
                 here.join("item"),
                 Reason::State,
             ));
-        } else if let Some(form) = form {
-            out.push(
-                invalid(
-                    "The evidence is not of the form of the kind of the item.",
-                    here.join("evidence").join("form"),
-                    Reason::Enum,
-                )
-                .with_expected([form.id()]),
-            );
+        } else if let Some(form) = reading.mark_form_defect(mark) {
+            out.push(form_error(&here, form));
         }
     }
 }
