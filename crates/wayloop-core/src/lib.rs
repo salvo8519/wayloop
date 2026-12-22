@@ -309,12 +309,26 @@ fn is_failure(report: &ErrorReport) -> bool {
 /// environment (a code of the one table [`ENVIRONMENT`], exit code 3) when it is one, a refusal
 /// of the input otherwise; a report that mixes them is itself a failure.
 pub(crate) fn reported(report: ErrorReport) -> Outcome<Value> {
+    told(report, |report| {
+        if ENVIRONMENT.contains(&report.first().code()) {
+            Outcome::environment(report)
+        } else {
+            Outcome::refused(report)
+        }
+    })
+}
+
+/// The outcome of `report`: a failure of the engine when its first error is one, the outcome
+/// `refusal` gives otherwise; a report that mixes refusals and failures, for which neither
+/// gives one, is itself a failure.
+fn told(
+    report: ErrorReport,
+    refusal: impl FnOnce(ErrorReport) -> Option<Outcome<Value>>,
+) -> Outcome<Value> {
     let outcome = if is_failure(&report) {
         Outcome::failed(report)
-    } else if ENVIRONMENT.contains(&report.first().code()) {
-        Outcome::environment(report)
     } else {
-        Outcome::refused(report)
+        refusal(report)
     };
     outcome.unwrap_or_else(|| {
         Outcome::internal("The engine wrote a report that mixes refusals and failures.")
@@ -355,9 +369,25 @@ pub fn usage_error(command: &str, detail: &str) -> Envelope<Value> {
 /// with the exit code of its codes (R23), so that no change is reported as applied.
 #[must_use]
 pub fn not_applied(envelope: &Envelope<Value>, report: ErrorReport) -> Envelope<Value> {
+    replaced(envelope, reported(report))
+}
+
+/// The envelope of a command whose result `envelope` gives way to `report`, the refusal of a
+/// ledger that exists and that its loader cannot load (SPEC-0004 R40, class 7): broken or
+/// unsupported at a line, locked, or whose storage failed (#5). It keeps the command, the meta
+/// and the warnings of `envelope`, and gives the outcome of `report` in place of its data: exit
+/// code 3 for every code the loader reports, `event_schema` and `event_kind_unknown` included,
+/// and 5 for a failure of the engine (R23; #500, decided by the maintainer on 2026-12-22).
+#[must_use]
+pub fn not_loaded(envelope: &Envelope<Value>, report: ErrorReport) -> Envelope<Value> {
+    replaced(envelope, told(report, Outcome::ledger_refused))
+}
+
+/// `envelope` with `outcome` in place of its own, its command, meta and warnings kept.
+fn replaced(envelope: &Envelope<Value>, outcome: Outcome<Value>) -> Envelope<Value> {
     Envelope::new(
         envelope.command(),
-        reported(report),
+        outcome,
         envelope.diagnostics().clone(),
         envelope.meta().clone(),
     )
@@ -425,6 +455,43 @@ mod tests {
             );
             assert!(first.message().contains("mixes"), "{first:?}");
         }
+    }
+
+    #[test]
+    fn a_code_keeps_its_meaning_and_the_class_that_reported_it_gives_the_exit_code() {
+        // SPEC-0004 R23, R40 class 7 (#500, decided by the maintainer on 2026-12-22):
+        // `event_schema` of a command input exits with 1, the same code reported by the loader
+        // of the ledger with 3; a failure of the engine exits with 5 from either.
+        let schema = Error::new(
+            crate::ledger::EVENT_SCHEMA,
+            "Refused.",
+            Pointer::root(),
+            Reason::UnknownField,
+        );
+        let accepted = super::usage_error("init", "A stand-in for the envelope of a run.");
+        let input = super::not_applied(&accepted, ErrorReport::single(schema.clone()));
+        assert_eq!(input.exit_code().code(), 1);
+        let loaded = super::not_loaded(&accepted, ErrorReport::single(schema.clone()));
+        assert_eq!(loaded.exit_code().code(), 3);
+        assert_eq!(loaded.outcome().report().unwrap().first(), &schema);
+        assert_eq!(
+            (loaded.command(), loaded.meta()),
+            (accepted.command(), accepted.meta())
+        );
+        let failure = ErrorReport::single(Error::internal("Broken."));
+        assert_eq!(super::not_loaded(&accepted, failure).exit_code().code(), 5);
+        let mixed = ErrorReport::from_errors([schema, Error::internal("Broken.")]).unwrap();
+        let mixed = super::not_loaded(&accepted, mixed);
+        assert_eq!(mixed.exit_code().code(), 5);
+        assert!(
+            mixed
+                .outcome()
+                .report()
+                .unwrap()
+                .first()
+                .message()
+                .contains("mixes")
+        );
     }
 
     #[test]

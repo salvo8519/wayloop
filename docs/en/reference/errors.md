@@ -87,18 +87,29 @@ why an issue is not ready to be claimed. Each keeps one meaning:
 | `policy_merge_gates_unordered` | `conflict` | refusal | None; the entries of `waived_gates` and `kept_gates` that name a tier of `merge`, in `pointers` | None | The merge of a tier is a person gate while the merge of a higher tier is waived |
 
 The writer of the ledger (`wayloop-runtime`, SPEC-0003 section One writer and concurrency) uses
-these codes. None is carried by an event and none carries `found`. The three codes with exit
+these codes. None is carried by an event and none carries `found`. The four codes with exit
 code 3 are, with `input_unreadable`, the one table of the errors of the environment of the
-envelope (`ENVIRONMENT` in `wayloop-schemas`): the command stopped outside its decision, and
-nothing that was not flushed is recorded.
+envelope (`ENVIRONMENT` in `wayloop-schemas`): they have exit code 3 wherever they are
+reported, the command stopped outside its decision, and nothing that was not flushed is
+recorded.
 
 | Code | Reason | Severity | Exit code | Meaning |
 | --- | --- | --- | --- | --- |
 | `ledger_missing` | `missing` | refusal | 3 | No ledger exists under `<git common dir>/wayloop/`; nothing is created (SPEC-0003 R63) |
 | `ledger_locked` | `state` | refusal | 3 | Another writer held the lock of the ledger for longer than `lock_timeout_seconds` (R18) |
 | `storage_failed` | `state` | refusal | 3 | The file system refused an operation of the storage of the ledger (lock, list, read, create, append, flush, truncate or rename), named in `message` with its file; a command sent again after the cause is removed is recorded once (R62; #50, decided by the maintainer on 2026-12-20); also an operation on a file of the structure that `wayloop init` writes, named in `message` with its path ([wayloop init](init.md)) |
-| `clock_behind` | `range` | refusal | 1 | The time given to the writer is earlier than the last event by more than the lease of a session, 120 minutes before the first `limits_set` (R27) |
+| `clock_behind` | `range` | refusal | 3 | The time given to the writer is earlier than the last event by more than the lease of a session, 120 minutes before the first `limits_set` (R27) |
 | `ledger_torn_tail` | `syntax` | warning | None | The last line of the ledger had no line feed: its bytes are kept in `quarantine/torn-<seq>-<sha256>.bin` and `torn_tail_discarded` records them (R20) |
+
+When the loader of the ledger stops on a ledger that is broken or unsupported, every code it
+reports has exit code 3: `ledger_line_malformed`, `ledger_hash_mismatch`,
+`ledger_sequence_gap`, `ledger_chain_broken`, `ledger_genesis`, `ledger_time_order`,
+`ledger_format_unknown`, `event_kind_unknown`, `event_version_unknown` and `event_schema`
+(SPEC-0003 section Integrity, R22, R23). The exit code comes from the check that reported the
+code, the load of the ledger, and not from the code itself: a code keeps one meaning, so
+`event_schema` reported for an event given in the input of a command keeps exit code 1
+(SPEC-0004 R23, R40 class 7). `wayloop init` on a ledger that exists and does not load is the
+first command that reports them.
 
 Two codes of the checklists are defined with these contracts but are not carried by an event:
 `verify_checks_empty` refuses a policy whose `verify_checks` is absent or empty, with the reason

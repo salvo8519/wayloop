@@ -56,15 +56,24 @@ pub const LEDGER_LOCKED: Code = Code::new("ledger_locked");
 /// flushed is not acknowledged: exit code 3 (#50, decided by the maintainer on 2026-12-20).
 pub const STORAGE_FAILED: Code = Code::new("storage_failed");
 
-/// The codes of an error of the environment, the one table of exit code 3 (ADR 0009 C7): the
-/// input could not be read, or the ledger is missing, locked or its storage failed. A code of
-/// this table is never a refusal of the input. `ledger_storage_unsupported` (SPEC-0003 R51, exit
-/// code 3) joins it when R51 is built.
-pub const ENVIRONMENT: [&Code; 4] = [
+/// A write whose given time is earlier than the last event of the ledger by more than the lease
+/// of a session, with the reason `range` (SPEC-0003 R27, Errors): the clock of the writer is
+/// wrong, exit code 3 (SPEC-0004, Errors).
+pub const CLOCK_BEHIND: Code = Code::new("clock_behind");
+
+/// The codes that are always an error of the environment, the one table of exit code 3 (ADR 0009
+/// C7): the input could not be read, or the ledger is missing, locked, its storage failed or the
+/// clock given to its writer is behind it. A code of this table is never a refusal of the input.
+/// `ledger_storage_unsupported` (SPEC-0003 R51, exit code 3) joins it when R51 is built. A code
+/// outside this table has exit code 3 only when the loader of the ledger reports it
+/// ([`Outcome::ledger_refused`]): the class of the check that reported it gives the exit code
+/// (SPEC-0004 R23, R40 class 7; #500, decided by the maintainer on 2026-12-22).
+pub const ENVIRONMENT: [&Code; 5] = [
     &INPUT_UNREADABLE,
     &LEDGER_MISSING,
     &LEDGER_LOCKED,
     &STORAGE_FAILED,
+    &CLOCK_BEHIND,
 ];
 
 /// The engine could not compute the result; the input may be valid. Its errors have the reason
@@ -342,12 +351,28 @@ impl<D> Outcome<D> {
     }
 
     /// The environment stopped the command: the channel could not read the input, or the
-    /// ledger is missing, locked or its storage failed: exit code 3. `None` unless every error
+    /// ledger is missing, locked, its storage failed or the clock of its writer is behind it:
+    /// exit code 3. `None` unless every error
     /// of `report` has a code of [`ENVIRONMENT`].
     #[must_use]
     pub fn environment(report: ErrorReport) -> Option<Self> {
         let all = report.errors().all(of_environment);
         all.then(|| Self(Kind::Environment(report)))
+    }
+
+    /// The loader of the ledger refused the ledger (SPEC-0004 R40, class 7): it is broken or
+    /// unsupported at a line, missing, locked, or its storage failed: exit code 3, whatever the
+    /// codes of `report`. A code keeps one meaning, and the class of the check that reported it
+    /// gives the exit code, so that `event_schema` reported for a command input keeps exit code
+    /// 1 (SPEC-0004 R23; #500, decided by the maintainer on 2026-12-22). `None` when an error of
+    /// `report` has the reason [`Reason::Internal`] or the code [`USAGE`], which no loader
+    /// reports as a refusal.
+    #[must_use]
+    pub fn ledger_refused(report: ErrorReport) -> Option<Self> {
+        let other = report
+            .errors()
+            .any(|e| is_internal(e) || *e.code() == USAGE);
+        (!other).then(|| Self(Kind::Environment(report)))
     }
 
     /// The engine could not compute the result: exit code 5. `None` unless every error of
@@ -700,7 +725,10 @@ impl<D: JsonSchema> JsonSchema for Envelope<D> {
 
 /// Reads an envelope and refuses one with both `data` and `error` or neither, data that the
 /// type writes as null, or a report that mixes the reason `internal` with others: what
-/// [`Outcome`] refuses at construction.
+/// [`Outcome`] refuses at construction. The written envelope does not carry the class of the
+/// check that reported its errors, so a refusal of the loader of the ledger whose codes are not
+/// in [`ENVIRONMENT`] reads back as a refusal, exit code 1, while the engine gave it exit code 3
+/// ([`Outcome::ledger_refused`]); the exit code of a command is the one its channel returned.
 impl<'de, D: Deserialize<'de> + Serialize> Deserialize<'de> for Envelope<D> {
     fn deserialize<De: Deserializer<'de>>(deserializer: De) -> Result<Self, De::Error> {
         let form = EnvelopeForm::<D>::deserialize(deserializer)?;
@@ -814,12 +842,14 @@ mod tests {
     #[test]
     fn the_codes_of_the_environment_exit_with_code_3() {
         // SPEC-0003, Errors: a ledger that is missing or locked, and a failure of the storage
-        // (#50, decided by the maintainer on 2026-12-20), are errors of the environment.
+        // (#50, decided by the maintainer on 2026-12-20), are errors of the environment; so is a
+        // clock behind the ledger (SPEC-0004, Errors; #500).
         for (code, reason) in [
             ("input_unreadable", Reason::Missing),
             ("ledger_missing", Reason::Missing),
             ("ledger_locked", Reason::State),
             ("storage_failed", Reason::State),
+            ("clock_behind", Reason::Range),
         ] {
             let report = coded(code, reason);
             let outcome: Outcome<Value> = Outcome::environment(report.clone()).unwrap();
@@ -831,7 +861,31 @@ mod tests {
             );
             assert_eq!(Outcome::<Value>::refused(report), None, "{code}");
         }
-        assert_eq!(ENVIRONMENT.len(), 4);
+        assert_eq!(ENVIRONMENT.len(), 5);
+    }
+
+    #[test]
+    fn a_refusal_of_the_loader_of_the_ledger_exits_with_code_3_whatever_its_codes() {
+        // SPEC-0004 R23, R40 class 7 (#500, decided by the maintainer on 2026-12-22): the class
+        // of the check gives the exit code, and a code keeps one meaning.
+        for (code, reason) in [
+            ("ledger_line_malformed", Reason::Syntax),
+            ("ledger_format_unknown", Reason::Enum),
+            ("event_schema", Reason::UnknownField),
+            ("ledger_locked", Reason::State),
+        ] {
+            let report = coded(code, reason);
+            let outcome: Outcome<Value> = Outcome::ledger_refused(report.clone()).unwrap();
+            assert_eq!(outcome.exit_code(), ExitCode::EnvironmentError, "{code}");
+            assert_eq!(outcome.report(), Some(&report));
+        }
+        // The same code reported for a command input is a refusal, exit code 1.
+        let input: Outcome<Value> = Outcome::refused(coded("event_schema", Reason::Type)).unwrap();
+        assert_eq!(input.exit_code(), ExitCode::InputError);
+        // A failure of the engine or a usage error is never a refusal of the loader.
+        assert_eq!(Outcome::<Value>::ledger_refused(failure()), None);
+        let usage = coded("usage", Reason::Syntax);
+        assert_eq!(Outcome::<Value>::ledger_refused(usage), None);
     }
 
     #[test]

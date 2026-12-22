@@ -61,9 +61,9 @@ pub mod value;
 
 pub use cycle::IssueStep;
 pub use envelope::{
-    Check, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, ENVIRONMENT, Envelope,
-    ExitCode, INPUT_UNREADABLE, INTERNAL_ERROR, LEDGER_LOCKED, LEDGER_MISSING, Meta, NotDone,
-    NotDoneReason, Outcome, STORAGE_FAILED, USAGE,
+    CLOCK_BEHIND, Check, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, ENVIRONMENT,
+    Envelope, ExitCode, INPUT_UNREADABLE, INTERNAL_ERROR, LEDGER_LOCKED, LEDGER_MISSING, Meta,
+    NotDone, NotDoneReason, Outcome, STORAGE_FAILED, USAGE,
 };
 pub use error::{
     BROKEN_CHAIN, BrokenLine, CHECK_UNEXPECTED, CHECKLIST_CONFIRMATION_MISSING,

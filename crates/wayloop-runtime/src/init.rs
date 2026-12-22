@@ -48,9 +48,10 @@ pub struct Found {
     pub files: Vec<FoundFile>,
     /// Whether a ledger exists.
     pub ledger: LedgerFound,
-    /// The report of a ledger that exists and cannot be loaded: broken, unsupported, locked, or
-    /// whose storage failed. The command line reports it in place of the data of a run the core
-    /// accepted.
+    /// The report of a ledger that exists and that its loader cannot load: broken, unsupported,
+    /// locked, or whose storage failed. The command line reports it in place of the data of a
+    /// run the core accepted, with `wayloop_core::not_loaded`, which gives it the exit code of
+    /// the loader (SPEC-0004 R40, class 7; #500).
     pub refused: Option<ErrorReport>,
     /// The name of the folder at the root of the project, when the platform gives one as text.
     pub root_name: Option<String>,

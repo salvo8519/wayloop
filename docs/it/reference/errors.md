@@ -91,18 +91,29 @@ un solo significato:
 | `policy_merge_gates_unordered` | `conflict` | rifiuto | Nessuno; le voci di `waived_gates` e `kept_gates` che nominano un tier di `merge`, in `pointers` | Nessuno | Il merge di un tier è un gate di persona mentre si rinuncia al merge di un tier superiore |
 
 Lo scrittore del ledger (`wayloop-runtime`, SPEC-0003 sezione One writer and concurrency) usa
-questi codici. Nessuno è portato da un evento e nessuno porta `found`. I tre codici con exit
-code 3 formano, con `input_unreadable`, l'unica tabella degli errori dell'ambiente
-dell'envelope (`ENVIRONMENT` in `wayloop-schemas`): il comando si è fermato fuori dalla sua
-decisione, e nulla di ciò che non è stato svuotato su disco viene registrato.
+questi codici. Nessuno è portato da un evento e nessuno porta `found`. I quattro codici con
+exit code 3 formano, con `input_unreadable`, l'unica tabella degli errori dell'ambiente
+dell'envelope (`ENVIRONMENT` in `wayloop-schemas`): hanno exit code 3 ovunque siano
+segnalati, il comando si è fermato fuori dalla sua decisione, e nulla di ciò che non è stato
+svuotato su disco viene registrato.
 
 | Codice | Motivo | Gravità | Exit code | Significato |
 | --- | --- | --- | --- | --- |
 | `ledger_missing` | `missing` | rifiuto | 3 | Non esiste un ledger sotto `<git common dir>/wayloop/`; non viene creato nulla (SPEC-0003 R63) |
 | `ledger_locked` | `state` | rifiuto | 3 | Un altro scrittore ha tenuto il lock del ledger più a lungo di `lock_timeout_seconds` (R18) |
 | `storage_failed` | `state` | rifiuto | 3 | Il file system ha rifiutato un'operazione dello storage del ledger (lock, elenco, lettura, creazione, aggiunta, svuotamento su disco, troncamento o rinomina), indicata in `message` con il suo file; un comando rimandato dopo aver rimosso la causa viene registrato una volta sola (R62; #50, deciso dal maintainer il 2026-12-20); anche un'operazione su un file della struttura che `wayloop init` scrive, indicato in `message` con il suo percorso ([wayloop init](init.md)) |
-| `clock_behind` | `range` | rifiuto | 1 | L'ora data allo scrittore è precedente all'ultimo evento di più del lease di una sessione, 120 minuti prima del primo `limits_set` (R27) |
+| `clock_behind` | `range` | rifiuto | 3 | L'ora data allo scrittore è precedente all'ultimo evento di più del lease di una sessione, 120 minuti prima del primo `limits_set` (R27) |
 | `ledger_torn_tail` | `syntax` | avviso | Nessuno | L'ultima riga del ledger non aveva il line feed: i suoi byte sono conservati in `quarantine/torn-<seq>-<sha256>.bin` e `torn_tail_discarded` li registra (R20) |
+
+Quando il loader del ledger si ferma su un ledger rotto o non supportato, ogni codice che
+segnala ha exit code 3: `ledger_line_malformed`, `ledger_hash_mismatch`,
+`ledger_sequence_gap`, `ledger_chain_broken`, `ledger_genesis`, `ledger_time_order`,
+`ledger_format_unknown`, `event_kind_unknown`, `event_version_unknown` ed `event_schema`
+(SPEC-0003 sezione Integrity, R22, R23). L'exit code deriva dal controllo che ha segnalato il
+codice, il caricamento del ledger, e non dal codice stesso: un codice mantiene un solo
+significato, quindi `event_schema` segnalato per un evento dato nell'input di un comando
+mantiene exit code 1 (SPEC-0004 R23, R40 classe 7). `wayloop init` su un ledger che esiste e
+non si carica è il primo comando che li segnala.
 
 Due codici delle checklist sono definiti con questi contratti ma non sono portati da un evento:
 `verify_checks_empty` rifiuta una policy il cui `verify_checks` è assente o vuoto, con il motivo
