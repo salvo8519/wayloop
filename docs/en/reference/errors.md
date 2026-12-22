@@ -109,11 +109,13 @@ is not ready because its entry checklist lacks `requirements`, `coverage_planned
 What each event records of an error:
 
 - `result_rejected` lists the first 20 errors of a refused result, each with its `code`,
-  `pointer` (into the output of the executor) and `reason`, and its `expected` and `found` when
-  the error gives them. Each entry is built from one error of the error report, so every member
-  keeps the meaning it has there: `expected` the values accepted at `pointer`, `found` the value
-  the condition found, in the shape the row of its code gives. A member the error does not give
-  is left out. `errors_omitted` counts the errors not listed.
+  `pointer` (into the output of the executor) and `reason`, and its `pointers`, `expected` and
+  `found` when the error gives them. Each entry is built from one error of the error report, so
+  every member keeps the meaning it has there: `pointers` the other values involved in the same
+  output, such as each objection without a ruling of `objection_unruled`, `expected` the values
+  accepted at `pointer`, `found` the value the condition found, in the shape the row of its code
+  gives. A member the error does not give is left out. `errors_omitted` counts the errors not
+  listed.
 - `input_ignored` records the `code`, the `pointer` into the observation when the reason is one
   of its members, and `expected` when the code gives the values accepted there, as the column
   `expected` above states. It records no `found`.

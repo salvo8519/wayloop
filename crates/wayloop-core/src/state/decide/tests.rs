@@ -52,6 +52,7 @@ fn agent(holder: &str) -> Actor {
 
 /// A ledger in memory: the state, and each event appended as the writer would, finished from the
 /// last event and applied.
+#[derive(Clone)]
 pub(crate) struct Ledger {
     pub(crate) state: State,
     pub(crate) commands: u64,

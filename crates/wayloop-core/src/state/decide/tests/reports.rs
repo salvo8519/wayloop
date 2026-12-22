@@ -674,32 +674,24 @@ fn ac130_an_objection_without_a_ruling_stands_only_with_a_question() {
     assert_eq!(error["code"], "objection_unruled");
     assert_eq!(error["reason"], "missing");
     assert_eq!(error["pointer"], "/objections");
-    // The objections without a ruling are in `pointers` of the error of the core; the error of
-    // `result_rejected` has no `pointers` yet, a gap of its contract reported with this change.
-    let (input_issue, input_view) = {
-        let issue = ledger.state.issues[&number(ISSUE)].clone();
-        let view = super::super::super::view::project_input(&ledger.state, &completed, &issue);
-        (issue, view)
-    };
-    assert!(!input_view.objections_ruled);
-    let Body::Report(body) = &completed.result.as_ref().unwrap().body else {
-        panic!("a step report");
-    };
-    let errors = super::super::super::report::rejection_errors(
-        &ledger.state,
-        &completed,
-        &input_issue,
-        body,
-        &crate::state::codes::OBJECTION_UNRULED,
-    )
-    .unwrap();
-    let pointers: Vec<&str> = errors[0]
-        .pointers()
-        .unwrap_or_default()
+    // The objections without a ruling are in `pointers` of the error of `result_rejected`
+    // (#48, decided by the maintainer on 2026-12-22): the event records them, reads back with
+    // them, and `apply` keeps the event as it is.
+    assert_eq!(error["pointers"], json!(["/objections/1"]));
+    let mut rejecting = ledger.clone();
+    let events = accepted(&mut rejecting, &completed);
+    let recorded = events
         .iter()
-        .map(crate::Pointer::as_str)
-        .collect();
-    assert_eq!(pointers, ["/objections/1"]);
+        .find(|e| e.kind.id() == "result_rejected")
+        .unwrap();
+    let read = EventPayload::read(&serde_json::to_value(recorded).unwrap()).unwrap();
+    assert_eq!(&read, recorded);
+    assert_eq!(
+        payload(&read)["errors"][0]["pointers"],
+        json!(["/objections/1"])
+    );
+    assert_eq!(rejecting.events.last(), Some(recorded));
+    assert_eq!(rejecting.state.issues[&number(ISSUE)].retries, 1);
     let raised = result(
         &started,
         ResultOutcome::QuestionRaised,

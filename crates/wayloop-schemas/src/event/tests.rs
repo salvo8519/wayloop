@@ -567,3 +567,38 @@ fn an_executor_call_is_the_record_without_its_step_and_its_phase() {
     assert!(of_call["properties"].get("step").is_none());
     assert_eq!(of_call["allOf"], of_record["allOf"]);
 }
+
+#[test]
+fn an_error_of_a_rejected_result_keeps_the_pointers_of_its_error() {
+    // SPEC-0003 Payloads, SPEC-0002 section Errors (`objection_unruled`, AC130): the other
+    // values involved, such as each objection without a ruling, are kept in `pointers`, left
+    // out when the error names none (#48, decided by the maintainer on 2026-12-22).
+    use super::kinds::RejectedError;
+    use crate::error::{Code, Error, Pointer};
+    let objections = Pointer::root().join("objections");
+    let error = Error::new(
+        Code::new("objection_unruled"),
+        "An objection has no ruling.",
+        objections.clone(),
+        Reason::Missing,
+    );
+    let without = serde_json::to_value(RejectedError::from(&error)).unwrap();
+    assert_eq!(
+        without,
+        json!({"code": "objection_unruled", "pointer": "/objections", "reason": "missing"})
+    );
+    let with = error.with_pointers([objections.join_index(1), objections.join_index(3)]);
+    let written = serde_json::to_value(RejectedError::from(&with)).unwrap();
+    assert_eq!(
+        written["pointers"],
+        json!(["/objections/1", "/objections/3"])
+    );
+    let read: RejectedError = serde_json::from_value(written.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), written);
+    assert_eq!(
+        members_of::<RejectedError>(),
+        ["code", "expected", "found", "pointer", "pointers", "reason"]
+    );
+    let schema = schema_for::<RejectedError>(Direction::Input).unwrap();
+    assert_eq!(schema["required"], json!(["code", "pointer", "reason"]));
+}

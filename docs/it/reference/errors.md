@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 3671c5aa4177
+source_hash: dd4e139a3b8a
 ---
 # Codici di errore del ledger, della macchina a stati, del canale e della configurazione
 
@@ -113,11 +113,13 @@ pronta perché alla sua checklist di ingresso mancano `requirements`, `coverage_
 Che cosa registra ciascun evento di un errore:
 
 - `result_rejected` elenca i primi 20 errori di un risultato rifiutato, ciascuno con il suo
-  `code`, il `pointer` (nell'output dell'esecutore) e la `reason`, e con `expected` e `found`
-  quando l'errore li fornisce. Ogni voce è costruita da un errore del report degli errori, quindi
-  ogni membro mantiene il significato che ha lì: `expected` i valori accettati in `pointer`,
-  `found` il valore trovato dalla condizione, nella forma data dalla riga del suo codice. Un
-  membro che l'errore non fornisce è omesso. `errors_omitted` conta gli errori non elencati.
+  `code`, il `pointer` (nell'output dell'esecutore) e la `reason`, e con `pointers`, `expected` e
+  `found` quando l'errore li fornisce. Ogni voce è costruita da un errore del report degli errori,
+  quindi ogni membro mantiene il significato che ha lì: `pointers` gli altri valori coinvolti nello
+  stesso output, come ogni obiezione senza decisione di `objection_unruled`, `expected` i valori
+  accettati in `pointer`, `found` il valore trovato dalla condizione, nella forma data dalla riga
+  del suo codice. Un membro che l'errore non fornisce è omesso. `errors_omitted` conta gli errori
+  non elencati.
 - `input_ignored` registra il `code`, il `pointer` nell'osservazione quando il motivo è uno dei
   suoi membri, ed `expected` quando il codice fornisce i valori accettati lì, come indica la
   colonna `expected` sopra. Non registra `found`.

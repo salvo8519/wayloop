@@ -530,16 +530,21 @@ fn executor_call_rules(schema: &mut Schema) {
 /// Payloads).
 pub const RESULT_ERRORS_MAX: usize = 20;
 
-/// One error of a rejected result: the code, the pointer into the output, the reason, and the
-/// accepted and found values of the [`Error`] it is built from, the only way to build one, so
-/// that each member keeps the meaning it has in the error report (ADR 0009 C3; #356, decided by
-/// the maintainer on 2026-11-28).
+/// One error of a rejected result: the code, the pointer into the output, the other pointers
+/// involved, the reason, and the accepted and found values of the [`Error`] it is built from,
+/// the only way to build one, so that each member keeps the meaning it has in the error report
+/// (ADR 0009 C3; #356, decided by the maintainer on 2026-11-28; `pointers`, #48, decided by the
+/// maintainer on 2026-12-22).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RejectedError {
     /// The code of the error, for example `result_schema`.
     code: Code,
     /// RFC 6901 pointer into the output of the executor.
     pointer: Pointer,
+    /// Pointers to the other values involved, into the same output as `pointer`, such as each
+    /// objection without a ruling of `objection_unruled`; absent when none is given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pointers: Option<Vec<Pointer>>,
     /// Why the output was refused there.
     reason: Reason,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -555,6 +560,7 @@ impl From<&Error> for RejectedError {
         Self {
             code: error.code().clone(),
             pointer: error.pointer().clone(),
+            pointers: error.pointers().map(<[Pointer]>::to_vec),
             reason: error.reason(),
             expected: error.expected().map(<[serde_json::Value]>::to_vec),
             found: error.found().cloned(),

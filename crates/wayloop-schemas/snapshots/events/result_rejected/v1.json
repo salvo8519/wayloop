@@ -60,7 +60,7 @@
     },
     "RejectedError": {
       "additionalProperties": false,
-      "description": "One error of a rejected result: the code, the pointer into the output, the reason, and the accepted and found values of the [`Error`] it is built from, the only way to build one, so that each member keeps the meaning it has in the error report (ADR 0009 C3; #356, decided by the maintainer on 2026-11-28).",
+      "description": "One error of a rejected result: the code, the pointer into the output, the other pointers involved, the reason, and the accepted and found values of the [`Error`] it is built from, the only way to build one, so that each member keeps the meaning it has in the error report (ADR 0009 C3; #356, decided by the maintainer on 2026-11-28; `pointers`, #48, decided by the maintainer on 2026-12-22).",
       "properties": {
         "code": {
           "$ref": "#/$defs/Code",
@@ -79,6 +79,13 @@
         "pointer": {
           "$ref": "#/$defs/Pointer",
           "description": "RFC 6901 pointer into the output of the executor."
+        },
+        "pointers": {
+          "description": "Pointers to the other values involved, into the same output as `pointer`, such as each objection without a ruling of `objection_unruled`; absent when none is given.",
+          "items": {
+            "$ref": "#/$defs/Pointer"
+          },
+          "type": "array"
         },
         "reason": {
           "$ref": "#/$defs/Reason",
