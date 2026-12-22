@@ -59,6 +59,10 @@
       "minLength": 36,
       "type": "string"
     },
+    "root_name": {
+      "description": "The name of the folder at the root of the project, from which `init` deduces the name of the project when it writes the guide project file; absent: the name is left to fill.",
+      "type": "string"
+    },
     "run_by": {
       "description": "The tracker handle of the person who runs the command, the approver of the first revision of the configuration (SPEC-0002 R53).",
       "format": "tracker-handle",

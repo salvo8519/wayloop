@@ -90,7 +90,8 @@ impl Given {
 
 /// The canonical input of `init` gathered in `world`: the person of `--run-by`, absent when it
 /// is not given, which the core then refuses; a new ledger identifier; the time of the clock;
-/// whether a ledger exists; and the files of the structure that exist. The error and the message
+/// whether a ledger exists; the files of the structure that exist; and the name of the root
+/// folder, from which the core deduces the name of the project of a guide project file. The error and the message
 /// of a clock or a random device that cannot be read.
 fn gathered(
     world: &World,
@@ -119,6 +120,9 @@ fn gathered(
         }
         if !found.files.is_empty() {
             members.insert("found".to_owned(), json!(found.files));
+        }
+        if let Some(name) = &found.root_name {
+            members.insert("root_name".to_owned(), json!(name));
         }
     }
     Ok(input)

@@ -1,6 +1,6 @@
 ---
 source: reference/init.md
-source_hash: a9320bfb7ab0
+source_hash: 70925cb4be9a
 ---
 # wayloop init
 
@@ -22,8 +22,15 @@ $ wayloop init --run-by <handle> [--dry-run] [--set <section>.<key>=<value>]... 
 $ wayloop init --input <file|-> [--dry-run] [--command-version <n>]
 ```
 
-Eseguilo alla radice di un repository git il cui `wayloop.toml` nomina gli approvatori, il nome
-del progetto, ogni budget di token e i controlli di `verify`:
+Eseguilo alla radice di un repository git. In un repository senza `wayloop.toml`, scrive un
+`wayloop.toml` guida e nient'altro: gli approvatori contengono l'handle di `--run-by`, il nome
+del progetto è dedotto dal nome della cartella radice quando dà un nome valido, e ogni budget di
+token e i controlli di `verify` sono lasciati come commenti marcati `TO FILL`, perché Wayloop non
+sceglie mai un budget e i nomi dei controlli sono propri del progetto. I dati elencano le chiavi
+ancora da compilare in `to_fill`. Compilale ed esegui di nuovo `wayloop init`: prima che siano
+compilate, l'esecuzione è rifiutata con i codici dei membri mancanti (`budget_missing`,
+`verify_checks_empty`). Un `wayloop.toml` compilato nomina gli approvatori, il nome del
+progetto, ogni budget di token e i controlli di `verify`:
 
 ```toml
 approvers = ["@maintainer"]
@@ -84,6 +91,7 @@ Senza `--input`, la riga di comando raccoglie l'input:
 | `ledger_id` | L'identificatore del nuovo ledger, un UUID di versione 4 da byte casuali del sistema operativo |
 | `at` | L'ora degli eventi di genesi, dall'orologio, in secondi interi di UTC |
 | `ledger` | `absent`, oppure `present` quando un ledger esiste ed è stato caricato |
+| `root_name` | Il nome della cartella alla radice del progetto, da cui si deduce il nome del progetto di un `wayloop.toml` guida |
 | `found` | I file della struttura che esistono, ciascuno `{path, sha256}`; `sha256` è assente per un percorso che non è un file regolare raggiunto senza un collegamento simbolico, che non si può leggere, o che è più grande di 1 MiB |
 
 Con `--input`, l'input è letto dal file o dallo standard input, e l'esecuzione è applicata
@@ -100,6 +108,7 @@ e
 | --- | --- |
 | `changes` | Le modifiche dell'esecuzione nell'ordine in cui sono applicate: ogni file da creare, `{target: file, action: create, path}`, poi ogni evento di un nuovo ledger, `{target: ledger, action: append, kind}`; vuota quando la struttura e il ledger esistono |
 | `ledger_exists` | Se un ledger esisteva prima dell'esecuzione |
+| `to_fill` | Presente solo quando il progetto non aveva un `wayloop.toml` e l'esecuzione ha scritto la guida, sua unica modifica: le chiavi ancora da compilare, come `budgets.sprint`, ordinate |
 
 Un'esecuzione di prova (`--dry-run`) elenca le stesse modifiche con `meta.dry_run` vero e non ne
 applica nessuna.
@@ -114,7 +123,7 @@ elenca i sette file e i tre eventi, e non scrive nulla.
 
 | Codice di uscita | Quando |
 | --- | --- |
-| 0 | L'envelope ha `data`; un file mantenuto è un avviso `init_conflict` |
+| 0 | L'envelope ha `data`; un file mantenuto è un avviso `init_conflict`; un `wayloop.toml` guida scritto elenca `to_fill` |
 | 1 | La configurazione è rifiutata (dal suo schema, o dai controlli della prima configurazione: `approvers_empty`, `budget_missing`, `limit_range`, `project_name_invalid`, `verify_checks_empty` e i codici della policy), l'input è rifiutato (`command_input`), il canale non è una persona a un terminale interattivo (`person_only`), oppure è in vigore la modalità di sola lettura (`read_only`) |
 | 2 | La riga di comando non è compresa, per esempio `--run-by` con `--input` (`usage`) |
 | 3 | Il progetto non è in un repository git, l'orologio o i byte casuali non si possono leggere, oppure il file di `--input` non si può leggere (`input_unreadable`); un file o il ledger non si può scrivere (`storage_failed`); il ledger è bloccato (`ledger_locked`); oppure lo standard output non si può scrivere |

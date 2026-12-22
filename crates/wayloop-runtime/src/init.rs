@@ -26,7 +26,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use wayloop_core::artifacts::locations::MAX_FILE_BYTES;
-use wayloop_core::init::{Plan, StructureFile, structure, write_failed};
+use wayloop_core::init::{Plan, structure, write_failed};
 use wayloop_core::ledger::layout;
 use wayloop_core::ledger::verify::EventSchemas;
 use wayloop_core::sha256::sha256;
@@ -52,6 +52,8 @@ pub struct Found {
     /// whose storage failed. The command line reports it in place of the data of a run the core
     /// accepted.
     pub refused: Option<ErrorReport>,
+    /// The name of the folder at the root of the project, when the platform gives one as text.
+    pub root_name: Option<String>,
 }
 
 /// What exists of the structure under `root`, the root of the project, and of the ledger in
@@ -79,10 +81,14 @@ pub fn found<S: Storage>(root: &Path, storage: &S, schemas: &EventSchemas) -> Fo
             (LedgerFound::Present, Some(failure.report()))
         }
     };
+    let root_name = fs::canonicalize(root)
+        .ok()
+        .and_then(|at| at.file_name().and_then(|n| n.to_str()).map(str::to_owned));
     Found {
         files,
         ledger,
         refused,
+        root_name,
     }
 }
 
@@ -138,8 +144,8 @@ fn found_file(root: &Path, path: &ProjectPath) -> Option<FoundFile> {
     }
 }
 
-/// Writes the plan of a run of `init` that the core decided: the files to create under `root`,
-/// in their order, then the genesis events of a new ledger in `storage`, through the one writer.
+/// Writes the plan of a run of `init` that the core decided: the guide project file, or the files
+/// to create under `root`, in their order, then the genesis events of a new ledger in `storage`, through the one writer.
 ///
 /// # Errors
 ///
@@ -152,11 +158,13 @@ pub fn apply<S: Storage>(
     storage: &S,
     schemas: &EventSchemas,
 ) -> Result<Created, Box<ErrorReport>> {
-    for file in &plan.create {
-        write_new(root, file).map_err(|(operation, error)| {
+    let guide = plan.guide.iter().map(|g| (&g.path, g.content.as_str()));
+    let files = plan.create.iter().map(|f| (&f.path, f.content));
+    for (path, content) in guide.chain(files) {
+        write_new(root, path, content).map_err(|(operation, error)| {
             Box::new(ErrorReport::single(write_failed(
                 operation,
-                &file.path,
+                path,
                 &error.to_string(),
             )))
         })?;
@@ -169,13 +177,17 @@ pub fn apply<S: Storage>(
         .map_err(|failure| Box::new(failure.report()))
 }
 
-/// Creates `file` under `root`: its folders one level at a time, each a folder that is not a
+/// Creates the file at `path` under `root` with `content`: its folders one level at a time, each a folder that is not a
 /// link once created or found, then the file itself, only when nothing exists at its path, and
 /// flushes it. The operation that failed, with its error. The known limit of the module holds
 /// here: between the check of a folder and the creation below it, a concurrent process may
 /// replace the folder.
-fn write_new(root: &Path, file: &StructureFile) -> Result<(), (&'static str, io::Error)> {
-    let segments: Vec<&str> = file.path.as_str().split('/').collect();
+fn write_new(
+    root: &Path,
+    path: &ProjectPath,
+    content: &str,
+) -> Result<(), (&'static str, io::Error)> {
+    let segments: Vec<&str> = path.as_str().split('/').collect();
     let folders = segments.len().saturating_sub(1);
     for depth in 1..=folders {
         let at = under(root, segments.get(..depth).unwrap_or_default());
@@ -200,7 +212,7 @@ fn write_new(root: &Path, file: &StructureFile) -> Result<(), (&'static str, io:
         .open(&at)
         .map_err(|e| ("create", e))?;
     written
-        .write_all(file.content.as_bytes())
+        .write_all(content.as_bytes())
         .map_err(|e| ("write", e))?;
     written.sync_all().map_err(|e| ("flush", e))
 }

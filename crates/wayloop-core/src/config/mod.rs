@@ -282,6 +282,26 @@ impl Checked {
     }
 }
 
+/// The name of the key of `member` in `section`, or at the root when `section` is none, as
+/// `config show` spells it, read from the one index of the keys.
+///
+/// # Errors
+///
+/// A failure of the engine when no key of the configuration has that section and member.
+pub(crate) fn key_name(section: Option<&str>, member: &str) -> Result<String, Box<Error>> {
+    Schemas::embedded()?
+        .keys()
+        .all()
+        .iter()
+        .find(|k| k.section.as_deref() == section && k.member == member)
+        .map(|k| k.name.clone())
+        .ok_or_else(|| {
+            Box::new(Error::internal(format!(
+                "No key of the configuration is {member}."
+            )))
+        })
+}
+
 /// The configuration that the layers give in `data`, an effective configuration, without the
 /// values of the defaults: the one type of `wayloop.toml` (plan, D7), whose keys left out take
 /// their default where the configuration is recorded and are listed there (`genesis`, SPEC-0002

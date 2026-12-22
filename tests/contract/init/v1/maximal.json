@@ -1,5 +1,5 @@
 {
-  "description": "Every member of the input: a ledger that exists and every file of the structure found, five with their own content, one with other content and one not hashed. Nothing is created or recorded, and the two kept files are reported with init_conflict (Q1 of the plan of SPEC-0001; #5, decided by the maintainer on 2026-12-22).",
+  "description": "Every member of the input: a ledger that exists, the name of the root folder, which a project file makes unused, and every file of the structure found, five with their own content, one with other content and one not hashed. Nothing is created or recorded, and the two kept files are reported with init_conflict (Q1 of the plan of SPEC-0001; #5, decided by the maintainer on 2026-12-22).",
   "covers": [
     "SPEC-0001 Where artifacts live",
     "SPEC-0001 plan Q1",
@@ -66,14 +66,15 @@
         "path": "specs/_templates/tasks.md",
         "sha256": "4582aa56c90406e31707bf008a37dbcb4a50bce9999aac01bbfc78f4e3a4987c"
       }
-    ]
+    ],
+    "root_name": "demo"
   },
   "expect": {
     "exit_code": 0,
     "values": {
       "/command": "init",
       "/data/ledger_exists": true,
-      "/meta/input_hash": "15c9a79649ae4899ecda8910626aa91fed845e6b364f959318b4b06313554dc7",
+      "/meta/input_hash": "4eb7f2143be427eaa6f84cf2ef76c17f2c4a82c3c94176cb85650150e0eb72c9",
       "/diagnostics/warnings/0/code": "init_conflict",
       "/diagnostics/warnings/0/reason": "conflict",
       "/diagnostics/warnings/0/pointer": "/found/0",

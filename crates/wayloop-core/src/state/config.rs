@@ -219,9 +219,13 @@ fn listed<T: serde::Serialize>(list: Option<&Vec<T>>) -> Value {
 
 /// The section of the project in the configuration, and its key of the name (SPEC-0002, Names
 /// of a checkout; SPEC-0004, section Configuration).
-const PROJECT: &str = "project";
+pub(crate) const PROJECT: &str = "project";
 /// The key of the name of the project in its section.
-const PROJECT_NAME: &str = "name";
+pub(crate) const PROJECT_NAME: &str = "name";
+/// The section of the token budgets.
+pub(crate) const BUDGETS: &str = "budgets";
+/// The key of the checks of `verify` in the section of the policy.
+pub(crate) const VERIFY_CHECKS: &str = "verify_checks";
 
 /// The pointer `/<a>/<b>...` from the root of the configuration.
 fn at(tokens: &[&str]) -> Pointer {
@@ -432,7 +436,7 @@ pub fn policy_errors(
         errors.push(Error::new(
             wayloop_schemas::VERIFY_CHECKS_EMPTY,
             "The policy names no check for verify.",
-            at(&[POLICY, "verify_checks"]),
+            at(&[POLICY, VERIFY_CHECKS]),
             Reason::Missing,
         ));
     }
@@ -601,7 +605,7 @@ fn unordered(
 }
 
 /// The project name and its errors (section Names of a checkout; Q21, N4).
-fn project_name(given: Option<&str>) -> Result<ProjectName, Box<Error>> {
+pub(crate) fn project_name(given: Option<&str>) -> Result<ProjectName, Box<Error>> {
     let pointer = at(&[PROJECT, PROJECT_NAME]);
     let Some(name) = given else {
         return Err(Box::new(Error::new(
@@ -711,7 +715,7 @@ fn settings(
     let mut budgets = Map::new();
     let mut missing = Vec::new();
     for key in BudgetKey::ALL {
-        let pointer = at(&["budgets", key.id()]);
+        let pointer = at(&[BUDGETS, key.id()]);
         let given = given_budgets.get(key.id()).and_then(Value::as_u64);
         match bounded(given, None, BUDGET_MIN, pointer, defaults, errors) {
             Some(v) => {
@@ -725,7 +729,7 @@ fn settings(
             Error::new(
                 codes::BUDGET_MISSING,
                 "Every step kind has a token budget, and this one is not given.",
-                at(&["budgets", key.id()]),
+                at(&[BUDGETS, key.id()]),
                 Reason::Missing,
             )
             .with_expected(missing.iter().map(|k| k.id())),
@@ -749,7 +753,7 @@ fn settings(
     json!({
         "approvers": approvers.iter().collect::<BTreeSet<_>>(),
         "limits": limits,
-        "budgets": budgets,
+        (BUDGETS): budgets,
         "ledger_budgets": ledger,
     })
 }
@@ -813,7 +817,7 @@ fn policy(
         (AUTONOMY_PROFILE): profile, (WAIVED_GATES): waived, (KEPT_GATES): kept,
         (SECURITY_SENSITIVE_PATHS): sensitive,
         "required_checks": listed(p.required_checks.as_ref()),
-        "verify_checks": listed(p.verify_checks.as_ref()),
+        (VERIFY_CHECKS): listed(p.verify_checks.as_ref()),
     })
 }
 

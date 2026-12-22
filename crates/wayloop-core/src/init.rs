@@ -11,6 +11,10 @@
 //! written: an identical one is left as it is, any other is kept and reported. A ledger that
 //! exists is left as it is, and the run says so (#5, decided by the maintainer on 2026-12-22).
 //!
+//! A project without `wayloop.toml` gets the guide project file alone ([`guide`]): the values the
+//! core deduces and the keys left for the person to fill, never a budget (#5, decided by the
+//! maintainer on 2026-12-22).
+//!
 //! The runtime applies the [`Plan`]: it writes only the files it lists, inside the root of the
 //! project and never through a symbolic link, then the genesis events through the one writer;
 //! on a dry run it applies nothing (SPEC-0004 R26).
@@ -31,7 +35,11 @@ use wayloop_schemas::value::{LedgerId, ProjectPath};
 
 use crate::artifacts::locations::{LOCATIONS, Stored};
 use crate::command::{COMMAND_INPUT, Ran, refused_input};
-use crate::state::config::{ENABLED_AUTONOMY_PROFILES, genesis};
+use crate::naming::branch::slug;
+use crate::state::config::{
+    BUDGETS, BudgetKey, ENABLED_AUTONOMY_PROFILES, POLICY, PROJECT, PROJECT_FILE, PROJECT_NAME,
+    VERIFY_CHECKS, genesis, project_name,
+};
 use crate::{Code, DefaultApplied, Diagnostics, Error, ErrorReport, Outcome, Pointer, Reason};
 
 /// Warning: a file of the structure exists with other content, or is not a regular file reached
@@ -171,6 +179,81 @@ pub struct Plan {
     pub defaults_applied: Vec<DefaultApplied>,
     /// Whether a ledger existed.
     pub ledger_exists: bool,
+    /// The guide project file to write when the project has none: then the only change of the
+    /// run (#5, decided by the maintainer on 2026-12-22).
+    pub guide: Option<Guide>,
+}
+
+/// The guide project file `wayloop.toml` that `init` writes in a project that has none (#5,
+/// decided by the maintainer on 2026-12-22): the values the core deduces, and the keys left for
+/// the person to fill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Guide {
+    /// Its path, `wayloop.toml`, at the root of the project.
+    pub path: ProjectPath,
+    /// Its content.
+    pub content: String,
+    /// The keys still to fill, spelt as `config show` spells them, in byte order.
+    pub to_fill: Vec<String>,
+}
+
+/// The template of the guide project file, with the placeholders [`APPROVERS`], [`NAME_LINE`]
+/// and [`BUDGET_LINES`], each once.
+const GUIDE: &str = include_str!("../templates/init/wayloop.toml");
+/// The placeholder of the approvers in [`GUIDE`].
+const APPROVERS: &str = "{approvers}";
+/// The placeholder of the line of the name of the project in [`GUIDE`].
+const NAME_LINE: &str = "{name}";
+/// The placeholder of the lines of the token budgets in [`GUIDE`].
+const BUDGET_LINES: &str = "{budgets}";
+
+/// The guide project file for `input` (#5, decided by the maintainer on 2026-12-22). The core
+/// deduces what it can: the approvers, the person who runs the command; the name of the project,
+/// the slug of the name of the root folder when it is a valid project name (the one slug rule of
+/// the names of a checkout). It never chooses a token budget nor the checks of `verify`, whose
+/// names are the project's own: each budget of the one table [`BudgetKey`] is a commented line,
+/// and `policy.verify_checks` an example in a comment. A name it cannot deduce is left to fill
+/// too.
+///
+/// # Errors
+///
+/// A failure of the engine when a key it lists is not a key of the configuration.
+pub fn guide(input: &InitInput) -> Result<Guide, Box<Error>> {
+    let name = input
+        .root_name
+        .as_deref()
+        .and_then(slug)
+        .and_then(|s| project_name(Some(&s)).ok());
+    let name_line = name.as_ref().map_or_else(
+        || "# TO FILL: name = \"\"".to_owned(),
+        |n| format!("name = \"{}\"", n.as_str()),
+    );
+    let budgets: Vec<String> = BudgetKey::ALL
+        .iter()
+        .map(|k| format!("# {} =", k.id()))
+        .collect();
+    let content = GUIDE
+        .replacen(APPROVERS, &format!("\"{}\"", input.run_by.as_str()), 1)
+        .replacen(NAME_LINE, &name_line, 1)
+        .replacen(BUDGET_LINES, &budgets.join("\n"), 1);
+    let mut keys: Vec<(Option<&str>, &str)> = BudgetKey::ALL
+        .iter()
+        .map(|k| (Some(BUDGETS), k.id()))
+        .collect();
+    keys.push((Some(POLICY), VERIFY_CHECKS));
+    if name.is_none() {
+        keys.push((Some(PROJECT), PROJECT_NAME));
+    }
+    let mut to_fill = keys
+        .into_iter()
+        .map(|(section, member)| crate::config::key_name(section, member))
+        .collect::<Result<Vec<String>, _>>()?;
+    to_fill.sort_unstable();
+    Ok(Guide {
+        path: ProjectPath::new(PROJECT_FILE),
+        content,
+        to_fill,
+    })
 }
 
 impl Plan {
@@ -185,28 +268,46 @@ impl Plan {
     /// to create, then each event to append to a new ledger.
     #[must_use]
     pub fn changes(&self) -> Vec<PlannedChange> {
-        let files = self
-            .create
-            .iter()
-            .map(|f| PlannedChange::CreateFile(f.path.clone()));
+        let guide = self.guide.iter().map(|g| g.path.clone());
+        let files = guide
+            .chain(self.create.iter().map(|f| f.path.clone()))
+            .map(PlannedChange::CreateFile);
         let events = self.kinds.iter().cloned().map(PlannedChange::AppendEvent);
         files.chain(events).collect()
     }
 }
 
 /// The plan of `init` for `input` with `configuration`, the configuration the layers give
-/// without the defaults ([`crate::config::given`]). The rules of the input first: every entry
-/// of `found` names a file of the structure, each once (`command_input`); then `genesis`, which
-/// checks the configuration whether a ledger exists or not, so that `init` accepts the same
+/// without the defaults ([`crate::config::given`]), or none when the project has no project file.
+/// The rules of the input first: every entry of `found` names a file of the structure, each once
+/// (`command_input`). Without a project file, the plan is the guide project file alone, with no
+/// other file and no ledger (#5, decided by the maintainer on 2026-12-22). Otherwise `genesis`,
+/// which checks the configuration whether a ledger exists or not, so that `init` accepts the same
 /// configurations on every run; then the files.
 ///
 /// # Errors
 ///
 /// The refusal of the input, or of the configuration by `genesis`, with every error found; or a
 /// failure of the engine.
-pub fn plan(input: &InitInput, configuration: &Configuration) -> Result<Plan, Box<ErrorReport>> {
+pub fn plan(
+    input: &InitInput,
+    configuration: Option<&Configuration>,
+) -> Result<Plan, Box<ErrorReport>> {
     let files = structure();
     let found = found_files(input, files)?;
+    let ledger_exists = input.ledger == LedgerFound::Present;
+    let Some(configuration) = configuration else {
+        let guide = guide(input).map_err(|e| Box::new(ErrorReport::single(*e)))?;
+        return Ok(Plan {
+            create: Vec::new(),
+            conflicts: Vec::new(),
+            genesis: Vec::new(),
+            kinds: Vec::new(),
+            defaults_applied: Vec::new(),
+            ledger_exists,
+            guide: Some(guide),
+        });
+    };
     let decided = genesis(
         configuration,
         &input.run_by,
@@ -223,7 +324,6 @@ pub fn plan(input: &InitInput, configuration: &Configuration) -> Result<Plan, Bo
             Some((index, _)) => conflicts.push(*index),
         }
     }
-    let ledger_exists = input.ledger == LedgerFound::Present;
     let (genesis, kinds, defaults_applied) = if ledger_exists {
         (Vec::new(), Vec::new(), Vec::new())
     } else {
@@ -237,6 +337,7 @@ pub fn plan(input: &InitInput, configuration: &Configuration) -> Result<Plan, Bo
         kinds,
         defaults_applied,
         ledger_exists,
+        guide: None,
     })
 }
 
@@ -252,7 +353,7 @@ pub fn work(input: &InitInput, layers: &crate::config::Layers) -> Result<Plan, B
         crate::config::checked(layers, false).map_err(|refusal| Box::new(refusal.report))?;
     let configuration =
         crate::config::given(&checked.data).map_err(|e| Box::new(ErrorReport::single(*e)))?;
-    plan(input, &configuration)
+    plan(input, layers.project.as_ref().map(|_| &configuration))
 }
 
 /// The refusal of `input`, an input given whole to the channel (`--input`), when it contradicts
@@ -381,11 +482,13 @@ fn conflict(index: usize, path: &str) -> Error {
 }
 
 /// The outcome of `version` of `init` on `input`, with the effective configuration of its
-/// layers: its data, the warnings of the files kept and the defaults of `genesis`.
+/// layers and whether they hold a project file: its data, the warnings of the files kept and the
+/// defaults of `genesis`.
 pub(crate) fn ran(
     version: NonZeroU32,
     input: &Value,
     configuration: Option<&ConfigShowData>,
+    project_file: bool,
 ) -> Ran {
     let none = |outcome| (outcome, Diagnostics::default(), Vec::new());
     match refused_input(&INIT, version, input) {
@@ -402,7 +505,7 @@ pub(crate) fn ran(
         (Ok(input), Ok(configuration)) => (input, configuration),
         (Err(message), _) | (_, Err(message)) => return none(Outcome::internal(message)),
     };
-    let plan = match plan(&input, &configuration) {
+    let plan = match plan(&input, project_file.then_some(&configuration)) {
         Ok(plan) => plan,
         Err(report) => return none(crate::reported(*report)),
     };
@@ -415,6 +518,7 @@ pub(crate) fn ran(
     let data = InitData {
         changes: plan.changes(),
         ledger_exists: plan.ledger_exists,
+        to_fill: plan.guide.as_ref().map(|g| g.to_fill.clone()),
     };
     let outcome = Outcome::success(data).map_or_else(
         || Outcome::internal("The data of init is written as null."),

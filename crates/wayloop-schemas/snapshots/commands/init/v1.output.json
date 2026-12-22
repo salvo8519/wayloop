@@ -258,6 +258,13 @@
         "ledger_exists": {
           "description": "Whether a ledger existed before the run: `init` then records nothing in it (#5, decided by the maintainer on 2026-12-22).",
           "type": "boolean"
+        },
+        "to_fill": {
+          "description": "The keys of `wayloop.toml` that the person fills before `init` creates the project, spelt as `config show` spells them and sorted in byte order; present only when the project had no `wayloop.toml` and `init` wrote the guide project file, its only change (#5, decided by the maintainer on 2026-12-22).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

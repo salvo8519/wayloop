@@ -210,14 +210,20 @@ Prerequisites outside this specification:
     Errors. The one writer writes the three genesis events in the first segment by one rename,
     so that no ledger holds `ledger_created` without its configuration (SPEC-0003 R63).
   - Questions of this task (#5, 2026-12-22), answered by the maintainer on 2026-12-22:
-    - T20-Q1. "An empty folder" and the budgets. `genesis` has no default for the token
-      budgets, `policy.verify_checks`, `approvers` and `project.name` (SPEC-0002 R53, R78), so
-      `init` in a folder without `wayloop.toml` is refused with their codes and writes nothing.
-      Options: (a) the tests read "an empty folder" as a repository whose only file is a valid
-      `wayloop.toml`, and `init` writes no project file; (b) `init` writes a commented template
-      of `wayloop.toml` when none exists, and is refused until a person fills it. Recommended:
-      (a), since a budget has no value the engine may choose, and the full template of the
-      project is #275 (SPEC-0021, D8). At: this task, Tests first; SPEC-0002 R53.
+    - T20-Q1. An empty repository, without `wayloop.toml`: `init` writes a guide
+      `wayloop.toml` and nothing else, no other file and no ledger, with what the core deduces
+      (`approvers` holding the handle of `run_by`; `project.name`, the slug of the name of the
+      root folder by the one slug rule of the names of a checkout, when it is a valid project
+      name) and, as comments marked to fill, every token budget and `policy.verify_checks`,
+      whose names are the project's own; it never chooses a budget. The data member `to_fill`
+      lists the keys still to fill, and the run exits with code 0; a second run before they
+      are filled is refused with the codes of the missing members (`budget_missing`,
+      `verify_checks_empty`, and `project_name_invalid` when the name is left), and after they
+      are filled `init` creates the project. The decision is in the core
+      (`wayloop_core::init::guide`), the text in one embedded file,
+      `crates/wayloop-core/templates/init/wayloop.toml` (#5, decided by the maintainer on
+      2026-12-22). The tests of this task read "an empty folder" as an empty repository: the
+      guide first, then the project once it is filled.
     - T20-Q2. Who `run_by` is: the member `run_by` of the input, given on the command line by
       `--run-by <handle>` and refused at `/run_by` when absent; the account that the tracker
       adapter authenticates (SPEC-0005) may give it once SPEC-0005 delivers it (#5, decided by

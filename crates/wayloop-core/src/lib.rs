@@ -139,7 +139,9 @@ pub fn run(
         mut warnings,
         configuration,
     } = admitted;
-    let configuration = configuration.as_ref();
+    let configuration = configuration
+        .as_ref()
+        .map(|data| (data, layers.project.is_some()));
     let (outcome, diagnostics, meta) = match input {
         Input::Unreadable(reason) => {
             let meta = envelope::meta_of_bytes(version, b"", context.dry_run(), defaults);
@@ -195,14 +197,15 @@ fn stopped_before_input(
 /// input beyond the bounds of an input is refused before any check (#416); otherwise the
 /// defaults of the input itself, `defaults`, come first, then those of the command, for
 /// `validate` those of its documents, in the order of the documents, then in the byte order of
-/// their pointers.
+/// their pointers. `configuration` is the effective configuration of the layers with whether they
+/// hold a project file; none for `config show`.
 fn ran_on(
     command: Command,
     version: NonZeroU32,
     input: &Value,
     context: Context,
     mut defaults: Vec<DefaultApplied>,
-    configuration: Option<&wayloop_schemas::commands::ConfigShowData>,
+    configuration: Option<(&wayloop_schemas::commands::ConfigShowData, bool)>,
 ) -> (Outcome<Value>, Diagnostics, Meta) {
     let (outcome, diagnostics) = if let Some(beyond) = command::bounds::beyond_bounds(input) {
         (
@@ -210,8 +213,10 @@ fn ran_on(
             Diagnostics::default(),
         )
     } else {
+        let (data, project_file) = configuration.unzip();
+        let project_file = project_file.unwrap_or(false);
         let (outcome, diagnostics, of_command) =
-            command::ran(command, version, input, configuration);
+            command::ran(command, version, input, data, project_file);
         defaults.extend(of_command);
         (outcome, diagnostics)
     };

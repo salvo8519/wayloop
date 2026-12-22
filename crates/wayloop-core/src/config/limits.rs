@@ -15,15 +15,13 @@ use super::environment::{Key, Keys};
 use super::layers::Given;
 use super::{DEFAULT_OUTPUT_BUDGET, MIN_OUTPUT_BUDGET};
 use crate::state::config::{
-    BUDGET_MIN, ENABLED_AUTONOMY_PROFILES, LEDGER_BUDGET_MIN, LedgerBudgetKey, LimitKey, POLICY,
-    PolicyDefaults, below_minimum, ledger_minimum,
+    BUDGET_MIN, BUDGETS, ENABLED_AUTONOMY_PROFILES, LEDGER_BUDGET_MIN, LedgerBudgetKey, LimitKey,
+    POLICY, PolicyDefaults, below_minimum, ledger_minimum,
 };
 use crate::{Error, Pointer};
 
 /// The section of the limits of an issue.
 const LIMITS: &str = "limits";
-/// The section of the token budgets.
-const BUDGETS: &str = "budgets";
 /// The section of the budgets of the ledger.
 pub(super) const LEDGER_BUDGETS: &str = "ledger_budgets";
 /// The section of the settings of the channel.

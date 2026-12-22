@@ -38,6 +38,7 @@ fn input_with(found: Vec<FoundFile>, ledger: LedgerFound) -> InitInput {
         at: serde_json::from_value(json!("2027-01-15T09:00:00Z")).unwrap(),
         ledger,
         found: (!found.is_empty()).then_some(found),
+        root_name: None,
     }
 }
 
@@ -135,7 +136,7 @@ fn no_file_of_the_structure_is_an_artifact_so_an_empty_project_validates() {
 
 #[test]
 fn on_an_empty_project_every_file_is_created_then_the_genesis_events() {
-    let planned = plan(&input_with(Vec::new(), LedgerFound::Absent), &valid()).unwrap();
+    let planned = plan(&input_with(Vec::new(), LedgerFound::Absent), Some(&valid())).unwrap();
     let data = json!({"changes": planned.changes()});
     assert_eq!(changes(&data), every_change());
     assert_eq!(planned.genesis.len(), 3);
@@ -148,7 +149,11 @@ fn on_an_empty_project_every_file_is_created_then_the_genesis_events() {
 fn a_second_run_changes_nothing() {
     // T20: the structure is identical and the ledger exists, so nothing is created, nothing is
     // recorded and no default is applied (#5, decided by the maintainer on 2026-12-22).
-    let planned = plan(&input_with(all_found(), LedgerFound::Present), &valid()).unwrap();
+    let planned = plan(
+        &input_with(all_found(), LedgerFound::Present),
+        Some(&valid()),
+    )
+    .unwrap();
     assert_eq!(planned.changes().len(), 0);
     assert_eq!(planned.genesis.len(), 0);
     assert_eq!(planned.defaults_applied.len(), 0);
@@ -164,7 +169,7 @@ fn a_file_with_other_content_is_kept_and_reported_and_the_rest_is_created() {
         found("plan/items/README.md", None),
     ];
     let input = input_with(kept, LedgerFound::Absent);
-    let planned = plan(&input, &valid()).unwrap();
+    let planned = plan(&input, Some(&valid())).unwrap();
     // In the order of the structure, by their index in `found`.
     assert_eq!(planned.conflicts, [1, 0]);
     let created: Vec<&str> = planned.create.iter().map(|f| f.path.as_str()).collect();
@@ -264,7 +269,8 @@ fn init_refuses_a_configuration_that_genesis_refuses_and_lists_no_change() {
         assert_eq!(written["error"]["code"], "budget_missing");
         assert!(written.get("data").is_none());
     }
-    let (written, code) = init(&empty_input(), person(), &Layers::default());
+    // A project file that gives nothing, such as the guide before it is filled.
+    let (written, code) = init(&empty_input(), person(), &project(&json!({})));
     assert_eq!(code, 1);
     let codes: Vec<&str> = written["error"]["errors"]
         .as_array()
@@ -455,4 +461,111 @@ fn an_input_that_contradicts_the_disk_is_refused_before_anything_is_written() {
         super::disagreement(&reordered, LedgerFound::Present, &disk),
         None
     );
+}
+
+/// The keys of the guide left to fill when the name is deduced, in byte order.
+const TO_FILL: [&str; 6] = [
+    "budgets.council",
+    "budgets.issue",
+    "budgets.milestone",
+    "budgets.planning",
+    "budgets.sprint",
+    "policy.verify_checks",
+];
+
+#[test]
+fn without_a_project_file_init_writes_the_guide_alone() {
+    // Q1 (#5, decided by the maintainer on 2026-12-22): no other file, no ledger, the keys to
+    // fill in the data, exit code 0.
+    let mut input = input_with(Vec::new(), LedgerFound::Absent);
+    input.root_name = Some("My Demo".to_owned());
+    let (written, code) = init(&json!(input), person(), &Layers::default());
+    assert_eq!(code, 0, "{written}");
+    assert_eq!(
+        changes(&written["data"]),
+        [(
+            "file".to_owned(),
+            "create".to_owned(),
+            "wayloop.toml".to_owned()
+        )]
+    );
+    assert_eq!(written["data"]["to_fill"], json!(TO_FILL));
+    assert_eq!(written["data"]["ledger_exists"], false);
+    let defaults = written["meta"]["defaults_applied"].as_array().unwrap();
+    assert_eq!(defaults.len(), 1, "only the version of the command");
+    // A run with a project file has no member to_fill.
+    let (written, _) = init(&empty_input(), person(), &project(&valid_document()));
+    assert!(written["data"].get("to_fill").is_none());
+}
+
+#[test]
+fn the_guide_deduces_the_approver_and_the_name_and_never_a_budget() {
+    let mut input = input_with(Vec::new(), LedgerFound::Absent);
+    input.root_name = Some("My Demo".to_owned());
+    let guide = super::guide(&input).unwrap();
+    assert_eq!(guide.path.as_str(), "wayloop.toml");
+    assert!(
+        guide.content.contains("approvers = [\"@salvo8519\"]"),
+        "{}",
+        guide.content
+    );
+    assert!(
+        guide.content.contains("\nname = \"my-demo\"\n"),
+        "{}",
+        guide.content
+    );
+    for budget in ["council", "planning", "sprint", "milestone", "issue"] {
+        assert!(
+            guide.content.contains(&format!("\n# {budget} =")),
+            "{budget}"
+        );
+    }
+    assert!(
+        !guide.content.contains('{'),
+        "every placeholder is filled: {}",
+        guide.content
+    );
+    // No uncommented budget or check: every line of the sections to fill is a comment.
+    for line in guide.content.lines() {
+        let line = line.trim();
+        assert!(
+            line.is_empty()
+                || line.starts_with('#')
+                || line.starts_with('[')
+                || line.starts_with("approvers")
+                || line.starts_with("name"),
+            "{line}"
+        );
+    }
+    assert_eq!(guide.to_fill, TO_FILL);
+    // A folder whose name gives no valid project name leaves the name to fill.
+    for root in [None, Some("___"), Some("a-b-c-d-e-f-g")] {
+        input.root_name = root.map(str::to_owned);
+        let guide = super::guide(&input).unwrap();
+        if root == Some("a-b-c-d-e-f-g") {
+            // The slug keeps five words.
+            assert!(
+                guide.content.contains("name = \"a-b-c-d-e\""),
+                "{}",
+                guide.content
+            );
+            continue;
+        }
+        assert!(guide.content.contains("# TO FILL: name = \"\""), "{root:?}");
+        assert!(
+            guide.to_fill.contains(&"project.name".to_owned()),
+            "{root:?}"
+        );
+    }
+}
+
+#[test]
+fn the_template_of_the_guide_has_each_placeholder_once() {
+    for placeholder in [super::APPROVERS, super::NAME_LINE, super::BUDGET_LINES] {
+        assert_eq!(
+            super::GUIDE.matches(placeholder).count(),
+            1,
+            "{placeholder}"
+        );
+    }
 }

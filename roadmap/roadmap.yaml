@@ -43,7 +43,7 @@ labels:
 
 milestones:
   - title: "M0 · Foundations"
-    gate: "wayloop init on an empty repository produces a structure that passes wayloop validate."
+    gate: "An empty repository: wayloop init writes the guide wayloop.toml, then creates the project once it is filled; the project passes wayloop validate."
     release: "0.0.1"
     epics:
       - title: "Repository and governance"

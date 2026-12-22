@@ -1,0 +1,21 @@
+# wayloop.toml: the configuration of this project for Wayloop.
+#
+# `wayloop init` wrote this file as a guide, since the project had none. Fill every value marked
+# TO FILL, then run `wayloop init` again: it then creates the structure of the project and its
+# ledger. Wayloop never chooses a token budget.
+
+# The tracker handles of the people who approve the gates of the project.
+approvers = [{approvers}]
+
+[project]
+# The name of the project, which names its worktrees: one to five words of lower-case letters
+# and digits joined by single hyphens.
+{name}
+
+[budgets]
+# TO FILL: the token budget of each scope, in provider tokens, a whole number from 1.
+{budgets}
+
+[policy]
+# TO FILL: the names of the checks that the step verify runs, such as ["test", "lint"].
+# verify_checks = []

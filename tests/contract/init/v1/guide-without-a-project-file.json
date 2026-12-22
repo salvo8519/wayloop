@@ -1,0 +1,42 @@
+{
+  "description": "A project without wayloop.toml: init writes the guide project file alone, with the approver and the name of the project it deduces, and lists in to_fill the keys the person fills before a second run creates the project; no other file and no ledger (#5, decided by the maintainer on 2026-12-22).",
+  "covers": [
+    "SPEC-0001 Where artifacts live",
+    "SPEC-0004 AC24"
+  ],
+  "context": {
+    "person_terminal": true
+  },
+  "input": {
+    "run_by": "@maintainer",
+    "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+    "at": "2027-01-15T09:00:00Z",
+    "ledger": "absent",
+    "root_name": "My Demo"
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "init",
+      "/data/ledger_exists": false,
+      "/meta/input_hash": "f7b1c21a6f2489b2e296f7dcd492628e66b8b50fe5fe5e5b82846df3e5bb4e98",
+      "/data/changes/0/target": "file",
+      "/data/changes/0/action": "create",
+      "/data/changes/0/path": "wayloop.toml",
+      "/data/to_fill/0": "budgets.council",
+      "/data/to_fill/1": "budgets.issue",
+      "/data/to_fill/2": "budgets.milestone",
+      "/data/to_fill/3": "budgets.planning",
+      "/data/to_fill/4": "budgets.sprint",
+      "/data/to_fill/5": "policy.verify_checks"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/changes": 1,
+      "/data/to_fill": 6,
+      "/meta/defaults_applied": 1
+    }
+  }
+}

@@ -140,3 +140,23 @@ fn a_dry_run_at_a_terminal_writes_nothing() {
     assert_eq!(envelope["data"]["changes"].as_array().unwrap().len(), 10);
     assert!(!changed(project.root()));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_empty_repository_gets_the_guide_and_once_filled_a_project_that_validates() {
+    // Q1 (#5, decided by the maintainer on 2026-12-22), end to end with the built binary.
+    let project = TempProject::repository("bin-init-guide", &[]);
+    let (guide, code) = at_a_terminal(&project, &["init", "--run-by", "@maintainer"]);
+    assert_eq!(code, 0, "{guide}");
+    assert_eq!(guide["data"]["changes"].as_array().unwrap().len(), 1);
+    assert!(!changed(project.root()));
+    let (refused, code) = at_a_terminal(&project, &["init", "--run-by", "@maintainer"]);
+    assert_eq!(code, 1, "{refused}");
+    assert_eq!(refused["error"]["code"], "budget_missing");
+    std::fs::write(project.root().join("wayloop.toml"), FILLED_PROJECT_FILE).unwrap();
+    let (created, code) = at_a_terminal(&project, &["init", "--run-by", "@maintainer"]);
+    assert_eq!(code, 0, "{created}");
+    assert_eq!(created["data"]["changes"].as_array().unwrap().len(), 10);
+    let (validated, code) = wayloop(&project, &["validate"]);
+    assert_eq!(code, 0, "{validated}");
+}

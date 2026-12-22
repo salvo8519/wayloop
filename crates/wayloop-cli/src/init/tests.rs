@@ -255,3 +255,65 @@ fn an_input_that_contradicts_the_disk_is_refused_and_nothing_is_written() {
     assert_eq!(code, ExitCode::SUCCESS, "{envelope}");
     assert_eq!(segments(&project), 1);
 }
+
+#[test]
+fn an_empty_repository_gets_the_guide_then_the_project_once_it_is_filled() {
+    // Q1 (#5, decided by the maintainer on 2026-12-22).
+    let project = TempProject::repository("cli-init-guide", &[]);
+    let world = person(project.root().to_path_buf());
+    let (guide, code) = init(&world, &["--run-by", "@maintainer"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{guide}");
+    assert_eq!(created(&guide), ["wayloop.toml"]);
+    assert_eq!(guide["data"]["to_fill"].as_array().unwrap().len(), 6);
+    let written = fs::read_to_string(project.root().join("wayloop.toml")).unwrap();
+    assert!(
+        written.contains("approvers = [\"@maintainer\"]"),
+        "{written}"
+    );
+    assert!(!project.root().join("plan").exists());
+    assert_eq!(segments(&project), 0);
+    // A second run before the guide is filled is refused with the codes of the members to fill.
+    let (refused, code) = init(&world, &["--run-by", "@maintainer"]);
+    assert_eq!(code, ExitCode::from(1), "{refused}");
+    let codes: Vec<&str> = refused["error"]["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        ["budget_missing"; 5]
+            .into_iter()
+            .chain(["verify_checks_empty"])
+            .collect::<Vec<_>>()
+    );
+    assert!(!project.root().join("plan").exists());
+    // Filled: the budgets and the checks written in place of their comments.
+    let filled = written
+        .lines()
+        .map(|line| match line.strip_prefix("# ") {
+            Some(budget) if budget.ends_with(" =") => format!("{budget} 1000000"),
+            Some("verify_checks = []") => "verify_checks = [\"test\"]".to_owned(),
+            _ => line.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(project.root().join("wayloop.toml"), filled).unwrap();
+    let (created_now, code) = init(&world, &["--run-by", "@maintainer"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{created_now}");
+    assert_eq!(created(&created_now).len(), 7);
+    assert_eq!(segments(&project), 1);
+    assert!(created_now["data"].get("to_fill").is_none());
+}
+
+#[test]
+fn a_dry_run_on_an_empty_repository_lists_the_guide_and_writes_nothing() {
+    // SPEC-0004 AC24 as rewritten (#5, decided by the maintainer on 2026-12-22).
+    let project = TempProject::repository("cli-init-guide-dry", &[]);
+    let world = person(project.root().to_path_buf());
+    let (envelope, code) = init(&world, &["--run-by", "@maintainer", "--dry-run"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{envelope}");
+    assert_eq!(created(&envelope), ["wayloop.toml"]);
+    assert!(!project.root().join("wayloop.toml").exists());
+}

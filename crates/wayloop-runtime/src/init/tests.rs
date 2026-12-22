@@ -4,7 +4,7 @@
 use std::fs;
 
 use serde_json::json;
-use wayloop_core::init::{Plan, structure};
+use wayloop_core::init::{Guide, Plan, structure};
 use wayloop_core::ledger::verify::EventSchemas;
 use wayloop_schemas::commands::LedgerFound;
 
@@ -27,6 +27,7 @@ fn every_file() -> Plan {
         kinds: Vec::new(),
         defaults_applied: Vec::new(),
         ledger_exists: true,
+        guide: None,
     }
 }
 
@@ -140,4 +141,36 @@ fn the_clock_and_the_random_bytes_give_a_time_and_an_identifier() {
     assert_ne!(a, b);
     let id = wayloop_core::init::ledger_id(a);
     assert_eq!(json!(id).as_str().map(str::len), Some(36));
+}
+
+#[test]
+fn the_guide_is_written_alone_and_never_over_a_project_file() {
+    let project = TempProject::new("init-guide", &[]);
+    let storage = Files::new(project.root().join("wayloop"));
+    let found = found(project.root(), &storage, schemas());
+    assert!(
+        found
+            .root_name
+            .as_deref()
+            .is_some_and(|n| n.ends_with("init-guide"))
+    );
+    let plan = Plan {
+        create: Vec::new(),
+        guide: Some(Guide {
+            path: wayloop_schemas::value::ProjectPath::new("wayloop.toml"),
+            content: "# guide\n".to_owned(),
+            to_fill: Vec::new(),
+        }),
+        ..every_file()
+    };
+    apply(project.root(), &plan, &storage, schemas()).unwrap();
+    let written = fs::read_to_string(project.root().join("wayloop.toml")).unwrap();
+    assert_eq!(written, "# guide\n");
+    assert!(!project.root().join("plan").exists());
+    let again = apply(project.root(), &plan, &storage, schemas()).unwrap_err();
+    assert_eq!(again.first().code().to_string(), "storage_failed");
+    assert_eq!(
+        fs::read_to_string(project.root().join("wayloop.toml")).unwrap(),
+        "# guide\n"
+    );
 }

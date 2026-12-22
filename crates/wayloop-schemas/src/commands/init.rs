@@ -52,6 +52,10 @@ pub struct InitInput {
     /// The files of the structure that exist, each once; absent or empty: none exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub found: Option<Vec<FoundFile>>,
+    /// The name of the folder at the root of the project, from which `init` deduces the name of
+    /// the project when it writes the guide project file; absent: the name is left to fill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_name: Option<String>,
 }
 
 /// The data of a result of `init`.
@@ -64,4 +68,10 @@ pub struct InitData {
     /// Whether a ledger existed before the run: `init` then records nothing in it (#5, decided
     /// by the maintainer on 2026-12-22).
     pub ledger_exists: bool,
+    /// The keys of `wayloop.toml` that the person fills before `init` creates the project,
+    /// spelt as `config show` spells them and sorted in byte order; present only when the project
+    /// had no `wayloop.toml` and `init` wrote the guide project file, its only change (#5,
+    /// decided by the maintainer on 2026-12-22).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_fill: Option<Vec<String>>,
 }
