@@ -92,6 +92,11 @@ impl Body {
 }
 
 /// The steps whose result is a step report (R92 to R95): the executor steps other than `verify`.
+///
+/// A deliberate copy of the registry of `wayloop-schemas`, whose contracts of the area `results`
+/// name their step by a text and their type by a private constant, so a `const` of steps cannot
+/// be derived from them; the test `reported_steps_are_the_registered_step_reports` keeps it equal
+/// to the contracts registered with the type of a step report.
 pub const REPORTED_STEPS: [IssueStep; 5] = [
     IssueStep::Reanalysis,
     IssueStep::CounterReview,
@@ -239,5 +244,33 @@ pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut Inp
             super::report::project(state, input, issue, reported, out);
         }
         Body::Report(_) | Body::Failure(_) | Body::Invalid(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use wayloop_schemas::contract::{Area, BUILD_RESULT, CONTRACTS, COUNTER_REVIEW_RESULT};
+
+    use super::REPORTED_STEPS;
+
+    #[test]
+    fn reported_steps_are_the_registered_step_reports() {
+        // The types of a step report: that of `build`, shared by the other executor steps but
+        // `verify`, and that of `counter_review`, which adds the objections (R24, R92 to R95).
+        let reports: BTreeSet<&str> = [BUILD_RESULT, COUNTER_REVIEW_RESULT]
+            .iter()
+            .flat_map(|c| c.files.iter().map(|f| f.registered.name))
+            .collect();
+        let registered: BTreeSet<&str> = CONTRACTS
+            .iter()
+            .filter(|c| c.area == Area::Results)
+            .filter(|c| c.files.iter().any(|f| reports.contains(f.registered.name)))
+            .map(|c| c.name)
+            .collect();
+        let copied: BTreeSet<&str> = REPORTED_STEPS.iter().map(|s| s.id()).collect();
+        assert_eq!(copied, registered);
+        assert_eq!(copied.len(), REPORTED_STEPS.len(), "each step once");
     }
 }
