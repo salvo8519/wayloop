@@ -863,11 +863,17 @@ pub const ENTRY_CHECKLIST_INCOMPLETE: Code = Code::new("entry_checklist_incomple
 /// refusal with the reason `missing`. It carries no `found`.
 pub const VERIFY_CHECKS_EMPTY: Code = Code::new("verify_checks_empty");
 
-/// The code of a passing `verification_result` that does not report every check of
-/// `verify_checks` and every item that `verify` confirms (SPEC-0002 R78, I10, Errors; #376):
+/// The code of a passing `verification_result` that does not report every check of `checks`
+/// and every item of `items_due` of its dispatch (SPEC-0002 R78, R96, I10, Errors; #376; #426):
 /// recorded by `result_rejected` with the reason `missing` and what it does not report in
 /// `expected`. It carries no `found`.
 pub const CHECKS_INCOMPLETE: Code = Code::new("checks_incomplete");
+
+/// The code of a `verification_result`, passing or failing, that names a check that `checks` of
+/// its dispatch does not list (SPEC-0002 R96, I10, I11, Errors; #426, decided by the maintainer
+/// on 2026-12-21, Q74): recorded by `result_rejected` with the reason `enum` and the checks of the dispatch in
+/// `expected`. One meaning: a check the dispatch did not ask for. It carries no `found`.
+pub const CHECK_UNEXPECTED: Code = Code::new("check_unexpected");
 
 /// The code of a question of the categories `decision` and `methodology_choice` whose
 /// `redo_turns` is below `limits.question_min_redo_turns` (SPEC-0002 R83, I27, Errors; #376):

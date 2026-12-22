@@ -48,9 +48,10 @@ use wayloop_schemas::event::refusal_reason;
 use wayloop_schemas::event::values::{Questions, RedoTurns};
 use wayloop_schemas::hash::CommitSha;
 use wayloop_schemas::{
-    CHECKLIST_CONFIRMATION_MISSING, CHECKLIST_ITEM_INVALID, CHECKLIST_ITEMS_UNCHECKED,
-    CHECKS_INCOMPLETE, CONTEXT_NOT_FRESH, ENTRY_CHECKLIST_INCOMPLETE, HEAD_UNCHANGED,
-    QUESTION_BELOW_THRESHOLD, QUESTION_LIMIT, RESULT_HEAD_MISMATCH, VERIFY_CHECKS_EMPTY,
+    CHECK_UNEXPECTED, CHECKLIST_CONFIRMATION_MISSING, CHECKLIST_ITEM_INVALID,
+    CHECKLIST_ITEMS_UNCHECKED, CHECKS_INCOMPLETE, CONTEXT_NOT_FRESH, ENTRY_CHECKLIST_INCOMPLETE,
+    HEAD_UNCHANGED, QUESTION_BELOW_THRESHOLD, QUESTION_LIMIT, RESULT_HEAD_MISMATCH,
+    VERIFY_CHECKS_EMPTY,
 };
 
 const ZEROS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -2553,6 +2554,7 @@ fn the_codes_of_the_checklist_and_of_the_audit_have_their_found_shapes() {
         (&ENTRY_CHECKLIST_INCOMPLETE, "entry_checklist_incomplete"),
         (&VERIFY_CHECKS_EMPTY, "verify_checks_empty"),
         (&CHECKS_INCOMPLETE, "checks_incomplete"),
+        (&CHECK_UNEXPECTED, "check_unexpected"),
         (&CONTEXT_NOT_FRESH, "context_not_fresh"),
     ];
     for (code, id) in plain {

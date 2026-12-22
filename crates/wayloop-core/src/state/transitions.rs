@@ -1526,6 +1526,8 @@ pub const TRANSITIONS: &[Transition] = &[
             Guard::Check(G::VerifiedHeadNotStale),
             Guard::Check(G::VerifiedHeadNotPending),
             Guard::Check(G::ChecksReported),
+            Guard::Check(G::ChecksExpected),
+            Guard::Check(G::VerifiedItemsDue),
         ],
         conditions: &[C::StaleHead, C::MovedAfterVerify],
         to: &[
@@ -1553,6 +1555,10 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[
             Select::Not(Sel::VerificationPassed),
             Select::Not(Sel::AttemptLimitsReached),
+        ],
+        guards: &[
+            Guard::Check(G::ChecksExpected),
+            Guard::Check(G::VerifiedItemsDue),
         ],
         to: &[to(IssueStep::Build)],
         effects: &[Effect::DispatchClosed, Effect::AttemptPlusOne],

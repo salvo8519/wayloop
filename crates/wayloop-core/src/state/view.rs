@@ -479,9 +479,15 @@ pub struct InputView {
     pub schema_valid: bool,
     /// Every check of the `verification_result` and every item that `verify` confirms passed.
     pub verification_passed: bool,
-    /// The `verification_result` reports every check of `verify_checks` and every item that
-    /// `verify` confirms (R78).
+    /// The `verification_result` reports every check of `checks` and every item of `items_due`
+    /// of its dispatch (R78, R96).
     pub reports_every_check: bool,
+    /// The `verification_result` names no check that `checks` of its dispatch does not list
+    /// (R96).
+    pub names_only_dispatch_checks: bool,
+    /// The `verification_result` names no item outside `items_due` of its dispatch, and each
+    /// item of its kind (R96).
+    pub names_only_items_due: bool,
     /// The result of `claim` reports the branch and the worktree of the checkout (I5).
     pub checkout_names_match: bool,
     /// Every objection of a result of `counter_review` is ruled (R24).
@@ -595,6 +601,8 @@ impl InputView {
             schema_valid: false,
             verification_passed: false,
             reports_every_check: false,
+            names_only_dispatch_checks: false,
+            names_only_items_due: false,
             checkout_names_match: false,
             objections_ruled: false,
             cited_requirements_listed: false,

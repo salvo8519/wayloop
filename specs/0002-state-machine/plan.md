@@ -587,10 +587,15 @@ All new or additive; no released contract changes. Every task that adds a snapsh
   the executor call record of `handover_submitted` (R90), once the contract of the commands
   exists; the checklist parts of `step_result` and `verification_result`, once SPEC-0002 defines
   their form; `verify_checks` in the policy contract of SPEC-0021, once that contract exists
-  (#393, decided by the maintainer on 2026-11-30). With T2e the result contracts of the steps gain
-  the checklist part, the rulings and the context (SPEC-0008 owns the result schemas of the
-  executor steps; until it is built, the slice tests them with fixtures of the core), and the
-  policy contract of SPEC-0021 gains `verify_checks`. No release holds these contracts: each change
+  (#393, decided by the maintainer on 2026-11-30). The forms were decided on 2026-12-21 (SPEC-0002
+  R92 to R97, Q56 to Q78): T2e-1 adds the result contracts and the amendments of the events, T2e-2
+  the executor call record of `handover_submitted` with the command contract of SPEC-0004, and
+  `verify_checks` was already in the policy contract (#426, decided by the maintainer on
+  2026-12-21). T2e-1 creates the result contracts of the executor steps, `results/<step>`
+  version 1, with the checklist part, the rulings, the context and the question at their root;
+  SPEC-0008 adds the members of each step by an amendment of version 1 while no release holds
+  it. `verify_checks` needs no change: it is already in the policy contract, `config/project`
+  version 1 (Q78). No release holds these contracts: each change
   follows ADR 0030 against the snapshots of `main` and needs the maintainer's approval as a
   contract change.
 - No command contract is added: `wayloop next`, `status` and `history` belong to SPEC-0004
@@ -627,7 +632,7 @@ Acceptance criteria per task:
 | T2b | (payloads of the 44 kinds; the head required in the result of `pull_request`; `result_head_mismatch` with its `found` shape) | AC46 |
 | T2c | (the contract members of ADR 0032: `policy_set`, `limits_set`, `gate_waived`, `artifact_status_changed`, the hold reasons and the enums of section Autonomy profiles; #372) | |
 | T2d | (the contract members of #376: the checklist kinds, `ruling_recorded`, `verify_checks`, the limits and the budget, the members of `step_started`, `attempt_failed`, `branch_changes_observed`, `approval_recorded`, `gate_opened` and `gate_waived`) | AC73 (schemas), AC74 (registration) |
-| T2e | (the remaining contract parts of #376: the executor call record of `handover_submitted`, the checklist parts of `step_result` and `verification_result`, `verify_checks` in the policy contract of SPEC-0021; #393, decided by the maintainer on 2026-11-30) | |
+| T2e | (the remaining contract parts of #376: the executor call record of `handover_submitted`, the checklist parts of `step_result` and `verification_result`, `verify_checks` in the policy contract of SPEC-0021; #393, decided by the maintainer on 2026-11-30); T2e-1: AC126 to AC130 at the level of the contracts, and the guards of R96 on rows I10 and I11 (each form serialises to its schema and back, each invalid form refused with its code and reason); T2e-2: AC131 with S5 (#426, decided by the maintainer on 2026-12-21) | |
 | T3 | AC58 (finishing part) | AC2, AC10, AC11, AC12 (genesis and format), AC17, AC26, AC49, AC50, AC56, AC57, AC58, AC65 (malformed line), each on the regenerated fixtures (B11) |
 | T4 | (dependency of P10, P11, I34, R43) | |
 | T14 | AC54, AC55 | |
@@ -635,7 +640,7 @@ Acceptance criteria per task:
 | T16 | AC86 (E3 to E5, with items (a) and (b) of its environment, under every configuration of plan rule 10), AC92 (E6), AC116 (E9, and E4 and E5 with I52 and I54), and E1, E2 of plan rule 10 | |
 | T5 | AC56, AC57, AC2 (`apply`) | AC16 (state part) |
 | T6a | AC1 (rows I0 to I4), AC18, AC22, AC31 (first half), AC40, AC44, AC45 (first two clauses), AC47 (causes), AC52, AC53, AC58, AC62, AC63, AC64 (except the clause of `branch_type` `fix`), AC87, AC93, AC103, AC108 (its `wayloop init` clause), AC111 | AC14 (revision rule) |
-| T6b | AC1 (rows I5 to I14, I27 to I29, I38, I46, I48, I50), AC79 (moved from T6a, #48, decided by the orchestrator on 2026-12-19, approved by the maintainer on 2026-12-20), AC5, AC6, AC7, AC23, AC25, AC26, AC27, AC28, AC29, AC31 (second half, by a fixture `limits_set`), AC32 (second half and the clause of S8, by a fixture `limits_set`), AC51, AC59, AC60, AC67, AC78 (except the clause of the answer), AC80, AC98, AC99, AC101, AC102, AC104, AC108 (its `checks_incomplete` clause), AC110 (its result clauses), AC113, AC114, AC118, and AC1 for I52 | AC9, AC16, AC43 (refusal), AC59, AC72, AC73 (order of the events), AC74 (rulings) |
+| T6b | AC1 (rows I5 to I14, I27 to I29, I38, I46, I48, I50), AC79 (moved from T6a, #48, decided by the orchestrator on 2026-12-19, approved by the maintainer on 2026-12-20), AC5, AC6, AC7, AC23, AC25, AC26, AC27, AC28, AC29, AC31 (second half, by a fixture `limits_set`), AC32 (second half and the clause of S8, by a fixture `limits_set`), AC51, AC59, AC60, AC67, AC78 (except the clause of the answer), AC80, AC98, AC99, AC101, AC102, AC104, AC108 (its `checks_incomplete` clause), AC110 (its result clauses), AC113, AC114, AC118, AC1 for I52, and the decisions of AC126 to AC130 (#426, decided by the maintainer on 2026-12-21) | AC9, AC16, AC43 (refusal), AC59, AC72, AC73 (order of the events), AC74 (rulings) |
 | T7a | AC1 (rows I15 to I17, I20 to I23, I39, I41 to I44, I47, I49, I51, I53, I54), AC35, AC38, AC65, AC66, AC68 (except its last clause), AC74, AC75, AC100, AC108 (its merge gate clause), AC109, AC115, AC121 | AC27 |
 | T7b | AC1 (rows I18, I19, I24 to I26, I32 to I37, I45, G1 to G7 for merge and question gates), AC13, AC14, AC17, AC88 (its merge and question clauses, without its rule-waiver clauses), AC89, AC90 (its merge and question clauses), AC97 (its review clause), AC30, AC33, AC34, AC36, AC37, AC68 (last clause), AC69, AC70 (first and third parts), AC72, AC73, AC76, AC78 (clause of the answer, and the clause of `review_left`), AC84 (its clauses of I16 and I39, and its six clauses of 2026-11-28 on `result_head_mismatch`, the rejected push, the check run while `verified_head` is not in `heads`, the force-push back with `seen_checks`, and `head_unchanged` at the recorded head, rest on T5, T6b and T7a; its clauses of final check 6 on a stale check run kept in `seen_checks` also rest on T7a) (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability), AC85, AC119 (the answers and the release of `wait`; its clauses of a later head rest on T7a), AC120, AC122 (its release clauses and its resumption clauses of R91), AC123 | |
 | T7c | AC1 (rows I30, I31, S1 to S6), AC71, AC81, AC110 (its hand-over clause), AC124 | AC44, AC45, AC47 (without the quarantine) |

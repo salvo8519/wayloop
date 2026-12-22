@@ -654,6 +654,8 @@ pub(crate) const fn guard_reads(guard: GuardId) -> &'static [Dim] {
         | GuardId::ObjectionsRuled
         | GuardId::CitedRequirementsListed
         | GuardId::ChecksReported
+        | GuardId::ChecksExpected
+        | GuardId::VerifiedItemsDue
         | GuardId::VotePerUnit
         | GuardId::VerdictCommitCurrent
         | GuardId::VerdictTreeClean
@@ -797,6 +799,8 @@ pub(crate) fn base_input(name: InputName, source: Source, issue: &IssueView) -> 
     input.context_fresh = true;
     input.schema_valid = true;
     input.reports_every_check = true;
+    input.names_only_dispatch_checks = true;
+    input.names_only_items_due = true;
     input.checkout_names_match = true;
     input.objections_ruled = true;
     input.cited_requirements_listed = true;
