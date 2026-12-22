@@ -993,7 +993,7 @@ fn checklist_drafts(
         dispatch.step,
         dispatch.agent.as_ref(),
         reported,
-    )
+    )?
     .iter()
     .map(|(kind, payload)| by_the_agent(context, kind, at, payload))
     .collect())
@@ -1084,7 +1084,7 @@ fn rejection_error(
 ) -> Result<Vec<Error>, Box<ErrorReport>> {
     if let Some(Body::Report(reported)) = context.input.result.as_ref().map(|r| &r.body)
         && let Some(errors) =
-            rejection_errors(context.state, context.input, context.issue, reported, code)
+            rejection_errors(context.state, context.input, context.issue, reported, code)?
     {
         return if errors.is_empty() {
             Err(internal(&format!(

@@ -944,3 +944,28 @@ fn r70_a_question_of_review_answers_every_item_due_first() {
     assert_eq!(error["pointer"], "/marks");
     assert_eq!(error["expected"], json!(["C1"]));
 }
+
+#[test]
+fn r92_a_refutation_without_the_agent_of_its_dispatch_is_an_internal_error() {
+    // R92: `checklist_item_refuted` names the agent that refutes; a dispatch of an executor step
+    // always has one, so a refutation without it is a defect of the engine, never an event left
+    // out in silence.
+    let (mut ledger, started) = dispatched(IssueStep::Build, RiskTier::Substantial, &[]);
+    define(
+        &mut ledger,
+        &[("development", "test", test_target(&["SPEC-0001/R2/AC1"]))],
+    );
+    let refuting = Reported {
+        outcome: ResultOutcome::Completed,
+        report: report(
+            &dispatch_of(&started),
+            &json!({"marks": [{"item": "C1", "mark": "refuted", "reason": "The test is empty."}]}),
+        ),
+        objections: None,
+    };
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    let events =
+        super::super::super::report::checklist_events(issue, IssueStep::Build, None, &refuting);
+    let report = serde_json::to_value(&*events.unwrap_err()).unwrap();
+    assert_eq!(report["errors"][0]["reason"], "internal");
+}

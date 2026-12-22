@@ -32,12 +32,13 @@ use super::checklist::{
     DeclaredDefect, answer_admitted, declared_defect, declares, unanswered_due, unchecked_items,
 };
 use super::codes;
+use super::config::internal;
 use super::decide::Input;
 use super::model::{Issue, State};
 use super::results::Reported;
 use super::transitions::ResultOutcome;
 use super::view::{Answer, ChecklistPart, Coverage, Declared, InputView, QuestionView, coverage};
-use crate::{Code, Error, Pointer, Reason};
+use crate::{Code, Error, ErrorReport, Pointer, Reason};
 
 /// What the rules of a report read of the state once: the step and the agent of the open
 /// dispatch, the coverage of the task, and the checks a `command` item may name.
@@ -138,11 +139,14 @@ fn position(id: ItemId) -> usize {
         .saturating_sub(1)
 }
 
-/// The identifier of the item at the position `at`.
-fn id_at(at: usize) -> Option<ItemId> {
+/// The identifier of the item at the position `at`. A position beyond the identifiers that
+/// `C<k>` can write is a defect of the engine, since the items of an issue are bounded
+/// (`ISSUE_ITEMS_MAX`, R92): an internal error, never an item left out in silence.
+fn id_of(at: usize) -> Result<ItemId, Box<ErrorReport>> {
     u32::try_from(at.saturating_add(1))
         .ok()
         .and_then(ItemId::from_number)
+        .ok_or_else(|| internal("An item of the checklist is beyond the identifiers C<k>."))
 }
 
 /// The answer that a mark gives.
@@ -318,29 +322,34 @@ fn at(member: &str) -> Pointer {
 
 /// The errors of the rejection of `reported` with `code` (section Errors), at the places of the
 /// result they concern; none for a code that a step report does not give.
-#[must_use]
+///
+/// # Errors
+///
+/// An internal error when an item that an error names has no identifier `C<k>`.
 pub fn rejection_errors(
     state: &State,
     input: &Input,
     issue: &Issue,
     reported: &Reported,
     code: &Code,
-) -> Option<Vec<Error>> {
-    let reading = Reading::of(state, input, issue)?;
+) -> Result<Option<Vec<Error>>, Box<ErrorReport>> {
+    let Some(reading) = Reading::of(state, input, issue) else {
+        return Ok(None);
+    };
     let report = &reported.report;
     if *code == CONTEXT_NOT_FRESH {
-        return Some(vec![Error::new(
+        return Ok(Some(vec![Error::new(
             code.clone(),
             "The context of the result is not the dispatch it answers.",
             at("context"),
             Reason::Conflict,
-        )]);
+        )]));
     }
     if code == CHECKLIST_ITEM_INVALID.code() {
-        return Some(invalid_entries(&reading, reported));
+        return Ok(Some(invalid_entries(&reading, reported)));
     }
     if *code == CHECKLIST_ITEMS_UNCHECKED {
-        return Some(vec![
+        return Ok(Some(vec![
             Error::new(
                 code.clone(),
                 "The result leaves an item of the phase of its step unchecked.",
@@ -351,11 +360,11 @@ pub fn rejection_errors(
                 &reading.issue.items,
                 Some(reading.step),
                 &checklist_part(&reading, reported),
-            ))),
-        ]);
+            ))?),
+        ]));
     }
     if *code == CHECKLIST_CONFIRMATION_MISSING {
-        return Some(vec![
+        return Ok(Some(vec![
             Error::new(
                 code.clone(),
                 "The result does not answer every item due at its dispatch of review.",
@@ -366,14 +375,14 @@ pub fn rejection_errors(
                 &reading.issue.items_due,
                 Some(reading.step),
                 &checklist_part(&reading, reported),
-            ))),
-        ]);
+            ))?),
+        ]));
     }
     if *code == codes::OBJECTION_UNRULED {
         let pointers: Vec<Pointer> = unruled(reported)
             .map(|i| at("objections").join_index(i))
             .collect();
-        return Some(vec![
+        return Ok(Some(vec![
             Error::new(
                 code.clone(),
                 "An objection has no ruling, and the result raises no question.",
@@ -381,11 +390,11 @@ pub fn rejection_errors(
                 Reason::Missing,
             )
             .with_pointers(pointers),
-        ]);
+        ]));
     }
     if *code == codes::CHECKLIST_INCOMPLETE {
         let (units, requirements) = uncovered(&reading, reported);
-        return Some(vec![
+        return Ok(Some(vec![
             Error::new(
                 code.clone(),
                 "The checklist does not cover every coverage unit and every cited requirement \
@@ -394,9 +403,21 @@ pub fn rejection_errors(
                 Reason::Missing,
             )
             .with_expected(units.into_iter().chain(requirements)),
-        ]);
+        ]));
     }
-    let question = &report.question.as_ref()?.0;
+    Ok(report
+        .question
+        .as_ref()
+        .and_then(|q| question_errors(issue, &q.0, code)))
+}
+
+/// The errors of the rejection of the question of a step report with `code` (R83, R95, I27);
+/// none for a code that is not of a question.
+fn question_errors(
+    issue: &Issue,
+    question: &wayloop_schemas::event::machine::Question,
+    code: &Code,
+) -> Option<Vec<Error>> {
     if *code == codes::QUESTION_INVALID {
         return Some(vec![
             Error::new(
@@ -428,11 +449,11 @@ pub fn rejection_errors(
     None
 }
 
-/// The identifiers of the items at `positions`, in their order.
-fn ids(positions: impl Iterator<Item = usize>) -> Vec<String> {
+/// The identifiers of the items at `positions`, in their order; an internal error at the first
+/// that has none ([`id_of`]).
+fn ids(positions: impl Iterator<Item = usize>) -> Result<Vec<String>, Box<ErrorReport>> {
     positions
-        .filter_map(id_at)
-        .map(|id| id.to_string())
+        .map(|at| id_of(at).map(|id| id.to_string()))
         .collect()
 }
 
@@ -575,25 +596,31 @@ pub fn rulings(reported: &Reported) -> impl Iterator<Item = (EventKind, Value)> 
 /// identifier; by identifier, `checklist_item_checked` or `checklist_item_confirmed` for each item
 /// the result checks or confirms, a declared item with `evidence` checked under its new
 /// identifier; by identifier, `checklist_item_refuted` for each item it refutes.
-#[must_use]
+///
+/// # Errors
+///
+/// An internal error when a refutation has no agent of the dispatch or no reason, which the
+/// dispatch of an executor step and the schema of the result always give, or when a declared item
+/// has no identifier `C<k>`: an event is never left out in silence.
 pub fn checklist_events(
     issue: &Issue,
     step: IssueStep,
     agent: Option<&AgentIdentity>,
     reported: &Reported,
-) -> Vec<(EventKind, Value)> {
+) -> Result<Vec<(EventKind, Value)>, Box<ErrorReport>> {
     let report = &reported.report;
     let first = issue.items.len();
+    let ids: Vec<ItemId> = (0..report.declared.len())
+        .map(|j| id_of(first.saturating_add(j)))
+        .collect::<Result<_, _>>()?;
     let mut out = Vec::new();
     let defined: Vec<ChecklistItem> = report
         .declared
         .iter()
-        .enumerate()
-        .filter_map(|(j, d)| {
-            Some(ChecklistItem {
-                id: id_at(first.saturating_add(j))?,
-                target: d.target.clone(),
-            })
+        .zip(&ids)
+        .map(|(d, id)| ChecklistItem {
+            id: *id,
+            target: d.target.clone(),
         })
         .collect();
     if !defined.is_empty() {
@@ -628,22 +655,44 @@ pub fn checklist_events(
             (Mark::Checked | Mark::Refuted, _) => {}
         }
     }
-    for (j, d) in report.declared.iter().enumerate() {
-        if let (Some(evidence), Some(id)) = (&d.evidence, id_at(first.saturating_add(j))) {
-            out.push(checked(id, evidence));
+    for (d, id) in report.declared.iter().zip(&ids) {
+        if let Some(evidence) = &d.evidence {
+            out.push(checked(*id, evidence));
         }
     }
     for mark in report.marks.items() {
-        if let (Mark::Refuted, Some(reason), Some(by)) = (mark.mark, &mark.reason, agent) {
-            out.push((
-                ChecklistItemRefuted::KIND,
-                json!(ChecklistItemRefuted {
-                    item: mark.item,
-                    by: by.clone(),
-                    reason: reason.clone(),
-                }),
-            ));
+        if mark.mark != Mark::Refuted {
+            continue;
         }
+        let (Some(reason), Some(by)) = (&mark.reason, agent) else {
+            return Err(internal(
+                "A refutation without its reason or without the agent of its dispatch.",
+            ));
+        };
+        out.push((
+            ChecklistItemRefuted::KIND,
+            json!(ChecklistItemRefuted {
+                item: mark.item,
+                by: by.clone(),
+                reason: reason.clone(),
+            }),
+        ));
     }
-    out
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::id_of;
+
+    #[test]
+    fn a_position_beyond_the_identifiers_is_an_internal_error() {
+        // `C<k>` writes positions up to `u32::MAX - 1`; a position beyond them is a defect of
+        // the engine, refused, never an item left out of an event or an error.
+        assert_eq!(id_of(0).unwrap().to_string(), "C1");
+        let last = usize::try_from(u32::MAX - 1).unwrap();
+        assert_eq!(id_of(last).unwrap().to_string(), format!("C{}", u32::MAX));
+        let report = serde_json::to_value(&*id_of(last + 1).unwrap_err()).unwrap();
+        assert_eq!(report["errors"][0]["reason"], "internal");
+    }
 }
