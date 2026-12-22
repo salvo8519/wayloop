@@ -255,14 +255,13 @@ states.
     that `version`, `steps` or `validate` ignore sets no mode. The command line has no flag for
     `read_only` (R39 lists `--command-version`, `--dry-run` and `--set` only): read-only mode
     reaches it through `channel.read_only`.
-  - Question raised by the implementation (#55, 2026-12-21), open for the maintainer:
-    - T4-Q1. Plan D9 sends the cases of a `person_only` command through the entry point only;
-      it does not say where a case that gives `context.read_only` or `context.person_terminal`
-      runs, members the command line has no flag for. Options: (a) the entry point only, as for
-      `config` (implemented, `tests/contract/README.md`); (b) the binary too, without the
-      member, which agrees only while the member changes nothing for the command of the case.
-      Recommendation: (a), since a case sent to the binary without a member of its request is
-      another request, and the rule holds for the commands that change state when they come.
+  - Question raised by the implementation (#55, 2026-12-21), answered:
+    - T4-Q1. A case that gives `context.read_only` or `context.person_terminal` runs on the
+      entry point only, as a case with `config` does, since the built binary cannot express that
+      context (#55, decided by the orchestrator on 2026-12-22; option (a), recommended in the
+      implementation, against (b), the binary without the member). The first command that
+      changes something adds a test of the binary with `--set channel.read_only=true`, so that
+      read-only mode is checked on the command line through its configuration.
 
 - [ ] **T5 Bound and report errors under one set of rules, with exit codes from one table**
   - Covers: R2, R11, R21, R22 for every command; R23 (the table of `wayloop-schemas` and the

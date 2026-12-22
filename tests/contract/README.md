@@ -59,7 +59,9 @@ empty working folder with an empty home folder and no `WAYLOOP_` variable. A cas
 `config`, `context.read_only` or `context.person_terminal`, or whose command is `person_only`,
 runs on the entry point only: the command line has no flag for them, and the cases of a
 `person_only` command need a terminal, which comes with the runner crate (SPEC-0004 plan, D9
-and D10). It
+and D10; T4-Q1, decided by the orchestrator on 2026-12-22). The first command that changes
+files, the tracker or the ledger adds a test of the binary with `--set channel.read_only=true`,
+so that read-only mode is also checked on the command line through its configuration. It
 checks the expectation on the envelope of the entry point; the envelope against the open output
 snapshot of its command version and, for the current version, against the schema of the same
 type generated for the input direction, where every object is closed, so that the engine writes
