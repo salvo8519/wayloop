@@ -169,6 +169,10 @@ A filter that names an issue, a session or a milestone the state does not hold i
 
 Input, data and codes: `docs/en/reference/validate.md` and SPEC-0001. Minimal and maximal inputs: the inputs of the cases [`tests/contract/validate/v1/minimal.json`](../../tests/contract/validate/v1/minimal.json) and [`tests/contract/validate/v1/maximal.json`](../../tests/contract/validate/v1/maximal.json) (R38; #54, decided by the maintainer on 2026-12-17).
 
+### init
+
+Input, data and codes: `docs/en/reference/init.md` and SPEC-0001 (tasks, T20). Minimal and maximal inputs: the inputs of the cases [`tests/contract/init/v1/minimal.json`](../../tests/contract/init/v1/minimal.json) and [`tests/contract/init/v1/maximal.json`](../../tests/contract/init/v1/maximal.json) (R38).
+
 ### next
 
 | Member | Type | Required | Meaning |
@@ -337,6 +341,7 @@ Warnings common to every command:
 | `config_variable_unknown` | `unknown_field` | warning | `/environment/<name>` | none | A variable that starts with `WAYLOOP_` names no key; `fix` is the closest name, the value is never quoted (R35) |
 | `user_config_ignored` | the reason of the first error the user file would have given, among those of `config_schema`, `config_not_personal` and `input_unreadable` | warning | `/user` | integer from 1: the number of errors the file would have given, those beyond `REPORT_ERRORS_MAX` included | `version`, `steps` or `validate` ran without a refused user file; one warning per ignored file, never one per error, no value quoted (R36; #53, decided by the maintainer on 2026-12-06, on the orchestrator's recommendation under the maintainer's authorization of that day) |
 | `user_config_absent` | `missing` | warning | `/user` | none | The channel found no place for the user file, since `$XDG_CONFIG_HOME` holds no absolute path and no home folder is set, and passed the user layer as absent with the reason `no_home`; the message names the missing variable (R36; #53, decided by the maintainer on 2026-12-06, on the orchestrator's recommendation under the maintainer's authorization of that day) |
+| `init_conflict` | `conflict` | warning | `/found/<i>` | none | `init` found a file of the structure with other content, or a path that is not a regular file reached without a symbolic link, at that entry of `found` of its input; the file is kept and nothing is written at its path (SPEC-0001, plan Q1, which adds the code here; #5) |
 
 The command line prints an envelope for every outcome of a command, exit codes 2 and 3 included, with `error` and no `data`; the message for a person goes to standard error. When no input was read (usage, unreadable input, refused configuration), `meta.input_hash` is the SHA-256 of no bytes. A report holds codes of one exit code only (R23): the classes of R40 stop one after the other, so a refused input never meets a ledger error in one report, and the one exception, a refused version with the errors of reading the input text, holds codes of exit code 1 only.
 

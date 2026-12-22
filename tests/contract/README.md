@@ -44,6 +44,10 @@ For `config show`, the input hashed is the input with each value of `environment
 the empty string, so that the hash never depends on the value of a variable (SPEC-0004 R41); the
 Python computation and the runner replace them the same way before they hash.
 
+A case whose command is refused before its input is read (a refused layer of `config`, a
+`person_only` command through a channel that is not a person's, read-only mode: classes 2 to 4
+of SPEC-0004 R40) asserts the SHA-256 of no bytes, since no input was read.
+
 A case with `input_text` asserts `/meta/input_hash` too: the engine refuses such text before
 it reads it as JSON, so the hash is the SHA-256 of the bytes received (SPEC-0004 R11),
 computed with `hashlib.sha256` of the text in UTF-8 and recomputed by the runner.
@@ -59,9 +63,10 @@ empty working folder with an empty home folder and no `WAYLOOP_` variable. A cas
 `config`, `context.read_only` or `context.person_terminal`, or whose command is `person_only`,
 runs on the entry point only: the command line has no flag for them, and the cases of a
 `person_only` command need a terminal, which comes with the runner crate (SPEC-0004 plan, D9
-and D10; T4-Q1, decided by the orchestrator on 2026-12-22). The first command that changes
-files, the tracker or the ledger adds a test of the binary with `--set channel.read_only=true`,
-so that read-only mode is also checked on the command line through its configuration. It
+and D10; T4-Q1, decided by the orchestrator on 2026-12-22). `init`, the first command that changes
+files and the ledger, has a test of the binary with `--set channel.read_only=true` under a
+pseudo-terminal (`crates/wayloop-cli/tests/init.rs`, on Linux), so that read-only mode is also
+checked on the command line through its configuration. It
 checks the expectation on the envelope of the entry point; the envelope against the open output
 snapshot of its command version and, for the current version, against the schema of the same
 type generated for the input direction, where every object is closed, so that the engine writes

@@ -240,7 +240,10 @@ SPEC-0013 is a file `plan/items/<id>.yaml` in the normalised form, validated by 
 schema as the tracker form. When the tracker item is created, the tracker form is the source
 (ADR 0002) and the change that records the issue or milestone number removes the file (R25):
 two writable copies of one item would drift. `wayloop init` creates the folders `plan/briefs/`,
-`plan/council/` and `plan/items/`. The local cache of the tracker is never a source of truth
+`plan/council/` and `plan/items/`. When a ledger exists, `wayloop init` records nothing in it and
+succeeds, its data saying that the ledger exists, after the ledger is loaded, so that a broken or
+unsupported ledger is still reported with its own code; a second run changes nothing (#5,
+decided by the maintainer on 2026-12-22). The local cache of the tracker is never a source of truth
 (ADR 0002).
 
 Milestones of the roadmap file. A project that keeps its plan in the file `roadmap/roadmap.yaml`, as

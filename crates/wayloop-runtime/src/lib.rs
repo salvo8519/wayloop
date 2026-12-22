@@ -19,7 +19,9 @@
 //! default branch through git; [`ledger`], the one writer of the ledger behind a storage
 //! interface, with its lock and its loader (SPEC-0003, One writer and concurrency); and
 //! [`config`], which reads the configuration files, parsing TOML with the rules of SPEC-0004
-//! R34, and the variables of the environment into the layers of the configuration.
+//! R34, and the variables of the environment into the layers of the configuration; and
+//! [`init`], which finds what exists of the structure of a project and of its ledger and applies
+//! the plan of `wayloop init` that the core decides (SPEC-0001 T20).
 
 #![allow(
     clippy::disallowed_methods,
@@ -28,6 +30,7 @@
 )]
 
 pub mod config;
+pub mod init;
 pub mod ledger;
 pub mod project;
 mod refusal;

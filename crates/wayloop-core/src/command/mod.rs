@@ -17,6 +17,7 @@ use core::num::NonZeroU32;
 
 use serde::Serialize;
 use serde_json::Value;
+use wayloop_schemas::commands::ConfigShowData;
 use wayloop_schemas::contract::{Contract, Part};
 
 use crate::{Code, DefaultApplied, DefaultReason, Diagnostics, Error, ErrorReport, Outcome};
@@ -211,9 +212,16 @@ pub(crate) type Ran = (Outcome<Value>, Diagnostics, Vec<DefaultApplied>);
 
 /// The outcome of `version` of `command` on `input`, an input within the bounds of an input,
 /// from the module of the command; `version` is the version that runs, which the entry point
-/// resolved from the context.
-pub(crate) fn ran(command: Command, version: NonZeroU32, input: &Value) -> Ran {
+/// resolved from the context, and `configuration` the effective configuration of its layers,
+/// none for `config show`.
+pub(crate) fn ran(
+    command: Command,
+    version: NonZeroU32,
+    input: &Value,
+    configuration: Option<&ConfigShowData>,
+) -> Ran {
     match command {
+        Command::Init => crate::init::ran(version, input, configuration),
         Command::Validate => {
             let (outcome, diagnostics, defaults) = crate::artifacts::run(input, version);
             (crate::as_value(outcome), diagnostics, defaults)
@@ -271,7 +279,7 @@ mod tests {
     fn a_command_has_an_identifier_and_a_version() {
         assert_eq!(
             Command::ALL.map(Command::id),
-            ["config_show", "steps", "validate", "version"]
+            ["config_show", "init", "steps", "validate", "version"]
         );
         assert_eq!(Command::Validate.to_string(), "validate");
         assert_eq!(Command::Validate.version().get(), 1);

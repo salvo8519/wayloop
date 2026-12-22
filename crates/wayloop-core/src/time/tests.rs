@@ -147,3 +147,29 @@ fn plus_minutes_agrees_with_an_oracle_that_walks_the_calendar() {
         assert_eq!(plus(&text, minutes), expected, "{text} + {minutes}");
     }
 }
+
+#[test]
+fn a_time_of_the_clock_of_the_platform_is_written_in_the_form_of_a_timestamp() {
+    // #5: the runtime reads its clock in seconds since 1970 and the core writes the instant.
+    // Known instants: the epoch, the start of 2000 (946,684,800 seconds), the last leap day
+    // before the end of 2027 (2024-02-29T12:00:00Z is 1,709,208,000 seconds).
+    for (seconds, text) in [
+        (0, "1970-01-01T00:00:00Z"),
+        (946_684_800, "2000-01-01T00:00:00Z"),
+        (1_709_208_000, "2024-02-29T12:00:00Z"),
+    ] {
+        let at = super::from_unix_seconds(seconds).unwrap();
+        assert_eq!(at.as_str(), text);
+    }
+    // The oracle agrees on random instants, and the form ends at the year 9999.
+    let mut random = crate::test_support::SplitMix64(0x5eed);
+    let epoch = oracle::seconds(1970, 1, 1, 0, 0, 0);
+    for _ in 0..2_000 {
+        let seconds = random.next() % 200_000_000_000;
+        let expected = oracle::text(epoch + seconds);
+        let expected = (expected.len() == 20).then_some(expected);
+        let written = super::from_unix_seconds(seconds).map(|t| t.as_str().to_owned());
+        assert_eq!(written, expected, "{seconds}");
+    }
+    assert_eq!(super::from_unix_seconds(u64::MAX), None);
+}

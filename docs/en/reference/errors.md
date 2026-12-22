@@ -96,7 +96,7 @@ nothing that was not flushed is recorded.
 | --- | --- | --- | --- | --- |
 | `ledger_missing` | `missing` | refusal | 3 | No ledger exists under `<git common dir>/wayloop/`; nothing is created (SPEC-0003 R63) |
 | `ledger_locked` | `state` | refusal | 3 | Another writer held the lock of the ledger for longer than `lock_timeout_seconds` (R18) |
-| `storage_failed` | `state` | refusal | 3 | The file system refused an operation of the storage of the ledger (lock, list, read, create, append, flush, truncate or rename), named in `message` with its file; a command sent again after the cause is removed is recorded once (R62; #50, decided by the maintainer on 2026-12-20) |
+| `storage_failed` | `state` | refusal | 3 | The file system refused an operation of the storage of the ledger (lock, list, read, create, append, flush, truncate or rename), named in `message` with its file; a command sent again after the cause is removed is recorded once (R62; #50, decided by the maintainer on 2026-12-20); also an operation on a file of the structure that `wayloop init` writes, named in `message` with its path ([wayloop init](init.md)) |
 | `clock_behind` | `range` | refusal | 1 | The time given to the writer is earlier than the last event by more than the lease of a session, 120 minutes before the first `limits_set` (R27) |
 | `ledger_torn_tail` | `syntax` | warning | None | The last line of the ledger had no line feed: its bytes are kept in `quarantine/torn-<seq>-<sha256>.bin` and `torn_tail_discarded` records them (R20) |
 

@@ -1,0 +1,57 @@
+{
+  "description": "A project file without the budget of a sprint is refused with budget_missing at the pointer of the key, and nothing is created or recorded.",
+  "covers": [
+    "SPEC-0002 R53",
+    "SPEC-0002 AC53"
+  ],
+  "context": {
+    "person_terminal": true
+  },
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "approvers": [
+          "@maintainer"
+        ],
+        "project": {
+          "name": "demo"
+        },
+        "budgets": {
+          "council": 1000000,
+          "planning": 1000000,
+          "milestone": 1000000,
+          "issue": 1000000
+        },
+        "policy": {
+          "verify_checks": [
+            "rust"
+          ]
+        }
+      }
+    }
+  },
+  "input": {
+    "run_by": "@maintainer",
+    "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+    "at": "2027-01-15T09:00:00Z",
+    "ledger": "absent"
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "init",
+      "/error/code": "budget_missing",
+      "/error/reason": "missing",
+      "/error/pointer": "/budgets/sprint",
+      "/error/expected/0": "sprint",
+      "/meta/input_hash": "da4985e457697f944a61c1722a17d9a2bf0b8c65180e7e043c6ab277e6a73be7"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

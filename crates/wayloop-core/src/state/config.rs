@@ -197,6 +197,9 @@ pub fn given_document(configuration: &Configuration, run_by: &TrackerHandle) -> 
 pub struct Genesis {
     /// `ledger_created`, the first `limits_set` and the first `policy_set`, with `seq` 0 to 2.
     pub events: Vec<Event<EventPayload>>,
+    /// The drafts of the same events, without `seq`, `prev_hash` and `hash`, which the one writer
+    /// finishes and writes in the first segment of the ledger (SPEC-0003 R63).
+    pub drafts: Vec<Map<String, Value>>,
     /// The defaults applied, in the order of their pointers in the configuration.
     pub defaults_applied: Vec<DefaultApplied>,
 }
@@ -892,9 +895,10 @@ pub fn genesis(
         draft::<LimitsSet>(&person, &cause, at, &limits_set),
         draft::<PolicySet>(&person, &cause, at, &policy_set),
     ];
-    let events = finished(drafts, None)?;
+    let events = finished(drafts.clone(), None)?;
     Ok(Genesis {
         events,
+        drafts,
         defaults_applied: defaults,
     })
 }

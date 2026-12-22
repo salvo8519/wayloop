@@ -1,0 +1,93 @@
+{
+  "description": "Every member of the input: a ledger that exists and every file of the structure found, five with their own content, one with other content and one not hashed. Nothing is created or recorded, and the two kept files are reported with init_conflict (Q1 of the plan of SPEC-0001; #5, decided by the maintainer on 2026-12-22).",
+  "covers": [
+    "SPEC-0001 Where artifacts live",
+    "SPEC-0001 plan Q1",
+    "SPEC-0004 R38"
+  ],
+  "context": {
+    "person_terminal": true
+  },
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "approvers": [
+          "@maintainer"
+        ],
+        "project": {
+          "name": "demo"
+        },
+        "budgets": {
+          "council": 1000000,
+          "planning": 1000000,
+          "sprint": 1000000,
+          "milestone": 1000000,
+          "issue": 1000000
+        },
+        "policy": {
+          "verify_checks": [
+            "rust"
+          ]
+        }
+      }
+    }
+  },
+  "input": {
+    "run_by": "@maintainer",
+    "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+    "at": "2027-01-15T09:00:00Z",
+    "ledger": "present",
+    "found": [
+      {
+        "path": "plan/briefs/README.md"
+      },
+      {
+        "path": "plan/council/README.md",
+        "sha256": "c082940d1a86d693b6274911fdf0207ca7d37baebeec1cb92d761045b1849a6f"
+      },
+      {
+        "path": "plan/items/README.md",
+        "sha256": "00f4d7dfe089d4042959bd36244e5f0811f85c4384b5f9ee525f70a1712f3ad8"
+      },
+      {
+        "path": "specs/constitution.md",
+        "sha256": "d11bfa3f42fdc879a44df2ca9f933fe813b3296912745f569c595d466e0d4435"
+      },
+      {
+        "path": "specs/_templates/spec.md",
+        "sha256": "9a3f1afcd30e40c7e7d3b8f8381612e93ad6ec59909a557f170be11a59f98400"
+      },
+      {
+        "path": "specs/_templates/plan.md",
+        "sha256": "619606dccfd63dcb4615eb353e48909b74f669ab0489ff1657a95333e104a485"
+      },
+      {
+        "path": "specs/_templates/tasks.md",
+        "sha256": "4582aa56c90406e31707bf008a37dbcb4a50bce9999aac01bbfc78f4e3a4987c"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "init",
+      "/data/ledger_exists": true,
+      "/meta/input_hash": "15c9a79649ae4899ecda8910626aa91fed845e6b364f959318b4b06313554dc7",
+      "/diagnostics/warnings/0/code": "init_conflict",
+      "/diagnostics/warnings/0/reason": "conflict",
+      "/diagnostics/warnings/0/pointer": "/found/0",
+      "/diagnostics/warnings/1/code": "init_conflict",
+      "/diagnostics/warnings/1/reason": "conflict",
+      "/diagnostics/warnings/1/pointer": "/found/3"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/changes": 0,
+      "/diagnostics/warnings": 2,
+      "/meta/defaults_applied": 1
+    }
+  }
+}

@@ -62,6 +62,14 @@ pub const EMBEDDED: &[Embedded] = &[
         text: include_str!("../../snapshots/commands/config_show/v1.output.json"),
     },
     Embedded {
+        path: "commands/init/v1.json",
+        text: include_str!("../../snapshots/commands/init/v1.json"),
+    },
+    Embedded {
+        path: "commands/init/v1.output.json",
+        text: include_str!("../../snapshots/commands/init/v1.output.json"),
+    },
+    Embedded {
         path: "commands/steps/v1.json",
         text: include_str!("../../snapshots/commands/steps/v1.json"),
     },

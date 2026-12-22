@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 1ac61ee24813
+source_hash: acad3238929c
 ---
 # Riferimento
 
@@ -14,8 +14,8 @@ del registro del motore. Ognuno stampa un envelope su una riga dello standard ou
 `data` quando riesce e `error` altrimenti, ed esce con il codice di uscita dell'envelope. Ognuno
 prende il suo input da `--input <file|->`, la versione del comando da `--command-version <n>` e
 chiavi della configurazione da `--set <section>.<key>=<value>`; senza `--input`, `version` e
-`steps` inviano l'oggetto vuoto, `validate` legge il progetto e `config show` invia i livelli
-della configurazione. Ogni comando legge prima la configurazione
+`steps` inviano l'oggetto vuoto, `validate` legge il progetto, `init` legge ciò che esiste della
+sua struttura e del suo ledger, e `config show` invia i livelli della configurazione. Ogni comando legge prima la configurazione
 ([Configurazione](configuration.md)); le opzioni e l'output sono descritti in
 [La riga di comando](command-line.md).
 
@@ -25,6 +25,7 @@ della configurazione. Ogni comando legge prima la configurazione
 | `wayloop steps` | Gli identificativi dei passi del ciclo di un'issue, in ordine | [wayloop version e wayloop steps](version.md) |
 | `wayloop validate` | La validazione di un insieme di artefatti e di input | [wayloop validate](validate.md) |
 | `wayloop config show` | Il valore di ogni chiave della configurazione con la sua fonte, e le chiavi senza valore | [wayloop config show](config-show.md) |
+| `wayloop init` | Le modifiche che creano la struttura di un progetto e il suo ledger | [wayloop init](init.md) |
 
 Un comando di più parole, come `config show`, si nomina con le sue parole, il suo identificativo
 `config_show` diviso ai trattini bassi; l'identificativo scritto come una parola sola non nomina
@@ -35,7 +36,7 @@ d'uso sullo standard error ed esce con codice 2:
 
 ```console
 $ cargo run -q -p wayloop-cli 2>&1 >/dev/null
-wayloop: No command was given. Commands: config show, steps, validate, version, each with [--input <file|->] [--command-version <n>] [--set <section>.<key>=<value>]...; validate also [<path>...] [--base <ref>] without --input.
+wayloop: No command was given. Commands: config show, init, steps, validate, version, each with [--input <file|->] [--command-version <n>] [--dry-run] [--set <section>.<key>=<value>]...; validate also [<path>...] [--base <ref>] without --input; init also --run-by <handle> without --input.
 ```
 
 Quando lo standard output non si può scrivere, per esempio perché l'estremità in lettura di

@@ -113,7 +113,7 @@ milestones:
         tasks:
           - { issue: 3, title: "Approved specification of the artifact model and schemas", spec: "0001", status: done }
           - { issue: 4, title: "Decide on ADR 0008 on identifiers and traceability", status: done }
-          - { issue: 5, title: "wayloop init creates a project structure that validates", spec: "0001", status: open }
+          - { issue: 5, title: "wayloop init creates a project structure that validates", spec: "0001", status: done }
           - { issue: 6, title: "Artifacts and their links are validated", spec: "0001", status: done }
           - { issue: 160, title: "Naming and linking rules validated by the engine", spec: "0001", status: done }
           - { issue: 229, title: "Existing specifications follow the Markdown rules of the artifact model", spec: "0001", status: done }
@@ -231,6 +231,7 @@ milestones:
           - { issue: 356, title: "Contracts of the ledger: payloads of the event kinds of the slice", spec: "0003", status: done }
           - { issue: 383, title: "Learnings field of the hand-over", spec: "0001", status: open }
           - { issue: 441, title: "Encode, hash, finish and verify ledger lines in the core", spec: "0003", status: done }
+          - { issue: 500, title: "Codes of a broken or unsupported ledger exit with code 3", spec: "0004", status: open }
       - title: "Command-line interface"
         issue: 23
         labels: ["area:cli"]

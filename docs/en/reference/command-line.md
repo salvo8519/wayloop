@@ -10,6 +10,7 @@ engine writes. It decides nothing itself
 ```console
 $ wayloop <command words> [--input <file|->] [--command-version <n>] [--dry-run] [--set <section>.<key>=<value>]...
 $ wayloop validate [<path>...] [--base <ref>] [--command-version <n>] [--dry-run] [--set <section>.<key>=<value>]...
+$ wayloop init [--run-by <handle>] [--command-version <n>] [--dry-run] [--set <section>.<key>=<value>]...
 $ wayloop --version
 ```
 
@@ -20,12 +21,14 @@ A command is named by its words, its identifier split at the underscores: `confi
 | --- | --- |
 | `--input <file\|->` | The canonical input of the command as JSON, from a file or from standard input (`-`). A file named here may be a symbolic link, which is followed |
 | `--command-version <n>` | The version of the command to run, from 1; without it the current version runs and is listed in `meta.defaults_applied` |
-| `--dry-run` | Apply no change, with `meta.dry_run` true; a command that changes nothing, as every command of the [reference](index.md) does, runs as usual |
+| `--dry-run` | Apply no change, with `meta.dry_run` true, and list in `data.changes` the changes the command would make (`init`); a command that changes nothing runs as usual |
 | `--set <section>.<key>=<value>` | One key of the configuration for this call, a layer above the environment; once per key ([Configuration](configuration.md#flags)) |
 | `--base <ref>`, `<path>...` | `validate` only, without `--input` ([wayloop validate](validate.md)) |
+| `--run-by <handle>` | `init` only, without `--input`: the tracker handle of the person who runs it ([wayloop init](init.md)) |
 
-`--input`, `--command-version` and `--dry-run` are given at most once. Without `--input`, `validate` reads
-the artifacts of the project, `config show` sends the layers of the configuration as its input,
+`--input`, `--command-version`, `--dry-run` and `--run-by` are given at most once. Without
+`--input`, `validate` reads the artifacts of the project, `init` reads what exists of its
+structure and of its ledger, `config show` sends the layers of the configuration as its input,
 and every other command sends the empty object.
 
 ## The context

@@ -1,0 +1,32 @@
+{
+  "description": "init sent through a channel that is not a person at an interactive terminal is refused with person_only, before read-only mode, and no input is read.",
+  "covers": [
+    "SPEC-0004 R19",
+    "SPEC-0004 R40"
+  ],
+  "context": {
+    "read_only": true
+  },
+  "input": {
+    "run_by": "@maintainer",
+    "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+    "at": "2027-01-15T09:00:00Z",
+    "ledger": "absent"
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "init",
+      "/error/code": "person_only",
+      "/error/reason": "state",
+      "/error/pointer": "",
+      "/meta/input_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

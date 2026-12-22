@@ -1,0 +1,227 @@
+//! The tests of `init` through the command line in-process (SPEC-0001 T20, Tests first; #5):
+//! a person at an interactive terminal in a temporary git repository.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use serde_json::Value;
+use wayloop_runtime::config::UserPlace;
+use wayloop_runtime::test_support::TempProject;
+
+use super::super::{World, run};
+
+/// A valid project file: approvers, every budget, the checks of `verify` and the name.
+pub(crate) const PROJECT_FILE: &str = "approvers = [\"@maintainer\"]\n\n[project]\nname = \"demo\"\n\n\
+     [budgets]\ncouncil = 1000000\nplanning = 1000000\nsprint = 1000000\nmilestone = 1000000\n\
+     issue = 1000000\n\n[policy]\nverify_checks = [\"rust\"]\n";
+
+/// The paths of the structure, in the order of creation (plan of SPEC-0001).
+const PATHS: [&str; 7] = [
+    "plan/briefs/README.md",
+    "plan/council/README.md",
+    "plan/items/README.md",
+    "specs/constitution.md",
+    "specs/_templates/spec.md",
+    "specs/_templates/plan.md",
+    "specs/_templates/tasks.md",
+];
+
+/// A git repository with the project file and nothing else.
+fn repository(name: &str) -> TempProject {
+    let project = TempProject::new(name, &[("wayloop.toml", PROJECT_FILE.as_bytes())]);
+    project.git(&["init", "-q"]);
+    project
+}
+
+/// A person at an interactive terminal in `root`, with no user file and no variable.
+fn person(root: PathBuf) -> World {
+    World {
+        user: UserPlace::At(root.join(".no-config/wayloop/config.toml")),
+        root,
+        variables: Vec::new(),
+        terminal: true,
+        clock: || Some(1_800_000_000),
+        random: || Ok([0x5a; 16]),
+    }
+}
+
+/// The envelope `init` prints with `args` in `world`, and its exit code.
+fn init(world: &World, args: &[&str]) -> (Value, ExitCode) {
+    let args: Vec<String> = ["init"]
+        .iter()
+        .chain(args)
+        .map(ToString::to_string)
+        .collect();
+    let mut out = Vec::new();
+    let ran = run(&args, world, &mut &b""[..], &mut out).unwrap();
+    (serde_json::from_slice(&out).unwrap(), ran.code)
+}
+
+/// The paths of the changes of `envelope` that create a file.
+fn created(envelope: &Value) -> Vec<String> {
+    envelope["data"]["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["target"] == "file")
+        .map(|c| c["path"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The segments of the ledger of `project`.
+fn segments(project: &TempProject) -> usize {
+    let Ok(entries) = fs::read_dir(project.root().join(".git/wayloop/ledger")) else {
+        return 0;
+    };
+    entries
+        .filter(|e| {
+            let name = e.as_ref().unwrap().file_name();
+            name.to_string_lossy().ends_with(".jsonl")
+        })
+        .count()
+}
+
+#[test]
+fn init_creates_the_structure_and_the_ledger_and_a_second_run_changes_nothing() {
+    let project = repository("cli-init");
+    let world = person(project.root().to_path_buf());
+    let (first, code) = init(&world, &["--run-by", "@maintainer"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{first}");
+    assert_eq!(created(&first), PATHS);
+    assert_eq!(first["data"]["ledger_exists"], false);
+    for path in PATHS {
+        assert!(project.root().join(path).is_file(), "{path}");
+    }
+    assert_eq!(segments(&project), 1);
+    let ledger = fs::read_to_string(
+        project
+            .root()
+            .join(".git/wayloop/ledger/000000000000.jsonl"),
+    )
+    .unwrap();
+    let kinds: Vec<String> = ledger
+        .lines()
+        .map(|l| {
+            serde_json::from_str::<Value>(l).unwrap()["kind"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(kinds, ["ledger_created", "limits_set", "policy_set"]);
+    // A second run changes nothing: no file, no event.
+    let before = fs::read(
+        project
+            .root()
+            .join(".git/wayloop/ledger/000000000000.jsonl"),
+    )
+    .unwrap();
+    let (second, code) = init(&world, &["--run-by", "@maintainer"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{second}");
+    assert_eq!(second["data"]["changes"].as_array().unwrap().len(), 0);
+    assert_eq!(second["data"]["ledger_exists"], true);
+    let after = fs::read(
+        project
+            .root()
+            .join(".git/wayloop/ledger/000000000000.jsonl"),
+    )
+    .unwrap();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn an_existing_file_with_other_content_is_kept_and_reported() {
+    // Q1 of the plan of SPEC-0001.
+    let project = repository("cli-init-kept");
+    fs::create_dir_all(project.root().join("specs")).unwrap();
+    fs::write(project.root().join("specs/constitution.md"), "# Ours\n").unwrap();
+    let world = person(project.root().to_path_buf());
+    let (envelope, code) = init(&world, &["--run-by", "@maintainer"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{envelope}");
+    let warnings = envelope["diagnostics"]["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0]["code"], "init_conflict");
+    assert_eq!(warnings[0]["pointer"], "/found/0");
+    assert!(!created(&envelope).contains(&"specs/constitution.md".to_owned()));
+    let kept = fs::read_to_string(project.root().join("specs/constitution.md")).unwrap();
+    assert_eq!(kept, "# Ours\n");
+}
+
+#[test]
+fn a_dry_run_writes_nothing_and_lists_the_planned_changes() {
+    // SPEC-0004 AC5, AC24.
+    let project = repository("cli-init-dry");
+    let world = person(project.root().to_path_buf());
+    let (envelope, code) = init(&world, &["--run-by", "@maintainer", "--dry-run"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{envelope}");
+    assert_eq!(envelope["meta"]["dry_run"], true);
+    assert_eq!(created(&envelope), PATHS);
+    for path in PATHS {
+        assert!(!project.root().join(path).exists(), "{path}");
+    }
+    assert!(!project.root().join("plan").exists());
+    assert_eq!(segments(&project), 0);
+}
+
+#[test]
+fn init_in_read_only_mode_through_its_configuration_is_refused() {
+    // SPEC-0004 AC23 through the configuration of the command line (T4-Q1): `--set`.
+    let project = repository("cli-init-read-only");
+    let world = person(project.root().to_path_buf());
+    let args = ["--run-by", "@maintainer", "--set", "channel.read_only=true"];
+    let (envelope, code) = init(&world, &args);
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(envelope["error"]["code"], "read_only");
+    assert!(!project.root().join("plan").exists());
+    assert_eq!(segments(&project), 0);
+}
+
+#[test]
+fn without_a_person_or_a_handle_or_a_repository_init_changes_nothing() {
+    let project = repository("cli-init-refused");
+    let mut world = person(project.root().to_path_buf());
+    // No handle: the input is refused at /run_by.
+    let (envelope, code) = init(&world, &[]);
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(envelope["error"]["code"], "command_input");
+    assert_eq!(envelope["error"]["pointer"], "/run_by");
+    // Not a terminal: person_only.
+    world.terminal = false;
+    let (envelope, code) = init(&world, &["--run-by", "@maintainer"]);
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(envelope["error"]["code"], "person_only");
+    assert!(!project.root().join("plan").exists());
+    // `--run-by` with `--input` is not understood.
+    let (envelope, code) = init(&world, &["--run-by", "@a", "--input", "-"]);
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(envelope["error"]["code"], "usage");
+    // No git repository: the git common directory cannot be found, exit code 3.
+    let plain = TempProject::new(
+        "cli-init-no-git",
+        &[("wayloop.toml", PROJECT_FILE.as_bytes())],
+    );
+    let world = person(plain.root().to_path_buf());
+    let (envelope, code) = init(&world, &["--run-by", "@maintainer"]);
+    assert_eq!(code, ExitCode::from(3), "{envelope}");
+    assert_eq!(envelope["error"]["code"], "input_unreadable");
+    assert!(!plain.root().join("plan").exists());
+}
+
+#[test]
+fn a_broken_ledger_is_reported_with_its_code_and_nothing_is_written() {
+    // #5, decided by the maintainer on 2026-12-22: the ledger is loaded before anything is
+    // written.
+    let project = repository("cli-init-broken");
+    let ledger = project.root().join(".git/wayloop/ledger");
+    fs::create_dir_all(&ledger).unwrap();
+    fs::write(ledger.join("000000000000.jsonl"), "{not json}\n").unwrap();
+    let world = person(project.root().to_path_buf());
+    let (envelope, code) = init(&world, &["--run-by", "@maintainer"]);
+    assert_eq!(
+        envelope["error"]["code"], "ledger_line_malformed",
+        "{envelope}"
+    );
+    assert_ne!(code, ExitCode::SUCCESS);
+    assert!(!project.root().join("plan").exists());
+}

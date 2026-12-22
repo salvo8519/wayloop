@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 41fca49b86d5
+source_hash: 3671c5aa4177
 ---
 # Codici di errore del ledger, della macchina a stati, del canale e della configurazione
 
@@ -100,7 +100,7 @@ decisione, e nulla di ciò che non è stato svuotato su disco viene registrato.
 | --- | --- | --- | --- | --- |
 | `ledger_missing` | `missing` | rifiuto | 3 | Non esiste un ledger sotto `<git common dir>/wayloop/`; non viene creato nulla (SPEC-0003 R63) |
 | `ledger_locked` | `state` | rifiuto | 3 | Un altro scrittore ha tenuto il lock del ledger più a lungo di `lock_timeout_seconds` (R18) |
-| `storage_failed` | `state` | rifiuto | 3 | Il file system ha rifiutato un'operazione dello storage del ledger (lock, elenco, lettura, creazione, aggiunta, svuotamento su disco, troncamento o rinomina), indicata in `message` con il suo file; un comando rimandato dopo aver rimosso la causa viene registrato una volta sola (R62; #50, deciso dal maintainer il 2026-12-20) |
+| `storage_failed` | `state` | rifiuto | 3 | Il file system ha rifiutato un'operazione dello storage del ledger (lock, elenco, lettura, creazione, aggiunta, svuotamento su disco, troncamento o rinomina), indicata in `message` con il suo file; un comando rimandato dopo aver rimosso la causa viene registrato una volta sola (R62; #50, deciso dal maintainer il 2026-12-20); anche un'operazione su un file della struttura che `wayloop init` scrive, indicato in `message` con il suo percorso ([wayloop init](init.md)) |
 | `clock_behind` | `range` | rifiuto | 1 | L'ora data allo scrittore è precedente all'ultimo evento di più del lease di una sessione, 120 minuti prima del primo `limits_set` (R27) |
 | `ledger_torn_tail` | `syntax` | avviso | Nessuno | L'ultima riga del ledger non aveva il line feed: i suoi byte sono conservati in `quarantine/torn-<seq>-<sha256>.bin` e `torn_tail_discarded` li registra (R20) |
 

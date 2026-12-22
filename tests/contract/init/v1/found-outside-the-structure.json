@@ -1,0 +1,70 @@
+{
+  "description": "An entry of found that names no file of the structure is refused with command_input, the reason enum and the paths of the structure in expected.",
+  "covers": [
+    "SPEC-0004 R22",
+    "SPEC-0001 Where artifacts live"
+  ],
+  "context": {
+    "person_terminal": true
+  },
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "approvers": [
+          "@maintainer"
+        ],
+        "project": {
+          "name": "demo"
+        },
+        "budgets": {
+          "council": 1000000,
+          "planning": 1000000,
+          "sprint": 1000000,
+          "milestone": 1000000,
+          "issue": 1000000
+        },
+        "policy": {
+          "verify_checks": [
+            "rust"
+          ]
+        }
+      }
+    }
+  },
+  "input": {
+    "run_by": "@maintainer",
+    "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+    "at": "2027-01-15T09:00:00Z",
+    "ledger": "absent",
+    "found": [
+      {
+        "path": "plan/other/README.md"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "init",
+      "/error/code": "command_input",
+      "/error/reason": "enum",
+      "/error/pointer": "/found/0/path",
+      "/meta/input_hash": "f9eae794d460807661d8c6ff91367446bf04b0844d6a913038b460a7e7afb101",
+      "/error/expected/0": "plan/briefs/README.md",
+      "/error/expected/1": "plan/council/README.md",
+      "/error/expected/2": "plan/items/README.md",
+      "/error/expected/3": "specs/constitution.md",
+      "/error/expected/4": "specs/_templates/spec.md",
+      "/error/expected/5": "specs/_templates/plan.md",
+      "/error/expected/6": "specs/_templates/tasks.md"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1,
+      "/error/expected": 7
+    }
+  }
+}

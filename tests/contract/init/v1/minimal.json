@@ -1,0 +1,98 @@
+{
+  "description": "The minimal input of init on an empty project with a valid project file and no ledger: every file of the structure is created in its order, then the three genesis events; the version of the command and the nine limits, four ledger budgets and four members of the autonomy not given are listed as defaults.",
+  "covers": [
+    "SPEC-0001 Where artifacts live",
+    "SPEC-0001 plan Q1",
+    "SPEC-0002 R53",
+    "SPEC-0002 AC53",
+    "SPEC-0003 AC60",
+    "SPEC-0004 R26",
+    "SPEC-0004 R38"
+  ],
+  "context": {
+    "person_terminal": true
+  },
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "approvers": [
+          "@maintainer"
+        ],
+        "project": {
+          "name": "demo"
+        },
+        "budgets": {
+          "council": 1000000,
+          "planning": 1000000,
+          "sprint": 1000000,
+          "milestone": 1000000,
+          "issue": 1000000
+        },
+        "policy": {
+          "verify_checks": [
+            "rust"
+          ]
+        }
+      }
+    }
+  },
+  "input": {
+    "run_by": "@maintainer",
+    "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+    "at": "2027-01-15T09:00:00Z",
+    "ledger": "absent"
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "init",
+      "/meta/command_version": 1,
+      "/meta/envelope_version": 1,
+      "/meta/dry_run": false,
+      "/data/ledger_exists": false,
+      "/meta/defaults_applied/0/pointer": "",
+      "/meta/defaults_applied/0/value": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/meta/input_hash": "da4985e457697f944a61c1722a17d9a2bf0b8c65180e7e043c6ab277e6a73be7",
+      "/data/changes/0/target": "file",
+      "/data/changes/0/action": "create",
+      "/data/changes/0/path": "plan/briefs/README.md",
+      "/data/changes/1/target": "file",
+      "/data/changes/1/action": "create",
+      "/data/changes/1/path": "plan/council/README.md",
+      "/data/changes/2/target": "file",
+      "/data/changes/2/action": "create",
+      "/data/changes/2/path": "plan/items/README.md",
+      "/data/changes/3/target": "file",
+      "/data/changes/3/action": "create",
+      "/data/changes/3/path": "specs/constitution.md",
+      "/data/changes/4/target": "file",
+      "/data/changes/4/action": "create",
+      "/data/changes/4/path": "specs/_templates/spec.md",
+      "/data/changes/5/target": "file",
+      "/data/changes/5/action": "create",
+      "/data/changes/5/path": "specs/_templates/plan.md",
+      "/data/changes/6/target": "file",
+      "/data/changes/6/action": "create",
+      "/data/changes/6/path": "specs/_templates/tasks.md",
+      "/data/changes/7/target": "ledger",
+      "/data/changes/7/action": "append",
+      "/data/changes/7/kind": "ledger_created",
+      "/data/changes/8/target": "ledger",
+      "/data/changes/8/action": "append",
+      "/data/changes/8/kind": "limits_set",
+      "/data/changes/9/target": "ledger",
+      "/data/changes/9/action": "append",
+      "/data/changes/9/kind": "policy_set"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/changes": 10,
+      "/diagnostics/warnings": 0,
+      "/meta/defaults_applied": 18
+    }
+  }
+}

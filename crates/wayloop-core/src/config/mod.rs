@@ -24,7 +24,8 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 use wayloop_schemas::commands::ConfigShowData;
-use wayloop_schemas::config::{ConfigFileFormat, IgnoredErrors};
+use wayloop_schemas::commands::ConfigSource;
+use wayloop_schemas::config::{ConfigFileFormat, Configuration, IgnoredErrors};
 use wayloop_schemas::contract::{CONFIG_PROJECT, CONFIG_USER, Contract, Part};
 use wayloop_schemas::tokens::SizeTokens;
 
@@ -206,14 +207,17 @@ fn resolved(
     }
 }
 
-/// What class 2 of R40 lets through: the warnings of the layers, and whether their effective
-/// configuration sets read-only mode (`channel.read_only`, R25), which the context overrides.
+/// What class 2 of R40 lets through: the warnings of the layers, whether their effective
+/// configuration sets read-only mode (`channel.read_only`, R25), which the context overrides,
+/// and the effective configuration, which a command that records it reads (`init`, #5).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Checked {
     /// The warnings of the layers, in the order found.
     pub(crate) warnings: Vec<Error>,
     /// Whether `channel.read_only` is true in the effective configuration.
     pub(crate) read_only: bool,
+    /// The effective configuration: every key with its value and its source.
+    pub(crate) data: ConfigShowData,
 }
 
 /// The configuration given to a command other than `config show` as the layers argument of the
@@ -273,8 +277,52 @@ impl Checked {
         Self {
             read_only: limits::read_only(&resolution.data, &schemas.keys),
             warnings: resolution.warnings,
+            data: resolution.data,
         }
     }
+}
+
+/// The configuration that the layers give in `data`, an effective configuration, without the
+/// values of the defaults: the one type of `wayloop.toml` (plan, D7), whose keys left out take
+/// their default where the configuration is recorded and are listed there (`genesis`, SPEC-0002
+/// R53). Each key is placed by its section and its member, read from the one index of the keys.
+///
+/// # Errors
+///
+/// A failure of the engine when a key of `data` is not a key of the configuration, or the
+/// values do not read as the type: the resolution checked both.
+pub fn given(data: &ConfigShowData) -> Result<Configuration, Box<Error>> {
+    let keys = Schemas::embedded()?.keys();
+    let mut document = serde_json::Map::new();
+    for value in data
+        .values
+        .iter()
+        .filter(|v| v.source != ConfigSource::Default)
+    {
+        let key = keys
+            .by_name(&value.key)
+            .and_then(|index| keys.get(index))
+            .ok_or_else(|| {
+                Error::internal(format!(
+                    "The effective configuration holds {}, which is not a key.",
+                    value.key
+                ))
+            })?;
+        let slot = match &key.section {
+            Some(section) => document
+                .entry(section.clone())
+                .or_insert_with(|| Value::Object(serde_json::Map::new()))
+                .as_object_mut()
+                .ok_or_else(|| Error::internal("A section of the configuration is not a table."))?,
+            None => &mut document,
+        };
+        slot.insert(key.member.clone(), value.value.clone());
+    }
+    serde_json::from_value(Value::Object(document)).map_err(|e| {
+        Box::new(Error::internal(format!(
+            "The effective configuration does not read as its type: {e}."
+        )))
+    })
 }
 
 /// The warning of a user file ignored for `report`, its errors: their number, those beyond the

@@ -545,8 +545,8 @@ fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
     let (mut json, mut text) = (0, 0);
     for case in cases() {
         let name = case.label();
-        let hashed = if refused_configuration(&case) {
-            // No input was read (SPEC-0004 R36): the hash of no bytes.
+        let hashed = if refused_configuration(&case) || refused_for_the_channel(&case) {
+            // No input was read (SPEC-0004 R36, R40 classes 2 to 4): the hash of no bytes.
             String::new()
         } else if let Some(input) = case.document.get("input") {
             let mut written = String::new();
@@ -626,6 +626,16 @@ fn refused_configuration(case: &Case) -> bool {
                 .iter()
                 .any(|layer| p == *layer || p.starts_with(&format!("{layer}/")))
         })
+}
+
+/// Whether the case expects its command refused for its channel (R40 classes 3 and 4): a
+/// `person_only` command through a channel that is not a person's, or a command that changes
+/// something in read-only mode, both before the input is read (#5).
+fn refused_for_the_channel(case: &Case) -> bool {
+    let code = case.document["expect"]["values"]["/error/code"].as_str();
+    [wayloop_core::PERSON_ONLY, wayloop_core::READ_ONLY]
+        .iter()
+        .any(|c| code == Some(c.to_string().as_str()))
 }
 
 /// The input whose canonical JSON a case of `command` hashes: the input itself, except for

@@ -13,7 +13,9 @@
 use core::num::NonZeroU32;
 
 use super::events::{EVENT_COUNT, EVENTS};
-use super::{CONFIG_SHOW_OUTPUT, STEPS_OUTPUT, USER_CONFIGURATION_TYPE, VERSION_OUTPUT};
+use super::{
+    CONFIG_SHOW_OUTPUT, INIT_OUTPUT, STEPS_OUTPUT, USER_CONFIGURATION_TYPE, VERSION_OUTPUT,
+};
 use super::{COUNTER_REVIEW_RESULT_TYPE, STEP_RESULT_TYPE, VERIFY_RESULT_TYPE};
 use super::{Direction, ENVELOPE, Registered, VALIDATE_OUTPUT, joined, reread, schema_for};
 use crate::ENVELOPE_VERSION;
@@ -21,7 +23,7 @@ use crate::artifact::{
     ArtifactKind, Brief, Change, CouncilReport, Epic, Gate, Handover, HandoverInput, Milestone,
     Specification, Story, Task,
 };
-use crate::commands::EmptyInput;
+use crate::commands::{EmptyInput, InitInput};
 use crate::config::{Configuration, Layers};
 use crate::input::{Commit, PullRequest};
 use crate::result::PullRequestResult;
@@ -302,6 +304,10 @@ pub const VALIDATE: Contract =
 pub const CONFIG_SHOW: Contract =
     command!("config_show", NonZeroU32::MIN, Layers, CONFIG_SHOW_OUTPUT);
 
+/// The command `init` (SPEC-0001, #5): what the channel found and chose, and the envelope with
+/// the changes of the run.
+pub const INIT: Contract = command!("init", NonZeroU32::MIN, InitInput, INIT_OUTPUT);
+
 /// The command `version` (SPEC-0004, section version and steps): the empty object and the
 /// envelope with the name of the engine.
 pub const VERSION: Contract = command!("version", NonZeroU32::MIN, EmptyInput, VERSION_OUTPUT);
@@ -547,6 +553,22 @@ pub const CONFIG_SHOW_ENTRY: CommandEntry = CommandEntry {
     status: CommandStatus::Preview,
 };
 
+/// The command `init` (SPEC-0004, section Commands; its data: SPEC-0001): it creates files and
+/// the ledger, only for a person at an interactive terminal, and neither deletes nor overwrites
+/// anything.
+pub const INIT_ENTRY: CommandEntry = CommandEntry {
+    contract: &INIT,
+    reads_ledger: false,
+    changes: &[Changed::Files, Changed::Ledger],
+    runs_loop: false,
+    pageable: None,
+    owner: "SPEC-0001",
+    person_only: true,
+    idempotent: false,
+    destructive: false,
+    status: CommandStatus::Preview,
+};
+
 /// The command `steps` (SPEC-0004, section Commands).
 pub const STEPS_ENTRY: CommandEntry = CommandEntry {
     contract: &STEPS,
@@ -602,6 +624,8 @@ macro_rules! __commands {
             /// `config show`: the effective configuration with the source of every value
             /// (SPEC-0004).
             ConfigShow = $crate::contract::CONFIG_SHOW_ENTRY,
+            /// `init`: creates the structure of a project and its ledger (SPEC-0001).
+            Init = $crate::contract::INIT_ENTRY,
             /// `steps`: the steps of the issue cycle, in order (SPEC-0004).
             Steps = $crate::contract::STEPS_ENTRY,
             /// `validate`: checks a set of artifacts and inputs (SPEC-0001).
@@ -881,7 +905,8 @@ mod tests {
     #[test]
     fn the_registry_lists_every_command_once_with_the_row_of_its_table() {
         // SPEC-0004 R19, AC16: the rows of section Commands of the commands implemented, written
-        // here from the table, never from the code; each changes nothing and is `preview`.
+        // here from the table, never from the code; each is `preview`, and only `init` changes
+        // something (#5).
         use CommandStatus::Preview;
         let rows: Vec<Row> = COMMANDS.iter().map(row).collect();
         assert_eq!(
@@ -897,6 +922,19 @@ mod tests {
                     "SPEC-0004",
                     false,
                     true,
+                    false,
+                    Preview
+                ),
+                (
+                    "init",
+                    1,
+                    false,
+                    &[Changed::Files, Changed::Ledger][..],
+                    false,
+                    None,
+                    "SPEC-0001",
+                    true,
+                    false,
                     false,
                     Preview
                 ),
@@ -941,7 +979,12 @@ mod tests {
                 ),
             ]
         );
-        assert!(COMMANDS.iter().all(CommandEntry::changes_nothing));
+        let changing: Vec<&str> = COMMANDS
+            .iter()
+            .filter(|c| !c.changes_nothing())
+            .map(CommandEntry::id)
+            .collect();
+        assert_eq!(changing, ["init"]);
     }
 
     #[test]
