@@ -492,6 +492,11 @@ pub struct InputView {
     /// The `verification_result` names no item outside `items_due` of its dispatch, and each
     /// item of its kind (R96).
     pub names_only_items_due: bool,
+    /// The failure of the input leaves one check failed on `limits.same_failure` consecutive
+    /// attempts (R27): the other limit of R27 besides the attempt number, which depends on the
+    /// checks the input reports. The model of the explorer folds both limits into its dimension
+    /// of the attempts.
+    pub same_failure_at_limit: bool,
     /// The result of `claim` reports the branch and the worktree of the checkout (I5).
     pub checkout_names_match: bool,
     /// Every objection of a result of `counter_review` is ruled (R24).
@@ -608,6 +613,7 @@ impl InputView {
             reports_every_check: false,
             names_only_dispatch_checks: false,
             names_only_items_due: false,
+            same_failure_at_limit: false,
             checkout_names_match: false,
             objections_ruled: false,
             cited_requirements_listed: false,
@@ -771,16 +777,23 @@ pub fn project_input(
     issue: &super::model::Issue,
 ) -> InputView {
     let reading = super::report::Reading::of(state, input, issue);
-    project_input_with(state, input, issue, reading.as_ref())
+    let verdict = input
+        .result
+        .as_ref()
+        .and_then(|r| r.body.verification())
+        .and_then(|result| super::verification::verdict(issue, result));
+    project_input_with(state, input, issue, reading.as_ref(), verdict.as_ref())
 }
 
-/// [`project_input`] with the reading of a step report already built, `decide` builds it once
-/// and passes it to the errors of a rejection as well.
+/// [`project_input`] with the reading of a step report and the verdict of a verification already
+/// built: `decide` builds them once and passes them to the errors of a rejection and to the
+/// events of its row as well.
 pub(crate) fn project_input_with(
     state: &super::model::State,
     input: &super::decide::Input,
     issue: &super::model::Issue,
     reading: Option<&super::report::Reading<'_>>,
+    verdict: Option<&super::verification::Verdict>,
 ) -> InputView {
     let request = &input.request;
     let mut out = InputView::new(input.name);
@@ -829,7 +842,7 @@ pub(crate) fn project_input_with(
             reserve_at_limit(state, issue, t),
         )
     });
-    super::results::project(state, input, issue, reading, &mut out);
+    super::results::project(state, input, issue, (reading, verdict), &mut out);
     out
 }
 

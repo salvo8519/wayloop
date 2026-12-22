@@ -1082,6 +1082,7 @@ fn ac18_an_issue_outside_every_lane_is_refused_with_not_in_lane_alone() {
 
 pub(crate) mod reports;
 pub(crate) mod steps;
+pub(crate) mod verify;
 
 #[test]
 fn a_dispatch_of_verify_lists_its_items_due_and_the_checks_of_the_policy() {

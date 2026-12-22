@@ -174,7 +174,7 @@ fn test_target(units: &[&str]) -> Value {
 }
 
 /// The errors of the `result_rejected` among `events`, as `(code, reason, pointer)`.
-fn rejected(events: &[Event<EventPayload>]) -> Vec<(String, String, String)> {
+pub(crate) fn rejected(events: &[Event<EventPayload>]) -> Vec<(String, String, String)> {
     let Some(found) = events.iter().find(|e| e.kind.id() == "result_rejected") else {
         panic!("no result_rejected in {:?}", kinds(events));
     };
@@ -191,7 +191,7 @@ fn rejected(events: &[Event<EventPayload>]) -> Vec<(String, String, String)> {
 }
 
 /// The first error of the `result_rejected` among `events`, whole.
-fn first_error(events: &[Event<EventPayload>]) -> Value {
+pub(crate) fn first_error(events: &[Event<EventPayload>]) -> Value {
     let found = events
         .iter()
         .find(|e| e.kind.id() == "result_rejected")

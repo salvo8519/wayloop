@@ -53,6 +53,7 @@ pub mod config;
 pub mod decide;
 #[cfg(test)]
 mod explore;
+pub mod failure;
 pub mod guards;
 pub mod holds;
 pub mod invariants;
@@ -65,4 +66,5 @@ pub mod rules;
 pub mod selection;
 pub mod selectors;
 pub mod transitions;
+pub mod verification;
 pub mod view;
