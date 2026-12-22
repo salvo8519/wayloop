@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 58febaf4cc5e
+source_hash: 41fca49b86d5
 ---
 # Codici di errore del ledger, della macchina a stati, del canale e della configurazione
 
