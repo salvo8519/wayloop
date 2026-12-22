@@ -31,10 +31,10 @@ pub use wayloop_schemas::{
     LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LEDGER_TIME_ORDER,
     UNSUPPORTED,
 };
-use wayloop_schemas::{Code, Error, Pointer, Reason};
 /// The codes of the environment of the ledger, exit code 3, in the one table of exit codes of the
 /// envelope (`wayloop_schemas::ENVIRONMENT`).
-pub use wayloop_schemas::{LEDGER_LOCKED, LEDGER_MISSING, STORAGE_FAILED};
+pub use wayloop_schemas::{CLOCK_BEHIND, LEDGER_LOCKED, LEDGER_MISSING, STORAGE_FAILED};
+use wayloop_schemas::{Code, Error, Pointer, Reason};
 
 pub mod checklist;
 pub mod clock;
@@ -47,10 +47,6 @@ pub mod verify;
 /// The code of the warning of a torn tail repaired by the writer, with the reason `syntax`
 /// (SPEC-0003 R20, Errors).
 pub const LEDGER_TORN_TAIL: Code = Code::new("ledger_torn_tail");
-
-/// The code of a write whose given time is earlier than the last event by more than the lease of
-/// a session, with the reason `range` (SPEC-0003 R27, Errors).
-pub const CLOCK_BEHIND: Code = Code::new("clock_behind");
 
 /// The seconds a writer waits for the lock of the ledger before it fails with
 /// [`LEDGER_LOCKED`], unless `lock_timeout_seconds` of `[ledger]` in `wayloop.toml` says

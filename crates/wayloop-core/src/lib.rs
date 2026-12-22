@@ -305,20 +305,13 @@ fn is_failure(report: &ErrorReport) -> bool {
     report.first().reason() == Reason::Internal
 }
 
-/// The outcome `report` tells: a failure of the engine when it is one, an error of the
-/// environment (a code of the one table [`ENVIRONMENT`], exit code 3) when it is one, a refusal
-/// of the input otherwise; a report that mixes them is itself a failure.
+/// The outcome `report` tells, by the one rule of the exit code of a report,
+/// [`Outcome::of_report`] (SPEC-0004 R23): a usage error, an error of the environment (each
+/// error with a code of [`ENVIRONMENT`] or a source of kind ledger, exit code 3), a failure of
+/// the engine or a refusal of the input; a report that mixes them is itself a failure.
 pub(crate) fn reported(report: ErrorReport) -> Outcome<Value> {
-    let outcome = if is_failure(&report) {
-        Outcome::failed(report)
-    } else if ENVIRONMENT.contains(&report.first().code()) {
-        Outcome::environment(report)
-    } else {
-        Outcome::refused(report)
-    };
-    outcome.unwrap_or_else(|| {
-        Outcome::internal("The engine wrote a report that mixes refusals and failures.")
-    })
+    Outcome::of_report(report)
+        .unwrap_or_else(|| Outcome::internal("The engine wrote a report that mixes outcomes."))
 }
 
 /// The report of `stop`, the refusal of the version of the command, followed by the errors of
@@ -350,9 +343,10 @@ pub fn usage_error(command: &str, detail: &str) -> Envelope<Value> {
 
 /// The envelope of a command whose result `envelope` the runtime could not apply, or whose
 /// environment refused it after the engine decided, for `report`: the storage of a file or of
-/// the ledger failed, or the ledger that exists cannot be read (#5). It keeps the command, the
+/// the ledger failed, or the ledger that exists cannot be loaded (#5). It keeps the command, the
 /// meta and the warnings of `envelope`, and gives the outcome of `report` in place of its data,
-/// with the exit code of its codes (R23), so that no change is reported as applied.
+/// with the exit code the envelope tells (R23): 3 for a refusal of the loader of the ledger,
+/// whose errors have a source of kind ledger, so that no change is reported as applied.
 #[must_use]
 pub fn not_applied(envelope: &Envelope<Value>, report: ErrorReport) -> Envelope<Value> {
     Envelope::new(
@@ -385,9 +379,10 @@ pub const fn is_approval(step: IssueStep) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        COMMAND_INPUT, Error, ErrorReport, INTERNAL_ERROR, IssueStep, Pointer, Reason, is_approval,
-        reported,
+        COMMAND_INPUT, Error, ErrorReport, INTERNAL_ERROR, IssueStep, Pointer, Reason, Source,
+        is_approval, reported,
     };
+    use wayloop_schemas::value::{CommonDirPath, Line};
 
     /// An input beyond the counted bytes of an input in few bytes of text: more values than the
     /// bound allows, each counted [`VALUE_COST_BYTES`] for a text of two bytes. Its canonical
@@ -425,6 +420,61 @@ mod tests {
             );
             assert!(first.message().contains("mixes"), "{first:?}");
         }
+    }
+
+    #[test]
+    fn a_code_keeps_its_meaning_and_a_source_of_kind_ledger_gives_exit_code_3() {
+        // SPEC-0004 R23, R40 class 7 (#500, decided by the maintainer on 2026-12-22):
+        // `event_schema` of a command input exits with 1, the same code located at a line of the
+        // ledger, as its verifier reports it, with 3; a failure of the engine exits with 5.
+        let schema = Error::new(
+            crate::ledger::EVENT_SCHEMA,
+            "Refused.",
+            Pointer::root(),
+            Reason::UnknownField,
+        );
+        let line = Source::Ledger {
+            ledger: CommonDirPath::new("wayloop/ledger/000000000000.jsonl"),
+            line: Line::new(core::num::NonZeroU64::MIN),
+        };
+        let accepted = super::usage_error("init", "A stand-in for the envelope of a run.");
+        let input = super::not_applied(&accepted, ErrorReport::single(schema.clone()));
+        assert_eq!(input.exit_code().code(), 1);
+        let located = schema.clone().with_location(line.clone());
+        let loaded = super::not_applied(&accepted, ErrorReport::single(located.clone()));
+        assert_eq!(loaded.exit_code().code(), 3);
+        assert_eq!(loaded.outcome().report().unwrap().first(), &located);
+        assert_eq!(
+            (loaded.command(), loaded.meta()),
+            (accepted.command(), accepted.meta())
+        );
+        let failure = Error::internal("Broken.").with_location(line);
+        let failed = super::not_applied(&accepted, ErrorReport::single(failure));
+        assert_eq!(failed.exit_code().code(), 5);
+        let mixed = ErrorReport::from_errors([located, schema]).unwrap();
+        let mixed = super::not_applied(&accepted, mixed);
+        assert_eq!(mixed.exit_code().code(), 5);
+        let message = mixed
+            .outcome()
+            .report()
+            .unwrap()
+            .first()
+            .message()
+            .to_owned();
+        assert!(message.contains("mixes"), "{message}");
+    }
+
+    #[test]
+    fn a_report_of_usage_errors_only_is_a_usage_error() {
+        // SPEC-0004 R23: `reported` follows the one rule of `Outcome::of_report` (#500).
+        let usage = Error::new(
+            super::USAGE,
+            "Not understood.",
+            Pointer::root(),
+            Reason::Syntax,
+        );
+        let report = ErrorReport::from_errors([usage.clone(), usage]).unwrap();
+        assert_eq!(reported(report).exit_code().code(), 2);
     }
 
     #[test]

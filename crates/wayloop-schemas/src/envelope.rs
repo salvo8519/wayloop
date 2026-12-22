@@ -31,7 +31,7 @@ use serde_json::Value;
 use crate::contract::rules;
 use crate::error::DOCUMENT_INDEX;
 use crate::hash::{Revision, Sha256};
-use crate::{Code, Error, ErrorReport, Pointer, Reason};
+use crate::{Code, Error, ErrorReport, Pointer, Reason, Source};
 
 /// The channel was not used as documented, for example a command line its adapter does not
 /// understand: reason `syntax`, exit code 2 (SPEC-0004, Errors). A code of the envelope, not of
@@ -56,15 +56,24 @@ pub const LEDGER_LOCKED: Code = Code::new("ledger_locked");
 /// flushed is not acknowledged: exit code 3 (#50, decided by the maintainer on 2026-12-20).
 pub const STORAGE_FAILED: Code = Code::new("storage_failed");
 
-/// The codes of an error of the environment, the one table of exit code 3 (ADR 0009 C7): the
-/// input could not be read, or the ledger is missing, locked or its storage failed. A code of
-/// this table is never a refusal of the input. `ledger_storage_unsupported` (SPEC-0003 R51, exit
-/// code 3) joins it when R51 is built.
-pub const ENVIRONMENT: [&Code; 4] = [
+/// A write whose given time is earlier than the last event of the ledger by more than the lease
+/// of a session, with the reason `range` (SPEC-0003 R27, Errors): the clock of the writer is
+/// wrong, exit code 3 (SPEC-0004, Errors).
+pub const CLOCK_BEHIND: Code = Code::new("clock_behind");
+
+/// The codes that are always an error of the environment, the one table of exit code 3 (ADR 0009
+/// C7): the input could not be read, or the ledger is missing, locked, its storage failed or the
+/// clock given to its writer is behind it. A code of this table is never a refusal of the input.
+/// `ledger_storage_unsupported` (SPEC-0003 R51, exit code 3) joins it when R51 is built. A code
+/// outside this table has exit code 3 only on an error whose source is a line of the ledger,
+/// which only the verifier of the ledger sets (SPEC-0004 R23, R40 class 7; #500, decided by the
+/// maintainer on 2026-12-22).
+pub const ENVIRONMENT: [&Code; 5] = [
     &INPUT_UNREADABLE,
     &LEDGER_MISSING,
     &LEDGER_LOCKED,
     &STORAGE_FAILED,
+    &CLOCK_BEHIND,
 ];
 
 /// The engine could not compute the result; the input may be valid. Its errors have the reason
@@ -297,14 +306,19 @@ fn is_internal(error: &Error) -> bool {
 }
 
 /// Whether `error` stops the command before or outside its decision: a usage error or an error
-/// of the environment.
+/// of the environment; a code of the table [`ENVIRONMENT`] is never a failure of the engine.
 fn is_stop(error: &Error) -> bool {
-    *error.code() == USAGE || of_environment(error)
+    *error.code() == USAGE || ENVIRONMENT.contains(&error.code()) || of_environment(error)
 }
 
-/// Whether the code of `error` is in the table [`ENVIRONMENT`].
+/// Whether `error` is an error of the environment, exit code 3: not a failure of the engine,
+/// and its code is in the table [`ENVIRONMENT`] or its source is a line of the ledger, which
+/// only the verifier of the ledger sets (SPEC-0004 R23, R40 class 7; #500, decided by the maintainer on 2026-12-22). Both are
+/// written in the envelope, so that every channel reads the exit code from the envelope alone.
 fn of_environment(error: &Error) -> bool {
-    ENVIRONMENT.contains(&error.code())
+    !is_internal(error)
+        && (ENVIRONMENT.contains(&error.code())
+            || matches!(error.location(), Some(Source::Ledger { .. })))
 }
 
 /// Whether every error of `report` has the code `code`.
@@ -341,9 +355,10 @@ impl<D> Outcome<D> {
         all_coded(&report, &USAGE).then(|| Self(Kind::Unusable(report)))
     }
 
-    /// The environment stopped the command: the channel could not read the input, or the
-    /// ledger is missing, locked or its storage failed: exit code 3. `None` unless every error
-    /// of `report` has a code of [`ENVIRONMENT`].
+    /// The environment stopped the command: the channel could not read the input, the ledger
+    /// is missing, locked, broken or unsupported, its storage failed or the clock of its writer
+    /// is behind it: exit code 3. `None` unless every error of `report` has a code of
+    /// [`ENVIRONMENT`] or a source of kind ledger.
     #[must_use]
     pub fn environment(report: ErrorReport) -> Option<Self> {
         let all = report.errors().all(of_environment);
@@ -358,10 +373,15 @@ impl<D> Outcome<D> {
         all_internal.then(|| Self(Kind::Failed(report)))
     }
 
-    /// The outcome that `report` tells, read from the reasons of its errors: a failure when
-    /// every error has the reason `internal`, a refusal when none has; `None` for a report that
-    /// mixes them, which the contract does not define.
-    fn of_report(report: ErrorReport) -> Option<Self> {
+    /// The outcome that `report` tells, the one rule of the exit code of a report (SPEC-0004
+    /// R23): a usage error when every error has the code [`USAGE`], an error of the environment
+    /// when every error has a code of [`ENVIRONMENT`] or a source of kind ledger, a failure when
+    /// every error has the reason `internal`, a refusal when none of these holds for any error;
+    /// `None` for a report that mixes them, which the contract does not define. The engine and
+    /// the reader of an envelope both use it, so that a channel reads the exit code from the
+    /// envelope alone.
+    #[must_use]
+    pub fn of_report(report: ErrorReport) -> Option<Self> {
         if all_coded(&report, &USAGE) {
             Self::unusable(report)
         } else if report.errors().all(of_environment) {
@@ -653,8 +673,10 @@ impl<D: Serialize> Serialize for Envelope<D> {
 
 /// The result of one command (ADR 0009 C1): its `data` when it succeeded (exit code 0), or the
 /// `error` report when its input was refused (exit code 1), the channel was not used as
-/// documented (code `usage`, exit code 2), the input could not be read (code
-/// `input_unreadable`, exit code 3) or the engine failed to compute it (exit code 5); what the
+/// documented (code `usage`, exit code 2), the environment stopped it (exit code 3: every
+/// error has a code of the table of the environment, `input_unreadable`, `ledger_missing`,
+/// `ledger_locked`, `storage_failed` or `clock_behind`, or a `source` of kind `ledger`, a line
+/// of a ledger its loader refused) or the engine failed to compute it (exit code 5); what the
 /// engine reports beside the result; and how the result was produced. A failure is told apart
 /// from a refusal by the reason `internal` of its errors. Exactly one
 /// of `data` and `error` is given; the schema checks only that `error` is given when `data` is
@@ -700,7 +722,8 @@ impl<D: JsonSchema> JsonSchema for Envelope<D> {
 
 /// Reads an envelope and refuses one with both `data` and `error` or neither, data that the
 /// type writes as null, or a report that mixes the reason `internal` with others: what
-/// [`Outcome`] refuses at construction.
+/// [`Outcome`] refuses at construction. The outcome is read with [`Outcome::of_report`], the
+/// rule the engine applies, so that an envelope read back has the exit code it was written with.
 impl<'de, D: Deserialize<'de> + Serialize> Deserialize<'de> for Envelope<D> {
     fn deserialize<De: Deserializer<'de>>(deserializer: De) -> Result<Self, De::Error> {
         let form = EnvelopeForm::<D>::deserialize(deserializer)?;
@@ -736,8 +759,9 @@ mod tests {
     };
     use crate::fixtures::{Counted, INVALID_INPUT, at, unknown_then_missing};
     use crate::hash::Sha256;
-    use crate::{Code, Error, ErrorReport, Pointer, Reason};
-    use core::num::NonZeroU32;
+    use crate::value::{CommonDirPath, Line};
+    use crate::{Code, Error, ErrorReport, Pointer, Reason, Source};
+    use core::num::{NonZeroU32, NonZeroU64};
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
     use serde_json::{Value, json};
@@ -814,12 +838,14 @@ mod tests {
     #[test]
     fn the_codes_of_the_environment_exit_with_code_3() {
         // SPEC-0003, Errors: a ledger that is missing or locked, and a failure of the storage
-        // (#50, decided by the maintainer on 2026-12-20), are errors of the environment.
+        // (#50, decided by the maintainer on 2026-12-20), are errors of the environment; so is a
+        // clock behind the ledger (SPEC-0004, Errors; #500).
         for (code, reason) in [
             ("input_unreadable", Reason::Missing),
             ("ledger_missing", Reason::Missing),
             ("ledger_locked", Reason::State),
             ("storage_failed", Reason::State),
+            ("clock_behind", Reason::Range),
         ] {
             let report = coded(code, reason);
             let outcome: Outcome<Value> = Outcome::environment(report.clone()).unwrap();
@@ -831,7 +857,55 @@ mod tests {
             );
             assert_eq!(Outcome::<Value>::refused(report), None, "{code}");
         }
-        assert_eq!(ENVIRONMENT.len(), 4);
+        assert_eq!(ENVIRONMENT.len(), 5);
+    }
+
+    /// `report` with every error located at a line of a segment of the ledger, as the verifier
+    /// of the ledger locates its errors.
+    fn on_a_ledger_line(report: &ErrorReport) -> ErrorReport {
+        let source = Source::Ledger {
+            ledger: CommonDirPath::new("wayloop/ledger/000000000000.jsonl"),
+            line: Line::new(NonZeroU64::MIN),
+        };
+        let located = report
+            .errors()
+            .map(|e| e.clone().with_location(source.clone()));
+        ErrorReport::from_errors(located).unwrap()
+    }
+
+    #[test]
+    fn a_refusal_located_in_the_ledger_exits_with_code_3_on_every_channel() {
+        // SPEC-0004 R23 (#500, decided by the maintainer on 2026-12-22): a refusal exits with 3
+        // when each of its errors has a code of ENVIRONMENT or a source of kind ledger, so that
+        // the exit code is read from the envelope alone, written and read back.
+        for (code, reason) in [
+            ("ledger_line_malformed", Reason::Syntax),
+            ("ledger_format_unknown", Reason::Enum),
+            ("event_schema", Reason::UnknownField),
+        ] {
+            let report = on_a_ledger_line(&coded(code, reason));
+            let outcome = Outcome::<Value>::of_report(report.clone()).unwrap();
+            assert_eq!(outcome.exit_code(), ExitCode::EnvironmentError, "{code}");
+            assert_eq!(outcome.report(), Some(&report));
+            assert_eq!(Outcome::<Value>::refused(report.clone()), None, "{code}");
+            let written = serde_json::to_value(envelope(outcome)).unwrap();
+            let read: Envelope<Value> = serde_json::from_value(written).unwrap();
+            assert_eq!(read.exit_code(), ExitCode::EnvironmentError, "{code}");
+            // The same code without a source of kind ledger is a refusal, exit code 1.
+            let input = Outcome::<Value>::of_report(coded(code, reason)).unwrap();
+            assert_eq!(input.exit_code(), ExitCode::InputError, "{code}");
+        }
+        // A report that mixes a line of the ledger with a refusal of the input tells no outcome.
+        let mixed = on_a_ledger_line(&coded("event_schema", Reason::Type))
+            .errors()
+            .chain(refusal().errors())
+            .cloned()
+            .collect::<Vec<_>>();
+        let mixed = ErrorReport::from_errors(mixed).unwrap();
+        assert_eq!(Outcome::<Value>::of_report(mixed), None);
+        // A failure of the engine on a line of the ledger stays a failure.
+        let failed = Outcome::<Value>::of_report(on_a_ledger_line(&failure())).unwrap();
+        assert_eq!(failed.exit_code(), ExitCode::InternalError);
     }
 
     #[test]

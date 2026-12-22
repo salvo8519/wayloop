@@ -6,7 +6,7 @@
       "file": "commands/steps/v1.json",
       "introduced_in": "unreleased",
       "output_file": "commands/steps/v1.output.json",
-      "output_sha256": "9f2497c93a580655eebebe2ff57d6aeae177bf34d64be370b226af9955eb9359",
+      "output_sha256": "7c9f3d8b7c1ac5549a701cb91665461860d6df8eb6fa09226a108f9e8ee239c9",
       "sha256": "3081f1120d806d54580a1905d7c804e84cda54dc8dd8f294d3b12f27921936a2"
     }
   }

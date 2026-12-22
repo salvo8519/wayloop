@@ -430,7 +430,7 @@ pub fn create<S: Storage>(
     let mut chain = Chain::new(schemas);
     chain
         .segment(&layout::common_dir_path(&target), line.as_bytes(), true)
-        .map_err(|stopped| Failure::Refused(Box::new(stopped.report().clone())))?;
+        .map_err(|stopped| Failure::refused(stopped.drafted()))?;
     replace(storage, &target, line.as_bytes())?;
     Ok(Created::Created)
 }

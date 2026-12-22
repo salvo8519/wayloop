@@ -493,7 +493,7 @@
       }
     }
   ],
-  "description": "The result of one command (ADR 0009 C1): its `data` when it succeeded (exit code 0), or the `error` report when its input was refused (exit code 1), the channel was not used as documented (code `usage`, exit code 2), the input could not be read (code `input_unreadable`, exit code 3) or the engine failed to compute it (exit code 5); what the engine reports beside the result; and how the result was produced. A failure is told apart from a refusal by the reason `internal` of its errors. Exactly one of `data` and `error` is given; the schema checks only that `error` is given when `data` is absent.",
+  "description": "The result of one command (ADR 0009 C1): its `data` when it succeeded (exit code 0), or the `error` report when its input was refused (exit code 1), the channel was not used as documented (code `usage`, exit code 2), the environment stopped it (exit code 3: every error has a code of the table of the environment, `input_unreadable`, `ledger_missing`, `ledger_locked`, `storage_failed` or `clock_behind`, or a `source` of kind `ledger`, a line of a ledger its loader refused) or the engine failed to compute it (exit code 5); what the engine reports beside the result; and how the result was produced. A failure is told apart from a refusal by the reason `internal` of its errors. Exactly one of `data` and `error` is given; the schema checks only that `error` is given when `data` is absent.",
   "properties": {
     "command": {
       "description": "Identifier of the command.",

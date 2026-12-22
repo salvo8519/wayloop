@@ -908,3 +908,31 @@ fn r21_a_refused_input_appends_the_events_it_records_with_its_refusal() {
     assert_eq!(caused_by(&memory, 41), 1);
     assert!(valid_chain(&memory));
 }
+
+#[test]
+fn a_genesis_the_verifier_refuses_is_a_failure_of_the_engine_and_writes_nothing() {
+    // #500, second contract audit: the genesis events are drafted by the engine; when its own
+    // verifier refuses them before the write, no ledger exists, so the refusal is a failure of
+    // the engine (exit code 5) that names the first code, never an error of the ledger (3).
+    let mut genesis = object(events(&valid()).remove(0));
+    for name in ["seq", "prev_hash", "hash"] {
+        genesis.remove(name);
+    }
+    genesis["payload"]
+        .as_object_mut()
+        .unwrap()
+        .insert("note".to_owned(), json!("x"));
+    let memory = Memory::new();
+    let failure = create(&memory, schemas(), vec![genesis], Duration::ZERO).unwrap_err();
+    let report = failure.report();
+    assert_eq!(codes(&report), [("internal_error", Reason::Internal)]);
+    assert!(
+        report.first().message().contains("event_schema"),
+        "{report}"
+    );
+    assert_eq!(report.first().location(), None);
+    let accepted = wayloop_core::usage_error("init", "A stand-in for a run.");
+    let envelope = wayloop_core::not_applied(&accepted, report);
+    assert_eq!(envelope.exit_code().code(), 5);
+    assert_eq!(ledger_files(&memory).len(), 0);
+}

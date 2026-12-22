@@ -16,11 +16,12 @@ use wayloop_core::canonical::canonical_json;
 use wayloop_core::ledger::encode::{Last, event_hash, finish, genesis_prev_hash, integer_errors};
 use wayloop_core::ledger::verify::{Chain, EventSchemas, Stopped, TornTail};
 use wayloop_core::ledger::{
-    EVENT_KIND_UNKNOWN, EVENT_SCHEMA, EVENT_TOO_LARGE, EVENT_VERSION_UNKNOWN, FORMAT_VERSION,
-    LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS, LEDGER_HASH_MISMATCH,
-    LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LINE_LIMIT_BYTES,
+    BROKEN_CHAIN, EVENT_KIND_UNKNOWN, EVENT_SCHEMA, EVENT_TOO_LARGE, EVENT_VERSION_UNKNOWN,
+    FORMAT_VERSION, LEDGER_CHAIN_BROKEN, LEDGER_FORMAT_UNKNOWN, LEDGER_GENESIS,
+    LEDGER_HASH_MISMATCH, LEDGER_LINE_MALFORMED, LEDGER_SEQUENCE_GAP, LINE_LIMIT_BYTES,
+    UNSUPPORTED,
 };
-use wayloop_core::{Error, Reason, Source};
+use wayloop_core::{Envelope, Error, ErrorReport, Reason, Source};
 use wayloop_schemas::event::Seq;
 use wayloop_schemas::event::kinds::LINE_LIMIT_MIN_BYTES;
 use wayloop_schemas::event::values::ByteLimit;
@@ -964,4 +965,84 @@ fn ac17_a_line_with_a_broken_code_and_an_unknown_kind_is_broken() {
     );
     assert_eq!(verified.integrity(), Integrity::Broken);
     assert!(verified.chain().refuses_appends());
+}
+
+#[test]
+fn every_refusal_of_the_loader_is_located_in_the_ledger_and_exits_with_code_3() {
+    // SPEC-0004 R23, R40 class 7 (#500, decided by the maintainer on 2026-12-22): every error of
+    // every code of `BROKEN_CHAIN` and `UNSUPPORTED`, and `event_schema`, reported by the loader
+    // of a real ledger has a source of kind ledger and exits with code 3, also once its envelope
+    // is written and read back; the same errors without that source exit with code 1.
+    let first: Value = serde_json::from_str(ledger(vec![genesis()]).trim_end()).unwrap();
+    let previous = first["hash"].as_str().unwrap();
+    let after_genesis = |event: Map<String, Value>, seq: u64, prev: &str| {
+        ledger(vec![genesis()]) + &stored_line(event, seq, prev)
+    };
+    let mut later = renewal(AT);
+    later.insert("schema_version".to_owned(), 99.into());
+    let raised = event(
+        "min_engine_version_raised",
+        AT,
+        &json!({"min_engine_version": "0.3.0", "kind": "future_kind", "schema_version": 1}),
+    );
+    let ledgers = [
+        "{not json}\n".to_owned(),
+        ledger(vec![genesis(), renewal(AT)]).replacen(r#""issue":12"#, r#""issue":13"#, 1),
+        after_genesis(renewal(AT), 2, previous),
+        after_genesis(renewal(AT), 1, &"0".repeat(64)),
+        ledger(vec![renewal(AT)]),
+        after_genesis(renewal("2027-01-15T08:00:00Z"), 1, previous),
+        ledger(vec![genesis_with(|payload| {
+            payload.insert("format_version".to_owned(), json!(2));
+        })]),
+        ledger(vec![
+            genesis(),
+            raised,
+            event("future_kind", AT, &json!({})),
+        ]),
+        ledger(vec![genesis(), later]),
+        after_genesis(
+            event("lease_renewed", AT, &json!({"note": "x"})),
+            1,
+            previous,
+        ),
+    ];
+    let accepted = wayloop_core::usage_error("init", "A stand-in for the envelope of a run.");
+    let mut seen = Vec::new();
+    for text in &ledgers {
+        let verified = verify(&segment(), text.as_bytes());
+        let report = verified.stopped().unwrap().report().clone();
+        assert!(verified.stopped().unwrap().integrity().is_some(), "{text}");
+        for error in report.errors() {
+            let located = matches!(error.location(), Some(Source::Ledger { .. }));
+            assert!(located, "{error:?}");
+        }
+        let loaded = wayloop_core::not_applied(&accepted, report.clone());
+        assert_eq!(loaded.exit_code().code(), 3, "{text}");
+        assert_eq!(loaded.outcome().report(), Some(&report));
+        let written = serde_json::to_value(&loaded).unwrap();
+        let read: Envelope<Value> = serde_json::from_value(written).unwrap();
+        assert_eq!(read.exit_code().code(), 3, "{text}");
+        let unlocated = report.errors().map(|error| {
+            let mut error = serde_json::to_value(error).unwrap();
+            error.as_object_mut().unwrap().remove("source");
+            serde_json::from_value::<Error>(error).unwrap()
+        });
+        let input = ErrorReport::from_errors(unlocated).unwrap();
+        let input = wayloop_core::not_applied(&accepted, input);
+        assert_eq!(input.exit_code().code(), 1, "{text}");
+        seen.extend(report.errors().map(|error| error.code().id().to_owned()));
+    }
+    let schema = EVENT_SCHEMA;
+    let listed = BROKEN_CHAIN
+        .iter()
+        .map(|code| code.code())
+        .chain(UNSUPPORTED)
+        .chain([&schema]);
+    for code in listed {
+        assert!(
+            seen.iter().any(|id| id == code.id()),
+            "{code} is not covered"
+        );
+    }
 }

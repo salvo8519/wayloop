@@ -202,23 +202,34 @@ fn without_a_person_or_a_handle_or_a_repository_init_changes_nothing() {
     assert!(!plain.root().join("plan").exists());
 }
 
+/// The first line of a ledger whose genesis event declares a format version this engine does
+/// not know: the ledger is unsupported (SPEC-0003 R23).
+const UNSUPPORTED_LEDGER: &str =
+    "{\"kind\":\"ledger_created\",\"schema_version\":1,\"payload\":{\"format_version\":2}}\n";
+
 #[test]
-fn a_broken_ledger_is_reported_with_its_code_and_nothing_is_written() {
+fn a_broken_or_unsupported_ledger_is_reported_with_its_code_and_nothing_is_written() {
     // #5, decided by the maintainer on 2026-12-22: the ledger is loaded before anything is
-    // written.
-    let project = repository("cli-init-broken");
-    let ledger = project.root().join(".git/wayloop/ledger");
-    fs::create_dir_all(&ledger).unwrap();
-    fs::write(ledger.join("000000000000.jsonl"), "{not json}\n").unwrap();
-    let world = person(project.root().to_path_buf());
-    let (envelope, code) = init(&world, &["--run-by", "@maintainer"]);
-    assert_eq!(
-        envelope["error"]["code"], "ledger_line_malformed",
-        "{envelope}"
-    );
-    // Exit code 1 until #500 gives the codes of a broken ledger exit code 3.
-    assert_eq!(code, ExitCode::from(1));
-    assert!(!project.root().join("plan").exists());
+    // written; every code its loader reports exits with code 3 (SPEC-0004 R40 class 7; #500,
+    // decided by the maintainer on 2026-12-22).
+    for (name, line, expected) in [
+        ("cli-init-broken", "{not json}\n", "ledger_line_malformed"),
+        (
+            "cli-init-unsupported",
+            UNSUPPORTED_LEDGER,
+            "ledger_format_unknown",
+        ),
+    ] {
+        let project = repository(name);
+        let ledger = project.root().join(".git/wayloop/ledger");
+        fs::create_dir_all(&ledger).unwrap();
+        fs::write(ledger.join("000000000000.jsonl"), line).unwrap();
+        let world = person(project.root().to_path_buf());
+        let (envelope, code) = init(&world, &["--run-by", "@maintainer"]);
+        assert_eq!(envelope["error"]["code"], expected, "{envelope}");
+        assert_eq!(code, ExitCode::from(3), "{envelope}");
+        assert!(!project.root().join("plan").exists());
+    }
 }
 
 #[test]

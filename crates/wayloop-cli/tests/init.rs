@@ -2,7 +2,8 @@
 //! repository, refused for a channel that is not a person's, and, on Linux, run by a person at
 //! a pseudo-terminal given by `script` of util-linux: the structure and the ledger created, then
 //! `wayloop validate` exits with 0, a second run changes nothing, and read-only mode set by
-//! `--set channel.read_only=true` refuses it (T4-Q1, the first command that changes something).
+//! `--set channel.read_only=true` refuses it (T4-Q1, the first command that changes something),
+//! and a broken ledger stops it with exit code 3 (#500).
 // A test stops at the line that failed.
 #![allow(
     clippy::unwrap_used,
@@ -159,4 +160,19 @@ fn an_empty_repository_gets_the_guide_and_once_filled_a_project_that_validates()
     assert_eq!(created["data"]["changes"].as_array().unwrap().len(), 10);
     let (validated, code) = wayloop(&project, &["validate"]);
     assert_eq!(code, 0, "{validated}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_broken_ledger_stops_init_with_exit_code_3_and_nothing_is_written() {
+    // SPEC-0004 R40 class 7, end to end (#500, decided by the maintainer on 2026-12-22): a code
+    // the loader of the ledger reports exits with code 3.
+    let project = repository("bin-init-broken-ledger");
+    let ledger = project.root().join(".git/wayloop/ledger");
+    std::fs::create_dir_all(&ledger).unwrap();
+    std::fs::write(ledger.join("000000000000.jsonl"), "{not json}\n").unwrap();
+    let (envelope, code) = at_a_terminal(&project, &["init", "--run-by", "@maintainer"]);
+    assert_eq!(code, 3, "{envelope}");
+    assert_eq!(envelope["error"]["code"], "ledger_line_malformed");
+    assert!(!project.root().join("plan").exists());
 }

@@ -145,16 +145,7 @@ impl<'s> Loader<'s> {
         let checked = self
             .loaded
             .check(&layout::common_dir_path(&path), lines, Line::new(self.line))
-            .map_err(|stopped| {
-                let first = stopped.report().first();
-                Failure::refused(Error::internal(format!(
-                    "The engine drafted an event that a reader of the ledger refuses: {} at {}: \
-                     {}",
-                    first.code().id(),
-                    first.pointer().as_str(),
-                    first.message()
-                )))
-            })?;
+            .map_err(|stopped| Failure::refused(stopped.drafted()))?;
         Ok((path, checked))
     }
 
