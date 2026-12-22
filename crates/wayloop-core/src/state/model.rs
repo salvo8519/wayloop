@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::Seq;
-use wayloop_schemas::event::checklist::AgentIdentity;
+use wayloop_schemas::event::checklist::{AgentIdentity, ItemTarget};
 use wayloop_schemas::event::kinds::CheckConclusion;
 use wayloop_schemas::event::machine::{PlanItem, PolicyRules, Settings, Sprint};
 use wayloop_schemas::event::values::Lens;
@@ -174,6 +174,9 @@ pub struct Dispatch {
     pub lens: Option<Lens>,
     /// Its session.
     pub session: Option<SessionId>,
+    /// Its agent `(executor, holder)`: the verifier it names, or its executor and the holder of
+    /// its session (R49, R81), which the checklist events of its result name as `by` (R92).
+    pub agent: Option<AgentIdentity>,
 }
 
 /// Where an issue is in its cycle, with the data each stage may hold (plan rule 3): a checkout
@@ -418,9 +421,10 @@ pub struct Issue {
     pub pull_request_pass_completed: bool,
     /// `checklist`, at the position of the number of each identifier, `C<k>` at `k - 1`.
     pub items: Vec<ItemView>,
-    /// The check that each `command` item of the checklist names, at the position of its item
-    /// (R87).
-    pub item_checks: Vec<Option<ToolName>>,
+    /// The target of each item of the checklist, at the position of its item: the check of a
+    /// `command` item (R87), the `covers` of a `test` item and the target of a `requirement`
+    /// item, which the coverage of the task reads (R24, R97).
+    pub item_targets: Vec<ItemTarget>,
     /// The items refuted by the result being applied, by position, until its `step_completed`
     /// returns the issue (I52).
     pub refuted: BTreeSet<usize>,
@@ -491,7 +495,7 @@ impl Default for Issue {
             pull_request_step_completed: false,
             pull_request_pass_completed: false,
             items: Vec::new(),
-            item_checks: Vec::new(),
+            item_targets: Vec::new(),
             refuted: BTreeSet::new(),
             items_due: BTreeSet::new(),
             cancelled_dispatches: BTreeMap::new(),

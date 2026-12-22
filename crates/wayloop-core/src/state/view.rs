@@ -419,6 +419,10 @@ pub struct ChecklistPart {
     pub declared: Vec<Declared>,
     /// What it does to the items already declared: positions in [`IssueView::items`].
     pub answers: Vec<(usize, Answer)>,
+    /// An entry has a form that the rules of section Checklists refuse and that the facts above
+    /// do not hold: evidence of a form other than that of the kind of its item, or declared
+    /// items that would bring the items agents declared above `ISSUE_ITEMS_MAX` (R92).
+    pub malformed: bool,
 }
 
 /// A question raised by an agent (I27) or opened by the engine.
@@ -593,6 +597,7 @@ impl InputView {
             checklist: ChecklistPart {
                 declared: Vec::new(),
                 answers: Vec::new(),
+                malformed: false,
             },
             question: None,
             gate: None,
@@ -812,12 +817,33 @@ pub fn project_input(
             reserve_at_limit(state, issue, t),
         )
     });
-    super::results::project(input, issue, &mut out);
+    super::results::project(state, input, issue, &mut out);
     out
 }
 
+/// The coverage of a task (R24, R97): its coverage units, the requirements it cites, and those
+/// of them that have a planned unit, each as its text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Coverage {
+    /// The planned units `<spec>/R<k>/AC<k>` of the requirements the task cites.
+    pub units: BTreeSet<String>,
+    /// The requirements `<spec>/R<k>` the task cites.
+    pub requirements: BTreeSet<String>,
+    /// The requirements among them that have a planned unit.
+    pub with_units: BTreeSet<String>,
+}
+
+impl Coverage {
+    /// The cited requirements without acceptance criteria, and so without a coverage unit, in
+    /// code point order (R24).
+    pub fn bare(&self) -> impl Iterator<Item = &String> {
+        self.requirements.difference(&self.with_units)
+    }
+}
+
 pub(super) use projection::{
-    entry_checklist_missing, lane_occupied, lanes, occupies_lane, reserve_at_limit, tiers, view_of,
+    coverage, entry_checklist_missing, lane_occupied, lanes, occupies_lane, reserve_at_limit,
+    tiers, view_of,
 };
 
 /// The computations of the projection.
@@ -1022,22 +1048,38 @@ mod projection {
             })
     }
 
-    /// Whether a coverage unit of a requirement the task cites is planned (I46, R73): a planned
-    /// unit `<spec>/R<k>/AC<k>` of a cited specification, of a cited requirement when the task
-    /// names any.
+    /// Whether a coverage unit of a requirement the task cites is planned (I46, R73).
     fn has_coverage_unit(state: &State, task: &PlanItem) -> bool {
-        task.specification.iter().flatten().any(|cited| {
-            let Some(units) = state.plan.units.get(&cited.spec) else {
-                return false;
-            };
-            if cited.requirements.is_empty() {
-                return !units.is_empty();
+        !coverage(state, task).units.is_empty()
+    }
+
+    /// The coverage of `task` (R24, R97, I46, R73): the planned units `<spec>/R<k>/AC<k>` of
+    /// the requirements it cites, every unit of a cited specification that names no
+    /// requirement; the requirements `<spec>/R<k>` it cites, and those of the units of a
+    /// specification cited whole; and among them those without a planned unit, the
+    /// requirements without acceptance criteria. Linear in the units of the cited
+    /// specifications: each unit is read once.
+    pub(in super::super) fn coverage(state: &State, task: &PlanItem) -> super::Coverage {
+        let mut out = super::Coverage::default();
+        for cited in task.specification.iter().flatten() {
+            let spec = cited.spec.as_str();
+            let explicit: BTreeSet<String> = cited
+                .requirements
+                .iter()
+                .map(|r| format!("{spec}/{}", r.as_str()))
+                .collect();
+            let planned = state.plan.units.get(&cited.spec);
+            for unit in planned.into_iter().flatten() {
+                let requirement = unit.rsplit_once('/').map_or(unit.as_str(), |(r, _)| r);
+                if explicit.is_empty() || explicit.contains(requirement) {
+                    out.units.insert(unit.clone());
+                    out.requirements.insert(requirement.to_owned());
+                    out.with_units.insert(requirement.to_owned());
+                }
             }
-            cited.requirements.iter().any(|r| {
-                let prefix = format!("{}/{}/", cited.spec.as_str(), r.as_str());
-                units.iter().any(|u| u.starts_with(&prefix))
-            })
-        })
+            out.requirements.extend(explicit);
+        }
+        out
     }
 
     /// Where the counters of the issue stand against the recorded limits; at their limit while

@@ -807,6 +807,46 @@ impl Transition {
         out
     }
 
+    /// The issue state that the column To of the row reaches for `input` taken as `on` in
+    /// `source`, read on the views before the row: the state of the first target whose clause
+    /// holds, otherwise its one other target, the source for [`Target::Same`]; none for a target
+    /// that the effects of the row compute (I32, I52, I53) or of another machine.
+    #[must_use]
+    pub fn reached(
+        &self,
+        source: Source,
+        on: InputKind,
+        issue: &IssueView,
+        input: &InputView,
+    ) -> Option<IssueState> {
+        let Source::Issue(from) = source else {
+            return None;
+        };
+        let when = self.to.iter().find_map(|t| match t {
+            Target::When(clause, state) if clause.holds(source, on, issue, input) => Some(*state),
+            Target::When(..)
+            | Target::Same
+            | Target::Issue(_)
+            | Target::RefutedStep
+            | Target::HoldsTarget
+            | Target::SelectedRow
+            | Target::Session(_)
+            | Target::Gate(_) => None,
+        });
+        when.or_else(|| {
+            self.to.iter().find_map(|t| match t {
+                Target::Issue(state) => Some(*state),
+                Target::Same => Some(from),
+                Target::When(..)
+                | Target::RefutedStep
+                | Target::HoldsTarget
+                | Target::SelectedRow
+                | Target::Session(_)
+                | Target::Gate(_) => None,
+            })
+        })
+    }
+
     /// Whether the effects of the row count an attempt for `input` taken as `on` in `source`:
     /// [`Effect::AttemptPlusOne`], at its top or under the clauses and inputs that hold.
     #[must_use]
@@ -1943,7 +1983,12 @@ pub const TRANSITIONS: &[Transition] = &[
         input: &[InputKind::StepResult(ResultOutcome::QuestionRaised)],
         prefix: Prefix::ExecutorResult,
         selectors: &[Select::Is(Sel::DispatchIsOpen)],
+        // `result_schema` first: the one rule for every result (R23; #48, decided by the
+        // maintainer on 2026-12-21 for I5), read for I27 on 2026-12-22 (#48, pending the
+        // maintainer's confirmation), so that a question that fails the frame of its result
+        // (R95) is rejected with `result_schema` alone.
         guards: &[
+            Guard::Check(G::ResultSchemaValid),
             Guard::Check(G::QuestionValid),
             Guard::Check(G::QuestionAboveThreshold),
             Guard::Check(G::QuestionWithinLimit),

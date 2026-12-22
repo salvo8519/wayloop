@@ -15,7 +15,9 @@ use wayloop_schemas::event::checklist::ConfirmationSource;
 use wayloop_schemas::state::{CyclePhase, EvidenceKind, IssueState};
 
 use super::transitions::TransitionId;
-use super::view::{Answer, InputView, IssueView, ItemState, ItemView};
+use std::collections::BTreeSet;
+
+use super::view::{Answer, Declared, InputView, IssueView, ItemState, ItemView};
 
 /// Who checks the items of a cycle phase (table Cycle phases, column Items checked by).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,7 +156,7 @@ pub(crate) fn checks_phase(step: IssueStep, phase: CyclePhase) -> bool {
 /// Whether the result of `step` may declare an item of `phase` (section Checklists, Sources of
 /// the items): its own phase, and for `checklist` also `development`; the agents of `review`
 /// declare none.
-fn declares(step: IssueStep, phase: CyclePhase) -> bool {
+pub(crate) fn declares(step: IssueStep, phase: CyclePhase) -> bool {
     checks_phase(step, phase) || (step == IssueStep::Checklist && phase == CyclePhase::Development)
 }
 
@@ -167,38 +169,80 @@ const fn checked_when_declared(phase: CyclePhase) -> bool {
     )
 }
 
-/// R68, R69, R70: every item the result declares, checks or confirms is one that section
-/// Checklists admits. A declared item is of a phase its step declares, with a target the task or
-/// the policy admits; it is checked in the same result only by a step that checks its phase, and
-/// is checked at once when it is of `exploration` or `analysis_and_planning`; a checked item is
-/// open and of a phase whose items the step checks; a confirmed item is due at the dispatch of
-/// `review` (`items_due`). The refutations are admitted by [`refutations_admitted`] (R71), the
-/// guard of I52, the one row that takes a result that refutes.
+/// Why section Checklists does not admit a declared item (R68, R92), in the order of the rules:
+/// the reason of its `checklist_item_invalid` follows from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeclaredDefect {
+    /// Of a phase its step does not declare (`enum`).
+    Phase,
+    /// Of `exploration` or `analysis_and_planning`, declared without its check (`missing`).
+    Unchecked,
+    /// Checked in the result, of a phase whose items the step does not check (`conflict`).
+    CheckedOutOfPhase,
+    /// A target, or a unit of `covers`, that the task or the policy does not admit
+    /// (`requires`).
+    Target,
+}
+
+/// The first rule of section Checklists that the item `item`, declared by a result of `step`,
+/// breaks; none when it is admitted. The one reading of a declared item, which the guard of R68
+/// and the errors of its rejection share.
+#[must_use]
+pub fn declared_defect(step: IssueStep, item: &Declared) -> Option<DeclaredDefect> {
+    if !declares(step, item.phase) {
+        Some(DeclaredDefect::Phase)
+    } else if !item.checked && checked_when_declared(item.phase) {
+        Some(DeclaredDefect::Unchecked)
+    } else if item.checked && !checks_phase(step, item.phase) {
+        Some(DeclaredDefect::CheckedOutOfPhase)
+    } else if !item.target_admitted {
+        Some(DeclaredDefect::Target)
+    } else {
+        None
+    }
+}
+
+/// Whether section Checklists lets a result of `step` give `answer` to the item at `at`: a
+/// checked item is open and of a phase whose items the step checks; a confirmed item is due at
+/// the dispatch of `review` (`items_due`); a refutation is admitted by [`refutations_admitted`]
+/// (R71), the guard of I52, the one row that takes a result that refutes. The one reading of an
+/// answer, which the guard of R68 and the errors of its rejection share.
+#[must_use]
+pub fn answer_admitted(
+    items: &[ItemView],
+    items_due: &BTreeSet<usize>,
+    step: IssueStep,
+    at: usize,
+    answer: Answer,
+) -> bool {
+    let Some(item) = items.get(at) else {
+        return false;
+    };
+    match answer {
+        Answer::Check => item.state == ItemState::Open && checks_phase(step, item.phase),
+        Answer::Confirm => step == IssueStep::Review && items_due.contains(&at),
+        Answer::Refute => true,
+    }
+}
+
+/// R68, R69, R70, R92: every item the result declares, checks or confirms is one that section
+/// Checklists admits ([`declared_defect`], [`answer_admitted`]), and no entry has a form that
+/// the rules refuse (`malformed`).
 #[must_use]
 pub fn items_admitted(issue: &IssueView, input: &InputView) -> bool {
+    let part = &input.checklist;
     let Some(step) = input.step else {
-        return input.checklist.declared.is_empty() && input.checklist.answers.is_empty();
+        return part.declared.is_empty() && part.answers.is_empty() && !part.malformed;
     };
-    let declared = input.checklist.declared.iter().all(|item| {
-        declares(step, item.phase)
-            && item.target_admitted
-            && if item.checked {
-                checks_phase(step, item.phase)
-            } else {
-                !checked_when_declared(item.phase)
-            }
-    });
-    let answered = input.checklist.answers.iter().all(|(at, answer)| {
-        let Some(item) = issue.items.get(*at) else {
-            return false;
-        };
-        match answer {
-            Answer::Check => item.state == ItemState::Open && checks_phase(step, item.phase),
-            Answer::Confirm => step == IssueStep::Review && issue.items_due.contains(at),
-            Answer::Refute => true,
-        }
-    });
-    declared && answered
+    !part.malformed
+        && part
+            .declared
+            .iter()
+            .all(|item| declared_defect(step, item).is_none())
+        && part
+            .answers
+            .iter()
+            .all(|(at, answer)| answer_admitted(&issue.items, &issue.items_due, step, *at, *answer))
 }
 
 /// R70: a result of a dispatch of `review` answers every item of `items_due` with `confirmed`

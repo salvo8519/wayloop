@@ -30,6 +30,7 @@ use wayloop_schemas::value::{ActorId, IssueNumber};
 
 use super::super::apply::apply;
 use super::super::config::LimitKey;
+use super::super::decide::tests::reports::at_step;
 use super::super::decide::tests::steps::at_review;
 use super::super::decide::tests::{
     ISSUE, Ledger, SESSION_A, SESSION_B, at, at_counter_review, claim, command, configuration,
@@ -69,6 +70,7 @@ struct Seed {
 
 /// The seeds of the search.
 fn seeds() -> Vec<Seed> {
+    use wayloop_schemas::state::RiskTier;
     let mut released = ready();
     let first = claim(&mut released, SESSION_A);
     for event in decide(&released.state, &first, &at()).events {
@@ -78,9 +80,24 @@ fn seeds() -> Vec<Seed> {
     release(&mut released);
     released.session(SESSION_B, "agent-2", "codex");
     // An issue at `review` whose task lost its coverage units after the claim (I46, AC103).
-    let mut without_units = at_review(wayloop_schemas::state::RiskTier::Substantial, &[]);
+    let mut without_units = at_review(RiskTier::Substantial, &[]);
     without_units.state.plan.units.clear();
     vec![
+        // An issue at `reanalysis`, `checklist` and `build` with no dispatch, so that the results
+        // of I6, I8 and I9 are within the depth of the search; first, since a state is expanded
+        // once, from the first seed that reaches it.
+        Seed {
+            ledger: at_step(IssueStep::Reanalysis, RiskTier::Substantial, &[]),
+            session: SESSION_A,
+        },
+        Seed {
+            ledger: at_step(IssueStep::Checklist, RiskTier::Substantial, &[]),
+            session: SESSION_A,
+        },
+        Seed {
+            ledger: at_step(IssueStep::Build, RiskTier::Substantial, &[]),
+            session: SESSION_A,
+        },
         Seed {
             ledger: ready(),
             session: SESSION_A,
@@ -116,7 +133,7 @@ fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input>
         return None;
     };
     if kind.class() == Some(InputClass::Result) {
-        return realise_result(ledger, view);
+        return realise_result(ledger, *kind, view);
     }
     let InputKind::Input(name) = kind else {
         return None;
@@ -159,11 +176,17 @@ fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input>
 
 /// The concrete result of a result action of the explorer for the open dispatch of the issue in
 /// `ledger`, for the results that the rows built so far decide: an executor failure, a result
-/// that fails its schema, and a result of `claim` that reports the names of its checkout; none
-/// for another result, whose content comes with T2e.
-fn realise_result(ledger: &Ledger, view: &super::super::view::InputView) -> Option<Input> {
+/// that fails its schema, a result of `claim` that reports the names of its checkout, and the
+/// step report of an executor step other than `verify` and `review` (I6 to I9), or a question of
+/// any step (I27); none for another result, whose rows come later (I10 to I14, I52).
+fn realise_result(
+    ledger: &Ledger,
+    kind: InputKind,
+    view: &super::super::view::InputView,
+) -> Option<Input> {
     use super::super::decide::tests::steps::{call, invalid, result_of};
     use super::super::results::Body;
+    use super::super::transitions::ResultOutcome;
     let issue = ledger.state.issues.get(&number(ISSUE))?;
     let dispatch = issue.stage.dispatch()?;
     let at = dispatch.at.clone();
@@ -175,27 +198,216 @@ fn realise_result(ledger: &Ledger, view: &super::super::view::InputView) -> Opti
     if view.input != InputName::StepResult {
         return None;
     }
+    let outcome = if let InputKind::StepResult(outcome) = kind {
+        outcome
+    } else {
+        ResultOutcome::Completed
+    };
+    let refutes = view
+        .checklist
+        .answers
+        .iter()
+        .any(|(_, a)| *a == super::super::view::Answer::Refute);
     let body = if !view.schema_valid {
         invalid()
-    } else if step == IssueStep::Claim && view.checkout_names_match {
+    } else if step == IssueStep::Claim && outcome == ResultOutcome::Completed {
+        if !view.checkout_names_match {
+            return None;
+        }
         let checkout = issue.stage.checkout()?;
         Body::Claim {
             branch: checkout.branch.clone(),
             worktree: checkout.worktree.clone(),
         }
-    } else {
+    } else if refutes
+        || (outcome == ResultOutcome::Completed
+            && (step == IssueStep::Review
+                || !super::super::results::REPORTED_STEPS.contains(&step)))
+    {
         return None;
+    } else {
+        realise_report(ledger, issue, outcome, view)?
     };
-    Some(result_of(at, view.input, body, None))
+    let carried = matches!(body, Body::Report(_)).then(|| call(step.id()));
+    Some(result_of(at, view.input, body, carried))
+}
+
+/// The step report that means the result action `view` of the explorer with `outcome`, for the
+/// open dispatch of `issue`: its context, one ruling (the model records `ruling_recorded` once),
+/// its marks, the question it raises, the objections of `counter_review`, and for a completed
+/// `checklist` the items of `development` that cover the task (R24, R97), declared unchecked.
+fn realise_report(
+    ledger: &Ledger,
+    issue: &super::super::model::Issue,
+    outcome: super::super::transitions::ResultOutcome,
+    view: &super::super::view::InputView,
+) -> Option<super::super::results::Body> {
+    use super::super::decide::tests::reports::{evidence, reported, ruling};
+    use super::super::transitions::ResultOutcome;
+    use super::super::view::Answer;
+    use serde_json::{Value, json};
+    let dispatch = issue.stage.dispatch()?;
+    let step = dispatch.step;
+    let context = if view.context_fresh {
+        dispatch.at.clone()
+    } else {
+        wayloop_schemas::hash::DispatchRef::new(wayloop_schemas::hash::Sha256::from_digest(
+            &[9; 32],
+        ))
+    };
+    let mut answers = view.checklist.answers.clone();
+    answers.sort_unstable();
+    let marks: Vec<Value> = answers
+        .iter()
+        .map(|(at, answer)| {
+            let item = format!("C{}", at + 1);
+            match answer {
+                Answer::Check => {
+                    let kind = issue.items.get(*at).map_or("file", |i| i.kind.id());
+                    json!({"item": item, "mark": "checked", "evidence": evidence(kind)})
+                }
+                Answer::Confirm => json!({"item": item, "mark": "confirmed"}),
+                Answer::Refute => json!({"item": item, "mark": "refuted", "reason": "Wrong."}),
+            }
+        })
+        .collect();
+    let mut document = json!({"marks": marks});
+    let counter_review = step == IssueStep::CounterReview;
+    let objections = counter_review.then(|| {
+        let mut objection = json!({"text": "The store is not named."});
+        if view.objections_ruled {
+            objection["ruling"] = ruling("K2");
+        }
+        json!([objection])
+    });
+    if !(counter_review && view.objections_ruled) {
+        document["rulings"] = json!([ruling("K1")]);
+    }
+    if outcome == ResultOutcome::QuestionRaised {
+        document["question"] = realise_question(ledger, view)?;
+    } else if step == IssueStep::Checklist && view.cited_requirements_listed {
+        document["declared"] = covering(ledger);
+    }
+    Some(reported(&context, outcome, &document, objections))
+}
+
+/// The question of the result action `view`: of its category, valid or not, its `redo_turns` at
+/// the threshold of R83 or below it; none when no count is below a threshold of 0.
+fn realise_question(
+    ledger: &Ledger,
+    view: &super::super::view::InputView,
+) -> Option<serde_json::Value> {
+    use super::super::decide::tests::reports::question;
+    let asked = view.question?;
+    let min = ledger
+        .state
+        .settings
+        .as_ref()?
+        .limits
+        .question_min_redo_turns
+        .get();
+    let turns = if asked.redo_turns_at_threshold {
+        min
+    } else {
+        min.checked_sub(1)?
+    };
+    let mut q = question(
+        asked.category.id(),
+        asked.category.takes_redo_turns().then_some(turns),
+    );
+    if !asked.valid {
+        q["options"] = serde_json::json!([]);
+        if let Some(q) = q.as_object_mut() {
+            q.remove("recommendation");
+        }
+    }
+    Some(q)
+}
+
+/// The items of `development` that a result of `checklist` declares, unchecked, so that the
+/// checklist covers the task (R24, R97): one `test` item covering every unit of the task, and
+/// one `requirement` item for each cited requirement without acceptance criteria.
+fn covering(ledger: &Ledger) -> serde_json::Value {
+    use serde_json::json;
+    let Some(coverage) = task_coverage(&ledger.state) else {
+        return json!([]);
+    };
+    let mut declared = Vec::new();
+    if !coverage.units.is_empty() {
+        declared.push(json!({"phase": "development", "kind": "test",
+            "test": {"file": "tests/entries.rs", "name": "records_an_entry"},
+            "covers": coverage.units}));
+    }
+    for requirement in coverage.bare() {
+        declared.push(
+            json!({"phase": "development", "kind": "requirement", "requirement": requirement}),
+        );
+    }
+    json!(declared)
+}
+
+/// The coverage of the task of the issue of the tests.
+fn task_coverage(state: &State) -> Option<super::super::view::Coverage> {
+    let id = state.plan.tasks.get(&number(ISSUE))?;
+    let task = state.plan.items.get(id)?;
+    Some(super::super::view::coverage(state, task))
+}
+
+/// The target of an item of the world as its definition gives it: a check of `verify_checks`, a
+/// path, a test covering every unit of the task, or a requirement the task cites.
+fn target_of(
+    state: &State,
+    item: &super::super::view::ItemView,
+) -> wayloop_schemas::event::checklist::ItemTarget {
+    use wayloop_schemas::state::EvidenceKind;
+    let coverage = task_coverage(state).unwrap_or_default();
+    let mut target = serde_json::json!({"phase": item.phase, "kind": item.kind});
+    let member = match item.kind {
+        EvidenceKind::Command => serde_json::json!({"check": state
+            .policy
+            .as_ref()
+            .and_then(|p| p.rules.verify_checks.items().first().cloned())}),
+        EvidenceKind::File => serde_json::json!({"path": "src/lib.rs"}),
+        EvidenceKind::Test => serde_json::json!({"test": {"file": "tests/entries.rs",
+            "name": "records_an_entry"}, "covers": coverage.units}),
+        EvidenceKind::Requirement => {
+            serde_json::json!({"requirement": coverage.requirements.first()})
+        }
+    };
+    if let (Some(target), Some(member)) = (target.as_object_mut(), member.as_object()) {
+        for (key, value) in member {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    // A state built by hand, not a contract: a task without a unit gives its tests an empty
+    // `covers`, which no definition could carry and which covers nothing.
+    serde_json::from_value(target.clone()).unwrap_or_else(|_| {
+        let mut without = target;
+        if let Some(t) = without.as_object_mut() {
+            t.insert("covers".to_owned(), serde_json::json!(["SPEC-0003/R1/AC1"]));
+        }
+        serde_json::from_value(without).unwrap_or_else(|e| panic!("{e}"))
+    })
 }
 
 /// Whether the kinds `found` are the events of the model step `expected`, in order: an event
-/// the model records once, a group the model does not hold (the artifact transitions) as any
-/// number of `artifact_status_changed`, and `executor_call_recorded` only when the input carries
-/// a call ("when carried", I28, I29), which the model does not hold.
+/// the model records once, a group the model does not hold as any number of its events (the
+/// artifact transitions as `artifact_status_changed`, the checklist events of a result as the
+/// four kinds of R92), and `executor_call_recorded` only when the input carries a call ("when
+/// carried", I28, I29), which the model does not hold.
 fn same_events(expected: &[super::step::Leaf], found: &[EventKind], call_carried: bool) -> bool {
-    let changed = <wayloop_schemas::event::machine::ArtifactStatusChanged as wayloop_schemas::event::Payload>::KIND;
-    let call = <wayloop_schemas::event::kinds::ExecutorCallRecorded as wayloop_schemas::event::Payload>::KIND;
+    use wayloop_schemas::event::Payload;
+    use wayloop_schemas::event::checklist::{
+        ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemRefuted, ChecklistItemsDefined,
+    };
+    let changed = <wayloop_schemas::event::machine::ArtifactStatusChanged as Payload>::KIND;
+    let call = <wayloop_schemas::event::kinds::ExecutorCallRecorded as Payload>::KIND;
+    let checklist = [
+        ChecklistItemsDefined::KIND,
+        ChecklistItemChecked::KIND,
+        ChecklistItemConfirmed::KIND,
+        ChecklistItemRefuted::KIND,
+    ];
     let mut rest = found;
     for leaf in expected {
         if !call_carried && leaf.event.as_ref() == Some(&call) {
@@ -209,6 +421,14 @@ fn same_events(expected: &[super::step::Leaf], found: &[EventKind], call_carried
             None if *leaf.record == Record::ArtifactTransitions => {
                 while let Some((first, tail)) = rest.split_first() {
                     if *first != changed {
+                        break;
+                    }
+                    rest = tail;
+                }
+            }
+            None if *leaf.record == Record::ChecklistEvents => {
+                while let Some((first, tail)) = rest.split_first() {
+                    if !checklist.contains(first) {
                         break;
                     }
                     rest = tail;
@@ -544,7 +764,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // distinct states expanded, the inputs compared and the refusals among them.
     assert_eq!(
         (report.states, report.checked, report.refusals),
-        (16, 104, 20)
+        (28, 196, 40)
     );
 }
 
@@ -612,6 +832,28 @@ fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
         dropped.contains("I5") && dropped.contains("I28") && dropped.contains("I29"),
         "{dropped:?}"
     );
+    for row in ["I6", "I7", "I8", "I9", "I27"] {
+        assert!(dropped.contains(row), "{row}: {dropped:?}");
+    }
+    assert!(unheld.contains("I27"), "{unheld:?}");
+    // The checklist events are a group the model does not hold event by event: dropping them is
+    // seen in the projection after `apply`, through the items that the result of `checklist`
+    // declares (I8).
+    let unlisted = failing(drops_the_checklist_events);
+    assert!(unlisted.contains("I8"), "{unlisted:?}");
+}
+
+/// `decide` with a planted defect: the checklist events of a result are not recorded.
+fn drops_the_checklist_events(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    decision
+        .events
+        .retain(|e| !e.kind.id().starts_with("checklist_item"));
+    decision
 }
 
 #[test]
@@ -710,6 +952,7 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
     let Some(limits) = ledger.state.settings.as_ref().map(|s| s.limits.clone()) else {
         return ledger;
     };
+    let (agent, targets) = agent_and_targets(&mut ledger.state, v);
     let Some(issue) = ledger.state.issues.get_mut(&number(ISSUE)) else {
         return ledger;
     };
@@ -730,6 +973,7 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
             step,
             lens: None,
             session: Some(wayloop_schemas::value::SessionId::new(SESSION_A)),
+            agent: Some(agent),
         });
     }
     for reason in &v.holds {
@@ -772,7 +1016,7 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
     });
     issue.checks = checks(&v.checks);
     issue.items = v.items.clone();
-    issue.item_checks = vec![None; v.items.len()];
+    issue.item_targets = targets;
     issue.items_due = v.items_due.clone();
     issue.pull_request_pass_completed = v.pull_request_pass_completed;
     if v.merge_gate_passed {
@@ -782,6 +1026,24 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
         ledger.state.plan.units.clear();
     }
     ledger
+}
+
+/// The agent of the dispatch of the world, met by the state as `step_started` meets it, and the
+/// targets of its items as their definitions give them.
+fn agent_and_targets(
+    state: &mut State,
+    v: &IssueView,
+) -> (
+    wayloop_schemas::event::checklist::AgentIdentity,
+    Vec<wayloop_schemas::event::checklist::ItemTarget>,
+) {
+    let agent = wayloop_schemas::event::checklist::AgentIdentity {
+        executor: wayloop_schemas::value::ExecutorName::new("claude"),
+        holder: ActorId::new("agent-1"),
+    };
+    let _known = state.agent_of(&agent);
+    let targets = v.items.iter().map(|item| target_of(state, item)).collect();
+    (agent, targets)
 }
 
 /// The pull request of the world, recorded or kept, and every head the world names, met by the
@@ -1032,12 +1294,13 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         ),
         // Measured on 2026-12-20: 34.5 seconds in a release build at depth 8, 74.6 at depth 9;
         // on 2026-12-21, with the later seeds at depth 4 and the results of T6b: 36 seconds; with
-        // the verification reserve bounded to one pass (review of T6b, B1): 46.6 seconds.
+        // the verification reserve bounded to one pass (review of T6b, B1): 46.6 seconds; on
+        // 2026-12-22, with the step reports of I6 to I9 and I27: 77.9 seconds.
         (
             32,
             173_912,
             173_912,
-            1_801_920,
+            1_820_992,
             244_968,
             76_072,
             "{}".to_owned()

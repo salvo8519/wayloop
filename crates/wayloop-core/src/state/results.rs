@@ -1,24 +1,23 @@
 //! What a result carries, as the runtime gives it to `decide` (SPEC-0002 section Input classes,
 //! R21, R23; SPEC-0003 R21; task T6b), and the facts of the view of an input that it gives.
 //!
-//! The schemas of the results of the executor steps belong to SPEC-0008, and the parts of the
-//! results that SPEC-0002 has not yet given a form (the checklist part, the rulings, the outcomes
-//! of the items of `verify`) come with task T2e (plan, Contract changes). Until then the slice
-//! drives the core with the types of this module, which are not contracts: a result is either the
-//! failure of its executor, a result that does not validate against the schema of its step (the
-//! errors of the schema interpreter, R23, second counter-review B7), or a result whose content
-//! this task decides. A result of another content is not representable yet, so no row decides it
-//! by a guess.
+//! A result is the failure of its executor, a result that does not validate against the schema
+//! of its step (the errors of the schema interpreter, R23, second counter-review B7), the result
+//! of `claim` (I5), or the result of an executor step other than `verify`: its outcome and its
+//! step report, with the objections of `counter_review` (R92 to R95, the contracts of
+//! `wayloop-schemas`, read by [`report`](super::report)). The result of `verify` comes with the
+//! rows I10 and I11.
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::kinds::ExecutorCallRecorded;
 use wayloop_schemas::event::machine::{ExecutorError, InputName};
 use wayloop_schemas::event::values::StoredFile;
+use wayloop_schemas::result::{Objection, StepReport};
 use wayloop_schemas::value::ToolName;
 
 use super::codes;
 use super::decide::Input;
-use super::model::Issue;
+use super::model::{Issue, State};
 use super::transitions::{InputKind, ResultOutcome};
 use super::view::InputView;
 use crate::{Code, Error, ErrorReport, Pointer, Reason};
@@ -61,18 +60,45 @@ pub enum Body {
         /// The worktree it reports.
         worktree: ToolName,
     },
+    /// A result of an executor step other than `verify`, valid against the schema of its step
+    /// (I6 to I9, I27): its outcome, from the frame of the result, and its document.
+    Report(Box<Reported>),
+}
+
+/// The result of an executor step other than `verify` (R92 to R95; #426, decided by the
+/// maintainer on 2026-12-21, Q73): the outcome its frame carries, the step report at its root,
+/// and for `counter_review` its objections (R24).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reported {
+    /// The outcome of the `step_result`.
+    pub outcome: ResultOutcome,
+    /// The step report: context, rulings, checklist part and question.
+    pub report: StepReport,
+    /// The objections of a result of `counter_review`, each with its ruling; none for the
+    /// result of any other step, whose schema has no such member.
+    pub objections: Option<Vec<Objection>>,
 }
 
 impl Body {
     /// The outcome a `step_result` reports; an invalid result reports none that can be read, and
     /// is taken as `completed`, the outcome its rows check the schema of.
     #[must_use]
-    pub const fn outcome(&self) -> ResultOutcome {
+    pub fn outcome(&self) -> ResultOutcome {
         match self {
             Self::Failure(_) | Self::Invalid(_) | Self::Claim { .. } => ResultOutcome::Completed,
+            Self::Report(reported) => reported.outcome,
         }
     }
 }
+
+/// The steps whose result is a step report (R92 to R95): the executor steps other than `verify`.
+pub const REPORTED_STEPS: [IssueStep; 5] = [
+    IssueStep::Reanalysis,
+    IssueStep::CounterReview,
+    IssueStep::Checklist,
+    IssueStep::Build,
+    IssueStep::Review,
+];
 
 /// The defect of the form of a result that the runtime built: its name and its content disagree,
 /// or a content that is no failure has no stored output (R4). The runtime builds the input, so
@@ -96,24 +122,81 @@ pub fn shape_defect(name: InputName, carried: &Carried) -> Option<&'static str> 
     }
 }
 
-/// Whether a result carries an executor call that its step does not have: a result of `claim`,
-/// which is not an executor step (I5). It fails the schema of its step, at `/call` (R23; #48,
-/// reading confirmed by the orchestrator on 2026-12-21). An executor failure is decided by I28
-/// and I29.
+/// The defect of the form of a result that the runtime read against the schema of `step`, the
+/// step of the open dispatch it answers: a result of `claim` at another step, a completed step
+/// report at a step whose result is not one, or objections given exactly when the step is not
+/// `counter_review`. The runtime chose the type by the step, so this is a defect of the runtime,
+/// refused as an internal error like [`shape_defect`]; a step report with the outcome
+/// `question_raised` at a step that takes none is a result of a kind its step does not accept
+/// (`result_kind_mismatch`, R18), not a defect.
 #[must_use]
-pub fn call_not_allowed(name: InputName, carried: &Carried, step: Option<IssueStep>) -> bool {
-    step == Some(IssueStep::Claim) && name != InputName::ExecutorFailure && carried.call.is_some()
+pub fn form_defect(step: IssueStep, body: &Body) -> Option<&'static str> {
+    match body {
+        Body::Claim { .. } if step != IssueStep::Claim => {
+            Some("The runtime built a result of claim for a dispatch of another step.")
+        }
+        Body::Report(reported) if !REPORTED_STEPS.contains(&step) => {
+            (reported.outcome == ResultOutcome::Completed).then_some(
+                "The runtime built a completed step report for a step whose result is not one.",
+            )
+        }
+        Body::Report(reported)
+            if reported.objections.is_some() != (step == IssueStep::CounterReview) =>
+        {
+            Some(
+                "The runtime built a step report whose objections do not match its step: only \
+                 the result of counter_review has them.",
+            )
+        }
+        Body::Claim { .. } | Body::Report(_) | Body::Failure(_) | Body::Invalid(_) => None,
+    }
 }
 
-/// The error of [`call_not_allowed`]: `result_schema`, reason `conflict`, at `/call`.
+/// The errors of `result_schema` that the frame of a result gives with its document, which the
+/// runtime cannot see when it validates the document alone (R23): an executor call carried by a
+/// result of `claim`, which is not an executor step (I5; #48, reading confirmed by the
+/// orchestrator on 2026-12-21), at `/call`; and the question of a step report, required with the
+/// outcome `question_raised` (`requires`) and refused with any other (`conflict`), at
+/// `/question` (R95). None for an executor failure, decided by I28 and I29, and for a valid
+/// result.
 #[must_use]
-pub fn call_error() -> Error {
-    Error::new(
-        codes::RESULT_SCHEMA,
-        "A result of claim carries no executor call: claim is not an executor step.",
-        Pointer::root().join("call"),
-        Reason::Conflict,
-    )
+pub fn frame_errors(name: InputName, carried: &Carried, step: Option<IssueStep>) -> Vec<Error> {
+    let mut out = Vec::new();
+    if name == InputName::ExecutorFailure {
+        return out;
+    }
+    if step == Some(IssueStep::Claim) && carried.call.is_some() {
+        out.push(Error::new(
+            codes::RESULT_SCHEMA,
+            "A result of claim carries no executor call: claim is not an executor step.",
+            Pointer::root().join("call"),
+            Reason::Conflict,
+        ));
+    }
+    if let Body::Report(reported) = &carried.body {
+        let raised = reported.outcome == ResultOutcome::QuestionRaised;
+        let given = reported.report.question.is_some();
+        if raised != given {
+            let (message, reason) = if raised {
+                (
+                    "A result with the outcome question_raised carries its question.",
+                    Reason::Requires,
+                )
+            } else {
+                (
+                    "Only a result with the outcome question_raised carries a question.",
+                    Reason::Conflict,
+                )
+            };
+            out.push(Error::new(
+                codes::RESULT_SCHEMA,
+                message,
+                Pointer::root().join("question"),
+                reason,
+            ));
+        }
+    }
+    out
 }
 
 /// The input kind of the table that `input` is (section Issue transitions): a `step_result` by
@@ -126,11 +209,12 @@ pub fn kind_of(input: &Input) -> InputKind {
     }
 }
 
-/// The facts of a result in the view of its input: the dispatch it cites (R21), the step of that
-/// dispatch, whether it validates against the schema of its step (R23), and the names of a
-/// result of `claim` (I5). A result that does not validate reports no names, so that it is never
-/// taken as the completion of its step.
-pub(super) fn project(input: &Input, issue: &Issue, out: &mut InputView) {
+/// The facts of a result in the view of its input: the dispatch it cites (R21), the step and the
+/// agent of that dispatch, whether it validates against the schema of its step (R23), the names
+/// of a result of `claim` (I5), and the facts of a step report (R24, R83, R84, R92 to R95). A
+/// result that does not validate reports no names and no report, so that it is never taken as
+/// the completion of its step.
+pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut InputView) {
     let Some(result) = &input.result else {
         return;
     };
@@ -138,13 +222,21 @@ pub(super) fn project(input: &Input, issue: &Issue, out: &mut InputView) {
     out.dispatch_current =
         input.dispatch.is_some() && input.dispatch.as_ref() == dispatch.map(|d| &d.at);
     out.step = dispatch.map(|d| d.step);
-    out.schema_valid =
-        !matches!(result.body, Body::Invalid(_)) && !call_not_allowed(input.name, result, out.step);
-    out.checkout_names_match = match &result.body {
-        Body::Claim { branch, worktree } => issue
-            .stage
-            .checkout()
-            .is_some_and(|c| c.branch == *branch && c.worktree == *worktree),
-        Body::Failure(_) | Body::Invalid(_) => false,
-    };
+    out.agent = dispatch
+        .and_then(|d| d.agent.as_ref())
+        .and_then(|a| state.agent_index.get(a).copied());
+    out.schema_valid = !matches!(result.body, Body::Invalid(_))
+        && frame_errors(input.name, result, out.step).is_empty();
+    match &result.body {
+        Body::Claim { branch, worktree } => {
+            out.checkout_names_match = issue
+                .stage
+                .checkout()
+                .is_some_and(|c| c.branch == *branch && c.worktree == *worktree);
+        }
+        Body::Report(reported) if out.schema_valid => {
+            super::report::project(state, input, issue, reported, out);
+        }
+        Body::Report(_) | Body::Failure(_) | Body::Invalid(_) => {}
+    }
 }

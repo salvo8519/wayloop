@@ -429,8 +429,8 @@ impl State {
         };
         if let Some(before) = self.policy.as_ref() {
             for issue in self.issues.values_mut() {
-                for (item, check) in issue.items.iter_mut().zip(&issue.item_checks) {
-                    if let Some(check) = check
+                for (item, target) in issue.items.iter_mut().zip(&issue.item_targets) {
+                    if let Some(check) = &target.check
                         && listed(&before.rules, check)
                         && !listed(&set.rules, check)
                     {
@@ -613,6 +613,7 @@ impl State {
                 holder,
             })
         });
+        let agent = runner.clone();
         let runner = runner.map(|r| self.agent_of(&r));
         let Some(issue) = self.issue_mut(event.issue) else {
             return;
@@ -622,6 +623,7 @@ impl State {
             step,
             lens: started.lens,
             session: event.session.clone(),
+            agent,
         });
         if !opened {
             return;
@@ -1110,7 +1112,7 @@ fn items_defined(issue: &mut Issue, defined: &ChecklistItemsDefined) {
             checked_by: None,
             checked_at: None,
         });
-        issue.item_checks.push(item.target.check.clone());
+        issue.item_targets.push(item.target.clone());
     }
 }
 
