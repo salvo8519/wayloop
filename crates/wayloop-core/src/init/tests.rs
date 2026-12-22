@@ -417,3 +417,42 @@ fn a_run_not_applied_keeps_the_meta_and_the_warnings_and_reports_the_code_of_its
     let written = serde_json::to_value(&failed).unwrap();
     assert_eq!(written["error"]["code"], "ledger_format_unknown");
 }
+
+#[test]
+fn an_input_that_contradicts_the_disk_is_refused_before_anything_is_written() {
+    // T20-Q7 (#5, decided by the maintainer on 2026-12-22): with `--input`, an input whose
+    // `ledger` or `found` differs from what the runtime finds is refused with `command_input`,
+    // the reason `conflict`, one error per member at most.
+    let disk = all_found();
+    let agreeing = input_with(all_found(), LedgerFound::Present);
+    assert_eq!(
+        super::disagreement(&agreeing, LedgerFound::Present, &disk),
+        None
+    );
+    let ledger = input_with(all_found(), LedgerFound::Absent);
+    let report = super::disagreement(&ledger, LedgerFound::Present, &disk).unwrap();
+    let written = json!(report);
+    assert_eq!(written["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(written["errors"][0]["code"], "command_input");
+    assert_eq!(written["errors"][0]["reason"], "conflict");
+    assert_eq!(written["errors"][0]["pointer"], "/ledger");
+    let mut fewer = all_found();
+    fewer.pop();
+    let files = input_with(fewer, LedgerFound::Absent);
+    let report = super::disagreement(&files, LedgerFound::Present, &disk).unwrap();
+    let pointers: Vec<Value> = json!(report)["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["pointer"].clone())
+        .collect();
+    assert_eq!(pointers, [json!("/ledger"), json!("/found")]);
+    // The same files in another order agree.
+    let mut reversed = all_found();
+    reversed.reverse();
+    let reordered = input_with(reversed, LedgerFound::Present);
+    assert_eq!(
+        super::disagreement(&reordered, LedgerFound::Present, &disk),
+        None
+    );
+}

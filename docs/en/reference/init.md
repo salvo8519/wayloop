@@ -81,7 +81,9 @@ Without `--input`, the command line gathers the input:
 | `found` | The files of the structure that exist, each `{path, sha256}`; `sha256` is absent for a path that is not a regular file reached without a symbolic link, that cannot be read, or that is larger than 1 MiB |
 
 With `--input`, the input is read from the file or from standard input, and the run is applied
-the same way. The minimal and maximal inputs are those of the contract cases
+the same way; when its `ledger` or its `found` contradicts what exists on the disk, it is
+refused with `command_input`, reason `conflict`, at `/ledger` or `/found`, before anything is
+written. The minimal and maximal inputs are those of the contract cases
 [`minimal.json`](https://github.com/salvo8519/wayloop/blob/main/tests/contract/init/v1/minimal.json)
 and
 [`maximal.json`](https://github.com/salvo8519/wayloop/blob/main/tests/contract/init/v1/maximal.json).

@@ -208,9 +208,8 @@ Prerequisites outside this specification:
     run (`changes`, `PlannedChange` of SPEC-0004 R26) with `ledger_exists`; the warning
     `init_conflict` of Q1 (reason `conflict`, at `/found/<i>`) is added to SPEC-0004, section
     Errors. The one writer writes the three genesis events in the first segment by one rename,
-    so that no ledger holds `ledger_created` without its configuration (SPEC-0003 R63). The
-    open questions below are implemented with their recommendation, each to confirm.
-  - Open questions of this task (#5, 2026-12-22), each implemented with its recommendation:
+    so that no ledger holds `ledger_created` without its configuration (SPEC-0003 R63).
+  - Questions of this task (#5, 2026-12-22), answered by the maintainer on 2026-12-22:
     - T20-Q1. "An empty folder" and the budgets. `genesis` has no default for the token
       budgets, `policy.verify_checks`, `approvers` and `project.name` (SPEC-0002 R53, R78), so
       `init` in a folder without `wayloop.toml` is refused with their codes and writes nothing.
@@ -219,35 +218,29 @@ Prerequisites outside this specification:
       of `wayloop.toml` when none exists, and is refused until a person fills it. Recommended:
       (a), since a budget has no value the engine may choose, and the full template of the
       project is #275 (SPEC-0021, D8). At: this task, Tests first; SPEC-0002 R53.
-    - T20-Q2. Who `run_by` is. Options: (a) the member `run_by` of the input, given on the
-      command line by `--run-by <handle>`, refused at `/run_by` when absent; (b) the account
-      that the tracker adapter authenticates (SPEC-0005); (c) the first of `approvers`.
-      Recommended: (a) now and (b) once SPEC-0005 delivers it, since (c) records an approval
-      the person did not give. At: SPEC-0002 R53 (the person who runs `wayloop init`).
-    - T20-Q3. The order of R40 for the ledger of `init`. The entry point has no ledger
-      argument yet (SPEC-0004 plan D6, T7, #57): the channel passes `ledger` (`absent` or
-      `present`) in the input, and a ledger that exists and does not load replaces the data of
-      a run the core accepted (`wayloop_core::not_applied`). So when the configuration is
-      refused by `genesis` and the ledger is broken, the refusal of `genesis` is reported, the
-      guards of class 10 before the ledger of class 7. Options: (a) keep it until T7, which
-      moves `init` to the ledger argument; (b) load the ledger in the channel before the core
-      and report it first, which breaks the order for a refused configuration (class 2).
-      Recommended: (a). At: SPEC-0004 R40, D6.
-    - T20-Q4. A file of the structure that cannot be written. Options: (a) `storage_failed`,
-      the code of an operation of the storage that the file system refuses, exit code 3, with
-      the path in `message`; (b) a new code. Recommended: (a), one condition with one code.
-      At: SPEC-0004 section Errors; SPEC-0003 R62.
-    - T20-Q5. `init` checks the configuration when a ledger exists. Options: (a) yes, `genesis`
-      runs on every run and its refusal refuses the command, so that `init` accepts the same
-      configurations on every run; (b) no, since nothing is recorded. Recommended: (a).
-    - T20-Q6. The files of the structure when a ledger exists. Options: (a) a missing file is
-      still created, so that a run after an interruption, or in a clone where a file was
-      deleted, completes the structure; (b) nothing at all is created. Recommended: (a); the
-      decision of 2026-12-22 speaks of the ledger.
-    - T20-Q7. `wayloop init --input`. Options: (a) the run is applied as for a gathered input,
-      since the runtime creates a file only where nothing exists and the writer refuses a second
-      genesis; (b) `--input` is a usage error for `init`. Recommended: (a), since AC35 sends the
-      cases of `init` to the binary under a pseudo-terminal.
+    - T20-Q2. Who `run_by` is: the member `run_by` of the input, given on the command line by
+      `--run-by <handle>` and refused at `/run_by` when absent; the account that the tracker
+      adapter authenticates (SPEC-0005) may give it once SPEC-0005 delivers it (#5, decided by
+      the maintainer on 2026-12-22). The first of `approvers` was rejected: it records an
+      approval the person did not give.
+    - T20-Q3. The order of R40 for the ledger of `init`: until T7 of SPEC-0004 (#57) adds the
+      ledger argument of D6, the channel passes `ledger` in the input and a ledger that does not
+      load replaces the data of a run the core accepted, so a refusal of `genesis` (class 10)
+      comes before a broken ledger (class 7). A temporary deviation, recorded in SPEC-0004 R40
+      (#5, decided by the maintainer on 2026-12-22).
+    - T20-Q4. A file of the structure that cannot be written: `storage_failed`, exit code 3,
+      with the operation of the file system of the project and the path in `message` (#5,
+      decided by the maintainer on 2026-12-22).
+    - T20-Q5. `init` checks the configuration with `genesis` on every run, a ledger existing or
+      not, so that it accepts the same configurations on every run (#5, decided by the
+      maintainer on 2026-12-22).
+    - T20-Q6. When a ledger exists, a missing file of the structure is still created, so that a
+      run after an interruption completes the structure (#5, decided by the maintainer on
+      2026-12-22).
+    - T20-Q7. `wayloop init --input` applies the run as for a gathered input; when `ledger` or
+      `found` of the input contradicts the disk, the run is refused with `command_input`,
+      reason `conflict`, at `/ledger` or `/found`, before anything is written (#5, decided by
+      the maintainer on 2026-12-22).
   - Found on the way and filed: the codes of a broken or unsupported ledger exit with code 1,
     not 3, since the table of exit code 3 does not list them (#500); `init` reports them with
     exit code 1 until it is fixed.

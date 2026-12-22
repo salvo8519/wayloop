@@ -148,14 +148,23 @@ fn applied(
     if let Some(report) = &found.refused {
         return wayloop_core::not_applied(&envelope, report.clone());
     }
-    if at.context.dry_run() {
-        return envelope;
-    }
     let Some(mut value) = given.value() else {
         return envelope;
     };
-    let typed = serde_json::from_value(value.clone());
-    let plan = match typed.map_err(|e| e.to_string()).and_then(|input| {
+    // The type of the input is that of `wayloop_core::init::work`, which reads it below.
+    let typed = serde_json::from_value(value.clone()).map_err(|e| e.to_string());
+    // An input given with `--input` that contradicts the disk is refused before anything is
+    // written (T20-Q7); a gathered input is what was found.
+    if let (Given::Text(_), Ok(input)) = (given, &typed) {
+        let contradicted = wayloop_core::init::disagreement(input, found.ledger, &found.files);
+        if let Some(report) = contradicted {
+            return wayloop_core::not_applied(&envelope, report);
+        }
+    }
+    if at.context.dry_run() {
+        return envelope;
+    }
+    let plan = match typed.and_then(|input| {
         wayloop_core::init::work(&input, at.layers).map_err(|r| r.first().message().to_owned())
     }) {
         Ok(plan) => plan,

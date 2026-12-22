@@ -243,7 +243,12 @@ two writable copies of one item would drift. `wayloop init` creates the folders 
 `plan/council/` and `plan/items/`. When a ledger exists, `wayloop init` records nothing in it and
 succeeds, its data saying that the ledger exists, after the ledger is loaded, so that a broken or
 unsupported ledger is still reported with its own code; a second run changes nothing (#5,
-decided by the maintainer on 2026-12-22). The local cache of the tracker is never a source of truth
+decided by the maintainer on 2026-12-22). On every run `wayloop init` checks the configuration,
+a ledger existing or not, creates a missing file of the structure, never writes a file that
+exists, and reports a file of the structure that cannot be written with `storage_failed`; with
+`--input`, an input whose `ledger` or `found` contradicts the disk is refused with
+`command_input`, reason `conflict`, before anything is written (#5, decided by the maintainer on
+2026-12-22). The local cache of the tracker is never a source of truth
 (ADR 0002).
 
 Milestones of the roadmap file. A project that keeps its plan in the file `roadmap/roadmap.yaml`, as

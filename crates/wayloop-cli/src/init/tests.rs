@@ -220,3 +220,38 @@ fn a_broken_ledger_is_reported_with_its_code_and_nothing_is_written() {
     assert_eq!(code, ExitCode::from(1));
     assert!(!project.root().join("plan").exists());
 }
+
+#[test]
+fn an_input_that_contradicts_the_disk_is_refused_and_nothing_is_written() {
+    // T20-Q7 (#5, decided by the maintainer on 2026-12-22): `--input` says that a ledger exists
+    // and that no file of the structure exists; the disk holds no ledger.
+    let project = repository("cli-init-contradiction");
+    let world = person(project.root().to_path_buf());
+    let input = serde_json::json!({
+        "run_by": "@maintainer",
+        "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+        "at": "2027-01-15T09:00:00Z",
+        "ledger": "present",
+    });
+    let path = project.root().join("input.json");
+    fs::write(&path, input.to_string()).unwrap();
+    let (envelope, code) = init(&world, &["--input", path.to_str().unwrap()]);
+    assert_eq!(code, ExitCode::from(1), "{envelope}");
+    assert_eq!(envelope["error"]["code"], "command_input");
+    assert_eq!(envelope["error"]["reason"], "conflict");
+    assert_eq!(envelope["error"]["pointer"], "/ledger");
+    assert!(envelope.get("data").is_none());
+    assert!(!project.root().join("plan").exists());
+    assert_eq!(segments(&project), 0);
+    // The same input with the ledger absent agrees with the disk and is applied.
+    let agreeing = serde_json::json!({
+        "run_by": "@maintainer",
+        "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+        "at": "2027-01-15T09:00:00Z",
+        "ledger": "absent",
+    });
+    fs::write(&path, agreeing.to_string()).unwrap();
+    let (envelope, code) = init(&world, &["--input", path.to_str().unwrap()]);
+    assert_eq!(code, ExitCode::SUCCESS, "{envelope}");
+    assert_eq!(segments(&project), 1);
+}

@@ -1,6 +1,6 @@
 ---
 source: reference/init.md
-source_hash: ddc9e0ed140b
+source_hash: a9320bfb7ab0
 ---
 # wayloop init
 
@@ -87,7 +87,9 @@ Senza `--input`, la riga di comando raccoglie l'input:
 | `found` | I file della struttura che esistono, ciascuno `{path, sha256}`; `sha256` è assente per un percorso che non è un file regolare raggiunto senza un collegamento simbolico, che non si può leggere, o che è più grande di 1 MiB |
 
 Con `--input`, l'input è letto dal file o dallo standard input, e l'esecuzione è applicata
-allo stesso modo. Gli input minimo e massimo sono quelli dei casi di contratto
+allo stesso modo; quando il suo `ledger` o il suo `found` contraddice ciò che esiste sul disco,
+è rifiutato con `command_input`, motivo `conflict`, su `/ledger` o `/found`, prima che nulla
+venga scritto. Gli input minimo e massimo sono quelli dei casi di contratto
 [`minimal.json`](https://github.com/salvo8519/wayloop/blob/main/tests/contract/init/v1/minimal.json)
 e
 [`maximal.json`](https://github.com/salvo8519/wayloop/blob/main/tests/contract/init/v1/maximal.json).

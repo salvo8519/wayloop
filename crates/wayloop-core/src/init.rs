@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 use core::num::NonZeroU32;
 
 use serde_json::{Map, Value};
-use wayloop_schemas::commands::{ConfigShowData, InitData, InitInput, LedgerFound};
+use wayloop_schemas::commands::{ConfigShowData, FoundFile, InitData, InitInput, LedgerFound};
 use wayloop_schemas::config::Configuration;
 use wayloop_schemas::contract::INIT;
 use wayloop_schemas::hash::Sha256;
@@ -253,6 +253,48 @@ pub fn work(input: &InitInput, layers: &crate::config::Layers) -> Result<Plan, B
     let configuration =
         crate::config::given(&checked.data).map_err(|e| Box::new(ErrorReport::single(*e)))?;
     plan(input, &configuration)
+}
+
+/// The refusal of `input`, an input given whole to the channel (`--input`), when it contradicts
+/// what the runtime finds on the disk, `ledger` and `found`, before anything is written (T20-Q7;
+/// #5, decided by the maintainer on 2026-12-22): one error `command_input`, reason `conflict`,
+/// at `/ledger` when the ledger differs, and one at `/found` when the files differ in path or
+/// hash, in any order; none when both agree. The comparison is linear in the entries.
+#[must_use]
+pub fn disagreement(
+    input: &InitInput,
+    ledger: LedgerFound,
+    found: &[FoundFile],
+) -> Option<ErrorReport> {
+    let mut errors = Vec::new();
+    if input.ledger != ledger {
+        errors.push(Error::new(
+            COMMAND_INPUT,
+            format!(
+                "The input says that the ledger is {}, and the channel finds it {}.",
+                input.ledger.id(),
+                ledger.id()
+            ),
+            Pointer::root().join("ledger"),
+            Reason::Conflict,
+        ));
+    }
+    let by_path = |files: &[FoundFile]| -> BTreeMap<String, Option<Sha256>> {
+        files
+            .iter()
+            .map(|f| (f.path.as_str().to_owned(), f.sha256.clone()))
+            .collect()
+    };
+    let given = input.found.as_deref().unwrap_or_default();
+    if given.len() != found.len() || by_path(given) != by_path(found) {
+        errors.push(Error::new(
+            COMMAND_INPUT,
+            "The files of the structure in the input differ from those the channel finds.",
+            Pointer::root().join(FOUND),
+            Reason::Conflict,
+        ));
+    }
+    ErrorReport::from_errors(errors)
 }
 
 /// The entries of `found` by path: each with its index in `found` and its hash, if any.
