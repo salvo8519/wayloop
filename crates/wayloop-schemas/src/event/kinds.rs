@@ -12,7 +12,7 @@ use super::values::{
     Occurrence, SortKey, SortedSet, StoredFile,
 };
 use super::{EventKind, Rules, of_an_issue, rule};
-use crate::artifact::{Handover, Ruling};
+use crate::artifact::{Handover, RULINGS_MAX, Ruling};
 use crate::contract::rules;
 use crate::hash::{CommitSha, Sha256};
 use crate::state::{Phase, Step};
@@ -530,6 +530,12 @@ fn executor_call_rules(schema: &mut Schema) {
 /// Payloads).
 pub const RESULT_ERRORS_MAX: usize = 20;
 
+/// The most pointers that an error of a `result_rejected` lists in `pointers` (SPEC-0003,
+/// Payloads): the objections without a ruling of `objection_unruled`, the only error that gives
+/// them, are at most the objections of a result, bounded by [`RULINGS_MAX`] (SPEC-0002 R94), so
+/// the bound is that constant, written once (#48, decided by the maintainer on 2026-12-22).
+pub const REJECTED_POINTERS_MAX: usize = RULINGS_MAX;
+
 /// One error of a rejected result: the code, the pointer into the output, the other pointers
 /// involved, the reason, and the accepted and found values of the [`Error`] it is built from,
 /// the only way to build one, so that each member keeps the meaning it has in the error report
@@ -544,6 +550,7 @@ pub struct RejectedError {
     /// Pointers to the other values involved, into the same output as `pointer`, such as each
     /// objection without a ruling of `objection_unruled`; absent when none is given.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = REJECTED_POINTERS_MAX))]
     pointers: Option<Vec<Pointer>>,
     /// Why the output was refused there.
     reason: Reason,

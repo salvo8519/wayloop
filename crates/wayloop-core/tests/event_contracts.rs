@@ -52,7 +52,7 @@ use wayloop_schemas::event::checklist::{
     ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemRefuted, ChecklistItemsDefined,
     ItemId,
 };
-use wayloop_schemas::event::kinds::{CheckConclusion, ReleaseReason};
+use wayloop_schemas::event::kinds::{CheckConclusion, REJECTED_POINTERS_MAX, ReleaseReason};
 use wayloop_schemas::event::machine::FIRST_ERROR_MAX_CHARS;
 use wayloop_schemas::event::refusal_reason;
 use wayloop_schemas::event::values::{ItemCount, Questions, RedoTurns};
@@ -2981,6 +2981,38 @@ fn an_invalid_form_of_the_checklist_part_is_refused_by_its_type() {
                 Reason::Conflict,
             ),
         ],
+    );
+}
+
+#[test]
+fn the_pointers_of_an_error_of_a_rejected_result_are_bounded() {
+    // SPEC-0003 Payloads: at most REJECTED_POINTERS_MAX pointers, the bound of the objections
+    // whose pointers objection_unruled lists (RULINGS_MAX, SPEC-0002 R94); 64 accepted, 65
+    // refused with `length` (#48, decided by the maintainer on 2026-12-22).
+    let pointed = |n: usize| {
+        let pointers: Vec<String> = (0..n).map(|i| format!("/objections/{i}")).collect();
+        let error = json!({"code": "objection_unruled", "pointer": "/objections",
+            "pointers": pointers, "reason": "missing"});
+        event(
+            "result_rejected",
+            json!({"step": "counter_review", "errors": [error], "errors_omitted": 0,
+                "output_withheld": "secret_found"}),
+        )
+    };
+    assert_eq!(REJECTED_POINTERS_MAX, RULINGS_MAX);
+    assert_eq!(
+        errors(
+            &contract("result_rejected"),
+            &pointed(REJECTED_POINTERS_MAX)
+        ),
+        []
+    );
+    assert_eq!(
+        found(&errors(
+            &contract("result_rejected"),
+            &pointed(REJECTED_POINTERS_MAX + 1)
+        )),
+        [("/payload/errors/0/pointers".to_owned(), Reason::Length)]
     );
 }
 

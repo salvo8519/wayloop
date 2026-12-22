@@ -85,6 +85,7 @@
           "items": {
             "$ref": "#/$defs/Pointer"
           },
+          "maxItems": 64,
           "type": "array"
         },
         "reason": {
