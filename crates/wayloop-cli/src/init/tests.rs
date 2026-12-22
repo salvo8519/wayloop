@@ -243,6 +243,10 @@ fn an_input_that_contradicts_the_disk_is_refused_and_nothing_is_written() {
     assert!(envelope.get("data").is_none());
     assert!(!project.root().join("plan").exists());
     assert_eq!(segments(&project), 0);
+    // On a dry run too.
+    let (envelope, code) = init(&world, &["--input", path.to_str().unwrap(), "--dry-run"]);
+    assert_eq!(code, ExitCode::from(1), "{envelope}");
+    assert_eq!(envelope["error"]["reason"], "conflict");
     // The same input with the ledger absent agrees with the disk and is applied.
     let agreeing = serde_json::json!({
         "run_by": "@maintainer",

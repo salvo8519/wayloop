@@ -139,9 +139,8 @@ pub fn run(
         mut warnings,
         configuration,
     } = admitted;
-    let configuration = configuration
-        .as_ref()
-        .map(|data| (data, layers.project.is_some()));
+    let configuration = configuration.as_ref();
+    let project_file = config::has_project_file(layers);
     let (outcome, diagnostics, meta) = match input {
         Input::Unreadable(reason) => {
             let meta = envelope::meta_of_bytes(version, b"", context.dry_run(), defaults);
@@ -152,9 +151,15 @@ pub fn run(
                 let meta = envelope::meta_of_bytes(version, text, context.dry_run(), defaults);
                 (reported(*report), Diagnostics::default(), meta)
             }
-            Ok(value) => ran_on(command, version, &value, *context, defaults, configuration),
+            Ok(value) => {
+                let configured = (configuration, project_file);
+                ran_on(command, version, &value, *context, defaults, configured)
+            }
         },
-        Input::Value(value) => ran_on(command, version, value, *context, defaults, configuration),
+        Input::Value(value) => {
+            let configured = (configuration, project_file);
+            ran_on(command, version, value, *context, defaults, configured)
+        }
     };
     let diagnostics = if warnings.is_empty() {
         diagnostics
@@ -197,15 +202,15 @@ fn stopped_before_input(
 /// input beyond the bounds of an input is refused before any check (#416); otherwise the
 /// defaults of the input itself, `defaults`, come first, then those of the command, for
 /// `validate` those of its documents, in the order of the documents, then in the byte order of
-/// their pointers. `configuration` is the effective configuration of the layers with whether they
-/// hold a project file; none for `config show`.
+/// their pointers. `configuration` is the effective configuration of the layers, none for
+/// `config show`, with whether they hold a project file.
 fn ran_on(
     command: Command,
     version: NonZeroU32,
     input: &Value,
     context: Context,
     mut defaults: Vec<DefaultApplied>,
-    configuration: Option<(&wayloop_schemas::commands::ConfigShowData, bool)>,
+    (configuration, project_file): (Option<&wayloop_schemas::commands::ConfigShowData>, bool),
 ) -> (Outcome<Value>, Diagnostics, Meta) {
     let (outcome, diagnostics) = if let Some(beyond) = command::bounds::beyond_bounds(input) {
         (
@@ -213,10 +218,8 @@ fn ran_on(
             Diagnostics::default(),
         )
     } else {
-        let (data, project_file) = configuration.unzip();
-        let project_file = project_file.unwrap_or(false);
         let (outcome, diagnostics, of_command) =
-            command::ran(command, version, input, data, project_file);
+            command::ran(command, version, input, configuration, project_file);
         defaults.extend(of_command);
         (outcome, diagnostics)
     };

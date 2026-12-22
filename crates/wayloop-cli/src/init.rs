@@ -91,8 +91,8 @@ impl Given {
 /// The canonical input of `init` gathered in `world`: the person of `--run-by`, absent when it
 /// is not given, which the core then refuses; a new ledger identifier; the time of the clock;
 /// whether a ledger exists; the files of the structure that exist; and the name of the root
-/// folder, from which the core deduces the name of the project of a guide project file. The error and the message
-/// of a clock or a random device that cannot be read.
+/// folder, from which the core deduces the name of the project of a guide project file. The
+/// error and the message of a clock or a random device that cannot be read.
 fn gathered(
     world: &World,
     run_by: Option<&str>,
@@ -134,8 +134,9 @@ fn decided(at: &Call<'_>, given: &Given) -> Envelope<Value> {
 }
 
 /// `envelope` once applied: unchanged when it holds no data or is a dry run, except that a
-/// ledger found and refused replaces its data; otherwise the plan of the core for the same input
-/// is applied, and a failure replaces its data. When a ledger appeared between what was found and
+/// ledger found and refused, or an input of `--input` that contradicts the disk (T20-Q7),
+/// replaces its data, on a dry run too; otherwise the plan of the core for the same input is
+/// applied, and a failure replaces its data. When a ledger appeared between what was found and
 /// the write, the core decides again with the ledger present, so that the envelope says what was
 /// done.
 fn applied(
@@ -158,7 +159,7 @@ fn applied(
     // The type of the input is that of `wayloop_core::init::work`, which reads it below.
     let typed = serde_json::from_value(value.clone()).map_err(|e| e.to_string());
     // An input given with `--input` that contradicts the disk is refused before anything is
-    // written (T20-Q7); a gathered input is what was found.
+    // written, on a dry run too (T20-Q7); a gathered input is what was found.
     if let (Given::Text(_), Ok(input)) = (given, &typed) {
         let contradicted = wayloop_core::init::disagreement(input, found.ledger, &found.files);
         if let Some(report) = contradicted {

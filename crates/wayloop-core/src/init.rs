@@ -360,7 +360,8 @@ pub fn work(input: &InitInput, layers: &crate::config::Layers) -> Result<Plan, B
         crate::config::checked(layers, false).map_err(|refusal| Box::new(refusal.report))?;
     let configuration =
         crate::config::given(&checked.data).map_err(|e| Box::new(ErrorReport::single(*e)))?;
-    plan(input, layers.project.as_ref().map(|_| &configuration))
+    let project_file = crate::config::has_project_file(layers);
+    plan(input, project_file.then_some(&configuration))
 }
 
 /// The refusal of `input`, an input given whole to the channel (`--input`), when it contradicts

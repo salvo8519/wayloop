@@ -145,7 +145,8 @@ fn found_file(root: &Path, path: &ProjectPath) -> Option<FoundFile> {
 }
 
 /// Writes the plan of a run of `init` that the core decided: the guide project file, or the files
-/// to create under `root`, in their order, then the genesis events of a new ledger in `storage`, through the one writer.
+/// to create under `root`, in their order, then the genesis events of a new ledger in
+/// `storage`, through the one writer.
 ///
 /// # Errors
 ///

@@ -282,6 +282,13 @@ impl Checked {
     }
 }
 
+/// Whether `layers` hold a project file, `wayloop.toml`, whatever its form: the one test of it
+/// (`init` writes the guide project file when there is none; #5).
+#[must_use]
+pub fn has_project_file(layers: &Layers) -> bool {
+    layers.project.is_some()
+}
+
 /// The name of the key of `member` in `section`, or at the root when `section` is none, as
 /// `config show` spells it, read from the one index of the keys.
 ///
@@ -297,7 +304,8 @@ pub(crate) fn key_name(section: Option<&str>, member: &str) -> Result<String, Bo
         .map(|k| k.name.clone())
         .ok_or_else(|| {
             Box::new(Error::internal(format!(
-                "No key of the configuration is {member}."
+                "No key of the configuration is {}.",
+                section.map_or_else(|| member.to_owned(), |s| format!("{s}.{member}"))
             )))
         })
 }
