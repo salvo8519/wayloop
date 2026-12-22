@@ -1,6 +1,6 @@
 ---
 source: reference/init.md
-source_hash: 70925cb4be9a
+source_hash: a732e2f5b600
 ---
 # wayloop init
 
@@ -108,7 +108,7 @@ e
 | --- | --- |
 | `changes` | Le modifiche dell'esecuzione nell'ordine in cui sono applicate: ogni file da creare, `{target: file, action: create, path}`, poi ogni evento di un nuovo ledger, `{target: ledger, action: append, kind}`; vuota quando la struttura e il ledger esistono |
 | `ledger_exists` | Se un ledger esisteva prima dell'esecuzione |
-| `to_fill` | Presente solo quando il progetto non aveva un `wayloop.toml` e l'esecuzione ha scritto la guida, sua unica modifica: le chiavi ancora da compilare, come `budgets.sprint`, ordinate |
+| `to_fill` | Presente solo quando il progetto non ha un `wayloop.toml`: l'esecuzione scrive la guida (in un'esecuzione di prova, la scriverebbe) come sua unica modifica. Le chiavi ancora da compilare, come `budgets.sprint`, ordinate |
 
 Un'esecuzione di prova (`--dry-run`) elenca le stesse modifiche con `meta.dry_run` vero e non ne
 applica nessuna.
@@ -123,7 +123,7 @@ elenca i sette file e i tre eventi, e non scrive nulla.
 
 | Codice di uscita | Quando |
 | --- | --- |
-| 0 | L'envelope ha `data`; un file mantenuto è un avviso `init_conflict`; un `wayloop.toml` guida scritto elenca `to_fill` |
+| 0 | L'envelope ha `data`; un file mantenuto è un avviso `init_conflict`; un `wayloop.toml` guida, scritto o, in un'esecuzione di prova, da scrivere, elenca `to_fill` |
 | 1 | La configurazione è rifiutata (dal suo schema, o dai controlli della prima configurazione: `approvers_empty`, `budget_missing`, `limit_range`, `project_name_invalid`, `verify_checks_empty` e i codici della policy), l'input è rifiutato (`command_input`), il canale non è una persona a un terminale interattivo (`person_only`), oppure è in vigore la modalità di sola lettura (`read_only`) |
 | 2 | La riga di comando non è compresa, per esempio `--run-by` con `--input` (`usage`) |
 | 3 | Il progetto non è in un repository git, l'orologio o i byte casuali non si possono leggere, oppure il file di `--input` non si può leggere (`input_unreadable`); un file o il ledger non si può scrivere (`storage_failed`); il ledger è bloccato (`ledger_locked`); oppure lo standard output non si può scrivere |

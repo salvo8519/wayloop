@@ -70,8 +70,8 @@ pub struct InitData {
     pub ledger_exists: bool,
     /// The keys of `wayloop.toml` that the person fills before `init` creates the project,
     /// spelt as `config show` spells them and sorted in byte order; present only when the project
-    /// had no `wayloop.toml` and `init` wrote the guide project file, its only change (#5,
-    /// decided by the maintainer on 2026-12-22).
+    /// has no `wayloop.toml`: the run writes the guide project file (on a dry run, would write
+    /// it) as its only change (#5, decided by the maintainer on 2026-12-22).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_fill: Option<Vec<String>>,
 }

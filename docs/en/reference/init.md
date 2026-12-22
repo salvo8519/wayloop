@@ -102,7 +102,7 @@ and
 | --- | --- |
 | `changes` | The changes of the run in the order they are applied: each file to create, `{target: file, action: create, path}`, then each event of a new ledger, `{target: ledger, action: append, kind}`; empty when the structure and the ledger exist |
 | `ledger_exists` | Whether a ledger existed before the run |
-| `to_fill` | Present only when the project had no `wayloop.toml` and the run wrote the guide, its only change: the keys still to fill, such as `budgets.sprint`, sorted |
+| `to_fill` | Present only when the project has no `wayloop.toml`: the run writes the guide (on a dry run, would write it) as its only change. The keys still to fill, such as `budgets.sprint`, sorted |
 
 A dry run (`--dry-run`) lists the same changes with `meta.dry_run` true and applies none.
 
@@ -116,7 +116,7 @@ lists the seven files and the three events, and writes nothing.
 
 | Exit code | When |
 | --- | --- |
-| 0 | The envelope has `data`; a file kept is a warning `init_conflict`; a guide `wayloop.toml` written lists `to_fill` |
+| 0 | The envelope has `data`; a file kept is a warning `init_conflict`; a guide `wayloop.toml`, written or, on a dry run, to write, lists `to_fill` |
 | 1 | The configuration is refused (by its schema, or by the checks of the first configuration: `approvers_empty`, `budget_missing`, `limit_range`, `project_name_invalid`, `verify_checks_empty` and the codes of the policy), the input is refused (`command_input`), the channel is not a person at an interactive terminal (`person_only`), or read-only mode is in force (`read_only`) |
 | 2 | The command line is not understood, for example `--run-by` with `--input` (`usage`) |
 | 3 | The project is not in a git repository, the clock or the random bytes cannot be read, or the file of `--input` cannot be read (`input_unreadable`); a file or the ledger cannot be written (`storage_failed`); the ledger is locked (`ledger_locked`); or standard output cannot be written |
