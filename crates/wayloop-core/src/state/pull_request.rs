@@ -36,33 +36,69 @@ pub fn payload_defect(input: &Input) -> Option<&'static str> {
 
 /// The commit that the payload of an observation names as its head: the head of a pull request,
 /// the commit a check run ran on or a review was submitted on, the head of a merge or of the
-/// changed paths of a branch; none for any other payload. The kinds are named one by one, not
-/// matched with a wildcard (plan rule 2), so that a kind added later names no head until it is
-/// listed here.
+/// changed paths of a branch; none for any other payload. Every kind is named (plan rule 2), so
+/// that a kind added later fails to compile until it is decided here.
 #[must_use]
-pub fn head_sha(payload: &EventPayload) -> Option<&CommitSha> {
-    if let EventPayload::PullRequestOpened(p) = payload {
-        Some(&p.head_sha)
-    } else if let EventPayload::PullRequestSynchronized(p) = payload {
-        Some(&p.head_sha)
-    } else if let EventPayload::PullRequestChecksCompleted(p) = payload {
-        Some(&p.head_sha)
-    } else if let EventPayload::PullRequestReviewSubmitted(p) = payload {
-        Some(&p.head_sha)
-    } else if let EventPayload::PullRequestReopened(p) = payload {
-        Some(&p.head_sha)
-    } else if let EventPayload::PullRequestMerged(p) = payload {
-        Some(&p.head_sha)
-    } else if let EventPayload::BranchChangesObserved(p) = payload {
-        Some(&p.head_sha)
-    } else {
-        None
+pub const fn head_sha(payload: &EventPayload) -> Option<&CommitSha> {
+    match payload {
+        EventPayload::PullRequestOpened(p) => Some(&p.head_sha),
+        EventPayload::PullRequestSynchronized(p) => Some(&p.head_sha),
+        EventPayload::PullRequestChecksCompleted(p) => Some(&p.head_sha),
+        EventPayload::PullRequestReviewSubmitted(p) => Some(&p.head_sha),
+        EventPayload::PullRequestReopened(p) => Some(&p.head_sha),
+        EventPayload::PullRequestMerged(p) => Some(&p.head_sha),
+        EventPayload::BranchChangesObserved(p) => Some(&p.head_sha),
+        EventPayload::LedgerCreated(_)
+        | EventPayload::MinEngineVersionRaised(_)
+        | EventPayload::TornTailDiscarded(_)
+        | EventPayload::LimitsSet(_)
+        | EventPayload::PolicySet(_)
+        | EventPayload::PlanObserved(_)
+        | EventPayload::CoveragePlanned(_)
+        | EventPayload::SessionStarted(_)
+        | EventPayload::SessionEnded(_)
+        | EventPayload::LeaseRenewed(_)
+        | EventPayload::ExecutorCallRecorded(_)
+        | EventPayload::BudgetExhausted(_)
+        | EventPayload::BudgetRestored(_)
+        | EventPayload::ArtifactStatusChanged(_)
+        | EventPayload::GateOpened(_)
+        | EventPayload::GateResolved(_)
+        | EventPayload::GateWithdrawn(_)
+        | EventPayload::GateWaived(_)
+        | EventPayload::GateBypassed(_)
+        | EventPayload::QuestionAnswered(_)
+        | EventPayload::ApprovalRecorded(_)
+        | EventPayload::RulingRecorded(_)
+        | EventPayload::CheckoutAcquired(_)
+        | EventPayload::CheckoutReleased(_)
+        | EventPayload::StepStarted(_)
+        | EventPayload::StepCompleted(_)
+        | EventPayload::StepRetried(_)
+        | EventPayload::StepFailed(_)
+        | EventPayload::ResultRejected(_)
+        | EventPayload::AttemptFailed(_)
+        | EventPayload::HandoverRecorded(_)
+        | EventPayload::IssueBlocked(_)
+        | EventPayload::HoldRemoved(_)
+        | EventPayload::IssueUnblocked(_)
+        | EventPayload::IssueDone(_)
+        | EventPayload::ReconciliationRequired(_)
+        | EventPayload::PullRequestClosed(_)
+        | EventPayload::ChecklistItemsDefined(_)
+        | EventPayload::ChecklistItemChecked(_)
+        | EventPayload::ChecklistItemConfirmed(_)
+        | EventPayload::ChecklistItemRefuted(_)
+        | EventPayload::InputIgnored(_)
+        | EventPayload::CoverageVerdict(_) => None,
     }
 }
 
-/// The conclusion that `runs`, the checks of one run sorted by name, report for `name`; none when
-/// the run does not report it. One binary search.
-fn reported<'r>(runs: &'r [CheckRun], name: &str) -> Option<&'r CheckRun> {
+/// The check that `runs`, the checks of one run sorted by name, report for `name`; none when the
+/// run does not report it. One binary search; the one lookup of a check by its name, for a check
+/// run of the pull request and for a verification alike.
+#[must_use]
+pub fn reported<'r>(runs: &'r [CheckRun], name: &str) -> Option<&'r CheckRun> {
     runs.binary_search_by(|r| r.name.as_str().cmp(name))
         .ok()
         .and_then(|at| runs.get(at))
@@ -120,10 +156,19 @@ pub fn ignored(input: &Input, issue: &Issue, code: &Code) -> Result<InputIgnored
             "The input_ignored of the code {code} is built by a later task of SPEC-0002."
         ));
     }
+    // The head the observation names, read from its payload: an observation that names none is
+    // a defect of the runtime, never recorded as a fact.
+    if input.payload.as_ref().and_then(head_sha).is_none() {
+        return Err(format!(
+            "The runtime built the observation {} without the payload that names its head, which \
+             the code {code} reads.",
+            input.name.id()
+        ));
+    }
     let recorded = issue
         .pull_request
         .as_ref()
-        .and_then(|pr| issue.shas.get(usize::try_from(pr.head.0).ok()?))
+        .and_then(|pr| issue.sha_of(pr.head))
         .ok_or_else(|| format!("The code {code} for an issue with no recorded head."))?;
     Ok(InputIgnored {
         input: input.name,

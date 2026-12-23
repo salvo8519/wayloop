@@ -687,7 +687,7 @@ fn guard_error(context: &Context<'_>, guard: GuardId) -> Result<Error, Box<Error
         let sha = context
             .view
             .verified_head
-            .and_then(|h| context.issue.shas.get(usize::try_from(h.0).ok()?))
+            .and_then(|h| context.issue.sha_of(h))
             .ok_or_else(|| internal("head_not_observed with no verified head."))?;
         error.with_expected([sha.as_str()])
     } else if guard == GuardId::LensExpected {

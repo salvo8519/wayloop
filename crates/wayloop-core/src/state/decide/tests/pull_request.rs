@@ -53,7 +53,7 @@ pub(crate) fn with_pull_request(to: IssueStep, heads: &[char]) -> Ledger {
             core::num::NonZeroU64::new(PULL_REQUEST).unwrap(),
         ),
         head: *heads.last().unwrap(),
-        heads,
+        heads: heads.into_iter().collect(),
         head_pending: false,
         seen_checks: BTreeMap::new(),
     });
@@ -165,7 +165,10 @@ fn ac1_i21_a_synchronisation_at_the_verified_head_during_the_dispatch_records_it
     assert_eq!(events[0].actor.id.as_str(), "tracker");
     let pr = pull_request(&ledger);
     assert_eq!(pr.head, head(&ledger, '2'));
-    assert_eq!(pr.heads, [head(&ledger, '1'), head(&ledger, '2')]);
+    assert_eq!(
+        pr.heads.as_slice(),
+        [head(&ledger, '1'), head(&ledger, '2')]
+    );
     assert!(!pr.head_pending);
     assert_eq!(
         issue_state(&ledger),
@@ -327,7 +330,7 @@ fn ac65_i47_checks_at_a_head_not_yet_observed_are_kept_in_pending_checks() {
         conclusions(&[("docs", CheckConclusion::Success)])
     );
     assert_eq!(issue.checks, Checks::new());
-    assert_eq!(pull_request(&ledger).heads, [head(&ledger, '1')]);
+    assert_eq!(pull_request(&ledger).heads.as_slice(), [head(&ledger, '1')]);
 }
 
 #[test]
@@ -416,7 +419,7 @@ fn r37_a_force_push_back_is_a_new_head_and_restores_its_checks_from_seen_checks(
     assert_eq!(kinds(&events), ["pull_request_synchronized"]);
     let (h1, h2) = (head(&ledger, '1'), head(&ledger, '2'));
     let pr = pull_request(&ledger);
-    assert_eq!(pr.heads, [h1, h2, h1]);
+    assert_eq!(pr.heads.as_slice(), [h1, h2, h1]);
     assert_eq!(pr.head, h1);
     assert_eq!(
         ledger.state.issues[&number(ISSUE)].checks,
@@ -452,6 +455,64 @@ fn section_input_classes_an_observation_without_its_payload_is_a_defect_of_the_r
     let decision = decide(&ledger.state, &input, &at());
     assert_eq!(decision.events, Vec::new());
     assert!(decision.refusal.is_some());
+    // A synchronisation without its payload names no head: it is not taken as one at the
+    // recorded head and ignored with `head_unchanged`, which would record a defect of the
+    // runtime as a fact (review of #515, item 1).
+    let mut sync = synchronized("sync:2", '2', '1');
+    sync.payload = None;
+    let decision = decide(&ledger.state, &sync, &at());
+    assert_eq!(decision.events, Vec::new());
+    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
+    assert_eq!(refusal["errors"][0]["code"], "internal_error");
+}
+
+#[test]
+fn r27_a_failed_check_run_at_the_limits_waits_for_its_failing_row_i20() {
+    // I12 is built only with the failing row it replaces (`is_built`): a failed required check at
+    // `pull_request` with no dispatch, at `limits.attempts`, selects I12 for I20, which a later
+    // part of T7a builds; `decide` refuses it as an internal error naming I20 and records nothing.
+    let mut ledger = with_pull_request(IssueStep::PullRequest, &['1']);
+    verified_at(&mut ledger, '1');
+    let limit = ledger
+        .state
+        .settings
+        .as_ref()
+        .unwrap()
+        .limits
+        .attempts
+        .get()
+        .get();
+    ledger.state.issues.get_mut(&number(ISSUE)).unwrap().attempt = limit;
+    let input = checks_at("check:1", '1', &[("docs", "success"), ("rust", "failure")]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I12]);
+    let decision = decide(&ledger.state, &input, &at());
+    assert_eq!(decision.events, Vec::new());
+    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
+    assert_eq!(refusal["errors"][0]["code"], "internal_error");
+    let message = refusal["errors"][0]["message"].as_str().unwrap();
+    assert!(message.contains("I20"), "{message}");
+}
+
+#[test]
+fn heads_keep_their_order_and_answer_membership_from_their_set() {
+    // Review of #515, item 8: `heads` keeps every push in order, a head recorded again appended
+    // again, and whether a head is in it is read from the set of its members.
+    let heads: super::super::super::model::Heads =
+        [Head(1), Head(2), Head(1)].into_iter().collect();
+    assert_eq!(heads.as_slice(), [Head(1), Head(2), Head(1)]);
+    assert_eq!(heads.members().len(), 2);
+    assert!(heads.contains(Head(2)));
+    assert!(!heads.contains(Head(3)));
+}
+
+#[test]
+fn i12_is_built_only_with_the_failing_row_it_replaces() {
+    use super::super::super::transitions::row;
+    use super::super::is_built;
+    assert!(!is_built(TransitionId::I12, row(TransitionId::I20)));
+    assert!(is_built(TransitionId::I12, row(TransitionId::I11)));
+    assert!(is_built(TransitionId::I12, None));
+    assert!(!is_built(TransitionId::I20, None));
 }
 
 #[test]

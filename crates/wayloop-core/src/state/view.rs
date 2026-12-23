@@ -1003,7 +1003,7 @@ mod projection {
     ) -> PullRequestView {
         PullRequestView {
             head: pr.head,
-            heads: pr.heads.iter().copied().collect(),
+            heads: pr.heads.members().clone(),
             head_pending: pr.head_pending,
             seen_checks: by_head(&pr.seen_checks, conclusions),
         }

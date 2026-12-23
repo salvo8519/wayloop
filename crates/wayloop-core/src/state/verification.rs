@@ -108,11 +108,7 @@ pub fn read(issue: &Issue, verify: &VerifyLists, result: &VerifyResult) -> Verdi
     };
     let dispatched = verify.checks.items();
     let runs = result.checks.items();
-    let run_of = |name: &ToolName| {
-        runs.binary_search_by(|r| r.name.as_str().cmp(name.as_str()))
-            .ok()
-            .and_then(|at| runs.get(at))
-    };
+    let run_of = |name: &ToolName| super::pull_request::reported(runs, name.as_str());
     let listed = |name: &ToolName| {
         dispatched
             .binary_search_by(|c| c.as_str().cmp(name.as_str()))

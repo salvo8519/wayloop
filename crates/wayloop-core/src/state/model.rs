@@ -331,12 +331,59 @@ pub struct PullRequest {
     pub head: Head,
     /// `heads`: every head that a row recorded as the recorded head, in order, a head recorded
     /// again appended again; the recorded head is the last entry (invariant 10).
-    pub heads: Vec<Head>,
+    pub heads: Heads,
     /// `head_pending`.
     pub head_pending: bool,
     /// `seen_checks`: for each head of `heads` other than the recorded head, the conclusions
     /// that `checks` held when it was last the recorded head, with the runs at it since.
     pub seen_checks: BTreeMap<Head, Checks>,
+}
+
+/// The heads of a pull request (field `heads`): their order, a head recorded again appended
+/// again, and the set of its members, kept with the order so that whether a head is in `heads`
+/// is one lookup, logarithmic in the distinct heads, never a scan of every push.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Heads {
+    /// The heads in the order they were recorded.
+    order: Vec<Head>,
+    /// The distinct heads of `order`.
+    members: BTreeSet<Head>,
+}
+
+impl Heads {
+    /// Appends `head`, the new recorded head.
+    pub fn push(&mut self, head: Head) {
+        self.order.push(head);
+        self.members.insert(head);
+    }
+
+    /// Whether `head` is in `heads`.
+    #[must_use]
+    pub fn contains(&self, head: Head) -> bool {
+        self.members.contains(&head)
+    }
+
+    /// The heads in the order they were recorded.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Head] {
+        &self.order
+    }
+
+    /// The distinct heads, in their order as heads.
+    #[must_use]
+    pub const fn members(&self) -> &BTreeSet<Head> {
+        &self.members
+    }
+}
+
+impl FromIterator<Head> for Heads {
+    fn from_iter<I: IntoIterator<Item = Head>>(iter: I) -> Self {
+        let mut heads = Self::default();
+        for head in iter {
+            heads.push(head);
+        }
+        heads
+    }
 }
 
 /// The pull request that I25 cleared, kept so that I26 restores it (invariant 9).
@@ -542,27 +589,41 @@ impl Issue {
         self.stage.state()
     }
 
+    /// The head that the issue would meet next: the index after the last commit it met, which
+    /// no recorded fact names yet. The one definition of a fresh head of the issue.
+    #[must_use]
+    pub fn next_head(&self) -> Head {
+        Head(u32::try_from(self.shas.len()).unwrap_or(u32::MAX))
+    }
+
     /// The head of `sha`, met now when the issue has not met it before: the index of the commit
     /// in the order in which the issue first meets it, the one lookup of a commit.
     pub fn head_of(&mut self, sha: &CommitSha) -> Head {
         if let Some(head) = self.head_index.get(sha) {
             return *head;
         }
-        let head = Head(u32::try_from(self.shas.len()).unwrap_or(u32::MAX));
+        let head = self.next_head();
         self.shas.push(sha.clone());
         self.head_index.insert(sha.clone(), head);
         head
     }
 
     /// The head that `sha` is for the issue, without meeting it: the head it met, or the next head
-    /// it would meet, which no recorded fact names yet. The one reading of the head an input
-    /// names, for a result and for an observation alike.
+    /// it would meet ([`Issue::next_head`]). The one reading of the head an input names, for a
+    /// result and for an observation alike.
     #[must_use]
     pub fn head_named(&self, sha: &CommitSha) -> Head {
         self.head_index
             .get(sha)
             .copied()
-            .unwrap_or_else(|| Head(u32::try_from(self.shas.len()).unwrap_or(u32::MAX)))
+            .unwrap_or_else(|| self.next_head())
+    }
+
+    /// The commit of `head`, the inverse of [`Issue::head_of`]; none for a head the issue has not
+    /// met.
+    #[must_use]
+    pub fn sha_of(&self, head: Head) -> Option<&CommitSha> {
+        self.shas.get(usize::try_from(head.0).ok()?)
     }
 
     /// Whether the issue holds a hold of `reason`.

@@ -437,8 +437,7 @@ fn commit_of(
     issue: &super::super::model::Issue,
     head: super::super::view::Head,
 ) -> Option<wayloop_schemas::hash::CommitSha> {
-    let at = usize::try_from(head.0).ok()?;
-    issue.shas.get(at).cloned().or_else(|| {
+    issue.sha_of(head).cloned().or_else(|| {
         wayloop_schemas::hash::CommitSha::parse(&format!("{:040x}", 0xfeed_u32 + head.0))
     })
 }
@@ -869,10 +868,8 @@ fn remote_of(ledger: &Ledger) -> Option<super::super::view::Head> {
     let issue = ledger.state.issues.get(&number(ISSUE))?;
     let pr = issue.pull_request.as_ref()?;
     match issue.verified_head {
-        Some(verified) if !pr.heads.contains(&verified) => Some(verified),
-        Some(_) | None => Some(super::super::view::Head(
-            u32::try_from(issue.shas.len()).ok()?,
-        )),
+        Some(verified) if !pr.heads.contains(verified) => Some(verified),
+        Some(_) | None => Some(issue.next_head()),
     }
 }
 
@@ -1860,8 +1857,8 @@ fn later_seeds(configuration: super::search::Configuration) -> Vec<World> {
 /// after the later seed at `review` (T7a): at `pull_request` with `verified_head` H1 pushed and
 /// observed, the step `pull_request` not yet dispatched, or dispatched after `verify` passed at
 /// H2; and at `build` after a failed required check at H1 (I20: `head_pending`), so that the
-/// observations of the pull
-/// request at every step that takes them are within the depth of the later seeds.
+/// observations of the pull request at every step that takes them are within the depth of the
+/// later seeds.
 fn pull_request_worlds(configuration: super::search::Configuration) -> Vec<World> {
     use super::super::view::PullRequestView;
     use super::model::{H1, H2};

@@ -157,7 +157,7 @@ impl State {
             if issue
                 .pull_request
                 .as_ref()
-                .is_some_and(|pr| pr.heads.last() != Some(&pr.head))
+                .is_some_and(|pr| pr.heads.as_slice().last() != Some(&pr.head))
             {
                 broken.push(one(Invariant::RecordedHeadLast));
             }

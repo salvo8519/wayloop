@@ -661,7 +661,7 @@ fn a_force_push_back_restores_the_conclusions_kept_for_the_returning_head() {
     let i = issue(&state);
     let pr = i.pull_request.as_ref().unwrap();
     let (a, b) = (i.head_index[&sha(A)], i.head_index[&sha(B)]);
-    assert_eq!(pr.heads, vec![a, b, a]);
+    assert_eq!(pr.heads.as_slice(), [a, b, a]);
     assert_eq!(pr.head, a);
     assert_eq!(rust(&i.checks), Some(CheckConclusion::Success));
     assert!(pr.seen_checks.contains_key(&b) && !pr.seen_checks.contains_key(&a));
@@ -692,7 +692,7 @@ fn a_sync_at_the_recorded_head_appends_nothing_and_a_cancelled_run_changes_nothi
     script.push(run(2, A, "cancelled"));
     let state = folded(&numbered(&script));
     let i = issue(&state);
-    assert_eq!(i.pull_request.as_ref().unwrap().heads.len(), 1);
+    assert_eq!(i.pull_request.as_ref().unwrap().heads.as_slice().len(), 1);
     assert_eq!(rust(&i.checks), Some(CheckConclusion::Success));
 }
 
@@ -722,7 +722,7 @@ fn heads_grow_by_one_entry_per_recorded_head_and_seen_checks_by_distinct_heads()
     }
     let state = folded(&numbered(&script));
     let pr = issue(&state).pull_request.clone().unwrap();
-    assert_eq!(pr.heads.len(), 1 + pushes);
+    assert_eq!(pr.heads.as_slice().len(), 1 + pushes);
     assert!(pr.seen_checks.len() <= 2);
     assert_eq!(issue(&state).shas.len(), 2);
     state.check_invariants().unwrap();
@@ -762,10 +762,10 @@ fn a_pull_request_closed_then_reopened_at_a_new_head_is_restored_with_its_head_r
     let reopened = folded(&numbered(&script));
     let i = issue(&reopened);
     let pr = i.pull_request.as_ref().unwrap();
-    assert_eq!(pr.heads.len(), 2);
+    assert_eq!(pr.heads.as_slice().len(), 2);
     assert!(i.closed_pull_request.is_none() && !i.holds_reason(HoldReason::PullRequestClosed));
     assert_eq!(
-        rust(&pr.seen_checks[&pr.heads[0]]),
+        rust(&pr.seen_checks[&pr.heads.as_slice()[0]]),
         Some(CheckConclusion::Success)
     );
 }

@@ -1015,7 +1015,7 @@ fn pull_request_opened(issue: &mut Issue, opened: &PullRequestOpened) {
     issue.pull_request = Some(PullRequest {
         number: opened.number,
         head,
-        heads: vec![head],
+        heads: std::iter::once(head).collect(),
         head_pending: false,
         seen_checks: std::collections::BTreeMap::new(),
     });
@@ -1076,7 +1076,7 @@ fn checks_completed(issue: &mut Issue, completed: &PullRequestChecksCompleted) {
     }
     let none = issue.no_checks();
     let kept = match issue.pull_request.as_mut() {
-        Some(pr) if pr.heads.contains(&head) => &mut pr.seen_checks,
+        Some(pr) if pr.heads.contains(head) => &mut pr.seen_checks,
         Some(_) | None => &mut issue.pending_checks,
     };
     let before = kept.remove(&head).unwrap_or(none);
