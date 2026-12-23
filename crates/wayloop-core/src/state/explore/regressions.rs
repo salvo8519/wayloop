@@ -130,11 +130,11 @@ mod tests {
         // Exploration of the automatic waiver (G7) of a question `lane_overlap` for task T16b
         // (#514, 2026-12-23), under the effective set of `delegated`, which R65 does not enable
         // yet: in every state from `claim` to `verify`, I53 records `gate_waived` and the group of
-        // the events of its resolution, and applies no effect of the resolution `rebuild` of R62:
-        // no attempt counted, the issue in its state. Before `build`, `rebuild` is not an option
-        // of the question (G4, #359), so the fixed resolution would move the issue forward. The
-        // question and its options are in tasks.md, T16b, for the maintainer; this test asserts the
-        // table as written until the decision.
+        // the events of its resolution, and applies no effect of its resolution: no attempt
+        // counted, the issue in its state. Before `build`, `rebuild` is not an option of the
+        // question (G4, #359). The maintainer decided on 2026-12-23 (#514) that the waiver answers
+        // `wait` before `build` and `rebuild` at `build` or later (SPEC-0002 R62, row I53); T7a
+        // builds I53 with it and replaces this snapshot of the table as written by the property.
         use super::super::super::profiles::effective_set;
         use super::super::super::view::AnswerOption;
         use super::super::step::step;

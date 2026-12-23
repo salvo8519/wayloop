@@ -456,8 +456,11 @@ task applies them, and the review checks them.
         repeats without bound
         (#359, decided by the maintainer on 2026-12-19).
       - The model of the gate machine for E6, the two sessions with S1 to S6 and invariant 6,
-        and invariants 5 and 8 are explored by T16b, which T7b and T7c (gates, sessions and
-        leases) wait for; T6a and T6b, which use neither, wait for T16 only (#359, decided by the maintainer on 2026-12-19).
+        and invariant 8 are explored by T16b, which T7b and T7c (gates, sessions and leases)
+        wait for; T6a and T6b, which use neither, wait for T16 only (#359, decided by the maintainer on 2026-12-19).
+        Invariant 5, with two issues in one lane, and the property that a blocked or held issue
+        never prevents the progress of another issue are explored by T16c, after T8, whose lane
+        rules the model reads (#514, decided by the maintainer on 2026-12-23).
       - E3 to E5 hold under each configuration above (AC86, #372); E3 concerns `gate_waived` of
         kind `merge` only (#372 B8, decided by the maintainer on 2026-11-28).
       - E6 (AC92): no `gate_waived` of a gate class of the floor (SPEC-0002 R61), and no

@@ -220,6 +220,7 @@ milestones:
           - { issue: 505, title: "Keep the same-failure counter of a check that a failed verify omits", status: done }
           - { issue: 515, title: "Decide the pull request and its checks", spec: "0002", status: open }
           - { issue: 514, title: "Explore the gate machine, two sessions and the invariants of two issues", status: open }
+          - { issue: 516, title: "Explore two issues in one lane and the progress beside a blocked issue", spec: "0002", status: open }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]
