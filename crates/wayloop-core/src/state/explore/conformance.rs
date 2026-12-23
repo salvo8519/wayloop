@@ -18,7 +18,10 @@
 //! The seeds are states that the rows of later tasks reach, recorded with the events those rows
 //! record: an issue released after its claim (I2), and an issue at `counter_review` after its
 //! `reanalysis`, below and at the limit of turns (I3, I4). Every observation of the environment is
-//! also realised with an `external_id` already recorded (I0).
+//! also realised with an `external_id` already recorded (I0), and an observation of a pull request
+//! whose rows are built also with its payload and an `external_id` not recorded (T7a); an
+//! observation that the table ignores with a code that `decide` builds is checked to record that
+//! `input_ignored` alone, the issue unchanged.
 
 use std::collections::BTreeSet;
 
@@ -38,7 +41,7 @@ use super::super::decide::tests::{
     ISSUE, Ledger, SESSION_A, SESSION_B, at, at_counter_review, claim, command, configuration,
     items, ledger_of, number, ready, recorded_observation, release,
 };
-use super::super::decide::{BUILT, Decision, Input, Request, decide};
+use super::super::decide::{BUILT, Decision, Input, Request, decide, is_built};
 use super::super::model::State;
 use super::super::selection::{Outcome, evaluate};
 use super::super::transitions::{InputClass, InputKind, Record, Source, TransitionId};
@@ -60,6 +63,8 @@ struct Report {
     rows: BTreeSet<TransitionId>,
     /// The refusals compared.
     refusals: usize,
+    /// The observations ignored that were compared.
+    ignored: usize,
     /// The differences, each with the sequence of inputs that reaches it.
     failures: Vec<String>,
 }
@@ -186,11 +191,54 @@ fn seeds() -> Vec<Seed> {
             session: SESSION_A,
         },
     ]
+    .into_iter()
+    .chain(pull_request_seeds())
+    .collect()
 }
 
-/// The concrete input of an action of the explorer in `ledger`, sent from `session`; none for an
-/// action that the rows built so far do not take as an input of its own name.
-fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input> {
+/// The seeds with a pull request recorded, with the required checks `docs` and `rust` (T7a): at
+/// `build` at its first head, for a push observed (I41), a run at the recorded head (I42) and at
+/// a head not yet observed (I47); at `build` with an earlier head in `heads`, for a run at a stale
+/// head (I23); at `pull_request` with its dispatch open and `verified_head` pushed and not yet
+/// observed (I21, I49); at `pull_request` with no dispatch while `verified_head` is not in
+/// `heads` (I51).
+fn pull_request_seeds() -> Vec<Seed> {
+    use super::super::decide::tests::pull_request::{
+        pull_request_dispatched, verified_at, with_pull_request,
+    };
+    let mut unpublished = with_pull_request(IssueStep::PullRequest, &['a']);
+    verified_at(&mut unpublished, 'b');
+    [
+        with_pull_request(IssueStep::Build, &['a']),
+        with_pull_request(IssueStep::Build, &['a', 'b']),
+        pull_request_dispatched(&['a'], 'b'),
+        unpublished,
+    ]
+    .into_iter()
+    .map(|ledger| Seed {
+        ledger,
+        session: SESSION_A,
+    })
+    .collect()
+}
+
+/// The concrete inputs of an action of the explorer in `ledger`, sent from `session`: one, or for
+/// an observation that the rows built so far decide on its payload, the observation with its
+/// payload and the same observation already recorded (I0); none for an action that the rows
+/// built so far do not take as an input of its own name.
+fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Vec<Input> {
+    let Action::Input(_, view) = action else {
+        return Vec::new();
+    };
+    let mut out: Vec<Input> = realise_one(ledger, session, action).into_iter().collect();
+    out.extend(realise_observation(ledger, view));
+    out
+}
+
+/// The concrete input of an action of the explorer in `ledger`, sent from `session`, or for an
+/// observation the observation already recorded (I0); none for an action that the rows built so
+/// far do not take as an input of its own name.
+fn realise_one(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input> {
     let Action::Input(kind, view) = action else {
         return None;
     };
@@ -242,6 +290,64 @@ fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input>
         InputClass::Command | InputClass::Result => None,
         InputClass::Observation => Some(recorded_observation(*name)),
     }
+}
+
+/// The observation with its payload that means the observation action `view` of the explorer in
+/// `ledger`, for the observations whose rows the first part of T7a builds (R37, R38): a
+/// `pull_request_synchronized` at the head of the action, from the recorded head or, at the
+/// recorded head, from a commit the issue never met; a `pull_request_checks_completed` at its head
+/// with the conclusion of each required check the action reports; a review at its head that asks
+/// for changes. Each with an `external_id` not recorded; none for another observation, whose rows
+/// come later (I15, I48, I50, I53 and the merge, T7b).
+fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) -> Option<Input> {
+    use super::super::decide::tests::pull_request::observation;
+    use serde_json::json;
+    use wayloop_schemas::event::EventPayload;
+    let issue = ledger.state.issues.get(&number(ISSUE))?;
+    let pr = issue.pull_request.as_ref()?;
+    let head = commit_of(issue, view.head?)?;
+    let recorded = commit_of(issue, pr.head)?;
+    let id = format!(
+        "observation:{}:{}:{}",
+        view.input.id(),
+        ledger.events.len(),
+        head.as_str()
+    );
+    let payload = if view.input == InputName::PullRequestSynchronized {
+        let previous = if head == recorded {
+            wayloop_schemas::hash::CommitSha::parse(&format!("{:040x}", 0xdead_u32))?
+        } else {
+            recorded
+        };
+        EventPayload::PullRequestSynchronized(
+            serde_json::from_value(json!({"number": pr.number,
+                "branch": "feat/12-record-a-time-entry", "head_sha": head,
+                "previous_head_sha": previous}))
+            .ok()?,
+        )
+    } else if view.input == InputName::PullRequestChecksCompleted {
+        let checks: Vec<serde_json::Value> = ledger
+            .state
+            .required_checks()
+            .iter()
+            .zip(&view.run)
+            .filter_map(|(name, c)| c.map(|c| json!({"name": name, "conclusion": c})))
+            .collect();
+        EventPayload::PullRequestChecksCompleted(
+            serde_json::from_value(json!({"number": pr.number, "head_sha": head,
+                "suite": "ci", "checks": checks}))
+            .ok()?,
+        )
+    } else if view.input == InputName::PullRequestReviewSubmitted && view.changes_requested {
+        EventPayload::PullRequestReviewSubmitted(
+            serde_json::from_value(json!({"number": pr.number, "head_sha": head,
+                "reviewer": "maintainer", "state": "changes_requested"}))
+            .ok()?,
+        )
+    } else {
+        return None;
+    };
+    Some(observation(view.input, &id, payload))
 }
 
 /// The concrete result of a result action of the explorer for the open dispatch of the issue in
@@ -331,8 +437,7 @@ fn commit_of(
     issue: &super::super::model::Issue,
     head: super::super::view::Head,
 ) -> Option<wayloop_schemas::hash::CommitSha> {
-    let at = usize::try_from(head.0).ok()?;
-    issue.shas.get(at).cloned().or_else(|| {
+    issue.sha_of(head).cloned().or_else(|| {
         wayloop_schemas::hash::CommitSha::parse(&format!("{:040x}", 0xfeed_u32 + head.0))
     })
 }
@@ -755,6 +860,19 @@ fn completes(model: &super::step::Step) -> bool {
         .any(|leaf| leaf.event.as_ref() == Some(&completed))
 }
 
+/// The head of the remote branch of the issue of `ledger` as the sequences take it, so that its
+/// observations are within the search: none without a pull request; the verified head when it is
+/// not in `heads`, as the step `pull_request` pushes it (I21); otherwise a head the issue has not
+/// met, as after a push outside the engine (I41, I47).
+fn remote_of(ledger: &Ledger) -> Option<super::super::view::Head> {
+    let issue = ledger.state.issues.get(&number(ISSUE))?;
+    let pr = issue.pull_request.as_ref()?;
+    match issue.verified_head {
+        Some(verified) if !pr.heads.contains(verified) => Some(verified),
+        Some(_) | None => Some(issue.next_head()),
+    }
+}
+
 /// The search of conformance from every seed, with `decider`, to `depth` inputs.
 fn conform(decider: Decider, depth: usize) -> Report {
     let mut report = Report::default();
@@ -774,20 +892,19 @@ fn conform(decider: Decider, depth: usize) -> Report {
                 report.states += 1;
                 let world = World {
                     model: view.clone(),
-                    remote: None,
+                    remote: remote_of(&ledger),
                     ci_ran: BTreeSet::new(),
                     reported: [None; 2],
                 };
                 for action in actions(&world, Defect::None) {
-                    let Some(input) = realise(&mut ledger, seed.session, &action) else {
-                        continue;
-                    };
-                    let mut path = path.clone();
-                    path.push(input.name.id().to_owned());
-                    if let Some(reached) =
-                        check(decider, &ledger, &input, &action, &mut report, &path)
-                    {
-                        next.push((reached, path));
+                    for input in realise(&mut ledger, seed.session, &action) {
+                        let mut path = path.clone();
+                        path.push(input.name.id().to_owned());
+                        if let Some(reached) =
+                            check(decider, &ledger, &input, &action, &mut report, &path)
+                        {
+                            next.push((reached, path));
+                        }
                     }
                 }
             }
@@ -846,9 +963,14 @@ fn check(
         return None;
     }
     let taken = taken_as(&found, input, on);
+    // I12 is built only with the failing row it replaces (`is_built`).
+    let failing = match super::super::selection::select(source, on, &view, &realised).as_slice() {
+        [one] => one.failing,
+        _none_or_more => None,
+    };
     match found {
         Outcome::Row(_) | Outcome::Rejected { .. }
-            if taken.is_some_and(|(id, _)| BUILT.contains(&id)) =>
+            if taken.is_some_and(|(id, _)| is_built(id, failing)) =>
         {
             let (id, kind) = taken?;
             let Some(model) = step(source, kind, &view, &realised) else {
@@ -905,11 +1027,40 @@ fn check(
                 events: events_after,
             })
         }
-        Outcome::Refused(codes)
-            if super::super::transitions::class(input.name) == InputClass::Command =>
-        {
-            check_refusal(decider, ledger, input, &codes, report, path);
+        other @ (Outcome::Row(_)
+        | Outcome::Refused(_)
+        | Outcome::Rejected { .. }
+        | Outcome::Ignored(_)
+        | Outcome::Reconciliation
+        | Outcome::Unselected
+        | Outcome::NotApplicable
+        | Outcome::Ambiguous(_)) => {
+            check_no_row(decider, ledger, input, other, report, path);
             None
+        }
+    }
+}
+
+/// The check of an action that takes no built row: a command that the table refuses, and an
+/// observation that it ignores with a code that `decide` builds; nothing for another outcome.
+fn check_no_row(
+    decider: Decider,
+    ledger: &Ledger,
+    input: &Input,
+    found: Outcome,
+    report: &mut Report,
+    path: &[String],
+) {
+    let class = super::super::transitions::class(input.name);
+    match found {
+        Outcome::Refused(codes) if class == InputClass::Command => {
+            check_refusal(decider, ledger, input, &codes, report, path);
+        }
+        Outcome::Ignored(code)
+            if super::super::pull_request::IGNORED_CODES.contains(&code)
+                && class == InputClass::Observation =>
+        {
+            check_ignored(decider, ledger, input, &code, report, path);
         }
         Outcome::Row(_)
         | Outcome::Refused(_)
@@ -918,7 +1069,7 @@ fn check(
         | Outcome::Reconciliation
         | Outcome::Unselected
         | Outcome::NotApplicable
-        | Outcome::Ambiguous(_) => None,
+        | Outcome::Ambiguous(_) => {}
     }
 }
 
@@ -964,6 +1115,66 @@ fn check_refusal(
     }
 }
 
+/// The check of an observation that the table ignores (section Input classes): `decide` records
+/// one `input_ignored` with the code of the selection and nothing else, and the issue after
+/// `apply` projects to the view before it.
+fn check_ignored(
+    decider: Decider,
+    ledger: &Ledger,
+    input: &Input,
+    code: &crate::Code,
+    report: &mut Report,
+    path: &[String],
+) {
+    report.checked += 1;
+    report.ignored += 1;
+    let decision = decider(&ledger.state, input, &at());
+    if let Some(refusal) = decision.refusal {
+        note(
+            report,
+            path,
+            &format!("decide refused an observation the table ignores with {code}: {refusal:?}"),
+        );
+        return;
+    }
+    let ignored =
+        <wayloop_schemas::event::machine::InputIgnored as wayloop_schemas::event::Payload>::KIND;
+    let recorded = match decision.events.as_slice() {
+        [one] if one.kind == ignored => {
+            if let EventPayload::InputIgnored(p) = &one.payload {
+                Some(p.code.clone())
+            } else {
+                None
+            }
+        }
+        _none_or_more => None,
+    };
+    if recorded.as_ref() != Some(code) {
+        note(
+            report,
+            path,
+            &format!(
+                "an observation ignored with {code} recorded {:?}",
+                decision
+                    .events
+                    .iter()
+                    .map(|e| e.kind.id())
+                    .collect::<Vec<_>>()
+            ),
+        );
+        return;
+    }
+    let n = number(ISSUE);
+    let state = decision.events.iter().fold(ledger.state.clone(), apply);
+    if state.view(n) != ledger.state.view(n) {
+        note(
+            report,
+            path,
+            &format!("an observation ignored with {code} changed the issue"),
+        );
+    }
+}
+
 /// Records the difference `what` with the sequence `path` that reaches it.
 fn note(report: &mut Report, path: &[String], what: &str) {
     report.failures.push(format!("{what} after {path:?}"));
@@ -979,12 +1190,20 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     let built: BTreeSet<TransitionId> = BUILT.iter().copied().collect();
     assert_eq!(report.rows, built, "every built row is taken");
     assert!(report.refusals > 0);
+    assert!(report.ignored > 0);
     // The measure of the search, kept here so that a change of the coverage is seen: the
-    // distinct states expanded, the inputs compared and the refusals among them; one input more
-    // on 2026-12-23, the failed verification that omits a check (#505).
+    // distinct states expanded, the inputs compared, the refusals and the ignored observations
+    // among them; one input more on 2026-12-23, the failed verification that omits a check
+    // (#505); on 2026-12-23, the observations of a pull request from the seeds that record one
+    // (T7a, first part): 350 states and 10,368 inputs more.
     assert_eq!(
-        (report.states, report.checked, report.refusals),
-        (77, 601, 121)
+        (
+            report.states,
+            report.checked,
+            report.refusals,
+            report.ignored
+        ),
+        (427, 10_969, 589, 350)
     );
 }
 
@@ -1186,6 +1405,89 @@ fn the_conformance_of_the_counts_of_r27_fails_on_a_planted_defect() {
     }
 }
 
+/// `decide` with a planted defect: the observed event of an observation is not recorded.
+fn drops_the_observed_event(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    decision.events.retain(|e| e.kind.id() != input.name.id());
+    decision
+}
+
+/// `decide` with a planted defect: no `input_ignored` is recorded.
+fn drops_input_ignored(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    let ignored =
+        <wayloop_schemas::event::machine::InputIgnored as wayloop_schemas::event::Payload>::KIND;
+    decision.events.retain(|e| e.kind != ignored);
+    decision
+}
+
+/// `decide` with a planted defect: a check run records the conclusions of every check as
+/// `success`, so that `checks` holds what the run did not report.
+fn reports_every_check_green(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    for event in &mut decision.events {
+        if let EventPayload::PullRequestChecksCompleted(run) = &mut event.payload {
+            let green: Vec<wayloop_schemas::event::kinds::CheckRun> = state
+                .required_checks()
+                .into_iter()
+                .map(|name| wayloop_schemas::event::kinds::CheckRun {
+                    name,
+                    conclusion: wayloop_schemas::event::kinds::CheckConclusion::Success,
+                })
+                .collect();
+            run.checks = SortedSet::new(green).expect("the required checks are sorted");
+        }
+    }
+    decision
+}
+
+#[test]
+fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
+    // T7a, first part: each row of an observation of the pull request records its observed
+    // event, which carries the head and the conclusions that `apply` reads.
+    let failing = |decider: Decider| -> BTreeSet<String> {
+        conform(decider, DEPTH)
+            .failures
+            .iter()
+            .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
+            .collect()
+    };
+    let dropped = failing(drops_the_observed_event);
+    for row in ["I21", "I23", "I41", "I42", "I47", "I49", "I51"] {
+        assert!(dropped.contains(row), "{row}: {dropped:?}");
+    }
+    // A run whose conclusions are rewritten is seen in the projection after `apply`, through
+    // `checks` (I42, I49, I51), `seen_checks` (I23) or `pending_checks` (I47).
+    let green = failing(reports_every_check_green);
+    for row in ["I23", "I42", "I47", "I49", "I51"] {
+        assert!(green.contains(row), "{row}: {green:?}");
+    }
+    // I23 records `input_ignored` after the run, and an ignored observation records it alone.
+    let unignored = conform(drops_input_ignored, DEPTH).failures;
+    assert!(
+        unignored.iter().any(|f| f.starts_with("I23")),
+        "{unignored:?}"
+    );
+    assert!(
+        unignored
+            .iter()
+            .any(|f| f.starts_with("an observation ignored with no_effect recorded []")),
+        "{unignored:?}"
+    );
+}
+
 /// `decide` with a planted defect: the checklist events of a result are not recorded.
 fn drops_the_checklist_events(
     state: &State,
@@ -1241,11 +1543,12 @@ fn facts(v: &IssueView) -> impl PartialEq + std::fmt::Debug {
     (
         (v.state, v.checked_out, v.dispatch_open, v.holds.clone()),
         (
-            v.pull_request.is_some(),
-            v.closed_pull_request.is_some(),
+            v.pull_request.clone(),
+            v.closed_pull_request.clone(),
             v.verified_head,
             v.changed_paths_at,
         ),
+        (v.checks.clone(), v.pending_checks.clone()),
         (v.items.clone(), v.items_due.clone(), v.counters),
         (v.base_moved, v.awaited_lane, v.no_coverage_unit),
         (v.readiness, v.budget_available, v.person_gates.clone()),
@@ -1408,21 +1711,41 @@ fn realise_heads(
     let mut heads: BTreeSet<super::super::view::Head> = BTreeSet::new();
     heads.extend(v.verified_head);
     heads.extend(v.changed_paths_at);
+    let by_head = |kept: &std::collections::BTreeMap<
+        super::super::view::Head,
+        super::super::view::Conclusions,
+    >| {
+        kept.iter()
+            .map(|(head, conclusions)| (*head, checks(conclusions)))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    // The recorded head last, as `heads` ends with it (invariant 10); the view holds `heads` as a
+    // set, so the order of the others is not a fact of the world.
     let pull_request = |pr: &super::super::view::PullRequestView| PullRequest {
         number: wayloop_schemas::value::PullRequestNumber::new(
             core::num::NonZeroU64::MIN.saturating_add(30),
         ),
         head: pr.head,
-        heads: pr.heads.iter().copied().collect(),
+        heads: pr
+            .heads
+            .iter()
+            .copied()
+            .filter(|h| *h != pr.head)
+            .chain([pr.head])
+            .collect(),
         head_pending: pr.head_pending,
-        seen_checks: std::collections::BTreeMap::new(),
+        seen_checks: by_head(&pr.seen_checks),
     };
+    heads.extend(v.pending_checks.keys().copied());
+    issue.pending_checks = by_head(&v.pending_checks);
     if let Some(pr) = &v.pull_request {
         heads.extend(pr.heads.iter().copied());
+        heads.extend(pr.seen_checks.keys().copied());
         issue.pull_request = Some(pull_request(pr));
     }
     if let Some(closed) = &v.closed_pull_request {
         heads.extend(closed.pull_request.heads.iter().copied());
+        heads.extend(closed.pull_request.seen_checks.keys().copied());
         issue.closed_pull_request = Some(ClosedPullRequest {
             pull_request: pull_request(&closed.pull_request),
             checks: checks(&closed.checks),
@@ -1470,6 +1793,11 @@ fn breadth(depth: u32, later_depth: u32) -> Breadth {
             later_seeds(configuration)
                 .into_iter()
                 .map(|w| (w, later_depth)),
+        );
+        seeds.extend(
+            pull_request_worlds(configuration)
+                .into_iter()
+                .map(|w| (w, PULL_REQUEST_DEPTH)),
         );
         for (seed, depth) in seeds {
             if seen.insert(seed.clone()) {
@@ -1523,6 +1851,44 @@ fn later_seeds(configuration: super::search::Configuration) -> Vec<World> {
             world
         })
         .collect()
+}
+
+/// The worlds of `configuration` with a pull request recorded at H1, as the explorer reaches them
+/// after the later seed at `review` (T7a): at `pull_request` with `verified_head` H1 pushed and
+/// observed, the step `pull_request` not yet dispatched, or dispatched after `verify` passed at
+/// H2; and at `build` after a failed required check at H1 (I20: `head_pending`), so that the
+/// observations of the pull request at every step that takes them are within the depth of the
+/// later seeds.
+fn pull_request_worlds(configuration: super::search::Configuration) -> Vec<World> {
+    use super::super::view::PullRequestView;
+    use super::model::{H1, H2};
+    let Some(review) = later_seeds(configuration)
+        .into_iter()
+        .find(|w| w.model.state == wayloop_schemas::state::IssueState::Step(IssueStep::Review))
+    else {
+        return Vec::new();
+    };
+    let at = |step: IssueStep, pending: bool| {
+        let mut world = review.clone();
+        let v = &mut world.model;
+        v.state = wayloop_schemas::state::IssueState::Step(step);
+        let mut pr = PullRequestView::opened_at(H1);
+        pr.head_pending = pending;
+        v.pull_request = Some(pr);
+        world.reported = [Some(H1), Some(H1)];
+        world
+    };
+    // At `pull_request` with its dispatch open, `verify` passed at H2, which the step pushed and
+    // the tracker has not reported yet (I21).
+    let mut pushed = at(IssueStep::PullRequest, false);
+    pushed.model.dispatch_open = true;
+    pushed.model.verified_head = Some(H2);
+    pushed.remote = Some(H2);
+    vec![
+        at(IssueStep::PullRequest, false),
+        at(IssueStep::Build, true),
+        pushed,
+    ]
 }
 
 /// The breadth-first search of the conformance from `seed` to `depth`, each world once across the
@@ -1580,10 +1946,15 @@ fn check_world(base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) 
     }
     out.realised += 1;
     let path = [format!("{:?}", world.model.state)];
-    for action in all {
-        let Some(input) = realise(&mut ledger, SESSION_A, action) else {
-            continue;
-        };
+    let inputs: Vec<(&Action, Input)> = all
+        .iter()
+        .flat_map(|a| {
+            realise(&mut ledger, SESSION_A, a)
+                .into_iter()
+                .map(move |i| (a, i))
+        })
+        .collect();
+    for (action, input) in inputs {
         if world.model.no_coverage_unit && input.name == InputName::ClaimRequested {
             out.claims_by_r73 += 1;
             let codes: Vec<String> = match decide(&ledger.state, &input, &at()).refusal {
@@ -1623,6 +1994,11 @@ fn first_difference(a: &IssueView, b: &IssueView) -> &'static str {
 /// about a minute in a release build (`uv run just explore`).
 const BREADTH_DEPTH: u32 = 8;
 
+/// The depth of the search from each world with a pull request ([`pull_request_worlds`]): two
+/// inputs reach every row of an observation of the pull request built so far (a push, then a
+/// run at the head it left or at the head it pushed).
+const PULL_REQUEST_DEPTH: u32 = 2;
+
 /// The depth of the search from each of the later seeds.
 const LATER_DEPTH: u32 = 4;
 
@@ -1640,6 +2016,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
             found.realised,
             found.report.checked,
             found.report.refusals,
+            found.report.ignored,
             found.claims_by_r73,
             format!("{:?}", found.unrealisable),
         ),
@@ -1653,14 +2030,17 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // `build`: 74.9 seconds, measured on 2026-12-22; with the refutations of I52 before
         // `review` that R71 admits for the agent of the dispatch (832 more inputs compared),
         // on 2026-12-23; with each refutation also raising a question, `review` included
-        // (1,472 more), on 2026-12-23.
+        // (1,472 more), on 2026-12-23; with the observations of a pull request of T7a, realised
+        // with their payload, and the worlds with a pull request at depth 2 (10,720 worlds and
+        // 158,944 inputs more): 88.8 seconds, measured on 2026-12-23 on a shared machine.
         (
             32,
-            167_872,
-            167_872,
-            1_782_224,
-            230_624,
-            80_624,
+            178_592,
+            178_592,
+            1_941_168,
+            242_744,
+            8_144,
+            85_328,
             "{}".to_owned()
         ),
     );

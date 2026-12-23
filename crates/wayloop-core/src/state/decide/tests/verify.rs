@@ -201,9 +201,7 @@ fn ac128_a_passing_verification_confirms_its_items_and_moves_to_review() {
     let issue = &ledger.state.issues[&number(ISSUE)];
     assert!(issue.items.iter().all(|i| i.state == ItemState::Confirmed));
     assert_eq!(
-        issue
-            .verified_head
-            .and_then(|h| issue.shas.get(h.0 as usize)),
+        issue.verified_head.and_then(|h| issue.sha_of(h)),
         Some(&wayloop_schemas::hash::CommitSha::parse(&sha('a')).unwrap())
     );
 }
@@ -368,7 +366,7 @@ fn r37_a_verification_of_a_stale_or_pending_head_is_rejected_with_result_head_mi
                 core::num::NonZeroU64::MIN.saturating_add(30),
             ),
             head: new,
-            heads: vec![old, new],
+            heads: [old, new].into_iter().collect(),
             head_pending: pending,
             seen_checks: std::collections::BTreeMap::new(),
         });

@@ -235,6 +235,7 @@ pub(crate) fn result_of(
             call: with,
             body,
         }),
+        payload: None,
     }
 }
 

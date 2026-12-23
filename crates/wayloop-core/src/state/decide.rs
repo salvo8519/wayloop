@@ -65,7 +65,8 @@ use crate::naming::branch::branch_name;
 use crate::{Error, ErrorReport, Pointer, Reason};
 use wayloop_schemas::result::VerifyResult;
 
-/// The rows that `decide` builds (tasks T6a and T6b); the others come with T7a to T7c.
+/// The rows that `decide` builds (tasks T6a, T6b and the first part of T7a); the others come
+/// with T7a to T7c.
 pub const BUILT: &[TransitionId] = &[
     TransitionId::I0,
     TransitionId::I1,
@@ -80,12 +81,27 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I10,
     TransitionId::I11,
     TransitionId::I12,
+    TransitionId::I21,
+    TransitionId::I23,
     TransitionId::I27,
     TransitionId::I28,
     TransitionId::I29,
+    TransitionId::I41,
+    TransitionId::I42,
     TransitionId::I46,
+    TransitionId::I47,
+    TransitionId::I49,
+    TransitionId::I51,
     TransitionId::I52,
 ];
+
+/// Whether `decide` builds the row `id` taken for an input whose failing row, for I12, is
+/// `failing`: the row is in [`BUILT`], and so is the failing row that I12 replaces, whose events
+/// up to `attempt_failed` I12 records.
+#[must_use]
+pub fn is_built(id: TransitionId, failing: Option<&Transition>) -> bool {
+    BUILT.contains(&id) && failing.is_none_or(|f| BUILT.contains(&f.id))
+}
 
 /// The steps whose `step_started` names a verifier (the contract of `step_started`; R49, R81);
 /// the agent of another step is the executor of its dispatch and the holder of its session.
@@ -133,6 +149,11 @@ pub struct Input {
     pub request: Request,
     /// What a result carries (section Input classes, class Result).
     pub result: Option<Carried>,
+    /// What an observation carries: the payload of the event that records it, read once by the
+    /// projection of the input (section Input classes, class Observation; #48, decided by the
+    /// orchestrator on 2026-12-23, question (m) of T6b). An observation whose row reads none of
+    /// its members, such as one already recorded (I0), may carry none.
+    pub payload: Option<EventPayload>,
 }
 
 /// The pointer `/<member>` of the input.
@@ -168,6 +189,7 @@ fn cause_of(input: &Input) -> Result<Cause, Box<Error>> {
                     ("dispatch", input.dispatch.is_some()),
                     ("external_id", input.external_id.is_some()),
                     ("result", input.result.is_some()),
+                    ("payload", input.payload.is_some()),
                 ],
             ),
             InputClass::Result => (
@@ -180,6 +202,7 @@ fn cause_of(input: &Input) -> Result<Cause, Box<Error>> {
                     ("input_hash", input.input_hash.is_some()),
                     ("expected_revision", input.expected_revision.is_some()),
                     ("external_id", input.external_id.is_some()),
+                    ("payload", input.payload.is_some()),
                 ],
             ),
             InputClass::Observation => (
@@ -340,7 +363,7 @@ fn decided(
         return Err(waiting);
     }
     match found {
-        Outcome::Row(id) if BUILT.contains(&id) => {
+        Outcome::Row(id) if is_built(id, context.failing) => {
             let taken = at_the_limits(&mut context, row_of(id)?)?;
             build(&context, taken, context.on, &[], at).map(Decision::accepted)
         }
@@ -369,10 +392,23 @@ fn decided(
             };
             Err(Box::new(refusal(&context, &guards, &codes)?))
         }
-        Outcome::Row(id) | Outcome::Rejected { row: id, .. } => Err(internal(&format!(
-            "The row {} is decided by a later task of SPEC-0002 and is not built yet.",
-            id.id()
-        ))),
+        Outcome::Row(id) | Outcome::Rejected { row: id, .. } => {
+            let row = context.failing.map_or(id, |f| f.id);
+            Err(internal(&format!(
+                "The row {} is decided by a later task of SPEC-0002 and is not built yet.",
+                row.id()
+            )))
+        }
+        // Section Input classes: an observation that fails a guard of its row, or that no row
+        // changes anything for, records `input_ignored` with that code and nothing else, built
+        // once here for every row (final check 5).
+        Outcome::Ignored(code) if class(input.name) == InputClass::Observation => {
+            let ignored = super::pull_request::ignored(input, &issue, &code)
+                .map_err(|text| internal(&text))?;
+            let mut sink = Sink::new(&context);
+            sink.push(draft(&context, &engine_actor(), at, &ignored))?;
+            Ok(Decision::accepted(sink.events))
+        }
         other @ (Outcome::Ignored(_)
         | Outcome::Reconciliation
         | Outcome::Unselected
@@ -471,9 +507,14 @@ fn verified(input: &Input) -> Option<&VerifyResult> {
     input.result.as_ref()?.body.verification()
 }
 
-/// The defect of the form of a result for the step of the open dispatch it answers
+/// The defect of the form of an input that the runtime built: a payload of an observation that
+/// is not that of the event of its name ([`payload_defect`](super::pull_request::payload_defect)),
+/// or a result whose form the step of the open dispatch it answers does not admit
 /// ([`form_defect`]); none for a stale result, read against a dispatch the issue no longer holds.
 fn runtime_form(input: &Input, issue: &Issue) -> Option<&'static str> {
+    if let Some(defect) = super::pull_request::payload_defect(input) {
+        return Some(defect);
+    }
     let open = issue.stage.dispatch()?;
     let carried = input.result.as_ref()?;
     if input.dispatch.as_ref() == Some(&open.at) {
@@ -646,7 +687,7 @@ fn guard_error(context: &Context<'_>, guard: GuardId) -> Result<Error, Box<Error
         let sha = context
             .view
             .verified_head
-            .and_then(|h| context.issue.shas.get(usize::try_from(h.0).ok()?))
+            .and_then(|h| context.issue.sha_of(h))
             .ok_or_else(|| internal("head_not_observed with no verified head."))?;
         error.with_expected([sha.as_str()])
     } else if guard == GuardId::LensExpected {
@@ -949,6 +990,9 @@ fn event_of(
     if let Some(drafts) = result_event(context, row, kind, at)? {
         return Ok(drafts);
     }
+    if let Some(drafts) = observation_event(context, row, kind, at)? {
+        return Ok(drafts);
+    }
     if *kind == CheckoutAcquired::KIND {
         let acquired = checkout_acquired(context)?;
         return Ok(vec![draft(context, &input.actor, at, &acquired)]);
@@ -994,6 +1038,54 @@ fn event_of(
         kind.id(),
         taken.id.id()
     )))
+}
+
+/// The draft of the observed event of an observation, by the actor of the observation: the
+/// payload it carries, as the event of its name records it (section Input classes).
+fn observed(
+    context: &Context<'_>,
+    at: &Timestamp,
+) -> Result<serde_json::Map<String, Value>, Box<ErrorReport>> {
+    let Some(payload) = &context.input.payload else {
+        return Err(internal(&format!(
+            "The runtime built the observation {} without its payload, which its row records.",
+            context.input.name.id()
+        )));
+    };
+    Ok(header(
+        payload.kind().id(),
+        &context.input.actor,
+        context.input.session.as_ref(),
+        Some(context.number),
+        Some(&context.cause),
+        at,
+        &json!(payload),
+    ))
+}
+
+/// The drafts of an event of an observation that its row records: the observed event, an event
+/// of the kind of its name, and `input_ignored` with the code the row names (`head_stale`, I23);
+/// none for an event of another kind.
+fn observation_event(
+    context: &Context<'_>,
+    row: &Row<'_>,
+    kind: &EventKind,
+    at: &Timestamp,
+) -> Result<Option<Vec<serde_json::Map<String, Value>>>, Box<ErrorReport>> {
+    if class(context.input.name) != InputClass::Observation {
+        return Ok(None);
+    }
+    if kind.id() == context.input.name.id() {
+        return Ok(Some(vec![observed(context, at)?]));
+    }
+    if *kind == wayloop_schemas::event::machine::InputIgnored::KIND {
+        let code = super::guards::RuleId::ignored_code(row.taken.id)
+            .ok_or_else(|| internal("A row records input_ignored without its code."))?;
+        let ignored = super::pull_request::ignored(context.input, context.issue, &code)
+            .map_err(|text| internal(&text))?;
+        return Ok(Some(vec![draft(context, &engine_actor(), at, &ignored)]));
+    }
+    Ok(None)
 }
 
 /// The drafts of an event of a result (R21, R23, I5, I28, I29): the record of the executor call
