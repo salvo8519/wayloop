@@ -7,6 +7,8 @@
 //!   gives on the model, with the rows it chains, and the check against the columns To and
 //!   Recorded of each row.
 //! - [`environment`]: what the actors outside the engine produce in a state (task T16).
+//! - [`gates`] and [`sessions`]: the gate machine and the two sessions beside the issue (task
+//!   T16b), with property E6 and invariants 6 and 8.
 //! - [`search`]: the search breadth first and by seeded walks, with the properties of
 //!   [`properties`] after each step and on the graph; [`regressions`] keeps its counterexamples.
 //!
@@ -22,6 +24,8 @@ mod conformance;
 
 mod environment;
 
+mod gates;
+
 pub(super) mod model;
 
 mod properties;
@@ -29,6 +33,8 @@ mod properties;
 mod regressions;
 
 mod search;
+
+mod sessions;
 
 mod step;
 

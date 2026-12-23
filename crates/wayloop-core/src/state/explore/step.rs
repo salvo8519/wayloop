@@ -52,11 +52,12 @@ use wayloop_schemas::state::{EvidenceKind, HoldReason, IssueState, QuestionCateg
 use super::super::checklist::refuted_step;
 use super::super::conditions::{ConditionId, after_run};
 use super::super::holds;
+use super::super::profiles::GateClass;
 use super::super::rules::{Cycle, Gap};
 use super::super::selection::{Outcome, Selected, outcome, select};
 use super::super::selectors::{Select, SelectorId};
 use super::super::transitions::{
-    Asked, Before, Effect, InputKind, Record, Source, Target, Transition, TransitionId,
+    Asked, Before, Effect, GatePhase, InputKind, Record, Source, Target, Transition, TransitionId,
     effects_flat, records_flat, row, unblocks,
 };
 use super::super::view::{
@@ -233,6 +234,43 @@ pub(crate) enum Defect {
     /// expired lease counts no attempt, so the issue waits for an observation of a head never
     /// pushed with no way out (E4, item (b)).
     NothingPushed,
+    /// G7 selected for a question of the category `security_sensitive_action`, as if the waiver
+    /// of a class ignored the floor of R61 (E6; task T16b).
+    WaivesFloor,
+    /// G7 selected for the merge of the tier `small` whatever the facts of the issue, as if the
+    /// waiver of a merge ignored a security-sensitive changed path and the required checks of
+    /// R66 and R78 (E6; task T16b).
+    WaivesMergeInFloor,
+    /// G4 resolves a question with nothing recorded (invariant 8; task T16b).
+    SilentAnswer,
+    /// The approval of the merge gate passes it with nothing recorded, as the model of T16 did
+    /// before the gate machine stood beside the issue (invariant 8; task T16b).
+    Unrecorded,
+    /// The end of the lease of a session ends the session and leaves its checkout held, as if
+    /// S6 chained no I31 (invariant 6; task T16b).
+    LeaseKeepsCheckout,
+}
+
+/// Whether the defect [`Defect::WaivesFloor`] or [`Defect::WaivesMergeInFloor`] takes G7 for
+/// `input` taken as `on` in `source`.
+fn waives_the_floor(defect: Defect, source: Source, on: InputKind, input: &InputView) -> bool {
+    let planted = match defect {
+        Defect::WaivesFloor => GateClass::Question(QuestionCategory::SecuritySensitiveAction),
+        Defect::WaivesMergeInFloor => GateClass::Merge(wayloop_schemas::state::RiskTier::Small),
+        Defect::None
+        | Defect::OverlappingSelectors
+        | Defect::KeepsClosedPullRequest
+        | Defect::MergeAtAnyHead
+        | Defect::MergeWithOpenItem
+        | Defect::UncountedReturn
+        | Defect::NothingPushed
+        | Defect::Unrecorded
+        | Defect::SilentAnswer
+        | Defect::LeaseKeepsCheckout => return false,
+    };
+    source == Source::Gate(GatePhase::None)
+        && on == InputKind::ApprovalState
+        && input.gate == Some(planted)
 }
 
 /// The step of `input` taken as `on` on `model` in `source`, when the input selects a row whose
@@ -254,8 +292,18 @@ pub(crate) fn step_planted(
     input: &InputView,
     defect: Defect,
 ) -> Option<Step> {
-    let mut chosen = select(source, on, model, input);
-    let Outcome::Row(mut id) = outcome(&chosen, source, on, model, input) else {
+    let planted_waiver = waives_the_floor(defect, source, on, input);
+    let mut chosen = if planted_waiver {
+        only(TransitionId::G7)
+    } else {
+        select(source, on, model, input)
+    };
+    let found = if planted_waiver {
+        Outcome::Row(TransitionId::G7)
+    } else {
+        outcome(&chosen, source, on, model, input)
+    };
+    let Outcome::Row(mut id) = found else {
         return None;
     };
     let planted_merge = match defect {
@@ -269,16 +317,15 @@ pub(crate) fn step_planted(
         | Defect::OverlappingSelectors
         | Defect::KeepsClosedPullRequest
         | Defect::UncountedReturn
-        | Defect::NothingPushed => false,
+        | Defect::NothingPushed
+        | Defect::WaivesFloor
+        | Defect::WaivesMergeInFloor
+        | Defect::Unrecorded
+        | Defect::SilentAnswer
+        | Defect::LeaseKeepsCheckout => false,
     };
     if planted_merge {
-        chosen = row(TransitionId::I16)
-            .map(|r| Selected {
-                row: r,
-                failing: None,
-            })
-            .into_iter()
-            .collect();
+        chosen = only(TransitionId::I16);
         id = TransitionId::I16;
     }
     let selected = chosen.into_iter().find(|s| s.row.id == id)?;
@@ -319,6 +366,17 @@ pub(crate) fn step_planted(
         recounted: run.recounted,
         clauses: run.clauses,
     })
+}
+
+/// The selection of the one row `id`, for a defect planted in the selection.
+fn only(id: TransitionId) -> Vec<Selected> {
+    row(id)
+        .map(|r| Selected {
+            row: r,
+            failing: None,
+        })
+        .into_iter()
+        .collect()
 }
 
 /// The kind of the event that records the observation `name`, for the observations that a row

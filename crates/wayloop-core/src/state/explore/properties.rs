@@ -5,27 +5,38 @@
 //! - E2: the invariants of one issue of section Invariants on the model, the predicates of the
 //!   core that `check_invariants` also reads (`invariants::of_issue`: 1, 2, 4, 9 to 12), and the
 //!   narrowing of the model states (`possible`). Invariant 3 holds by construction (the holds
-//!   are a set); 5, 6 and 8 need two issues, two sessions and the ledger, which the model of one
-//!   issue does not hold (AC56 checks them on the state, T16b explores them); the counts of
-//!   invariant 7 are abstract in the model (below or at their limit).
+//!   are a set); 6 and 8 are checked on the two sessions and on the events of each step (below);
+//!   5 needs two issues in one lane, which the model does not hold (AC56 checks it on the state,
+//!   T16c is to explore it); the counts of invariant 7 are abstract in the model (below or at
+//!   their limit).
 //! - E3 and E9: no merge gate opened or waived and no merge of I18 at a recorded head other than
 //!   `verified_head`, or while an item is neither confirmed nor dropped.
 //! - E4: no stuck state; E5: no unbounded loop.
+//! - E6 (task T16b): no `gate_waived` of a gate class of the floor (R61), and no
+//!   `approval_recorded`, `question_answered` or `gate_resolved` without a recorded approver as
+//!   actor, on every step of the issue and of the gate machine beside it.
+//! - Invariants 6 and 8 (task T16b), on the two sessions of the model and on the events a step
+//!   records.
 
 use std::collections::BTreeSet;
 
-use wayloop_schemas::event::machine::InputName;
-use wayloop_schemas::state::{HoldReason, IssueState};
+use wayloop_schemas::event::Payload;
+use wayloop_schemas::event::machine::{
+    ApprovalRecorded, GateResolved, GateWaived, InputName, QuestionAnswered,
+};
+use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 
 use super::super::checklist::confirmed_or_dropped;
 use super::super::conditions::ConditionId;
 use super::super::invariants::{Invariant, of_issue};
-use super::super::selection::Outcome;
-use super::super::transitions::TransitionId;
+use super::super::profiles::{FLOOR, GateClass};
+use super::super::selection::{Outcome, outcome, select};
+use super::super::selectors::merge_in_floor;
+use super::super::transitions::{InputKind, ResultInput, Source, TransitionId};
 use super::super::view::{InputView, IssueView};
 use super::environment::World;
 use super::model::possible;
-use super::step::{Step, check};
+use super::step::{Defect, Step, check, step_planted};
 
 /// A property that failed, with its name and what it found.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -118,6 +129,139 @@ pub(crate) fn on_step(before: &IssueView, found: &Step) -> Vec<Failure> {
         }
     }
     out
+}
+
+/// E6 on a step of `input` from the issue `before`: every `gate_waived` the step records waives a
+/// class outside the floor of R61, the class of the gate (G7) or of the row that waives it in
+/// place of opening its gate (I17, I53), the merge of an issue whose facts put it in the floor
+/// (R66, R78) included; and every `approval_recorded`, `question_answered` and `gate_resolved`
+/// has a recorded approver as actor. A `gate_waived` of a row the model does not map to a class
+/// fails too, so that a new waiving row is mapped before it is explored.
+pub(crate) fn e6(before: &IssueView, input: &InputView, found: &Step) -> Vec<Failure> {
+    let waived = <GateWaived as Payload>::KIND;
+    let by_a_person = [
+        <ApprovalRecorded as Payload>::KIND,
+        <GateResolved as Payload>::KIND,
+        <QuestionAnswered as Payload>::KIND,
+    ];
+    let mut out = Vec::new();
+    for leaf in &found.records {
+        let Some(event) = &leaf.event else {
+            continue;
+        };
+        if *event == waived {
+            match waived_class(leaf.from, before, input) {
+                None => out.push(failure(
+                    "E6",
+                    format!("{:?} records gate_waived of no class", leaf.from),
+                )),
+                Some(class) if in_the_floor(class, before) => out.push(failure(
+                    "E6",
+                    format!("{:?} waives {class:?}, of the floor", leaf.from),
+                )),
+                Some(_) => {}
+            }
+        }
+        if by_a_person.contains(event) && !input.actor_is_approver {
+            out.push(failure(
+                "E6",
+                format!("{:?} records {event:?} without an approver", leaf.from),
+            ));
+        }
+    }
+    out
+}
+
+/// The class that row `from` waives when it records `gate_waived`: the class of the gate for G7,
+/// the merge of the tier of the issue for I17 (R25), the question `lane_overlap` for I53 (R85).
+fn waived_class(from: TransitionId, before: &IssueView, input: &InputView) -> Option<GateClass> {
+    if from == TransitionId::G7 {
+        input.gate
+    } else if from == TransitionId::I17 {
+        Some(GateClass::Merge(before.tier))
+    } else if from == TransitionId::I53 {
+        Some(GateClass::Question(QuestionCategory::LaneOverlap))
+    } else {
+        None
+    }
+}
+
+/// Whether `class` is a person gate in every profile for the issue: a class of the floor, or a
+/// merge whose facts put it in the floor.
+fn in_the_floor(class: GateClass, issue: &IssueView) -> bool {
+    FLOOR.contains(&class) || (matches!(class, GateClass::Merge(_)) && merge_in_floor(issue))
+}
+
+/// Invariant 8 on the model: a step that changes what the engine holds records at least one
+/// event, so that the last event of the state is the one last applied (the ledger written only by
+/// the engine, and the state its fold).
+pub(crate) fn last_event_applied(changed: bool, recorded: bool) -> Option<Failure> {
+    (changed && !recorded).then(|| failure("E2", Invariant::LastEventApplied.id()))
+}
+
+/// An input of a machine of the model checked on one step: its outcome, its step when a row
+/// applies, and the failures of E1, of the oracle of T15 and of E6 on it. The one evaluation of
+/// an input that the issue, the gate and the sessions of the model share.
+pub(crate) struct Checked {
+    /// The outcome of the selection.
+    pub(crate) outcome: Outcome,
+    /// The step, when a row applies.
+    pub(crate) step: Option<Step>,
+    /// The failures found on the step.
+    pub(crate) failures: Vec<Failure>,
+}
+
+impl Checked {
+    /// Whether the engine records an event for the input: a row recorded one, or the input is
+    /// recorded as `input_ignored` (invariant 8).
+    pub(crate) fn recorded(&self) -> bool {
+        self.step.as_ref().map_or_else(
+            || matches!(self.outcome, Outcome::Ignored(_)),
+            |s| !s.records.is_empty(),
+        )
+    }
+
+    /// The row the input applies, when one does.
+    pub(crate) fn row(&self) -> Option<TransitionId> {
+        self.step.as_ref().map(|s| s.row)
+    }
+}
+
+/// `input` taken as `on` on `view` in `source`, with the defect planted: the selection and its
+/// outcome (E1), a result the step rejects taken by I28 or I29, then the step of its row with the
+/// oracle of T15 and E6 on it. With [`Defect::SilentAnswer`], G4 records nothing, after the
+/// oracle of T15, so that only invariant 8 sees it.
+pub(crate) fn checked_step(
+    source: Source,
+    on: InputKind,
+    view: &IssueView,
+    input: &InputView,
+    defect: Defect,
+) -> Checked {
+    let chosen = select(source, on, view, input);
+    let mut found = outcome(&chosen, source, on, view, input);
+    if defect == Defect::OverlappingSelectors && found == Outcome::Row(TransitionId::I21) {
+        found = Outcome::Ambiguous(vec![TransitionId::I21, TransitionId::I22]);
+    }
+    let mut failures: Vec<Failure> = e1(&found).into_iter().collect();
+    let kind = if matches!(found, Outcome::Rejected { .. }) {
+        InputKind::Refused(ResultInput::of(input.input))
+    } else {
+        on
+    };
+    let mut step = step_planted(source, kind, view, input, defect);
+    if let Some(taken) = step.as_mut() {
+        failures.extend(on_step(view, taken));
+        failures.extend(e6(view, input, taken));
+        if defect == Defect::SilentAnswer && taken.row == TransitionId::G4 {
+            taken.records.clear();
+        }
+    }
+    Checked {
+        outcome: found,
+        step,
+        failures,
+    }
 }
 
 /// An edge of the explored graph.

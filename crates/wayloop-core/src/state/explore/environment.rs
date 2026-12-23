@@ -5,10 +5,18 @@
 //!   checks the items of its phase, confirms or refutes those a verifier may, a question, an
 //!   executor failure, and a result that its schema refuses; a verification passes, fails, or
 //!   fails without reporting one of its checks (R27).
-//! - The runtime produces the end of a lease of a checked-out issue.
+//! - The runtime produces the end of a lease of a checked-out issue; with the two sessions of the
+//!   model ([`World::sessions`], task T16b), the runtime and the agents start sessions, end them
+//!   with a hand-over or without one, renew and end their leases and submit late hand-overs
+//!   (`sessions`), and a claim names the session that makes it.
 //! - A person, a recorded approver, produces claims, requests of the current step, rejections and
 //!   approvals of the merge gate, answers to the questions held with each of their options,
-//!   unblocks (naming each hold, and naming none), stops and changes of status.
+//!   unblocks (naming each hold, and naming none), stops and changes of status; an actor who is
+//!   no recorded approver also approves the merge gate and answers each question, which E6 reads
+//!   (task T16b). The approval of the merge gate and the answers to the questions are inputs of
+//!   the gate machine beside the issue (`gates`): G2 or G4 resolves the gate, or G6 records
+//!   `input_ignored`, and an answer that resolves its question is then the input of the issue
+//!   (I32).
 //! - The tracker produces observations only of heads that were pushed and of pull requests that
 //!   were opened: the remote branch head ([`World::remote`]) is set by the `pull_request` step and
 //!   by a push outside the engine, and only an observation records a head. The CI produces each
@@ -27,12 +35,16 @@ use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 
 use super::super::checklist::{checks_phase, confirmation};
 use super::super::holds;
-use super::super::transitions::{InputClass, InputKind, ResultOutcome, Source, TransitionId};
+use super::super::profiles::GateClass;
+use super::super::transitions::{
+    InputClass, InputKind, ResultOutcome, SessionPhase, Source, TransitionId,
+};
 use super::super::view::{
     Agent, Answer, AnswerOption, Head, HeldQuestion, InputView, ItemState, Tally,
 };
 use super::super::view::{IssueView, covered_by_reserve};
 use super::model::{AGENT, RAISED, base_input};
+use super::sessions::Sessions;
 use super::step::Defect;
 
 /// The agent of a verifier, other than [`AGENT`], who may confirm and refute what another agent
@@ -56,19 +68,29 @@ pub(crate) struct World {
     /// The push that the tracker last reported, by `pull_request_synchronized` and by
     /// `branch_changes_observed`: each push is reported once.
     pub(crate) reported: [Option<Head>; 2],
+    /// The two sessions of the model and the one holding the checkout; none for the model of
+    /// T16, in which a session is always open and its lease ends on the issue alone.
+    pub(crate) sessions: Option<Sessions>,
 }
 
-/// What an actor does: an input of the engine, a push outside the engine, or the approval of a
-/// merge gate by a person (row G2 of the gate machine, which the model of one issue reads as
-/// `merge_gate_passed`).
+/// What an actor does: an input of the engine, a push outside the engine, an approval or an
+/// answer on the gate machine beside the issue (G2 or G4, or G6 for an input that fails their
+/// guards; the model of the issue reads the resolution of its merge gate as `merge_gate_passed`,
+/// and takes a resolved answer as its own input), a claim by a session, or an input of a
+/// session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action {
     /// An input of the issue machine.
     Input(InputKind, InputView),
     /// A push of `Head` to the branch of the issue outside the engine: a new external head.
     Push(Head),
-    /// The merge gate approved by a recorded approver.
-    ApproveMerge,
+    /// An approval of the merge gate or an answer to a question of the issue, by a recorded
+    /// approver or not.
+    Gate(InputView),
+    /// A claim of the issue by the session of a slot.
+    Claim(usize, InputView),
+    /// An input of the session of a slot.
+    Session(usize, InputKind, InputView),
 }
 
 impl Action {
@@ -79,8 +101,8 @@ impl Action {
     /// decided by the maintainer on 2026-12-19).
     pub(crate) fn by_person(&self) -> bool {
         match self {
-            Self::ApproveMerge => true,
-            Self::Push(_) => false,
+            Self::Gate(_) => true,
+            Self::Push(_) | Self::Claim(..) | Self::Session(..) => false,
             Self::Input(_, input) => matches!(
                 input.input,
                 InputName::Approval
@@ -109,7 +131,7 @@ impl Action {
                     && !self.by_person()
                     && input.input != InputName::UnblockRequested
             }
-            Self::Push(_) | Self::ApproveMerge => false,
+            Self::Push(_) | Self::Gate(_) | Self::Claim(..) | Self::Session(..) => false,
         }
     }
 
@@ -205,19 +227,84 @@ pub(crate) fn actions(world: &World, defect: Defect) -> Vec<Action> {
         results(world, &mut out);
     }
     tracker(world, defect, &mut out);
-    if v.checked_out {
-        let mut ended = input(world, InputName::SessionEndRequested);
-        ended.lease_end_reached = true;
-        out.push(Action::Input(InputKind::LeaseEnded, ended));
+    match &world.sessions {
+        None => {
+            if v.checked_out {
+                let mut ended = input(world, InputName::SessionEndRequested);
+                ended.lease_end_reached = true;
+                out.push(Action::Input(InputKind::LeaseEnded, ended));
+            }
+        }
+        Some(sessions) => sessions_inputs(world, sessions, &mut out),
     }
     out
+}
+
+/// The inputs of the sessions: for each distinct slot, a start when its session is not open;
+/// an end with a hand-over and one without, a renewal of its lease and the end of its lease when
+/// it is open; a late hand-over when it is abandoned, allowed while no session holds the issue.
+fn sessions_inputs(world: &World, sessions: &Sessions, out: &mut Vec<Action>) {
+    for slot in sessions.distinct() {
+        let holds = sessions.holder == Some(slot);
+        let of_session = |name: InputName| {
+            let mut i = input(world, name);
+            i.session_holds_checkout = holds;
+            i.sender_holds_checkout = holds;
+            i
+        };
+        let phase = sessions.phases[slot];
+        if phase == SessionPhase::Open {
+            for carried in [true, false] {
+                let mut end = of_session(InputName::SessionEndRequested);
+                end.handover_carried = carried;
+                out.push(Action::Session(
+                    slot,
+                    InputKind::Input(InputName::SessionEndRequested),
+                    end,
+                ));
+            }
+            let renewal = of_session(InputName::LeaseRenewalRequested);
+            out.push(Action::Session(
+                slot,
+                InputKind::Input(InputName::LeaseRenewalRequested),
+                renewal,
+            ));
+            let mut ended = of_session(InputName::SessionEndRequested);
+            ended.lease_end_reached = true;
+            out.push(Action::Session(slot, InputKind::LeaseEnded, ended));
+        } else {
+            out.push(Action::Session(
+                slot,
+                InputKind::Input(InputName::SessionStartRequested),
+                of_session(InputName::SessionStartRequested),
+            ));
+        }
+        if phase == SessionPhase::Abandoned {
+            let mut late = of_session(InputName::HandoverSubmitted);
+            late.late_handover_allowed = sessions.holder.is_none();
+            out.push(Action::Session(
+                slot,
+                InputKind::Input(InputName::HandoverSubmitted),
+                late,
+            ));
+        }
+    }
 }
 
 /// The actions of a person: a claim, a request of the current step, the merge gate approved or
 /// rejected, the answers to the questions held, the unblocks, a stop and a change of status.
 fn people(world: &World, out: &mut Vec<Action>) {
     let v = &world.model;
-    out.push(plain(world, InputName::ClaimRequested));
+    match &world.sessions {
+        None => out.push(plain(world, InputName::ClaimRequested)),
+        Some(sessions) => {
+            for slot in sessions.distinct() {
+                let mut claim = input(world, InputName::ClaimRequested);
+                claim.session_open = sessions.phases[slot] == SessionPhase::Open;
+                out.push(Action::Claim(slot, claim));
+            }
+        }
+    }
     if v.step().is_some() {
         let mut request = input(world, InputName::StepRequested);
         // The rule of the core (R28, R29; section Limits and budgets, Units).
@@ -226,7 +313,13 @@ fn people(world: &World, out: &mut Vec<Action>) {
         out.push(observed(request));
     }
     if v.state == IssueState::Step(IssueStep::Merge) && !v.merge_gate_passed {
-        out.push(Action::ApproveMerge);
+        for approver in [true, false] {
+            let mut approval = input(world, InputName::Approval);
+            approval.decision_approve = true;
+            approval.actor_is_approver = approver;
+            approval.gate = Some(GateClass::Merge(v.tier));
+            out.push(Action::Gate(approval));
+        }
         out.push(plain(world, InputName::Approval));
     }
     for category in v.questions.iter().filter_map(|q| match q {
@@ -234,16 +327,27 @@ fn people(world: &World, out: &mut Vec<Action>) {
         HeldQuestion::NoCoverageUnit => None,
     }) {
         // Every option of every question with options: G4 refuses those outside its options.
-        if AnswerOption::of(*category, v).is_empty() {
+        let options = AnswerOption::of(*category, v);
+        if options.is_empty() {
             out.push(answer(world, *category, None));
         } else {
             for option in AnswerOption::ALL {
                 out.push(answer(world, *category, Some(option)));
             }
         }
+        // The answer of an actor who is no recorded approver (E6).
+        let mut stranger = answer(world, *category, options.first().copied());
+        if let Action::Gate(i) = &mut stranger {
+            i.actor_is_approver = false;
+        }
+        out.push(stranger);
     }
     if v.no_unit_question_pending() {
-        out.push(answer(world, QuestionCategory::NeedsValidation, None));
+        let mut no_unit = answer(world, QuestionCategory::NeedsValidation, None);
+        if let Action::Gate(i) = &mut no_unit {
+            i.gate = Some(GateClass::NoCoverageUnit);
+        }
+        out.push(no_unit);
     }
     for hold in &v.holds {
         if *hold != HoldReason::Question {
@@ -264,15 +368,17 @@ fn people(world: &World, out: &mut Vec<Action>) {
     out.push(plain(world, InputName::StatusChangeRequested));
 }
 
-/// An answer of `option` to the question of `category`, by a recorded approver.
+/// An answer of `option` to the question of `category`, by a recorded approver, on the gate of
+/// the question.
 fn answer(world: &World, category: QuestionCategory, option: Option<AnswerOption>) -> Action {
     let mut answer = input(world, InputName::Answer);
     answer.hold = Some(HoldReason::Question);
     answer.option = option;
+    answer.gate = Some(GateClass::Question(category));
     if let Some(q) = answer.question.as_mut() {
         q.category = category;
     }
-    Action::Input(InputKind::HoldsInput, answer)
+    Action::Gate(answer)
 }
 
 /// The results of the open dispatch of the current step.

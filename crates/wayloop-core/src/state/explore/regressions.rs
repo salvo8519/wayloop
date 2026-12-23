@@ -102,4 +102,61 @@ mod tests {
         let failures = e2(&next[0].world);
         assert!(failures.is_empty(), "{failures:?}");
     }
+
+    #[test]
+    fn a_lane_overlap_waived_records_its_waiver_and_no_effect_of_its_resolution() {
+        // Exploration of the automatic waiver (G7) of a question `lane_overlap` for task T16b
+        // (#514, 2026-12-23), under the effective set of `delegated`, which R65 does not enable
+        // yet: in every state from `claim` to `verify`, I53 records `gate_waived` and the group of
+        // the events of its resolution, and applies no effect of its resolution: no attempt
+        // counted, the issue in its state. Before `build`, `rebuild` is not an option of the
+        // question (G4, #359). The maintainer decided on 2026-12-23 (#514) that the waiver answers
+        // `wait` before `build` and `rebuild` at `build` or later (SPEC-0002 R62, row I53); T7a
+        // builds I53 with it and replaces this snapshot of the table as written by the property.
+        use super::super::super::profiles::effective_set;
+        use super::super::super::view::AnswerOption;
+        use super::super::step::step;
+        use wayloop_schemas::event::Payload;
+        use wayloop_schemas::event::machine::GateWaived;
+        use wayloop_schemas::state::{AutonomyProfile, QuestionCategory};
+        let delegated = effective_set(AutonomyProfile::Delegated, &[], &[]);
+        for at in [
+            IssueStep::Claim,
+            IssueStep::Reanalysis,
+            IssueStep::CounterReview,
+            IssueStep::Checklist,
+            IssueStep::Build,
+            IssueStep::Verify,
+        ] {
+            let mut world = Configuration::all()[0].initial();
+            world.model.state = IssueState::Step(at);
+            world.model.checked_out = true;
+            world.model.items.clear();
+            world.model.person_gates.clone_from(&delegated);
+            world.remote = Some(H1);
+            let mut changes = super::super::model::base_input(
+                InputName::BranchChangesObserved,
+                world.source(),
+                &world.model,
+            );
+            changes.head = Some(H1);
+            changes.lane_overlap = true;
+            let on = InputKind::Input(InputName::BranchChangesObserved);
+            let found = step(world.source(), on, &world.model, &changes).unwrap();
+            assert_eq!(found.row, TransitionId::I53);
+            assert_eq!(found.model.state, IssueState::Step(at), "{at:?}");
+            assert_eq!(found.counted, [], "{at:?}");
+            let waived = found
+                .records
+                .iter()
+                .any(|l| l.event == Some(<GateWaived as Payload>::KIND));
+            assert!(waived, "{at:?}");
+            let rebuild = AnswerOption::of(QuestionCategory::LaneOverlap, &world.model)
+                .contains(&AnswerOption::Rebuild);
+            assert_eq!(rebuild, at >= IssueStep::Build, "{at:?}");
+            let next = successors(&world, &Action::Input(on, changes), Defect::None);
+            let failures = e2(&next[0].world);
+            assert_eq!(failures, []);
+        }
+    }
 }

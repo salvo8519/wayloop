@@ -86,7 +86,7 @@ impl AnswerOption {
                 if issue.state >= IssueState::Step(IssueStep::Build) {
                     options.push(Self::Rebuild);
                 }
-                if issue.pull_request.is_none() {
+                if issue.without_pull_request() {
                     options.push(Self::Wait);
                 }
                 options
@@ -100,6 +100,35 @@ impl AnswerOption {
             | QuestionCategory::NeedsValidation
             | QuestionCategory::InvalidTrackerBlock => Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AnswerOption, ClosedPullRequest, IssueView, PullRequestView};
+    use wayloop_schemas::IssueStep;
+    use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
+
+    #[test]
+    fn wait_is_not_an_option_while_a_closed_pull_request_is_kept() {
+        // Found by task T16b (#514, 2026-12-23): R85 offers `wait` only while the issue has no
+        // pull request, recorded or kept in `closed_pull_request`; the options read only the
+        // pull request recorded, so `wait` was offered while the hold `pull_request_closed`
+        // kept one.
+        let mut issue = IssueView {
+            state: IssueState::Step(IssueStep::Build),
+            ..IssueView::default()
+        };
+        issue.holds.insert(HoldReason::PullRequestClosed);
+        issue.closed_pull_request = Some(ClosedPullRequest {
+            pull_request: PullRequestView::opened_at(super::Head(1)),
+            checks: Vec::new(),
+        });
+        let options = AnswerOption::of(QuestionCategory::LaneOverlap, &issue);
+        assert_eq!(options, [AnswerOption::Proceed, AnswerOption::Rebuild]);
+        issue.closed_pull_request = None;
+        let options = AnswerOption::of(QuestionCategory::LaneOverlap, &issue);
+        assert!(options.contains(&AnswerOption::Wait));
     }
 }
 
@@ -370,6 +399,18 @@ impl IssueView {
         self.pull_request
             .as_ref()
             .is_some_and(|pr| pr.heads.contains(&head))
+    }
+
+    /// Whether the issue has no pull request, recorded or kept in `closed_pull_request` (R85,
+    /// R88): the one test that the selector `without_pull_request` and the option `wait` read.
+    /// Limit: `pull_request_step_completed`, which R85 and R88 also read, is not a fact of the
+    /// view yet. It differs from this test once the hold `pull_request_closed` of an issue whose
+    /// step `pull_request` completed is removed, which clears `closed_pull_request`: the test then
+    /// holds while R85 and R88 say the issue has a pull request. T16c (#516) adds the fact to the
+    /// view and reads it here.
+    #[must_use]
+    pub const fn without_pull_request(&self) -> bool {
+        self.pull_request.is_none() && self.closed_pull_request.is_none()
     }
 
     /// Whether the question of I46 holds the issue.
