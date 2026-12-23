@@ -17,7 +17,9 @@ use wayloop_schemas::state::{CyclePhase, EvidenceKind, IssueState};
 use super::transitions::TransitionId;
 use std::collections::BTreeSet;
 
-use super::view::{Answer, ChecklistPart, Declared, InputView, IssueView, ItemState, ItemView};
+use super::view::{
+    Agent, Answer, ChecklistPart, Declared, InputView, IssueView, ItemState, ItemView,
+};
 
 /// Who checks the items of a cycle phase (table Cycle phases, column Items checked by).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,30 +326,46 @@ pub fn phase_items_checked(issue: &IssueView, input: &InputView) -> bool {
 /// the result is of a dispatch of `review`; an open or dropped item is never refuted.
 #[must_use]
 pub fn refutations_admitted(issue: &IssueView, input: &InputView) -> bool {
-    input
-        .checklist
-        .answers
+    refuted(&input.checklist)
+        .all(|at| refutation_admitted(issue.items.get(at), input.agent, input.step))
+}
+
+/// The positions of the items that the checklist part `part` refutes, in the order of its marks:
+/// the one reading of a refutation in a result (R71), which the guard, the selectors, the row I52
+/// and the conformance read.
+pub fn refuted(part: &ChecklistPart) -> impl Iterator<Item = usize> + '_ {
+    part.answers
         .iter()
         .filter(|(_, answer)| *answer == Answer::Refute)
-        .all(|(at, _)| {
-            issue.items.get(*at).is_some_and(|item| match item.state {
-                ItemState::Checked => item.checked_by != input.agent,
-                ItemState::Confirmed => {
-                    item.checked_by != input.agent && input.step == Some(IssueStep::Review)
-                }
-                ItemState::Open | ItemState::Dropped => false,
-            })
-        })
+        .map(|(at, _)| *at)
+}
+
+/// The checklist part `part` without its refutations: the result as the row of its outcome reads
+/// it (I52, "the guards of the row of its outcome").
+pub fn drop_refutations(part: &mut ChecklistPart) {
+    part.answers.retain(|(_, answer)| *answer != Answer::Refute);
+}
+
+/// R71: whether a result of `step` by `agent` may refute `item`: checked by another agent, and,
+/// when confirmed, refuted by a result of `review`; an open, dropped or undefined item never. The
+/// one reading of a refutation, which the guard of I52 and the errors of its rejection share.
+#[must_use]
+pub fn refutation_admitted(
+    item: Option<&ItemView>,
+    agent: Option<Agent>,
+    step: Option<IssueStep>,
+) -> bool {
+    item.is_some_and(|item| match item.state {
+        ItemState::Checked => item.checked_by != agent,
+        ItemState::Confirmed => item.checked_by != agent && step == Some(IssueStep::Review),
+        ItemState::Open | ItemState::Dropped => false,
+    })
 }
 
 /// R71: the result refutes at least one item.
 #[must_use]
 pub fn refutes_an_item(input: &InputView) -> bool {
-    input
-        .checklist
-        .answers
-        .iter()
-        .any(|(_, answer)| *answer == Answer::Refute)
+    refuted(&input.checklist).next().is_some()
 }
 
 /// R71, I52: the step that checked the earliest refuted item of `input`, in the order of the
@@ -355,12 +373,8 @@ pub fn refutes_an_item(input: &InputView) -> bool {
 /// item that a step checked.
 #[must_use]
 pub fn refuted_step(issue: &IssueView, input: &InputView) -> Option<IssueStep> {
-    input
-        .checklist
-        .answers
-        .iter()
-        .filter(|(_, answer)| *answer == Answer::Refute)
-        .filter_map(|(at, _)| issue.items.get(*at).and_then(|item| item.checked_at))
+    refuted(&input.checklist)
+        .filter_map(|at| issue.items.get(at).and_then(|item| item.checked_at))
         .min()
 }
 

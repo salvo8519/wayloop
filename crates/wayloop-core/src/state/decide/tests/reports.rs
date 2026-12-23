@@ -92,7 +92,7 @@ fn dispatch_of(started: &Event<EventPayload>) -> DispatchRef {
 
 /// The `step_result` of the dispatch `started`, with `outcome`, the members of `document` and
 /// the objections when given, carrying an executor call of its step.
-fn result(
+pub(crate) fn result(
     started: &Event<EventPayload>,
     outcome: ResultOutcome,
     document: &Value,
@@ -130,7 +130,7 @@ pub(crate) fn at_step(to: IssueStep, tier: RiskTier, limits: &[(LimitKey, u64)])
 
 /// [`at_step`] with the step `to` dispatched (for `counter_review`, to the verifier
 /// `(codex, agent-9)`); the event of the dispatch.
-fn dispatched(
+pub(crate) fn dispatched(
     to: IssueStep,
     tier: RiskTier,
     limits: &[(LimitKey, u64)],
@@ -143,7 +143,7 @@ fn dispatched(
 }
 
 /// The items of `items`, `(phase, kind, target)`, defined for the issue, open.
-fn define(ledger: &mut Ledger, items: &[(&str, &str, Value)]) {
+pub(crate) fn define(ledger: &mut Ledger, items: &[(&str, &str, Value)]) {
     let first = ledger.state.issues[&number(ISSUE)].items.len();
     let defined: Vec<Value> = items
         .iter()
@@ -898,6 +898,21 @@ fn r4_a_result_whose_form_does_not_match_its_step_is_an_internal_error() {
     }
 }
 
+/// The dispatch of `review` of the lens `proof` to the verifier `(codex, agent-7)` in `ledger`.
+pub(crate) fn review_dispatched(ledger: &mut Ledger) -> Event<EventPayload> {
+    let request = super::super::Request {
+        step: Some(IssueStep::Review),
+        verifier: Some(wayloop_schemas::event::checklist::AgentIdentity {
+            executor: wayloop_schemas::value::ExecutorName::new("codex"),
+            holder: wayloop_schemas::value::ActorId::new("agent-7"),
+        }),
+        lens: Some(wayloop_schemas::event::values::Lens::Proof),
+        ..super::super::Request::default()
+    };
+    let input = super::command(ledger, InputName::StepRequested, SESSION_A, request);
+    accepted(ledger, &input).remove(0)
+}
+
 #[test]
 fn r70_a_question_of_review_answers_every_item_due_first() {
     // R70, I27 at `review`: the prefix of every result of an executor step requires an answer to
@@ -920,17 +935,7 @@ fn r70_a_question_of_review_answers_every_item_due_first() {
         &json!({"item": "C1", "step": "checklist", "evidence": evidence("requirement"),
             "by": {"executor": "claude", "holder": "agent-1"}}),
     );
-    let request = super::super::Request {
-        step: Some(IssueStep::Review),
-        verifier: Some(wayloop_schemas::event::checklist::AgentIdentity {
-            executor: wayloop_schemas::value::ExecutorName::new("codex"),
-            holder: wayloop_schemas::value::ActorId::new("agent-7"),
-        }),
-        lens: Some(wayloop_schemas::event::values::Lens::Proof),
-        ..super::super::Request::default()
-    };
-    let input = super::command(&mut ledger, InputName::StepRequested, SESSION_A, request);
-    let started = accepted(&mut ledger, &input).remove(0);
+    let started = review_dispatched(&mut ledger);
     assert_eq!(payload(&started)["items_due"], json!(["C1"]));
     let raised = result(
         &started,

@@ -396,7 +396,8 @@ fn confirmations(world: &World, at: TransitionId) -> Vec<(usize, Answer)> {
         .collect()
 }
 
-/// The results of a verifier that refute one item another agent checked (R71), one per item.
+/// The results of a verifier that refute one item another agent checked (R71), one per item, each
+/// completed and raising a question: I52 takes both before the row of its outcome.
 fn refutations(world: &World, step: IssueStep, out: &mut Vec<Action>) {
     if !matches!(
         step,
@@ -409,10 +410,12 @@ fn refutations(world: &World, step: IssueStep, out: &mut Vec<Action>) {
             let mut result = completed(world, step);
             result.agent = Some(VERIFIER);
             result.checklist.answers.push((at, Answer::Refute));
-            out.push(Action::Input(
-                InputKind::StepResult(ResultOutcome::Completed),
-                result,
-            ));
+            for outcome in [ResultOutcome::Completed, ResultOutcome::QuestionRaised] {
+                out.push(Action::Input(
+                    InputKind::StepResult(outcome),
+                    result.clone(),
+                ));
+            }
         }
     }
 }

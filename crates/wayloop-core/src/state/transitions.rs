@@ -719,6 +719,11 @@ pub const fn unblocks(chained: bool, held_before: bool, held: bool) -> bool {
     !chained && held_before && !held
 }
 
+/// The rows whose `step_completed` records the outcome `changes_requested`, an outcome that only
+/// the engine records (section Input classes, `step_result`; the column Recorded of I14 and I52):
+/// the result asks for the work again, and the issue returns to the step that does it.
+pub const CHANGES_REQUESTED: [TransitionId; 2] = [TransitionId::I14, TransitionId::I52];
+
 /// The rows a row is evaluated before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Before {

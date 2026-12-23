@@ -29,7 +29,8 @@ use wayloop_schemas::{
 };
 
 use super::checklist::{
-    DeclaredDefect, answer_admitted, declared_defect, declares, unanswered_due, unchecked_items,
+    DeclaredDefect, answer_admitted, declared_defect, declares, refutation_admitted,
+    unanswered_due, unchecked_items,
 };
 use super::codes;
 use super::config::internal;
@@ -329,19 +330,20 @@ fn at(member: &str) -> Pointer {
 }
 
 /// The errors of the rejection of `reported` with `code` (section Errors), at the places of the
-/// result they concern; none for a code that a step report does not give. `part` is the checklist
-/// part of the view of the input, read once ([`project`]).
+/// result they concern; none for a code that a step report does not give. `input` is the view of
+/// the input, read once ([`project`]): its checklist part and the agent of its dispatch.
 ///
 /// # Errors
 ///
 /// An internal error when an item that an error names has no identifier `C<k>`.
 pub(crate) fn rejection_errors(
     reading: &Reading<'_>,
-    part: &ChecklistPart,
+    input: &InputView,
     reported: &Reported,
     code: &Code,
 ) -> Result<Option<Vec<Error>>, Box<ErrorReport>> {
     let report = &reported.report;
+    let part = &input.checklist;
     if *code == CONTEXT_NOT_FRESH {
         return Ok(Some(vec![Error::new(
             code.clone(),
@@ -351,7 +353,7 @@ pub(crate) fn rejection_errors(
         )]));
     }
     if code == CHECKLIST_ITEM_INVALID.code() {
-        return Ok(Some(invalid_entries(reading, reported)));
+        return Ok(Some(invalid_entries(reading, input, reported)));
     }
     if *code == CHECKLIST_ITEMS_UNCHECKED {
         return Ok(Some(vec![
@@ -486,7 +488,7 @@ fn form_error(entry: &Pointer, form: EvidenceForm) -> Error {
 /// The errors of `checklist_item_invalid` (R68, R92, R97; section Errors): the bound of the
 /// declared items, then one error for each entry that section Checklists does not admit, at the
 /// pointer of the entry, by the first rule it breaks.
-fn invalid_entries(reading: &Reading<'_>, reported: &Reported) -> Vec<Error> {
+fn invalid_entries(reading: &Reading<'_>, input: &InputView, reported: &Reported) -> Vec<Error> {
     let mut out = Vec::new();
     let (over, total) = over_bound(reading.issue, reported);
     if over {
@@ -498,7 +500,7 @@ fn invalid_entries(reading: &Reading<'_>, reported: &Reported) -> Vec<Error> {
         ));
     }
     declared_errors(reading, reported, &mut out);
-    mark_errors(reading, reported, &mut out);
+    mark_errors(reading, input, reported, &mut out);
     out
 }
 
@@ -553,19 +555,22 @@ fn declared_errors(reading: &Reading<'_>, reported: &Reported, out: &mut Vec<Err
 }
 
 /// The errors of the marks of `reported` that section Checklists does not admit, one per mark:
-/// an act the item does not admit (`state`), or evidence of another form (`enum`).
-fn mark_errors(reading: &Reading<'_>, reported: &Reported, out: &mut Vec<Error>) {
+/// an act the item does not admit (`state`), a refutation that R71 does not admit (`state`), or
+/// evidence of another form (`enum`).
+fn mark_errors(
+    reading: &Reading<'_>,
+    input: &InputView,
+    reported: &Reported,
+    out: &mut Vec<Error>,
+) {
     let (step, issue) = (reading.step, reading.issue);
     for (i, mark) in reported.report.marks.items().iter().enumerate() {
         let here = at("marks").join_index(i);
         let at_item = position(mark.item);
-        if !answer_admitted(
-            &issue.items,
-            &issue.items_due,
-            step,
-            at_item,
-            answer_of(mark.mark),
-        ) {
+        let answer = answer_of(mark.mark);
+        let refused = answer == Answer::Refute
+            && !refutation_admitted(issue.items.get(at_item), input.agent, Some(step));
+        if refused || !answer_admitted(&issue.items, &issue.items_due, step, at_item, answer) {
             out.push(invalid(
                 "The rules of section Checklists do not let the result act on this item so.",
                 here.join("item"),
