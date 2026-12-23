@@ -230,19 +230,14 @@ pub(crate) fn actions(world: &World, defect: Defect) -> Vec<Action> {
     match &world.sessions {
         None => {
             if v.checked_out {
-                out.push(Action::Input(InputKind::LeaseEnded, lease_ended(world)));
+                let mut ended = input(world, InputName::SessionEndRequested);
+                ended.lease_end_reached = true;
+                out.push(Action::Input(InputKind::LeaseEnded, ended));
             }
         }
         Some(sessions) => sessions_inputs(world, sessions, &mut out),
     }
     out
-}
-
-/// The end of the lease of the session that holds the checkout, as the issue takes it (I31).
-fn lease_ended(world: &World) -> InputView {
-    let mut ended = input(world, InputName::SessionEndRequested);
-    ended.lease_end_reached = true;
-    ended
 }
 
 /// The inputs of the sessions: for each distinct slot, a start when its session is not open;
@@ -274,9 +269,8 @@ fn sessions_inputs(world: &World, sessions: &Sessions, out: &mut Vec<Action>) {
                 InputKind::Input(InputName::LeaseRenewalRequested),
                 renewal,
             ));
-            let mut ended = lease_ended(world);
-            ended.session_holds_checkout = holds;
-            ended.sender_holds_checkout = holds;
+            let mut ended = of_session(InputName::SessionEndRequested);
+            ended.lease_end_reached = true;
             out.push(Action::Session(slot, InputKind::LeaseEnded, ended));
         } else {
             out.push(Action::Session(

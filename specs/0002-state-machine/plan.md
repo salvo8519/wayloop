@@ -418,6 +418,13 @@ task applies them, and the review checks them.
       When the full set of configurations does not fit that step, the walks run under every
       configuration and the search breadth first under the default configuration and one more
       for each distinct effective set of person gates, as T16 measures and reports (#359, decided by the maintainer on 2026-12-19).
+      With the gate machine and the two sessions of T16b, the search of T16 runs unchanged under
+      every configuration, the approvals and the answers going through the gate machine; with the
+      two sessions, it runs breadth first to depth 10 under the first configuration of each
+      effective set of person gates, and 200 walks of 400 inputs each under every configuration,
+      by that rule. Measured at the end of T16b on 2026-12-23: 19,521 worlds at depth 10 under the
+      first configuration without sessions and 26,326 with them; 218 seconds for the tests of
+      `just explore` on a machine of two cores (#514).
     - **Properties**, checked after every step:
       - E1: exactly one row is selected for each pair of model state and input, or one refusal,
         or one recorded rejection of section Input classes (R6, R18, R32); two rows, or none for
@@ -425,8 +432,9 @@ task applies them, and the review checks them.
       - E2: the invariants 1 to 4, 6, 7, 9, 10 and 12 of section Invariants (invariant 10 (decided by the maintainer on 2026-11-28, final check 6; criterion: stability and maintainability); invariant 12, #376, second critic pass, finding 15; invariant 11 is E9), and the conditions that
         the table of section Machines and state states for each field ("only while", "cleared
         when", "set by"), each a named predicate that cites its row; holds and fields are never
-        stale. Invariant 5 needs two issues in one lane and invariant 8 the ledger: AC20 and
-        AC56 check them on the state.
+        stale. Invariant 8 is explored on the model by T16b, on the events each step records;
+        invariant 5, with two issues in one lane, by T16c (#516); AC20 and AC56 check both on
+        the state.
       - E3 (AC86): no `gate_opened` of kind `merge`, no `gate_waived` and no I18 at a recorded head
         other than `verified_head`. I24 records an observed merge at any head, with
         `merged_without_approval`, and is not a merge of the engine.

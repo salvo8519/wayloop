@@ -149,9 +149,8 @@ wayloop_schemas::closed_enum! {
         /// without a pull request, recorded or kept in `closed_pull_request`, and it is at
         /// `build` or a later state (I2).
         ResumesFromBase = "resumes_from_base",
-        /// The issue has no pull request, recorded or kept in `closed_pull_request` (R88, I4).
-        /// `pull_request_step_completed`, which R88 also reads, is not a fact of the view: an
-        /// issue whose step `pull_request` completed has its pull request recorded or kept.
+        /// The issue has no pull request, recorded or kept in `closed_pull_request` (R88, I4),
+        /// `IssueView::without_pull_request`, with its limit on `pull_request_step_completed`.
         WithoutPullRequest = "without_pull_request",
         /// The tier of the issue skips `counter_review` (R25, I6).
         CounterReviewSkipped = "counter_review_skipped",

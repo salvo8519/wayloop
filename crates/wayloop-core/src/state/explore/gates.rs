@@ -21,13 +21,12 @@ use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{AutonomyProfile, RiskTier};
 
 use super::super::profiles::{GateClass, classes, effective_set};
-use super::super::selection::{outcome, select};
 use super::super::transitions::{GatePhase, InputKind, Source};
 use super::super::view::{AnswerOption, InputView, IssueView};
 use super::model::{Dim, H1, PERSON_GATES, base_input, possible};
-use super::properties::{Failure, e1, e6, last_event_applied, on_step};
+use super::properties::{Checked, Failure, checked_step, last_event_applied};
 use super::search::{Configuration, at_h1};
-use super::step::{Defect, step_planted};
+use super::step::Defect;
 
 /// The effective sets of person gates of the gate machine: those of the configurations of plan
 /// rule 10, and those of each profile without an override, `critical` and `delegated` included,
@@ -138,31 +137,21 @@ pub(crate) struct GateReport {
     pub(crate) failures: BTreeMap<Failure, Vec<String>>,
 }
 
-/// One step of a gate in `phase` by `input` taken as `on`: the phase it reaches and the failures
-/// of E1, of the oracle of T15, of E6 and of invariant 8 on it.
+/// One step of a gate in `phase` by `input` taken as `on`, checked ([`checked_step`]): the phase
+/// it reaches and the step with its failures.
 pub(crate) fn gate_step(
     phase: GatePhase,
     on: InputKind,
     issue: &IssueView,
     input: &InputView,
     defect: Defect,
-) -> (GatePhase, Vec<Failure>, bool) {
-    let source = Source::Gate(phase);
-    let chosen = select(source, on, issue, input);
-    let found = outcome(&chosen, source, on, issue, input);
-    let mut failures: Vec<Failure> = e1(&found).into_iter().collect();
-    let Some(step) = step_planted(source, on, issue, input, defect) else {
-        return (phase, failures, false);
+) -> (GatePhase, Checked) {
+    let checked = checked_step(Source::Gate(phase), on, issue, input, defect);
+    let reached = match checked.step.as_ref().map(|s| s.state) {
+        Some(Source::Gate(p)) => p,
+        Some(Source::Issue(_) | Source::Session(_)) | None => phase,
     };
-    failures.extend(on_step(issue, &step));
-    failures.extend(e6(issue, input, &step));
-    let reached = match step.state {
-        Source::Gate(p) => p,
-        Source::Issue(_) | Source::Session(_) => phase,
-    };
-    let recorded = !step.records.is_empty();
-    failures.extend(last_event_applied(reached != phase, recorded));
-    (reached, failures, recorded)
+    (reached, checked)
 }
 
 /// The search of a gate of `class` on `issue` from `none`, every input of [`gate_actions`] in
@@ -174,7 +163,9 @@ pub(crate) fn explore_gate(class: GateClass, issue: &IssueView, defect: Defect) 
     while let Some((phase, path)) = reached.get(at).cloned() {
         at += 1;
         for (on, input) in gate_actions(phase, class, issue) {
-            let (next, failures, _) = gate_step(phase, on, issue, &input, defect);
+            let (next, checked) = gate_step(phase, on, issue, &input, defect);
+            let mut failures = checked.failures.clone();
+            failures.extend(last_event_applied(next != phase, checked.recorded()));
             report.steps += 1;
             let mut here = path.clone();
             here.push(format!(
@@ -258,6 +249,7 @@ mod tests {
 
     use wayloop_schemas::state::QuestionCategory;
 
+    use super::super::properties::e6;
     use super::*;
 
     /// The properties that fail in `report`.
@@ -281,6 +273,26 @@ mod tests {
     }
 
     #[test]
+    fn e6_fails_on_a_waiver_of_a_merge_in_the_floor_by_its_facts() {
+        // The merge of the tier `small` under the effective set that waives it: G7 waives it only
+        // while no changed path is security-sensitive and the policy lists a required check (R66,
+        // R78). With the defect, G7 waives it with a security-sensitive path, and with no
+        // required check.
+        let class = GateClass::Merge(RiskTier::Small);
+        for (security_sensitive, checks) in [(true, true), (false, false)] {
+            let configuration = Configuration {
+                checks,
+                security_sensitive,
+                ..Configuration::all()[0]
+            };
+            let issue = issue_of(configuration, &PERSON_GATES[1], false);
+            assert!(!failed(&explore_gate(class, &issue, Defect::None)).contains("E6"));
+            let planted = explore_gate(class, &issue, Defect::WaivesMergeInFloor);
+            assert!(failed(&planted).contains("E6"), "{:?}", planted.failures);
+        }
+    }
+
+    #[test]
     fn e6_fails_on_an_approval_recorded_without_a_recorded_approver() {
         // The approval of a pending gate by an actor who is no recorded approver is G6, which
         // records `input_ignored`; the records of G2 read with that actor fail E6.
@@ -291,11 +303,10 @@ mod tests {
         approver.decision_approve = true;
         let mut stranger = approver.clone();
         stranger.actor_is_approver = false;
-        let (phase, failures, recorded) =
-            gate_step(GatePhase::Pending, on, &issue, &stranger, Defect::None);
+        let (phase, checked) = gate_step(GatePhase::Pending, on, &issue, &stranger, Defect::None);
         assert_eq!(phase, GatePhase::Pending);
-        assert!(recorded);
-        assert_eq!(failures, []);
+        assert!(checked.recorded());
+        assert_eq!(checked.failures, []);
         let g2 = super::super::step::step(Source::Gate(GatePhase::Pending), on, &issue, &approver)
             .unwrap();
         assert_eq!(e6(&issue, &approver, &g2), []);

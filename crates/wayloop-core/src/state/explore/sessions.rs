@@ -2,7 +2,7 @@
 //! issue, so that invariant 6 is explored.
 //!
 //! The model holds two sessions, each `none`, open, ended or abandoned, and which of them holds
-//! the checkout of the issue. A session whose session ended, or that never started, takes a new
+//! the checkout of the issue. A slot whose session ended, or that has none yet, takes a new
 //! session with S1, so that two slots stand for every session of a run. The runtime or an agent
 //! starts a session, ends it with a hand-over or without one, renews its lease and submits a
 //! late hand-over; the runtime produces the end of its lease. A claim names the session that

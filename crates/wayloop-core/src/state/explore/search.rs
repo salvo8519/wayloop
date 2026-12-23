@@ -10,18 +10,19 @@ use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{CyclePhase, EvidenceKind, HoldReason, RiskTier};
 
 use super::super::invariants::Invariant;
-use super::super::selection::{Outcome, outcome, select};
+use super::super::selection::Outcome;
 use super::super::transitions::{
-    Effect, GatePhase, InputKind, ResultInput, Source, TransitionId, counts_a_turn, row,
+    Effect, GatePhase, InputKind, Source, TransitionId, counts_a_turn, row,
 };
 use super::super::view::{InputView, IssueView, ItemState, ItemView, PullRequestView};
 use super::environment::{Action, World, actions};
+use super::gates::gate_step;
 use super::model::PERSON_GATES;
 use super::properties::{
-    Edge, Failure, e1, e2, e4, e5, e6, excluded, last_event_applied, on_step, stuck,
+    Checked, Edge, Failure, checked_step, e2, e4, e5, excluded, last_event_applied, stuck,
 };
 use super::sessions::{Sessions, releases_checkouts};
-use super::step::{Defect, model_of, step_planted};
+use super::step::{Defect, model_of};
 use crate::test_support::SplitMix64;
 
 /// A configuration of plan rule 10: the effective set of person gates, the tier, the required
@@ -197,42 +198,47 @@ fn settle(before: &World, next: &mut Successor) {
         .extend(last_event_applied(changed, next.recorded));
 }
 
-/// An approval or an answer on the pending gate beside the issue: G2 resolves the merge gate,
-/// which the model of the issue reads as `merge_gate_passed`; G4 resolves a question, and the
-/// answer is then the input of the issue (I32); G6 records `input_ignored` for an input that
-/// fails their guards. With [`Defect::Unrecorded`], the merge gate passes with nothing recorded.
+/// An approval or an answer on the pending gate beside the issue ([`gate_step`]): G2 resolves
+/// the merge gate, which the model of the issue reads as `merge_gate_passed`; G4 resolves a
+/// question, and the answer is then the input of the issue (I32); G6 records `input_ignored` for
+/// an input that fails their guards. With [`Defect::Unrecorded`], the merge gate passes with
+/// nothing recorded.
 fn gate_successors(world: &World, input: &InputView, defect: Defect) -> Vec<Successor> {
     let mut next = world.clone();
     if defect == Defect::Unrecorded && input.input == InputName::Approval {
         next.model.merge_gate_passed = input.actor_is_approver;
         return vec![plain(next, false)];
     }
-    let source = Source::Gate(GatePhase::Pending);
     let on = InputKind::Input(input.input);
-    let chosen = select(source, on, &world.model, input);
-    let found = outcome(&chosen, source, on, &world.model, input);
-    let mut failures: Vec<Failure> = e1(&found).into_iter().collect();
-    let Some(step) = step_planted(source, on, &world.model, input, defect) else {
-        return vec![plain_with(next, false, failures)];
-    };
-    failures.extend(on_step(&world.model, &step));
-    failures.extend(e6(&world.model, input, &step));
-    let resolved = step.state == Source::Gate(GatePhase::Resolved);
+    let (phase, checked) = gate_step(GatePhase::Pending, on, &world.model, input, defect);
+    let resolved = phase == GatePhase::Resolved;
     if resolved && input.input == InputName::Answer {
-        let mut out = issue_successors(world, InputKind::HoldsInput, input, defect);
-        for reached in &mut out {
-            reached.failures.extend(failures.iter().cloned());
-            reached.recorded = true;
-        }
-        return out;
+        let out = issue_successors(world, InputKind::HoldsInput, input, defect);
+        return composed(out, &checked);
     }
     if resolved && input.decision_approve {
         next.model.merge_gate_passed = true;
     }
-    let mut reached = plain_with(next, false, failures);
-    reached.row = Some(step.row);
-    reached.recorded = !step.records.is_empty();
-    vec![reached]
+    vec![from_step(next, &checked)]
+}
+
+/// The successor `next` of a step of a gate or of a session, with its row, its failures and
+/// whether it recorded an event.
+fn from_step(next: World, checked: &Checked) -> Successor {
+    let mut reached = plain_with(next, false, checked.failures.clone());
+    reached.row = checked.row();
+    reached.recorded = checked.recorded();
+    reached
+}
+
+/// The successors of the issue `out` after the step `first` of a gate or a session that the same
+/// input took first: the failures of that step added, and its events among those recorded.
+fn composed(mut out: Vec<Successor>, first: &Checked) -> Vec<Successor> {
+    for reached in &mut out {
+        reached.failures.extend(first.failures.iter().cloned());
+        reached.recorded |= first.recorded();
+    }
+    out
 }
 
 /// The input `on` of the session of `slot`: its row on the session machine, then, when that row
@@ -250,16 +256,10 @@ fn session_successors(
         return Vec::new();
     };
     let source = sessions.source(slot, on);
-    let chosen = select(source, on, &world.model, input);
-    let found = outcome(&chosen, source, on, &world.model, input);
-    let mut failures: Vec<Failure> = e1(&found).into_iter().collect();
-    let Some(step) = step_planted(source, on, &world.model, input, defect) else {
-        let mut refused = plain_with(world.clone(), false, failures);
-        refused.recorded = matches!(found, Outcome::Ignored(_));
-        return vec![refused];
+    let checked = checked_step(source, on, &world.model, input, defect);
+    let Some(step) = &checked.step else {
+        return vec![from_step(world.clone(), &checked)];
     };
-    failures.extend(on_step(&world.model, &step));
-    failures.extend(e6(&world.model, input, &step));
     let mut next = world.clone();
     if let (Source::Session(phase), Some(s)) = (step.state, next.sessions.as_mut()) {
         s.phases[slot] = phase;
@@ -268,17 +268,9 @@ fn session_successors(
         && row(step.row).is_some_and(releases_checkouts)
         && !(defect == Defect::LeaseKeepsCheckout && on == InputKind::LeaseEnded);
     if !releases {
-        let mut reached = plain_with(next, false, failures);
-        reached.row = Some(step.row);
-        reached.recorded = !step.records.is_empty();
-        return vec![reached];
+        return vec![from_step(next, &checked)];
     }
-    let mut out = issue_successors(&next, on, input, defect);
-    for reached in &mut out {
-        reached.failures.extend(failures.iter().cloned());
-        reached.recorded = true;
-    }
-    out
+    composed(issue_successors(&next, on, input, defect), &checked)
 }
 
 /// The successors of the issue by `input` taken as `on`.
@@ -290,14 +282,7 @@ fn issue_successors(
 ) -> Vec<Successor> {
     let source = world.source();
     let view = &world.model;
-    let chosen = select(source, on, view, input);
-    let mut found = outcome(&chosen, source, on, view, input);
-    if defect == Defect::OverlappingSelectors && found == Outcome::Row(TransitionId::I21) {
-        found = Outcome::Ambiguous(vec![TransitionId::I21, TransitionId::I22]);
-    }
-    let mut failures: Vec<Failure> = e1(&found).into_iter().collect();
-    let refused = matches!(found, Outcome::Rejected { .. })
-        .then(|| InputKind::Refused(ResultInput::of(input.input)));
+    let checked = checked_step(source, on, view, input, defect);
     let mut next = world.clone();
     if input.input == InputName::PullRequestChecksCompleted {
         next.ci_ran.extend(input.head);
@@ -308,22 +293,18 @@ fn issue_successors(
     if input.input == InputName::BranchChangesObserved {
         next.reported[1] = input.head;
     }
-    if found == Outcome::Reconciliation {
+    if checked.outcome == Outcome::Reconciliation {
         // R32: an observation that no row takes holds the issue for reconciliation, recorded as
         // `reconciliation_required`.
         next.model.holds.insert(HoldReason::ReconciliationRequired);
-        let mut held = plain_with(next, false, failures);
+        let mut held = plain_with(next, false, checked.failures);
         held.recorded = true;
         return vec![held];
     }
-    let kind = refused.unwrap_or(on);
-    let Some(step) = step_planted(source, kind, &world.model, input, defect) else {
-        let mut unchanged = plain_with(next, false, failures);
-        unchanged.recorded = matches!(found, Outcome::Ignored(_));
-        return vec![unchanged];
+    let Some(step) = checked.step else {
+        return vec![from_step(next, &checked)];
     };
-    failures.extend(e6(view, input, &step));
-    failures.extend(on_step(view, &step));
+    let failures = checked.failures;
     let first = step.applied.first().map(|a| a.row.id);
     let hits = [
         first == Some(TransitionId::I39)
@@ -831,6 +812,35 @@ mod tests {
             fine.failures
         );
         let planted = explore(world, 1, Defect::Unrecorded);
+        assert!(
+            breaks(&planted, Invariant::LastEventApplied),
+            "{:?}",
+            planted.failures
+        );
+    }
+
+    #[test]
+    fn invariant_8_fails_on_an_answer_that_records_nothing_on_its_gate() {
+        // At `build`, two questions held: an answer to one is G4 on its gate, then I32 on the
+        // issue, which removes no hold and records nothing, since the other question still holds
+        // it; the events are those of G4. With G4 recording nothing, the answer changes the
+        // issue with no event.
+        use super::super::super::view::HeldQuestion;
+        use wayloop_schemas::state::QuestionCategory;
+        let world = world_at(IssueStep::Build, |w| {
+            w.model.holds.insert(HoldReason::Question);
+            w.model.questions = BTreeSet::from([
+                HeldQuestion::Of(QuestionCategory::Decision),
+                HeldQuestion::Of(QuestionCategory::MethodologyChoice),
+            ]);
+        });
+        let fine = explore(world.clone(), 1, Defect::None);
+        assert!(
+            !breaks(&fine, Invariant::LastEventApplied),
+            "{:?}",
+            fine.failures
+        );
+        let planted = explore(world, 1, Defect::SilentAnswer);
         assert!(
             breaks(&planted, Invariant::LastEventApplied),
             "{:?}",

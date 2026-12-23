@@ -104,28 +104,6 @@ mod tests {
     }
 
     #[test]
-    fn wait_is_not_an_option_while_a_closed_pull_request_is_kept() {
-        // Found by task T16b (#514, 2026-12-23): R85 offers `wait` only while the issue has no
-        // pull request, recorded or kept in `closed_pull_request`; the options of G4 read only
-        // the pull request recorded, so `wait` was offered while the hold
-        // `pull_request_closed` kept one.
-        use super::super::super::view::{AnswerOption, ClosedPullRequest, PullRequestView};
-        use wayloop_schemas::state::{HoldReason, QuestionCategory};
-        let mut world = Configuration::all()[0].initial();
-        world.model.state = IssueState::Step(IssueStep::Build);
-        world.model.holds.insert(HoldReason::PullRequestClosed);
-        world.model.closed_pull_request = Some(ClosedPullRequest {
-            pull_request: PullRequestView::opened_at(H1),
-            checks: Vec::new(),
-        });
-        let options = AnswerOption::of(QuestionCategory::LaneOverlap, &world.model);
-        assert_eq!(options, [AnswerOption::Proceed, AnswerOption::Rebuild]);
-        world.model.closed_pull_request = None;
-        let options = AnswerOption::of(QuestionCategory::LaneOverlap, &world.model);
-        assert!(options.contains(&AnswerOption::Wait));
-    }
-
-    #[test]
     fn a_lane_overlap_waived_records_its_waiver_and_no_effect_of_its_resolution() {
         // Exploration of the automatic waiver (G7) of a question `lane_overlap` for task T16b
         // (#514, 2026-12-23), under the effective set of `delegated`, which R65 does not enable

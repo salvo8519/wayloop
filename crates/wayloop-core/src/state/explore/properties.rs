@@ -30,13 +30,13 @@ use super::super::checklist::confirmed_or_dropped;
 use super::super::conditions::ConditionId;
 use super::super::invariants::{Invariant, of_issue};
 use super::super::profiles::{FLOOR, GateClass};
-use super::super::selection::Outcome;
+use super::super::selection::{Outcome, outcome, select};
 use super::super::selectors::merge_in_floor;
-use super::super::transitions::TransitionId;
+use super::super::transitions::{InputKind, ResultInput, Source, TransitionId};
 use super::super::view::{InputView, IssueView};
 use super::environment::World;
 use super::model::possible;
-use super::step::{Step, check};
+use super::step::{Defect, Step, check, step_planted};
 
 /// A property that failed, with its name and what it found.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -197,6 +197,71 @@ fn in_the_floor(class: GateClass, issue: &IssueView) -> bool {
 /// the engine, and the state its fold).
 pub(crate) fn last_event_applied(changed: bool, recorded: bool) -> Option<Failure> {
     (changed && !recorded).then(|| failure("E2", Invariant::LastEventApplied.id()))
+}
+
+/// An input of a machine of the model checked on one step: its outcome, its step when a row
+/// applies, and the failures of E1, of the oracle of T15 and of E6 on it. The one evaluation of
+/// an input that the issue, the gate and the sessions of the model share.
+pub(crate) struct Checked {
+    /// The outcome of the selection.
+    pub(crate) outcome: Outcome,
+    /// The step, when a row applies.
+    pub(crate) step: Option<Step>,
+    /// The failures found on the step.
+    pub(crate) failures: Vec<Failure>,
+}
+
+impl Checked {
+    /// Whether the engine records an event for the input: a row recorded one, or the input is
+    /// recorded as `input_ignored` (invariant 8).
+    pub(crate) fn recorded(&self) -> bool {
+        self.step.as_ref().map_or_else(
+            || matches!(self.outcome, Outcome::Ignored(_)),
+            |s| !s.records.is_empty(),
+        )
+    }
+
+    /// The row the input applies, when one does.
+    pub(crate) fn row(&self) -> Option<TransitionId> {
+        self.step.as_ref().map(|s| s.row)
+    }
+}
+
+/// `input` taken as `on` on `view` in `source`, with the defect planted: the selection and its
+/// outcome (E1), a result the step rejects taken by I28 or I29, then the step of its row with the
+/// oracle of T15 and E6 on it. With [`Defect::SilentAnswer`], G4 records nothing, after the
+/// oracle of T15, so that only invariant 8 sees it.
+pub(crate) fn checked_step(
+    source: Source,
+    on: InputKind,
+    view: &IssueView,
+    input: &InputView,
+    defect: Defect,
+) -> Checked {
+    let chosen = select(source, on, view, input);
+    let mut found = outcome(&chosen, source, on, view, input);
+    if defect == Defect::OverlappingSelectors && found == Outcome::Row(TransitionId::I21) {
+        found = Outcome::Ambiguous(vec![TransitionId::I21, TransitionId::I22]);
+    }
+    let mut failures: Vec<Failure> = e1(&found).into_iter().collect();
+    let kind = if matches!(found, Outcome::Rejected { .. }) {
+        InputKind::Refused(ResultInput::of(input.input))
+    } else {
+        on
+    };
+    let mut step = step_planted(source, kind, view, input, defect);
+    if let Some(taken) = step.as_mut() {
+        failures.extend(on_step(view, taken));
+        failures.extend(e6(view, input, taken));
+        if defect == Defect::SilentAnswer && taken.row == TransitionId::G4 {
+            taken.records.clear();
+        }
+    }
+    Checked {
+        outcome: found,
+        step,
+        failures,
+    }
 }
 
 /// An edge of the explored graph.

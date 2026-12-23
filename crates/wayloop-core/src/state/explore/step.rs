@@ -237,6 +237,12 @@ pub(crate) enum Defect {
     /// G7 selected for a question of the category `security_sensitive_action`, as if the waiver
     /// of a class ignored the floor of R61 (E6; task T16b).
     WaivesFloor,
+    /// G7 selected for the merge of the tier `small` whatever the facts of the issue, as if the
+    /// waiver of a merge ignored a security-sensitive changed path and the required checks of
+    /// R66 and R78 (E6; task T16b).
+    WaivesMergeInFloor,
+    /// G4 resolves a question with nothing recorded (invariant 8; task T16b).
+    SilentAnswer,
     /// The approval of the merge gate passes it with nothing recorded, as the model of T16 did
     /// before the gate machine stood beside the issue (invariant 8; task T16b).
     Unrecorded,
@@ -245,15 +251,26 @@ pub(crate) enum Defect {
     LeaseKeepsCheckout,
 }
 
-/// Whether the defect [`Defect::WaivesFloor`] takes G7 for `input` taken as `on` in `source`.
+/// Whether the defect [`Defect::WaivesFloor`] or [`Defect::WaivesMergeInFloor`] takes G7 for
+/// `input` taken as `on` in `source`.
 fn waives_the_floor(defect: Defect, source: Source, on: InputKind, input: &InputView) -> bool {
-    defect == Defect::WaivesFloor
-        && source == Source::Gate(GatePhase::None)
+    let planted = match defect {
+        Defect::WaivesFloor => GateClass::Question(QuestionCategory::SecuritySensitiveAction),
+        Defect::WaivesMergeInFloor => GateClass::Merge(wayloop_schemas::state::RiskTier::Small),
+        Defect::None
+        | Defect::OverlappingSelectors
+        | Defect::KeepsClosedPullRequest
+        | Defect::MergeAtAnyHead
+        | Defect::MergeWithOpenItem
+        | Defect::UncountedReturn
+        | Defect::NothingPushed
+        | Defect::Unrecorded
+        | Defect::SilentAnswer
+        | Defect::LeaseKeepsCheckout => return false,
+    };
+    source == Source::Gate(GatePhase::None)
         && on == InputKind::ApprovalState
-        && input.gate
-            == Some(GateClass::Question(
-                QuestionCategory::SecuritySensitiveAction,
-            ))
+        && input.gate == Some(planted)
 }
 
 /// The step of `input` taken as `on` on `model` in `source`, when the input selects a row whose
@@ -302,7 +319,9 @@ pub(crate) fn step_planted(
         | Defect::UncountedReturn
         | Defect::NothingPushed
         | Defect::WaivesFloor
+        | Defect::WaivesMergeInFloor
         | Defect::Unrecorded
+        | Defect::SilentAnswer
         | Defect::LeaseKeepsCheckout => false,
     };
     if planted_merge {
