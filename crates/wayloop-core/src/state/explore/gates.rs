@@ -56,9 +56,7 @@ pub(crate) fn issue_of(
         v.person_gates.clone_from(gates);
         v.changed_paths_at = Some(H1);
         v.unapproved_rule_waiver = unapproved_waiver;
-        for check in &mut v.checks {
-            *check = Some(CheckConclusion::Success);
-        }
+        v.checks.fill(Some(CheckConclusion::Success));
     });
     world.model
 }
