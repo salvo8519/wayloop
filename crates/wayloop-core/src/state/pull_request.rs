@@ -11,13 +11,16 @@
 
 use serde_json::Value;
 use wayloop_schemas::event::EventPayload;
-use wayloop_schemas::event::kinds::{CheckRun, ReviewState};
+use wayloop_schemas::event::kinds::{CheckRun, PullRequestChecksCompleted, ReviewState};
 use wayloop_schemas::event::machine::InputIgnored;
 use wayloop_schemas::hash::CommitSha;
+use wayloop_schemas::value::ToolName;
 
 use super::codes;
+use super::conditions::{fails, replaces};
 use super::decide::Input;
 use super::model::{Issue, State};
+use super::verification::{passes, same_failure_at_limit};
 use super::view::InputView;
 use crate::{Code, Pointer};
 
@@ -119,9 +122,51 @@ pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut Inp
             .iter()
             .map(|name| reported(runs, name.as_str()).map(|r| r.conclusion))
             .collect();
+        // R27: the failure of the run leaves a check failed on `limits.same_failure` attempts,
+        // the other limit besides the attempt number, read as for a verification.
+        let failing = read_run(state, issue, completed).failing;
+        out.same_failure_at_limit = same_failure_at_limit(state, issue, &failing);
     } else if let EventPayload::PullRequestReviewSubmitted(review) = payload {
         out.changes_requested = review.state == ReviewState::ChangesRequested;
     }
+}
+
+/// The checks of a run of the required checks that `attempt_failed` names (R27, I20): the
+/// required checks the run reported `success`, which reset their counts, with the meaning of the
+/// passing checks of a verification (#505 and note (j) of T6b, decided by the maintainer on
+/// 2026-12-23); and the required checks failed in `checks` after the run is applied at the
+/// recorded head, by the reading of `required_check_failed` that selects I20, so that the
+/// failure counts the checks that ended the attempt. Each list in the order of the policy, which
+/// is sorted; a check the run does not report, or reports `cancelled`, is in neither.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunReading {
+    /// The required checks that passed in the run.
+    pub passing: Vec<ToolName>,
+    /// The required checks failed after the run.
+    pub failing: Vec<ToolName>,
+}
+
+/// The reading of the check run `completed` at the recorded head of `issue` ([`RunReading`]):
+/// one binary search in the run for each required check of the policy.
+#[must_use]
+pub fn read_run(
+    state: &State,
+    issue: &Issue,
+    completed: &PullRequestChecksCompleted,
+) -> RunReading {
+    let runs = completed.checks.items();
+    let mut out = RunReading::default();
+    for name in state.required_checks() {
+        let reported = reported(runs, name.as_str()).map(|r| r.conclusion);
+        let held = issue.checks.get(&name).copied();
+        let after = reported.filter(|c| replaces(*c)).or(held);
+        if reported.is_some_and(passes) {
+            out.passing.push(name);
+        } else if after.is_some_and(fails) {
+            out.failing.push(name);
+        }
+    }
+    out
 }
 
 /// The codes of the `input_ignored` that [`ignored`] builds: `head_unchanged` (R37), `head_stale`

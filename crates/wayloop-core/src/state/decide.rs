@@ -81,6 +81,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I10,
     TransitionId::I11,
     TransitionId::I12,
+    TransitionId::I20,
     TransitionId::I21,
     TransitionId::I23,
     TransitionId::I27,
@@ -95,12 +96,23 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I52,
 ];
 
-/// Whether `decide` builds the row `id` taken for an input whose failing row, for I12, is
-/// `failing`: the row is in [`BUILT`], and so is the failing row that I12 replaces, whose events
-/// up to `attempt_failed` I12 records.
+/// The rows of [`BUILT`] that `decide` does not build yet from `merge`: I20, whose
+/// `gate_withdrawn` at `merge` withdraws the pending or the approved merge gate, which needs the
+/// reference of the approved gate in the state and in the model of the explorer ((p) of T7a,
+/// decided by the maintainer on 2026-12-23).
+pub const AWAITING_AT_MERGE: &[TransitionId] = &[TransitionId::I20];
+
+/// Whether `decide` builds the row `id`, taken from `source` for an input whose failing row, for
+/// I12, is `failing`: the row is in [`BUILT`], and so is the failing row that I12 replaces, whose
+/// events up to `attempt_failed` I12 records; the row taken is not one of [`AWAITING_AT_MERGE`]
+/// at `merge`.
 #[must_use]
-pub fn is_built(id: TransitionId, failing: Option<&Transition>) -> bool {
-    BUILT.contains(&id) && failing.is_none_or(|f| BUILT.contains(&f.id))
+pub fn is_built(id: TransitionId, failing: Option<&Transition>, source: Source) -> bool {
+    let taken = failing.map_or(id, |f| f.id);
+    let at_merge = source == Source::Issue(IssueState::Step(IssueStep::Merge));
+    BUILT.contains(&id)
+        && BUILT.contains(&taken)
+        && !(at_merge && AWAITING_AT_MERGE.contains(&taken))
 }
 
 /// The steps whose `step_started` names a verifier (the contract of `step_started`; R49, R81);
@@ -363,7 +375,7 @@ fn decided(
         return Err(waiting);
     }
     match found {
-        Outcome::Row(id) if is_built(id, context.failing) => {
+        Outcome::Row(id) if is_built(id, context.failing, context.source) => {
             let taken = at_the_limits(&mut context, row_of(id)?)?;
             build(&context, taken, context.on, &[], at).map(Decision::accepted)
         }
@@ -987,6 +999,11 @@ fn event_of(
 ) -> Result<Vec<serde_json::Map<String, Value>>, Box<ErrorReport>> {
     let taken = row.taken;
     let input = context.input;
+    // R26: the failure of an attempt, of a result (I11, I52) or of a check run (I20).
+    if *kind == AttemptFailed::KIND {
+        let failed = attempt_failed(context, row.taken)?;
+        return Ok(vec![draft(context, &engine_actor(), at, &failed)]);
+    }
     if let Some(drafts) = result_event(context, row, kind, at)? {
         return Ok(drafts);
     }
@@ -1120,14 +1137,6 @@ fn result_event(
     {
         return confirmed_by_verify(context, result, at).map(Some);
     }
-    if *kind == AttemptFailed::KIND {
-        return Ok(Some(vec![draft(
-            context,
-            &engine,
-            at,
-            &attempt_failed(context, row.taken)?,
-        )]));
-    }
     let known = [
         ResultRejected::KIND,
         StepRetried::KIND,
@@ -1229,8 +1238,10 @@ fn confirmed_by_verify(
 /// `attempt_failed` of the failure of the input that the row `taken` records (R26): the source of
 /// the row, the failing and the passing checks, the failing items, and the note of the one
 /// generator of the core (Q75): a failing verification (I11), whose verdict names the checks
-/// and the items, and the refutation of an item checked at `build` (I52, R71), which names none
-/// and whose note points to the first refuted item. The failures of later rows come with them.
+/// and the items, a failed run of the required checks (I20), whose reading names the checks
+/// ([`read_run`](super::pull_request::read_run)), and the refutation of an item checked at
+/// `build` (I52, R71), which names none and whose note points to the first refuted item. The
+/// failures of later rows come with them.
 fn attempt_failed(
     context: &Context<'_>,
     taken: &Transition,
@@ -1252,6 +1263,10 @@ fn attempt_failed(
                 None,
                 result.first_error.as_ref(),
             ),
+            (FailureSource::PullRequestChecks, None, None) => {
+                let run = checks_run(context)?;
+                (run.failing, run.passing, Vec::new(), None, None)
+            }
             (FailureSource::Checklist, None, None) => (
                 Vec::new(),
                 Vec::new(),
@@ -1286,6 +1301,21 @@ fn attempt_failed(
         uncovered_units: None,
         note,
     })
+}
+
+/// The reading of the check run that the input carries at the recorded head (I20), for its
+/// `attempt_failed`.
+fn checks_run(context: &Context<'_>) -> Result<super::pull_request::RunReading, Box<ErrorReport>> {
+    let Some(EventPayload::PullRequestChecksCompleted(completed)) = &context.input.payload else {
+        return Err(internal(
+            "The attempt_failed of a check run without the payload of its run.",
+        ));
+    };
+    Ok(super::pull_request::read_run(
+        context.state,
+        context.issue,
+        completed,
+    ))
 }
 
 /// The identifier of the first item that the result refutes, by number (R71, R92): the item that

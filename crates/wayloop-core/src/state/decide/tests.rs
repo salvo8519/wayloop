@@ -1092,6 +1092,7 @@ fn ac18_an_issue_outside_every_lane_is_refused_with_not_in_lane_alone() {
     }
 }
 
+mod checks;
 pub(crate) mod pull_request;
 pub(crate) mod refutations;
 pub(crate) mod reports;

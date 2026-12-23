@@ -1865,6 +1865,8 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::ChecksUpdated,
             Effect::AttemptPlusOne,
             Effect::HeadPending,
+            Effect::FailuresReset,
+            Effect::FailuresCounted,
         ],
         records: &[
             ev!(PullRequestChecksCompleted),

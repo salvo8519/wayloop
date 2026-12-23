@@ -17,8 +17,9 @@ use super::transitions::TransitionId;
 /// payload of `attempt_failed`): a failing verification (I11) and the refutation of an item
 /// checked at `build` (I52, R71). The rows of the review, the checks of the pull request, the
 /// merge, the overlap and the lease come with their tasks.
-const SOURCES: [(TransitionId, FailureSource); 2] = [
+const SOURCES: [(TransitionId, FailureSource); 3] = [
     (TransitionId::I11, FailureSource::Verification),
+    (TransitionId::I20, FailureSource::PullRequestChecks),
     (TransitionId::I52, FailureSource::Checklist),
 ];
 
