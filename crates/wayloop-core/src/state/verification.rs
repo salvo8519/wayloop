@@ -12,7 +12,6 @@
 
 use wayloop_schemas::event::checklist::ItemId;
 use wayloop_schemas::event::kinds::CheckConclusion;
-use wayloop_schemas::hash::CommitSha;
 use wayloop_schemas::result::{TestOutcome, VerifiedItem, VerifyResult};
 use wayloop_schemas::state::{CyclePhase, EvidenceKind};
 use wayloop_schemas::value::ToolName;
@@ -22,7 +21,7 @@ use wayloop_schemas::{
 
 use super::model::{Issue, State, VerifyLists};
 use super::report::{id_of, position};
-use super::view::{Answer, Head, InputView, ItemState};
+use super::view::{Answer, InputView, ItemState};
 use crate::{Code, Error, Pointer, Reason};
 
 /// Why an entry of `items` of a verification is not admitted (R96, section Errors, row of
@@ -195,16 +194,6 @@ pub fn verdict(issue: &Issue, result: &VerifyResult) -> Option<Verdict> {
     Some(read(issue, verify, result))
 }
 
-/// The head that `sha` is for `issue`: the head it met, or the next head it would meet, which no
-/// recorded fact names yet.
-fn head_named(issue: &Issue, sha: &CommitSha) -> Head {
-    issue
-        .head_index
-        .get(sha)
-        .copied()
-        .unwrap_or_else(|| Head(u32::try_from(issue.shas.len()).unwrap_or(u32::MAX)))
-}
-
 /// R27: the failure leaves a check failed on `limits.same_failure` consecutive attempts, its
 /// count before the failure plus this one; at the limit while no limit is recorded, as every
 /// counter of the issue (`attempts_at_limit`).
@@ -239,7 +228,7 @@ pub(super) fn project(
     verdict: Option<&Verdict>,
     out: &mut InputView,
 ) {
-    out.head = Some(head_named(issue, &result.head_sha));
+    out.head = Some(issue.head_named(&result.head_sha));
     let Some(verdict) = verdict else {
         return;
     };

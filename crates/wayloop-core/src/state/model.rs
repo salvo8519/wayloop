@@ -554,6 +554,17 @@ impl Issue {
         head
     }
 
+    /// The head that `sha` is for the issue, without meeting it: the head it met, or the next head
+    /// it would meet, which no recorded fact names yet. The one reading of the head an input
+    /// names, for a result and for an observation alike.
+    #[must_use]
+    pub fn head_named(&self, sha: &CommitSha) -> Head {
+        self.head_index
+            .get(sha)
+            .copied()
+            .unwrap_or_else(|| Head(u32::try_from(self.shas.len()).unwrap_or(u32::MAX)))
+    }
+
     /// Whether the issue holds a hold of `reason`.
     #[must_use]
     pub fn holds_reason(&self, reason: HoldReason) -> bool {

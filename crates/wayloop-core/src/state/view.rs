@@ -843,6 +843,7 @@ pub(crate) fn project_input_with(
         )
     });
     super::results::project(state, input, issue, (reading, verdict), &mut out);
+    super::pull_request::project(state, input, issue, &mut out);
     out
 }
 

@@ -28,7 +28,8 @@
 //!   comes with T5, that of an input with T6a.
 //!
 //! - [`decide`]: the decision of an input on the state, reading the table through the
-//!   projection (task T6a: rows I0 to I4); [`config`]: the configuration of `wayloop init` and
+//!   projection (task T6a: rows I0 to I4); [`pull_request`]: the observations of a pull request
+//!   as `decide` reads them (task T7a); [`config`]: the configuration of `wayloop init` and
 //!   `genesis`; [`revision`]: the subjects of commands and the staleness of their revisions.
 //!
 //! - [`selection`]: the selection of the row of an input and the evaluation of its guards in the
@@ -59,6 +60,7 @@ pub mod holds;
 pub mod invariants;
 pub mod model;
 pub mod profiles;
+pub mod pull_request;
 pub mod report;
 pub mod results;
 pub mod revision;

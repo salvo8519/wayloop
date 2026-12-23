@@ -20,6 +20,7 @@ use wayloop_schemas::{
 use super::checklist;
 use super::codes;
 use super::conditions::ConditionId;
+use super::transitions::TransitionId;
 use super::view::{AnswerOption, Head, InputView, IssueView};
 use crate::Code;
 use crate::artifacts::codes::{HANDOVER_INPUT, TRANSITION_REFUSED};
@@ -521,6 +522,14 @@ pub enum RuleId {
     ResultKindMismatch,
 }
 
+/// The rows of the issue machine that record `input_ignored`, each with the rule whose code it
+/// carries, as their column Recorded names it: I23 with `head_stale` (R37) and I45 with
+/// `no_effect`.
+pub const IGNORED_BY_ROW: [(RuleId, TransitionId); 2] = [
+    (RuleId::HeadStale, TransitionId::I23),
+    (RuleId::NoEffect, TransitionId::I45),
+];
+
 impl RuleId {
     /// Every rule, in the order of declaration.
     pub const ALL: &'static [Self] = &[
@@ -573,6 +582,16 @@ impl RuleId {
             Self::RevisionStale => codes::REVISION_STALE,
             Self::ResultKindMismatch => codes::RESULT_KIND_MISMATCH,
         }
+    }
+
+    /// The code of the `input_ignored` that the row `row` records, by the rule that names it in
+    /// [`IGNORED_BY_ROW`]; none for a row that records none.
+    #[must_use]
+    pub fn ignored_code(row: TransitionId) -> Option<Code> {
+        IGNORED_BY_ROW
+            .iter()
+            .find(|(_, by)| *by == row)
+            .map(|(rule, _)| rule.code())
     }
 
     /// The named condition the rule reads, when it reads one.

@@ -237,6 +237,7 @@ pub(crate) fn command(
         external_id: None,
         request,
         result: None,
+        payload: None,
     }
 }
 
@@ -249,7 +250,7 @@ pub(crate) fn claim(ledger: &mut Ledger, session: &str) -> Input {
     )
 }
 
-fn step(ledger: &mut Ledger, step: IssueStep, verifier: Option<(&str, &str)>) -> Input {
+pub(crate) fn step(ledger: &mut Ledger, step: IssueStep, verifier: Option<(&str, &str)>) -> Input {
     let request = Request {
         step: Some(step),
         verifier: verifier.map(|(executor, holder)| AgentIdentity {
@@ -273,7 +274,7 @@ pub(crate) fn release(ledger: &mut Ledger) {
 }
 
 /// The events `decide` records for `input`, applied to the ledger.
-fn accepted(ledger: &mut Ledger, input: &Input) -> Vec<Event<EventPayload>> {
+pub(crate) fn accepted(ledger: &mut Ledger, input: &Input) -> Vec<Event<EventPayload>> {
     let decision = decide(&ledger.state, input, &at());
     if let Some(refusal) = decision.refusal {
         panic!("{refusal:?}");
@@ -612,6 +613,15 @@ fn ac31_at_the_limit_of_turns_a_step_request_holds_the_issue_with_turn_limit() {
 /// An observation of `name` about the issue of the tests whose `external_id` is the one of the
 /// plan the ledger recorded (R33).
 pub(crate) fn recorded_observation(name: InputName) -> Input {
+    observed_by_tracker(name, "observation:100", None)
+}
+
+/// The observation `name` of the tracker with the external identifier `id`, carrying `payload`.
+pub(crate) fn observed_by_tracker(
+    name: InputName,
+    id: &str,
+    payload: Option<EventPayload>,
+) -> Input {
     Input {
         name,
         issue: Some(number(ISSUE)),
@@ -623,9 +633,10 @@ pub(crate) fn recorded_observation(name: InputName) -> Input {
         input_hash: None,
         expected_revision: None,
         dispatch: None,
-        external_id: Some(ExternalId::new("observation:100")),
+        external_id: Some(ExternalId::new(id)),
         request: Request::default(),
         result: None,
+        payload,
     }
 }
 
@@ -765,6 +776,7 @@ fn ac45_a_member_its_class_requires_or_forbids_is_refused_with_input_class() {
         external_id: None,
         request: Request::default(),
         result: None,
+        payload: None,
     };
     let errors = refusal(&ledger, &result);
     assert_eq!(errors[0]["code"], "input_class");
@@ -1080,6 +1092,7 @@ fn ac18_an_issue_outside_every_lane_is_refused_with_not_in_lane_alone() {
     }
 }
 
+pub(crate) mod pull_request;
 pub(crate) mod refutations;
 pub(crate) mod reports;
 pub(crate) mod steps;
