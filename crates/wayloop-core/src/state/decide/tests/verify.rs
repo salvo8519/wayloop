@@ -93,7 +93,7 @@ fn verify_dispatched(limits: &[(LimitKey, u64)]) -> (Ledger, Event<EventPayload>
 }
 
 /// The recorded policy of `ledger` with the `verify_checks` `docs` and `rust`.
-fn docs_and_rust(ledger: &mut Ledger) {
+pub(crate) fn docs_and_rust(ledger: &mut Ledger) {
     if let Some(policy) = ledger.state.policy.as_mut() {
         policy.rules.verify_checks = wayloop_schemas::event::values::SortedSet::new(vec![
             ToolName::new("docs"),
@@ -219,6 +219,7 @@ fn ac28_a_failing_verification_records_attempt_failed_and_returns_to_build() {
     assert_eq!(failed["attempt"], 1);
     assert_eq!(failed["source"], "verification");
     assert_eq!(failed["failing_checks"], json!(["rust"]));
+    assert_eq!(failed["passing_checks"], json!([]));
     assert_eq!(failed["failing_items"], json!(["C3"]));
     assert_eq!(
         failed["note"]["first_error"],
@@ -471,26 +472,34 @@ fn i5_r23_a_verification_that_carries_an_executor_call_fails_its_schema_at_call(
 }
 
 #[test]
-fn r27_of_two_checks_the_passing_one_resets_and_the_failing_one_counts_one_more() {
-    // R27, I11: with `verify_checks` `docs` and `rust`, a verification where `docs` fails and
-    // `rust` passes resets the count of `rust` and adds one to that of `docs`.
-    let mut ledger = at_verify(&[(LimitKey::SameFailure, 5)]);
-    docs_and_rust(&mut ledger);
-    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
-    issue.failures.insert(ToolName::new("docs"), 1);
-    issue.failures.insert(ToolName::new("rust"), 2);
-    let input = step(&mut ledger, IssueStep::Verify, None);
-    let started = accepted(&mut ledger, &input).remove(0);
-    let body = verification(
-        &sha('a'),
-        &[("docs", "failure"), ("rust", "success")],
-        &[file("C1", true), passing_test("C2")],
-    );
-    let events = accepted(&mut ledger, &verified(&started, body));
-    assert_eq!(payload(&events[0])["failing_checks"], json!(["docs"]));
-    let failures = &ledger.state.issues[&number(ISSUE)].failures;
-    assert_eq!(failures.get(&ToolName::new("docs")), Some(&2));
-    assert_eq!(failures.get(&ToolName::new("rust")), None);
+fn r27_of_two_checks_the_passing_one_resets_the_failing_one_counts_and_an_omitted_one_keeps() {
+    // R27, I11: with `verify_checks` `docs` and `rust`, counted 1 and 2, a verification where
+    // `docs` fails adds one to its count; `rust` passing resets its count, and `rust` not reported
+    // keeps it, with no passing check named (#505, decided by the maintainer on 2026-12-22).
+    for (runs, passing, rust) in [
+        (
+            &[("docs", "failure"), ("rust", "success")][..],
+            json!(["rust"]),
+            None,
+        ),
+        (&[("docs", "failure")][..], json!([]), Some(2)),
+    ] {
+        let mut ledger = at_verify(&[(LimitKey::SameFailure, 5)]);
+        docs_and_rust(&mut ledger);
+        let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+        issue.failures.insert(ToolName::new("docs"), 1);
+        issue.failures.insert(ToolName::new("rust"), 2);
+        let input = step(&mut ledger, IssueStep::Verify, None);
+        let started = accepted(&mut ledger, &input).remove(0);
+        let body = verification(&sha('a'), runs, &[file("C1", true), passing_test("C2")]);
+        let events = accepted(&mut ledger, &verified(&started, body));
+        assert_eq!(kinds(&events), ["attempt_failed"]);
+        assert_eq!(payload(&events[0])["failing_checks"], json!(["docs"]));
+        assert_eq!(payload(&events[0])["passing_checks"], passing);
+        let failures = &ledger.state.issues[&number(ISSUE)].failures;
+        assert_eq!(failures.get(&ToolName::new("docs")), Some(&2));
+        assert_eq!(failures.get(&ToolName::new("rust")).copied(), rust);
+    }
 }
 
 #[test]

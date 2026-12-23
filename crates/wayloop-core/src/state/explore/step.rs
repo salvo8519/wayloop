@@ -200,6 +200,11 @@ pub(crate) struct Step {
     /// The counter effects the step applied, in order (`attempt`, `retries`,
     /// `agent_questions`), each under the clauses of its row.
     pub(crate) counted: Vec<Effect>,
+    /// The effects on the counts of R27 by check that the step applied, in order: the passing
+    /// checks reset, the failing checks counted, every count reset by `AttemptsReset`. The model
+    /// holds no check by name, so the conformance applies them to the checks the realised input
+    /// reports (#505, decided by the orchestrator on 2026-12-23).
+    pub(crate) recounted: Vec<Effect>,
     /// Each clause of the columns To and Recorded that the step evaluated, with its row and
     /// whether it held, so that the enumeration sees each clause both ways.
     pub(crate) clauses: Vec<(TransitionId, Select, bool)>,
@@ -286,6 +291,7 @@ pub(crate) fn step_planted(
         problems: Vec::new(),
         defect,
         counted: Vec::new(),
+        recounted: Vec::new(),
         clauses: Vec::new(),
         holds_before: model.holds.clone(),
         checks_chained: false,
@@ -310,6 +316,7 @@ pub(crate) fn step_planted(
         moved_before,
         holds_before: run.holds_before,
         counted: run.counted,
+        recounted: run.recounted,
         clauses: run.clauses,
     })
 }
@@ -428,6 +435,8 @@ struct Run {
     defect: Defect,
     /// The counter effects applied.
     counted: Vec<Effect>,
+    /// The effects on the counts of R27 by check applied.
+    recounted: Vec<Effect>,
     /// The clauses evaluated.
     clauses: Vec<(TransitionId, Select, bool)>,
     /// The holds of the issue before the input (R31).
@@ -742,10 +751,11 @@ impl Run {
             Effect::AttemptPlusOne | Effect::RetriesPlusOne | Effect::AgentQuestionsPlusOne => {
                 self.counted.push(effect);
             }
+            // The counts by check are left to the conformance, which knows the checks (R27).
+            Effect::FailuresReset | Effect::FailuresCounted => self.recounted.push(effect),
             // No predicate and no row of one issue reads these in the model.
             // The model holds no lane and no path: `accepted_overlaps` is a fact of the state.
-            Effect::FailuresReset
-            | Effect::ReviewAbandoned
+            Effect::ReviewAbandoned
             | Effect::LeaseExtended
             | Effect::PullRequestStepCompleted
             | Effect::OverlapsAccepted => {}
@@ -833,7 +843,10 @@ impl Run {
             Effect::BaseMovedCleared => v.base_moved = false,
             Effect::AwaitedLaneCleared => v.awaited_lane = false,
             Effect::ReviewItemsConfirmed(kind) => v.confirm_review_items(kind),
-            Effect::AttemptsReset => v.counters.attempts_at_limit = false,
+            Effect::AttemptsReset => {
+                v.counters.attempts_at_limit = false;
+                self.recounted.push(effect);
+            }
             Effect::RetriesReset => v.counters.retries_at_limit = false,
             Effect::TurnsBelowLimit => v.counters.turns_at_limit = false,
             Effect::AwaitedLaneSet => v.awaited_lane = true,

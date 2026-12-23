@@ -53,6 +53,10 @@ pub struct Verdict {
     /// The checks of the dispatch that the result reports with a conclusion other than
     /// `success`, in order.
     pub failing_checks: Vec<ToolName>,
+    /// The checks of the dispatch that the result reports with the conclusion `success`, in
+    /// order, which `attempt_failed` names so that `apply` resets their counts only (R27; #505,
+    /// decided by the maintainer on 2026-12-22).
+    pub passing_checks: Vec<ToolName>,
     /// The items that failed, sorted by number: the `file` and `test` items reported failing,
     /// and the `command` items whose check the result reports failing (R96).
     pub failing_items: Vec<ItemId>,
@@ -118,7 +122,9 @@ pub fn read(issue: &Issue, verify: &VerifyLists, result: &VerifyResult) -> Verdi
     for (at, run) in runs.iter().enumerate() {
         if !listed(&run.name) {
             out.unexpected.push(at);
-        } else if !passes(run.conclusion) {
+        } else if passes(run.conclusion) {
+            out.passing_checks.push(run.name.clone());
+        } else {
             out.failing_checks.push(run.name.clone());
         }
     }

@@ -330,6 +330,7 @@ fn effect(effect: Effect) -> Vec<String> {
         Effect::AgentQuestionsPlusOne => "agent_questions_plus_one",
         Effect::ItemsDueSet => "items_due_set",
         Effect::FailuresReset => "failures_reset",
+        Effect::FailuresCounted => "failures_counted",
         Effect::HeadRecorded => "head_recorded",
         Effect::HeadPending => "head_pending",
         Effect::HeadPendingCleared => "head_pending_cleared",

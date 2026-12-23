@@ -217,7 +217,7 @@ milestones:
           - { issue: 485, title: "Explore the loss of coverage units after a claim", spec: "0002", status: open }
           - { issue: 494, title: "Record the executor call of the closing turn of a handover", spec: "0002", status: open }
           - { issue: 495, title: "Bound every text copied from a result into an event", spec: "0002", status: open }
-          - { issue: 505, title: "Keep the same-failure counter of a check that a failed verify omits", status: open }
+          - { issue: 505, title: "Keep the same-failure counter of a check that a failed verify omits", status: done }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]

@@ -489,6 +489,9 @@ pub enum Effect {
     ItemsDueSet,
     /// The counts of the passing checks reset in `failures` (R27).
     FailuresReset,
+    /// The counts of the failing checks plus one in `failures`; a check the run does not report
+    /// keeps its count (R27; #505, decided by the maintainer on 2026-12-22).
+    FailuresCounted,
     /// The head of the pull request recorded, `checks` set for it as `seen_checks` says.
     HeadRecorded,
     /// `head_pending` set.
@@ -675,6 +678,7 @@ impl Effect {
             | Self::AgentQuestionsPlusOne
             | Self::ItemsDueSet
             | Self::FailuresReset
+            | Self::FailuresCounted
             | Self::HeadRecorded
             | Self::HeadPending
             | Self::HeadPendingCleared
@@ -1612,7 +1616,12 @@ pub const TRANSITIONS: &[Transition] = &[
             Guard::Check(G::VerifiedItemsDue),
         ],
         to: &[to(IssueStep::Build)],
-        effects: &[Effect::DispatchClosed, Effect::AttemptPlusOne],
+        effects: &[
+            Effect::DispatchClosed,
+            Effect::AttemptPlusOne,
+            Effect::FailuresReset,
+            Effect::FailuresCounted,
+        ],
         records: &[ev!(AttemptFailed)],
         ..ROW
     },

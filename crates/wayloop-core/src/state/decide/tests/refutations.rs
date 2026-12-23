@@ -228,6 +228,7 @@ fn ac101_a_refutation_of_an_item_checked_at_build_counts_an_attempt() {
     assert_eq!(failed["attempt"], 1);
     assert_eq!(failed["source"], "checklist");
     assert_eq!(failed["failing_checks"], json!([]));
+    assert_eq!(failed["passing_checks"], json!([]));
     assert_eq!(failed["failing_items"], json!([]));
     assert_eq!(
         failed["note"]["first_error"],

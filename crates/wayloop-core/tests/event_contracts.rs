@@ -115,6 +115,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
             "attempt_failed",
             json!({
                 "attempt": 2, "source": "verification", "failing_checks": ["clippy", "unit"],
+                "passing_checks": ["docs"],
                 "failing_items": ["C3", "C10"],
                 "note": {"tried": "A cache.", "failed": "unit", "first_error": "assertion failed", "next": "Drop the cache."}
             }),
@@ -122,7 +123,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
         (
             "attempt_failed",
             json!({
-                "attempt": 3, "source": "review", "failing_checks": [], "failing_items": [],
+                "attempt": 3, "source": "review", "failing_checks": [], "passing_checks": [], "failing_items": [],
                 "uncovered_units": ["0009/R10/AC1", "0009/R6/AC3"],
                 "note": {"tried": "A cache.", "failed": "review", "first_error": "uncovered", "next": "Test AC3."}
             }),
@@ -131,6 +132,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
             "attempt_failed",
             json!({
                 "attempt": 4, "source": "pull_request_checks", "failing_checks": ["rust"],
+                "passing_checks": ["docs"],
                 "failing_items": ["C6"],
                 "note": {"tried": "A cache.", "failed": "rust", "first_error": "timeout", "next": "Retry."}
             }),
@@ -138,21 +140,21 @@ fn payloads() -> Vec<(&'static str, Value)> {
         (
             "attempt_failed",
             json!({
-                "attempt": 1, "source": "checklist", "failing_checks": [], "failing_items": [],
+                "attempt": 1, "source": "checklist", "failing_checks": [], "passing_checks": [], "failing_items": [],
                 "note": {"tried": "A cache.", "failed": "C4 refuted", "first_error": "no test", "next": "Add it."}
             }),
         ),
         (
             "attempt_failed",
             json!({
-                "attempt": 1, "source": "lane_overlap", "failing_checks": [], "failing_items": [],
+                "attempt": 1, "source": "lane_overlap", "failing_checks": [], "passing_checks": [], "failing_items": [],
                 "note": {"tried": "A cache.", "failed": "lane", "first_error": "crates/b/x.rs", "next": "Rebuild."}
             }),
         ),
         (
             "attempt_failed",
             json!({
-                "attempt": 2, "source": "lease_expired", "failing_checks": [], "failing_items": [],
+                "attempt": 2, "source": "lease_expired", "failing_checks": [], "passing_checks": [], "failing_items": [],
                 "note": {"tried": "A cache.", "failed": "lease", "first_error": "no heartbeat", "next": "Claim again."}
             }),
         ),
@@ -1532,7 +1534,7 @@ fn step_rule_cases() -> Vec<RuleCase> {
         ),
         (
             "attempt_failed",
-            json!({"attempt": 1, "source": "verification", "failing_checks": ["unit"], "failing_items": [], "uncovered_units": ["0009/R6/AC3"], "note": note}),
+            json!({"attempt": 1, "source": "verification", "failing_checks": ["unit"], "passing_checks": [], "failing_items": [], "uncovered_units": ["0009/R6/AC3"], "note": note}),
             true,
         ),
         (
@@ -1631,6 +1633,7 @@ fn each_rule_the_subset_cannot_state_is_refused_by_the_type_with_conflict() {
         .chain(step_rule_cases())
         .chain(checklist_rule_cases())
         .chain(audit_rule_cases())
+        .chain(passing_checks_rule_cases())
         .chain(plan_item_rule_cases());
     for (kind, payload, with_issue) in cases {
         let document = if with_issue {
@@ -1691,7 +1694,7 @@ fn a_review_that_failed_names_at_least_one_uncovered_unit() {
     let note = json!({"tried": "t", "failed": "f", "first_error": "e", "next": "n"});
     let document = event(
         "attempt_failed",
-        json!({"attempt": 1, "source": "review", "failing_checks": [], "failing_items": [], "uncovered_units": [], "note": note}),
+        json!({"attempt": 1, "source": "review", "failing_checks": [], "passing_checks": [], "failing_items": [], "uncovered_units": [], "note": note}),
     );
     assert_eq!(
         found(&errors(&contract("attempt_failed"), &document)),
@@ -2023,11 +2026,43 @@ fn checklist_rule_cases() -> Vec<RuleCase> {
     ]
 }
 
+/// One case per rule of the passing checks of `attempt_failed` (R27; #505, decided by the
+/// maintainer on 2026-12-22): only the sources that run checks name them, and a check is never
+/// both failing and passing.
+fn passing_checks_rule_cases() -> Vec<RuleCase> {
+    let note = json!({"tried": "t", "failed": "f", "first_error": "e", "next": "n"});
+    let failed = |source: &str, failing: Value, passing: Value| {
+        json!({"attempt": 1, "source": source, "failing_checks": failing,
+            "passing_checks": passing, "failing_items": [], "note": note})
+    };
+    vec![
+        (
+            "attempt_failed",
+            failed("lane_overlap", json!([]), json!(["rust"])),
+            true,
+        ),
+        (
+            "attempt_failed",
+            failed("verification", json!(["docs", "rust"]), json!(["rust"])),
+            true,
+        ),
+        (
+            "attempt_failed",
+            failed(
+                "pull_request_checks",
+                json!(["rust"]),
+                json!(["docs", "rust"]),
+            ),
+            true,
+        ),
+    ]
+}
+
 /// One case per rule of the members of the pattern audit in the payloads of SPEC-0002 (#376).
 fn audit_rule_cases() -> Vec<RuleCase> {
     let change = json!({"artifact": "SPEC-0009", "from": "draft", "to": "approved"});
     let note = json!({"tried": "t", "failed": "f", "first_error": "e", "next": "n"});
-    let failed = |source: &str| json!({"attempt": 1, "source": source, "failing_checks": [], "failing_items": ["C1"], "note": note});
+    let failed = |source: &str| json!({"attempt": 1, "source": source, "failing_checks": [], "passing_checks": [], "failing_items": ["C1"], "note": note});
     vec![
         // `redo_turns` is a member of the questions of `decision` and `methodology_choice` only.
         (
@@ -2090,7 +2125,7 @@ fn audit_rule_cases() -> Vec<RuleCase> {
         // A failed review names its uncovered units, with the new sources too.
         (
             "attempt_failed",
-            json!({"attempt": 1, "source": "checklist", "failing_checks": [], "failing_items": [], "uncovered_units": ["0009/R6/AC3"], "note": note}),
+            json!({"attempt": 1, "source": "checklist", "failing_checks": [], "passing_checks": [], "failing_items": [], "uncovered_units": ["0009/R6/AC3"], "note": note}),
             true,
         ),
         // Only the checks name failing items (#393, decided by the maintainer on 2026-11-30).
@@ -3361,7 +3396,7 @@ fn every_first_error_is_bounded_by_one_constant() {
         event(
             "attempt_failed",
             json!({"attempt": 1, "source": "verification", "failing_checks": ["unit"],
-                "failing_items": [], "note": {"tried": "T.", "failed": "F.",
+                "passing_checks": [], "failing_items": [], "note": {"tried": "T.", "failed": "F.",
                 "first_error": first_error, "next": "N."}}),
         )
     };

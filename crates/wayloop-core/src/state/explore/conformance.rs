@@ -24,9 +24,10 @@ use std::collections::BTreeSet;
 
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::machine::InputName;
+use wayloop_schemas::event::values::SortedSet;
 use wayloop_schemas::event::{Event, EventKind, EventPayload};
 use wayloop_schemas::time::Timestamp;
-use wayloop_schemas::value::{ActorId, IssueNumber};
+use wayloop_schemas::value::{ActorId, IssueNumber, ToolName};
 
 use super::super::apply::apply;
 use super::super::config::LimitKey;
@@ -69,6 +70,21 @@ struct Seed {
     session: &'static str,
 }
 
+/// The ledger at `verify` of the seeds: [`at_verify`](super::super::decide::tests::verify::at_verify)
+/// with the `verify_checks` `docs` and `rust`, each counted once under R27, below a
+/// `limits.same_failure` of 5 that the search does not reach.
+fn counted_at_verify() -> Ledger {
+    use super::super::decide::tests::verify::{at_verify, docs_and_rust};
+    let mut ledger = at_verify(&[(LimitKey::SameFailure, 5)]);
+    docs_and_rust(&mut ledger);
+    if let Some(issue) = ledger.state.issues.get_mut(&number(ISSUE)) {
+        for name in ["docs", "rust"] {
+            let _before = issue.failures.insert(ToolName::new(name), 1);
+        }
+    }
+    ledger
+}
+
 /// The seeds of the search.
 fn seeds() -> Vec<Seed> {
     use wayloop_schemas::state::RiskTier;
@@ -100,9 +116,11 @@ fn seeds() -> Vec<Seed> {
             session: SESSION_A,
         },
         // At `verify` with a `file`, a `test` and a `command` item checked, so that a passing
-        // verification confirms items (I10).
+        // verification confirms items (I10); with the checks `docs` and `rust`, each failed once,
+        // so that a verification that omits one keeps its count and one that passes it resets it
+        // (R27; #505, decided by the orchestrator on 2026-12-23).
         Seed {
-            ledger: super::super::decide::tests::verify::at_verify(&[]),
+            ledger: counted_at_verify(),
             session: SESSION_A,
         },
         // At the limit of the attempts, so that a failing verification takes I12 (R27).
@@ -320,27 +338,38 @@ fn commit_of(
 }
 
 /// The `verification_result` that means the action `view` of the explorer for the open dispatch
-/// of `verify` of `issue` (R96): the head it names, every check of the dispatch and every item
-/// due reported, the items passing, and the first check failing when the action does not pass;
-/// none when the guards of R96 that the action reads do not hold, which the environment never
-/// produces.
+/// of `verify` of `issue` (R96): the head it names, every item due reported and passing, and the
+/// checks of the dispatch: every one passing for a passing action; for a failing one that
+/// reports every check, the first failing and the others passing; for a failing one that omits
+/// a check (R27), the first omitted, the last failing and the others passing, which needs two
+/// checks. None when the guards of R96 that the action reads do not hold, which the environment
+/// never produces, or for an omission from a dispatch of one check.
 fn realise_verification(
     issue: &super::super::model::Issue,
     view: &super::super::view::InputView,
 ) -> Option<super::super::results::Body> {
     use serde_json::json;
     use wayloop_schemas::state::EvidenceKind;
-    if !(view.reports_every_check && view.names_only_dispatch_checks && view.names_only_items_due) {
+    // A passing verification that omits a check has no realisation: R78 refuses it.
+    if !((view.reports_every_check || !view.verification_passed)
+        && view.names_only_dispatch_checks
+        && view.names_only_items_due)
+    {
         return None;
     }
+    let omits = !view.reports_every_check;
     let lists = issue.stage.dispatch()?.verify.as_ref()?;
-    let checks: Vec<serde_json::Value> = lists
-        .checks
-        .items()
+    let names = lists.checks.items();
+    if omits && names.len() < 2 {
+        return None;
+    }
+    let failing_at = if omits { names.len() - 1 } else { 0 };
+    let checks: Vec<serde_json::Value> = names
         .iter()
         .enumerate()
+        .filter(|(at, _)| !(omits && *at == 0))
         .map(|(at, name)| {
-            let failing = at == 0 && !view.verification_passed;
+            let failing = at == failing_at && !view.verification_passed;
             json!({"name": name, "conclusion": if failing { "failure" } else { "success" }})
         })
         .collect();
@@ -669,6 +698,47 @@ fn counters_grown(
         .map(|(name, want, got)| format!("{name} is {got}, the model counts {want}"))
 }
 
+/// The counts of R27 by check after `apply` when they differ from those that the effects of the
+/// model step give on the checks the realised input reports, in order: `failures_reset` resets
+/// the checks reported `success`, `failures_counted` adds one to those reported otherwise, a check
+/// not reported keeps its count, and `attempts_reset` resets every count (R27; #505, decided by
+/// the orchestrator on 2026-12-23). The checks are read from the input itself, not from the
+/// verdict of the core, so that the reading of the core is compared with an independent one.
+fn counts_by_check(
+    before: &super::super::model::Issue,
+    after: &super::super::model::Issue,
+    model: &super::step::Step,
+    input: &Input,
+) -> Option<String> {
+    use super::super::transitions::Effect;
+    use wayloop_schemas::event::kinds::CheckConclusion;
+    let runs = input
+        .result
+        .as_ref()
+        .and_then(|r| r.body.verification())
+        .map_or(&[][..], |v| v.checks.items());
+    let mut want = before.failures.clone();
+    for effect in &model.recounted {
+        if *effect == Effect::AttemptsReset {
+            want.clear();
+        }
+        for run in runs {
+            let passed = run.conclusion == CheckConclusion::Success;
+            if *effect == Effect::FailuresReset && passed {
+                let _reset = want.remove(&run.name);
+            } else if *effect == Effect::FailuresCounted && !passed {
+                *want.entry(run.name.clone()).or_insert(0) += 1;
+            }
+        }
+    }
+    (want != after.failures).then(|| {
+        format!(
+            "the counts of R27 are {:?}, the model counts {want:?}",
+            after.failures
+        )
+    })
+}
+
 /// Whether the model step dispatches `review`, which counts against the verification reserve.
 fn dispatches_review(model: &super::step::Step, input: &Input) -> bool {
     model.applied.iter().any(|a| a.row.id == TransitionId::I3)
@@ -816,6 +886,9 @@ fn check(
             if let Some(grown) = counters_grown(&issue, state.issues.get(&n)?, &model, input) {
                 note(report, path, &format!("{id:?}: {grown}"));
             }
+            if let Some(counts) = counts_by_check(&issue, state.issues.get(&n)?, &model, input) {
+                note(report, path, &format!("{id:?}: {counts}"));
+            }
             let after = state.view(n)?;
             if counters_left_to_the_search(after, &model, input) != model.model {
                 note(
@@ -907,10 +980,11 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     assert_eq!(report.rows, built, "every built row is taken");
     assert!(report.refusals > 0);
     // The measure of the search, kept here so that a change of the coverage is seen: the
-    // distinct states expanded, the inputs compared and the refusals among them.
+    // distinct states expanded, the inputs compared and the refusals among them; one input more
+    // on 2026-12-23, the failed verification that omits a check (#505).
     assert_eq!(
         (report.states, report.checked, report.refusals),
-        (77, 600, 121)
+        (77, 601, 121)
     );
 }
 
@@ -1026,6 +1100,90 @@ fn completes_a_refuted_step(
         }
     }
     decision
+}
+
+/// `decide` with the lists of checks of each `attempt_failed` rewritten by `rewrite`, given the
+/// checks of the open dispatch of `verify`: a planted defect of the counts of R27.
+fn with_checks_rewritten(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+    rewrite: fn(&mut wayloop_schemas::event::machine::AttemptFailed, &[ToolName]),
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    let dispatched: Vec<ToolName> = input
+        .issue
+        .and_then(|n| state.issues.get(&n))
+        .and_then(|issue| issue.stage.dispatch())
+        .and_then(|d| d.verify.as_ref())
+        .map(|lists| lists.checks.items().to_vec())
+        .unwrap_or_default();
+    for event in &mut decision.events {
+        if let EventPayload::AttemptFailed(payload) = &mut event.payload {
+            rewrite(payload, &dispatched);
+        }
+    }
+    decision
+}
+
+/// `decide` with a planted defect: the check that a failed verification omits is named as
+/// passing, so that `apply` resets its count, as before #505.
+fn resets_an_omitted_check(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    with_checks_rewritten(state, input, at, |payload, dispatched| {
+        let failing = payload.failing_checks.items();
+        let passing: Vec<ToolName> = dispatched
+            .iter()
+            .filter(|c| failing.binary_search(c).is_err())
+            .cloned()
+            .collect();
+        payload.passing_checks = SortedSet::new(passing).expect("dispatch checks are sorted");
+    })
+}
+
+/// `decide` with a planted defect: no check is named as passing, so no count is reset.
+fn keeps_a_passing_check(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    with_checks_rewritten(state, input, at, |payload, _| {
+        payload.passing_checks = SortedSet::default();
+    })
+}
+
+/// `decide` with a planted defect: no check is named as failing, so no count grows.
+fn counts_no_failing_check(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    with_checks_rewritten(state, input, at, |payload, _| {
+        payload.failing_checks = SortedSet::default();
+    })
+}
+
+#[test]
+fn the_conformance_of_the_counts_of_r27_fails_on_a_planted_defect() {
+    // R27 (#505, decided by the maintainer on 2026-12-22; the model, decided by the orchestrator
+    // on 2026-12-23): an omitted check reset, a passing check kept and a failing check not
+    // counted are each seen on I11.
+    for decider in [
+        resets_an_omitted_check as Decider,
+        keeps_a_passing_check,
+        counts_no_failing_check,
+    ] {
+        let failures = conform(decider, DEPTH).failures;
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.starts_with("I11") && f.contains("the counts of R27")),
+            "{failures:?}"
+        );
+    }
 }
 
 /// `decide` with a planted defect: the checklist events of a result are not recorded.

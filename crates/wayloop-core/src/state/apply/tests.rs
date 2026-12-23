@@ -111,7 +111,7 @@ fn every_kind() -> Vec<(&'static str, Value, Value)> {
         (
             "attempt_failed",
             result(),
-            json!({"attempt": 1, "source": "verification", "failing_checks": ["rust"], "failing_items": [], "note": note()}),
+            json!({"attempt": 1, "source": "verification", "failing_checks": ["rust"], "passing_checks": [], "failing_items": [], "note": note()}),
         ),
         (
             "branch_changes_observed",
@@ -1316,4 +1316,45 @@ fn a_lease_renewal_is_not_entered_in_the_map_of_commands() {
         &json!({"outcome": "completed"}),
     ));
     assert_eq!(state.commands.len(), 1);
+}
+
+#[test]
+fn r27_a_failed_verification_keeps_the_count_of_a_check_it_omits() {
+    // R27 (#505, decided by the maintainer on 2026-12-22): of the checks of the dispatch, the
+    // failing `docs` counts one more, the passing `unit` resets, and `rust`, which the
+    // verification did not report, keeps its count.
+    let mut script = claimed();
+    for s in [
+        "claim",
+        "reanalysis",
+        "counter_review",
+        "checklist",
+        "build",
+    ] {
+        script.extend(step(s, &[], None, None));
+    }
+    script.push((
+        "step_started",
+        command(),
+        json!({"step": "verify", "turn": true, "attempt": 1, "items_due": [], "checks": ["docs", "rust", "unit"]}),
+    ));
+    let mut state = folded(&numbered(&script));
+    let failures = &mut state.issues.get_mut(&issue_number()).unwrap().failures;
+    for (name, count) in [("docs", 1), ("rust", 2), ("unit", 1)] {
+        let _before = failures.insert(ToolName::new(name), count);
+    }
+    let failed = event(
+        u64::try_from(script.len()).unwrap(),
+        "attempt_failed",
+        true,
+        &result(),
+        &json!({"attempt": 1, "source": "verification", "failing_checks": ["docs"],
+            "passing_checks": ["unit"], "failing_items": [], "note": note()}),
+    );
+    let state = apply(state, &failed);
+    let failures = &issue(&state).failures;
+    assert_eq!(failures.get(&ToolName::new("docs")), Some(&2));
+    assert_eq!(failures.get(&ToolName::new("rust")), Some(&2));
+    assert_eq!(failures.get(&ToolName::new("unit")), None);
+    assert_eq!(issue(&state).state(), IssueState::Step(IssueStep::Build));
 }
