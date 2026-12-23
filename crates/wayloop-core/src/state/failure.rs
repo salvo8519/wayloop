@@ -39,9 +39,9 @@ pub struct Failure<'f> {
     pub failing_checks: &'f [ToolName],
     /// The failing items, sorted by number.
     pub failing_items: &'f [ItemId],
-    /// The items a verifier refuted, sorted by number, for the source `checklist` (R71); they
-    /// are not failing items, which only the checks name.
-    pub refuted_items: &'f [ItemId],
+    /// The first item a verifier refuted, by number, for the source `checklist` (R71); it is not
+    /// a failing item, which only the checks name.
+    pub refuted: Option<ItemId>,
     /// The first error that the result supplied, when it supplied one (R96: `first_error` of a
     /// `verification_result`).
     pub first_error: Option<&'f Text>,
@@ -101,7 +101,7 @@ pub fn note(failure: &Failure<'_>) -> FailureNote {
             match (
                 failure.failing_checks.first(),
                 failure.failing_items.first(),
-                failure.refuted_items.first(),
+                failure.refuted,
             ) {
                 (Some(check), _, _) => format!("The check {} did not pass.", check.as_str()),
                 (None, Some(item), _) => format!("The item {item} did not pass."),
@@ -145,7 +145,7 @@ mod tests {
             source: FailureSource::Verification,
             failing_checks: &checks,
             failing_items: &items,
-            refuted_items: &[],
+            refuted: None,
             first_error: None,
         };
         let written = note(&failure);
@@ -180,7 +180,7 @@ mod tests {
         );
         // R71: a refutation names no failing item; its note points to the refuted item.
         failure.source = FailureSource::Checklist;
-        failure.refuted_items = &items;
+        failure.refuted = items.first().copied();
         assert_eq!(
             note(&failure).first_error.as_str(),
             "The item C3 was refuted; its reason is in checklist_item_refuted."

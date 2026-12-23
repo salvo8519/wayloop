@@ -20,7 +20,7 @@ use super::transitions::{
     Before, EVALUATED_BY_G6, GuardContext, InputClass, InputKind, ResultInput, Source, TRANSITIONS,
     Transition, TransitionId, row,
 };
-use super::view::{Answer, InputView, IssueView};
+use super::view::{InputView, IssueView};
 use crate::Code;
 
 /// The observations that no row takes and that are ignored with `no_effect` rather than held
@@ -146,10 +146,7 @@ fn outcome_row(
     input: &InputView,
 ) -> Result<Option<&'static Transition>, Outcome> {
     let mut without = input.clone();
-    without
-        .checklist
-        .answers
-        .retain(|(_, answer)| *answer != Answer::Refute);
+    super::checklist::drop_refutations(&mut without.checklist);
     match select(source, on, issue, &without).as_slice() {
         [] => Ok(None),
         [one] => Ok(Some(one.taken())),
@@ -219,7 +216,17 @@ fn guarded(
     let Some(first) = failing.first() else {
         return Outcome::Row(selected.row.id);
     };
-    let codes = || failing.iter().map(|g| g.code()).collect();
+    // The codes of the failing guards in their order, each once: two guards of one code (the
+    // items of the prefix and R71, I52) give the errors of that code once.
+    let codes = || {
+        let mut out: Vec<crate::Code> = Vec::new();
+        for code in failing.iter().map(|g| g.code()) {
+            if !out.contains(&code) {
+                out.push(code);
+            }
+        }
+        out
+    };
     match on.class() {
         Some(InputClass::Command) => match failing.iter().find(|g| LEVEL_ONE.contains(g)) {
             Some(level_one) => Outcome::Refused(vec![level_one.code()]),

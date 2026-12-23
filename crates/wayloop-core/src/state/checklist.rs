@@ -326,12 +326,24 @@ pub fn phase_items_checked(issue: &IssueView, input: &InputView) -> bool {
 /// the result is of a dispatch of `review`; an open or dropped item is never refuted.
 #[must_use]
 pub fn refutations_admitted(issue: &IssueView, input: &InputView) -> bool {
-    input
-        .checklist
-        .answers
+    refuted(&input.checklist)
+        .all(|at| refutation_admitted(issue.items.get(at), input.agent, input.step))
+}
+
+/// The positions of the items that the checklist part `part` refutes, in the order of its marks:
+/// the one reading of a refutation in a result (R71), which the guard, the selectors, the row I52
+/// and the conformance read.
+pub fn refuted(part: &ChecklistPart) -> impl Iterator<Item = usize> + '_ {
+    part.answers
         .iter()
         .filter(|(_, answer)| *answer == Answer::Refute)
-        .all(|(at, _)| refutation_admitted(issue.items.get(*at), input.agent, input.step))
+        .map(|(at, _)| *at)
+}
+
+/// The checklist part `part` without its refutations: the result as the row of its outcome reads
+/// it (I52, "the guards of the row of its outcome").
+pub fn drop_refutations(part: &mut ChecklistPart) {
+    part.answers.retain(|(_, answer)| *answer != Answer::Refute);
 }
 
 /// R71: whether a result of `step` by `agent` may refute `item`: checked by another agent, and,
@@ -353,11 +365,7 @@ pub fn refutation_admitted(
 /// R71: the result refutes at least one item.
 #[must_use]
 pub fn refutes_an_item(input: &InputView) -> bool {
-    input
-        .checklist
-        .answers
-        .iter()
-        .any(|(_, answer)| *answer == Answer::Refute)
+    refuted(&input.checklist).next().is_some()
 }
 
 /// R71, I52: the step that checked the earliest refuted item of `input`, in the order of the
@@ -365,12 +373,8 @@ pub fn refutes_an_item(input: &InputView) -> bool {
 /// item that a step checked.
 #[must_use]
 pub fn refuted_step(issue: &IssueView, input: &InputView) -> Option<IssueStep> {
-    input
-        .checklist
-        .answers
-        .iter()
-        .filter(|(_, answer)| *answer == Answer::Refute)
-        .filter_map(|(at, _)| issue.items.get(*at).and_then(|item| item.checked_at))
+    refuted(&input.checklist)
+        .filter_map(|at| issue.items.get(at).and_then(|item| item.checked_at))
         .min()
 }
 

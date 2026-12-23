@@ -30,7 +30,7 @@ use wayloop_schemas::value::{ActorId, IssueNumber};
 
 use super::super::apply::apply;
 use super::super::config::LimitKey;
-use super::super::decide::tests::refutations::{CHECKER, with_c1};
+use super::super::decide::tests::refutations::{CHECKER, review_with_c1, with_c1};
 use super::super::decide::tests::reports::at_step;
 use super::super::decide::tests::steps::at_review;
 use super::super::decide::tests::{
@@ -142,12 +142,24 @@ fn seeds() -> Vec<Seed> {
             ledger: with_c1(IssueStep::CounterReview, &[], ("claude", "agent-1")),
             session: SESSION_A,
         },
+        // An item checked at `reanalysis` by another agent, refuted by the agent of `checklist`
+        // (I52 from `checklist`, back to `reanalysis`).
+        Seed {
+            ledger: with_c1(IssueStep::Checklist, &[], CHECKER),
+            session: SESSION_A,
+        },
         Seed {
             ledger: with_c1(IssueStep::Build, &[], CHECKER),
             session: SESSION_A,
         },
         Seed {
             ledger: with_c1(IssueStep::Build, &[(LimitKey::Attempts, 1)], CHECKER),
+            session: SESSION_A,
+        },
+        // An item checked at `checklist`, refuted by a verifier of `review` that raises a
+        // question (I52 through I27, back to `checklist`).
+        Seed {
+            ledger: review_with_c1(),
             session: SESSION_A,
         },
         // No retry allowed, so that the first failure of a step holds the issue (I29).
@@ -173,11 +185,19 @@ fn realise(ledger: &mut Ledger, session: &str, action: &Action) -> Option<Input>
     match super::super::transitions::class(*name) {
         InputClass::Command if *name == InputName::ClaimRequested => Some(claim(ledger, session)),
         InputClass::Command if *name == InputName::StepRequested => {
+            // A verifier that R49 and R81 admit, as the action of the explorer takes it: one that
+            // has verified no lens of the issue yet, so that a second dispatch of `review` is not
+            // refused for a verifier the first one used.
+            let fresh = ledger
+                .state
+                .issues
+                .get(&number(ISSUE))
+                .map_or(0, |i| i.verifiers.len());
             let verifier = match view.step {
                 Some(IssueStep::CounterReview | IssueStep::Review) => {
                     Some(wayloop_schemas::event::checklist::AgentIdentity {
                         executor: wayloop_schemas::value::ExecutorName::new("codex"),
-                        holder: ActorId::new("agent-9"),
+                        holder: ActorId::new(format!("agent-{}", 9 + fresh)),
                     })
                 }
                 Some(_) | None => None,
@@ -244,11 +264,7 @@ fn realise_result(
     } else {
         ResultOutcome::Completed
     };
-    let refutes = view
-        .checklist
-        .answers
-        .iter()
-        .any(|(_, a)| *a == super::super::view::Answer::Refute);
+    let refutes = super::super::checklist::refutes_an_item(view);
     let body = if !view.schema_valid {
         invalid()
     } else if step == IssueStep::Claim && outcome == ResultOutcome::Completed {
@@ -260,44 +276,34 @@ fn realise_result(
             branch: checkout.branch.clone(),
             worktree: checkout.worktree.clone(),
         }
-    } else if (refutes && !refutation_realisable(ledger, issue, view))
-        || (outcome == ResultOutcome::Completed
-            && (step == IssueStep::Review
-                || !super::super::results::REPORTED_STEPS.contains(&step)))
+    } else if outcome == ResultOutcome::Completed
+        && (step == IssueStep::Review || !super::super::results::REPORTED_STEPS.contains(&step))
     {
+        // A completed result of `review` is judged by the guards of I13, which read the votes of
+        // SPEC-0008 (Q73), a refutation included; a result of `review` that raises a question
+        // is judged by those of I27, which read none (I52 through I27).
         return None;
     } else {
         realise_report(ledger, issue, outcome, view)?
     };
     let carried = matches!(body, Body::Report(_)).then(|| call(step.id()));
-    Some(result_of(at, view.input, body, carried))
+    let input = result_of(at, view.input, body, carried);
+    (!refutes || refutation_realisable(ledger, issue, &input)).then_some(input)
 }
 
-/// Whether a refutation of the action `view` means the same for the agent of the open dispatch
-/// of `issue` as for the verifier of the explorer: R71 admits each refuted item for that agent
-/// (the dispatch of a seed is by the agent that checked its items, which may not refute them),
-/// and the step is not `review`, whose result waits for the votes of SPEC-0008 (Q73), read by the
-/// guards of its outcome row I13.
+/// Whether the refutations of the realised result `input` are admitted by R71 for the agent of
+/// the open dispatch of `issue`, as the verifier of the explorer's action always is: the dispatch
+/// of a seed may be by the agent that checked an item, who may not refute it. The one rule of the
+/// guard of I52 ([`refutations_admitted`](super::super::checklist::refutations_admitted)) on the
+/// projection of the realised input.
 fn refutation_realisable(
     ledger: &Ledger,
     issue: &super::super::model::Issue,
-    view: &super::super::view::InputView,
+    input: &Input,
 ) -> bool {
-    use super::super::checklist::refutation_admitted;
-    let Some(dispatch) = issue.stage.dispatch() else {
-        return false;
-    };
-    let agent = dispatch
-        .agent
-        .as_ref()
-        .and_then(|a| ledger.state.agent_index.get(a).copied());
-    dispatch.step != IssueStep::Review
-        && view
-            .checklist
-            .answers
-            .iter()
-            .filter(|(_, a)| *a == super::super::view::Answer::Refute)
-            .all(|(at, _)| refutation_admitted(issue.items.get(*at), agent, Some(dispatch.step)))
+    let realised = project_input(&ledger.state, input, issue);
+    let view = view_of(&ledger.state, number(ISSUE), issue);
+    super::super::checklist::refutations_admitted(&view, &realised)
 }
 
 /// The commit of the head `head` of the explorer in `issue`: the commit the issue met at that
@@ -904,7 +910,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // distinct states expanded, the inputs compared and the refusals among them.
     assert_eq!(
         (report.states, report.checked, report.refusals),
-        (65, 496, 102)
+        (77, 600, 121)
     );
 }
 
@@ -1488,12 +1494,13 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // I11, which rejects a verification that fails its schema instead of returning to
         // `build`: 74.9 seconds, measured on 2026-12-22; with the refutations of I52 before
         // `review` that R71 admits for the agent of the dispatch (832 more inputs compared),
-        // on 2026-12-23.
+        // on 2026-12-23; with each refutation also raising a question, `review` included
+        // (1,472 more), on 2026-12-23.
         (
             32,
             167_872,
             167_872,
-            1_780_752,
+            1_782_224,
             230_624,
             80_624,
             "{}".to_owned()

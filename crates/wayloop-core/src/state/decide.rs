@@ -329,13 +329,17 @@ fn decided(
     if let [one] = chosen.as_slice() {
         context.failing = one.failing;
     }
-    match outcome(
+    let found = outcome(
         &chosen,
         context.source,
         context.on,
         &context.view,
         &context.input_view,
-    ) {
+    );
+    if let Some(waiting) = awaiting_votes(&found) {
+        return Err(waiting);
+    }
+    match found {
         Outcome::Row(id) if BUILT.contains(&id) => {
             let taken = at_the_limits(&mut context, row_of(id)?)?;
             build(&context, taken, context.on, &[], at).map(Decision::accepted)
@@ -378,6 +382,38 @@ fn decided(
             input.name.id()
         ))),
     }
+}
+
+/// The guards of a result of `review` that read the votes of its lens (R24, SPEC-0003 R17), whose
+/// members SPEC-0008 adds to the result of `review` (Q73): the guards of I13, which its rows I13,
+/// I14 and I38 and the completed refutation of I52 at `review` read.
+const READ_THE_VOTES: [GuardId; 3] = [
+    GuardId::VotePerUnit,
+    GuardId::VerdictCommitCurrent,
+    GuardId::VerdictTreeClean,
+];
+
+/// The failure of the engine for a result rejected by a guard of [`READ_THE_VOTES`]: until
+/// SPEC-0008 gives the votes, such a guard cannot be read, so the result is refused as an
+/// internal error that names those guards by their codes, never decided by a guess (Q73); none
+/// for any other outcome.
+fn awaiting_votes(found: &Outcome) -> Option<Box<ErrorReport>> {
+    let Outcome::Rejected { codes, .. } = found else {
+        return None;
+    };
+    let waiting: Vec<String> = READ_THE_VOTES
+        .iter()
+        .map(|guard| guard.code())
+        .filter(|code| codes.contains(code))
+        .map(|code| code.id().to_owned())
+        .collect();
+    (!waiting.is_empty()).then(|| {
+        internal(&format!(
+            "The result of review is judged by the guards {} of its outcome row, which read the \
+             votes of its lens that SPEC-0008 adds (Q73); it is not decided before them.",
+            waiting.join(", ")
+        ))
+    })
 }
 
 /// I12 in place of `taken` when its effects count an attempt at the limits of R27 under a clause
@@ -1102,41 +1138,43 @@ fn confirmed_by_verify(
 /// the row, the failing checks and items, and the note of the one generator of the core (Q75): a
 /// failing verification (I11), whose verdict names the failing checks and items, and the
 /// refutation of an item checked at `build` (I52, R71), which names none and whose note points to
-/// the refuted items. The failures of later rows come with them.
+/// the first refuted item. The failures of later rows come with them.
 fn attempt_failed(
     context: &Context<'_>,
     taken: &Transition,
 ) -> Result<AttemptFailed, Box<ErrorReport>> {
     let attempt = core::num::NonZeroU64::new(context.issue.attempt)
         .ok_or_else(|| internal("An attempt numbered 0."))?;
-    let source = failure::source_of(taken.id);
+    let Some(source) = failure::source_of(taken.id) else {
+        return Err(internal(&format!(
+            "The attempt_failed of the row {} is built by a later task.",
+            taken.id.id()
+        )));
+    };
     let (checks, items, refuted, first_error) =
         match (source, verified(context.input), &context.verdict) {
-            (Some(FailureSource::Verification), Some(result), Some(verdict)) => (
+            (FailureSource::Verification, Some(result), Some(verdict)) => (
                 verdict.failing_checks.clone(),
                 verdict.failing_items.clone(),
-                Vec::new(),
+                None,
                 result.first_error.as_ref(),
             ),
-            (Some(FailureSource::Checklist), None, None) => {
-                (Vec::new(), Vec::new(), refuted_items(context)?, None)
+            (FailureSource::Checklist, None, None) => {
+                (Vec::new(), Vec::new(), first_refuted(context)?, None)
             }
-            _not_built => {
+            _other => {
                 return Err(internal(&format!(
-                    "The attempt_failed of the row {} is built by a later task.",
+                    "The attempt_failed of the row {} has no facts of its source.",
                     taken.id.id()
                 )));
             }
         };
-    let Some(source) = source else {
-        return Err(internal("An attempt_failed of a row with no source."));
-    };
     let note = failure::note(&failure::Failure {
         attempt: attempt.get(),
         source,
         failing_checks: &checks,
         failing_items: &items,
-        refuted_items: &refuted,
+        refuted,
         first_error,
     });
     Ok(AttemptFailed {
@@ -1151,19 +1189,15 @@ fn attempt_failed(
     })
 }
 
-/// The identifiers of the items that the result refutes, in the order of its marks, sorted by
-/// number (R71, R92).
-fn refuted_items(
+/// The identifier of the first item that the result refutes, by number (R71, R92): the item that
+/// the failure note names.
+fn first_refuted(
     context: &Context<'_>,
-) -> Result<Vec<wayloop_schemas::event::checklist::ItemId>, Box<ErrorReport>> {
-    context
-        .input_view
-        .checklist
-        .answers
-        .iter()
-        .filter(|(_, answer)| *answer == super::view::Answer::Refute)
-        .map(|(at, _)| super::report::id_of(*at))
-        .collect()
+) -> Result<Option<wayloop_schemas::event::checklist::ItemId>, Box<ErrorReport>> {
+    super::checklist::refuted(&context.input_view.checklist)
+        .next()
+        .map(super::report::id_of)
+        .transpose()
 }
 
 /// The draft of an event of validated agent input, by the actor of the input (SPEC-0003,
@@ -1250,14 +1284,8 @@ fn rejected(
     // The report of the schema interpreter is itself bounded (#416), so the list built here is.
     let mut errors: Vec<RejectedError> = Vec::new();
     let mut omitted: u64 = 0;
-    // Two guards of one code (`checklist_item_invalid` of the prefix and of R71, I52) give the
-    // errors of that code once: each reads every entry of the result.
-    let mut done: Vec<&crate::Code> = Vec::new();
+    // Each code once: the selection lists the codes of the failing guards without repetition.
     for code in row.rejection {
-        if done.contains(&code) {
-            continue;
-        }
-        done.push(code);
         if *code == codes::RESULT_SCHEMA {
             if let Body::Invalid(report) = &carried.body {
                 errors.extend(report.errors().map(RejectedError::from));
@@ -1315,8 +1343,7 @@ fn rejection_error(
     }
     if let Some(Body::Report(reported)) = context.input.result.as_ref().map(|r| &r.body)
         && let Some(reading) = &context.reading
-        && let Some(errors) =
-            rejection_errors(reading, &context.input_view.checklist, reported, code)?
+        && let Some(errors) = rejection_errors(reading, &context.input_view, reported, code)?
     {
         return if errors.is_empty() {
             Err(internal(&format!(

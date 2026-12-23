@@ -38,9 +38,9 @@ fn refuting(item: &str) -> Value {
     json!({"marks": [{"item": item, "mark": "refuted", "reason": "The test asserts nothing."}]})
 }
 
-/// The issue at `step`, `counter_review` or `build`, with `limits`, not dispatched, with C1 checked
-/// by `by`: at `counter_review`, a `requirement` item of `exploration` checked at `reanalysis`; at
-/// `build`, a `test` item of `development` checked at `build`. A seed of the conformance as well,
+/// The issue at `step`, with `limits`, not dispatched, with C1 checked by `by`: at `build`, a
+/// `test` item of `development` checked at `build`; at a step before it, a `requirement` item of
+/// `exploration` checked at `reanalysis`. A seed of the conformance as well,
 /// so that a refutation that R71 admits is within the depth of its search.
 pub(crate) fn with_c1(step: IssueStep, limits: &[(LimitKey, u64)], by: (&str, &str)) -> Ledger {
     let mut ledger = super::reports::at_step(step, RiskTier::Substantial, limits);
@@ -120,6 +120,20 @@ fn ac1_i52_a_refutation_selects_i52_before_the_row_of_its_outcome() {
         Some(json!([])),
     );
     assert_eq!(selected(&ledger, &raised), [TransitionId::I52]);
+    // The column Recorded of I52 opens no gate: the question of a result that refutes is not
+    // asked, since the issue returns to the step that does the work again.
+    let mut ledger = ledger;
+    let events = accepted(&mut ledger, &raised);
+    assert_eq!(
+        kinds(&events),
+        [
+            "executor_call_recorded",
+            "checklist_item_refuted",
+            "step_completed"
+        ]
+    );
+    assert_eq!(payload(&events[2])["outcome"], "changes_requested");
+    assert!(ledger.state.issues[&number(ISSUE)].holds.is_empty());
 }
 
 #[test]
@@ -128,7 +142,28 @@ fn ac101_a_refutation_returns_the_issue_to_the_step_that_checked_the_item() {
     // to `reanalysis`, the item reopened, the dispatch closed, no attempt counted; the rulings
     // follow the call, the refutation is the last group of the checklist events, and
     // `step_completed` records `changes_requested`.
-    let (mut ledger, started) = counter_review_with_c1();
+    let mut ledger = with_c1(IssueStep::CounterReview, &[], ("claude", "agent-1"));
+    // C2, an item of a later phase checked by `checklist`, reopened with the refuted item (R71).
+    define(
+        &mut ledger,
+        &[(
+            "analysis_and_planning",
+            "requirement",
+            json!({"requirement": "SPEC-0003/R1"}),
+        )],
+    );
+    checked(
+        &mut ledger,
+        "C2",
+        "checklist",
+        "requirement",
+        ("claude", "agent-1"),
+    );
+    let started = dispatch(
+        &mut ledger,
+        IssueStep::CounterReview,
+        Some(("codex", "agent-9")),
+    );
     let mut document = refuting("C1");
     document["rulings"] = json!([ruling("K1")]);
     let input = result(
@@ -163,6 +198,11 @@ fn ac101_a_refutation_returns_the_issue_to_the_step_that_checked_the_item() {
     );
     let issue = &ledger.state.issues[&number(ISSUE)];
     assert_eq!(issue.items[0].state, ItemState::Open);
+    assert_eq!(
+        issue.items[1].state,
+        ItemState::Open,
+        "the later phase reopened"
+    );
     assert_eq!(issue.attempt, 1);
     assert!(issue.stage.dispatch().is_none());
 }
@@ -270,11 +310,10 @@ fn ac101_a_refutation_that_r71_refuses_is_rejected_and_reopens_nothing() {
     assert_eq!(issue.attempt, 1);
 }
 
-#[test]
-fn i52_a_refutation_of_review_waits_for_the_votes_of_its_outcome_row() {
-    // Q73: a result of `review` is judged by the guards of I13, which read the votes that
-    // SPEC-0008 adds; until then a refutation of `review` is refused as an internal error,
-    // never decided by a guess.
+/// The issue at `review`, not dispatched, with C1, a `requirement` item of
+/// `analysis_and_planning` checked at `checklist` by `(claude, agent-1)`: a seed of the
+/// conformance, so that a verifier of `review` refutes it with a question (I52 through I27).
+pub(crate) fn review_with_c1() -> Ledger {
     let mut ledger = super::steps::at_review(RiskTier::Substantial, &[]);
     define(
         &mut ledger,
@@ -291,11 +330,118 @@ fn i52_a_refutation_of_review_waits_for_the_votes_of_its_outcome_row() {
         "requirement",
         ("claude", "agent-1"),
     );
+    ledger
+}
+
+/// The issue at `review`, dispatched to the verifier `(codex, agent-7)`, with C1 of
+/// `analysis_and_planning` checked at `checklist`, C2 of `development` checked at `build` and C3,
+/// a `requirement` item of `review`, checked by the work of `build`, all by `(claude, agent-1)`;
+/// C1 and C3 are due at the dispatch (R70).
+fn review_with_items() -> (Ledger, Started) {
+    let mut ledger = super::steps::at_review(RiskTier::Substantial, &[]);
+    let requirement = json!({"requirement": "SPEC-0003/R1"});
+    define(
+        &mut ledger,
+        &[
+            ("analysis_and_planning", "requirement", requirement.clone()),
+            (
+                "development",
+                "test",
+                json!({"test": {"file": "tests/entries.rs", "name": "records_an_entry"},
+                    "covers": ["SPEC-0003/R1/AC1"]}),
+            ),
+            ("review", "requirement", requirement),
+        ],
+    );
+    let agent = ("claude", "agent-1");
+    checked(&mut ledger, "C1", "checklist", "requirement", agent);
+    checked(&mut ledger, "C2", "build", "test", agent);
+    checked(&mut ledger, "C3", "build", "requirement", agent);
     let started = super::reports::review_dispatched(&mut ledger);
-    let input = result(&started, ResultOutcome::Completed, &refuting("C1"), None);
+    assert_eq!(payload(&started)["items_due"], json!(["C1", "C3"]));
+    (ledger, started)
+}
+
+#[test]
+fn ac101_a_question_of_review_that_refutes_returns_the_issue_to_checklist() {
+    // AC101, R71: a result of `review` with the outcome `question_raised` is judged by the guards
+    // of I27, which read no vote; refuting C1, checked at `checklist`, it returns the issue to
+    // `checklist`: `verified_head` cleared, the verifiers of the review step forgotten, C1 and
+    // every item of `development` and `review` reopened, no attempt counted, no gate opened.
+    let (mut ledger, started) = review_with_items();
+    let document = json!({"marks": [
+            {"item": "C1", "mark": "refuted", "reason": "The plan misses a requirement."},
+            {"item": "C3", "mark": "confirmed"}],
+        "question": super::reports::question("broken_plan", None)});
+    let input = result(&started, ResultOutcome::QuestionRaised, &document, None);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I52]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        [
+            "executor_call_recorded",
+            "checklist_item_confirmed",
+            "checklist_item_refuted",
+            "step_completed"
+        ]
+    );
+    assert_eq!(payload(&events[3])["outcome"], "changes_requested");
+    assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Checklist));
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.verified_head, None);
+    assert_eq!(issue.verifiers.len(), 0);
+    assert!(issue.items.iter().all(|i| i.state == ItemState::Open));
+    assert_eq!(issue.attempt, 1);
+    assert!(issue.holds.is_empty());
+}
+
+#[test]
+fn q73_a_completed_result_of_review_that_refutes_waits_for_the_votes() {
+    // Q73: a completed result of `review` is judged by the guards of I13, which read the votes
+    // that SPEC-0008 adds; until then it is refused as an internal error that names those guards,
+    // never decided by a guess.
+    let (ledger, started) = review_with_items();
+    let document = json!({"marks": [
+        {"item": "C1", "mark": "refuted", "reason": "The plan misses a requirement."},
+        {"item": "C3", "mark": "confirmed"}]});
+    let input = result(&started, ResultOutcome::Completed, &document, None);
     assert_eq!(selected(&ledger, &input), [TransitionId::I52]);
     let decision = decide(&ledger.state, &input, &at());
     assert_eq!(decision.events.len(), 0);
     let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
     assert_eq!(refusal["errors"][0]["reason"], "internal");
+    let message = refusal["errors"][0]["message"].as_str().unwrap();
+    assert!(message.contains("vote_missing"), "{message}");
+    assert!(message.contains("SPEC-0008"), "{message}");
+}
+
+#[test]
+fn r6_two_guards_of_one_code_give_its_errors_once() {
+    // R6, R71: the guard of the items of the prefix and the guard of R71 share the code
+    // `checklist_item_invalid`; `result_rejected` lists each entry once, in the order of the marks.
+    let (mut ledger, started) = build_with_c1(&[], ("claude", "agent-1"));
+    define(
+        &mut ledger,
+        &[("exploration", "file", json!({"path": "src/lib.rs"}))],
+    );
+    let document = json!({"marks": [
+        {"item": "C1", "mark": "refuted", "reason": "The test asserts nothing."},
+        {"item": "C2", "mark": "checked", "evidence": evidence("file")}]});
+    let input = result(&started, ResultOutcome::Completed, &document, None);
+    let events = decide(&ledger.state, &input, &at()).events;
+    assert_eq!(
+        rejected(&events),
+        [
+            (
+                "checklist_item_invalid".to_owned(),
+                "state".to_owned(),
+                "/marks/0/item".to_owned()
+            ),
+            (
+                "checklist_item_invalid".to_owned(),
+                "state".to_owned(),
+                "/marks/1/item".to_owned()
+            ),
+        ]
+    );
 }

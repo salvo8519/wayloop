@@ -39,7 +39,7 @@ use super::model::{Issue, State};
 use super::results::{Body, Reported};
 use super::transitions::ResultOutcome;
 use super::view::{
-    Agent, Answer, ChecklistPart, Coverage, Declared, InputView, ItemState, QuestionView, coverage,
+    Answer, ChecklistPart, Coverage, Declared, InputView, ItemState, QuestionView, coverage,
 };
 use crate::{Code, Error, ErrorReport, Pointer, Reason};
 
@@ -49,8 +49,6 @@ use crate::{Code, Error, ErrorReport, Pointer, Reason};
 /// that the coverage of the task is computed once per result.
 pub(crate) struct Reading<'s> {
     step: IssueStep,
-    /// The agent of the open dispatch, which R71 compares with the agent that checked an item.
-    agent: Option<Agent>,
     issue: &'s Issue,
     coverage: Coverage,
     checks: &'s [wayloop_schemas::value::ToolName],
@@ -66,19 +64,13 @@ impl<'s> Reading<'s> {
         ) {
             return None;
         }
-        let dispatch = issue.stage.dispatch()?;
-        let step = dispatch.step;
-        let agent = dispatch
-            .agent
-            .as_ref()
-            .and_then(|a| state.agent_index.get(a).copied());
+        let step = issue.stage.dispatch()?.step;
         let task = input
             .issue
             .and_then(|n| state.plan.tasks.get(&n))
             .and_then(|id| state.plan.items.get(id));
         Some(Self {
             step,
-            agent,
             issue,
             coverage: task.map(|t| coverage(state, t)).unwrap_or_default(),
             checks: state
@@ -338,19 +330,20 @@ fn at(member: &str) -> Pointer {
 }
 
 /// The errors of the rejection of `reported` with `code` (section Errors), at the places of the
-/// result they concern; none for a code that a step report does not give. `part` is the checklist
-/// part of the view of the input, read once ([`project`]).
+/// result they concern; none for a code that a step report does not give. `input` is the view of
+/// the input, read once ([`project`]): its checklist part and the agent of its dispatch.
 ///
 /// # Errors
 ///
 /// An internal error when an item that an error names has no identifier `C<k>`.
 pub(crate) fn rejection_errors(
     reading: &Reading<'_>,
-    part: &ChecklistPart,
+    input: &InputView,
     reported: &Reported,
     code: &Code,
 ) -> Result<Option<Vec<Error>>, Box<ErrorReport>> {
     let report = &reported.report;
+    let part = &input.checklist;
     if *code == CONTEXT_NOT_FRESH {
         return Ok(Some(vec![Error::new(
             code.clone(),
@@ -360,7 +353,7 @@ pub(crate) fn rejection_errors(
         )]));
     }
     if code == CHECKLIST_ITEM_INVALID.code() {
-        return Ok(Some(invalid_entries(reading, reported)));
+        return Ok(Some(invalid_entries(reading, input, reported)));
     }
     if *code == CHECKLIST_ITEMS_UNCHECKED {
         return Ok(Some(vec![
@@ -495,7 +488,7 @@ fn form_error(entry: &Pointer, form: EvidenceForm) -> Error {
 /// The errors of `checklist_item_invalid` (R68, R92, R97; section Errors): the bound of the
 /// declared items, then one error for each entry that section Checklists does not admit, at the
 /// pointer of the entry, by the first rule it breaks.
-fn invalid_entries(reading: &Reading<'_>, reported: &Reported) -> Vec<Error> {
+fn invalid_entries(reading: &Reading<'_>, input: &InputView, reported: &Reported) -> Vec<Error> {
     let mut out = Vec::new();
     let (over, total) = over_bound(reading.issue, reported);
     if over {
@@ -507,7 +500,7 @@ fn invalid_entries(reading: &Reading<'_>, reported: &Reported) -> Vec<Error> {
         ));
     }
     declared_errors(reading, reported, &mut out);
-    mark_errors(reading, reported, &mut out);
+    mark_errors(reading, input, reported, &mut out);
     out
 }
 
@@ -564,14 +557,19 @@ fn declared_errors(reading: &Reading<'_>, reported: &Reported, out: &mut Vec<Err
 /// The errors of the marks of `reported` that section Checklists does not admit, one per mark:
 /// an act the item does not admit (`state`), a refutation that R71 does not admit (`state`), or
 /// evidence of another form (`enum`).
-fn mark_errors(reading: &Reading<'_>, reported: &Reported, out: &mut Vec<Error>) {
+fn mark_errors(
+    reading: &Reading<'_>,
+    input: &InputView,
+    reported: &Reported,
+    out: &mut Vec<Error>,
+) {
     let (step, issue) = (reading.step, reading.issue);
     for (i, mark) in reported.report.marks.items().iter().enumerate() {
         let here = at("marks").join_index(i);
         let at_item = position(mark.item);
         let answer = answer_of(mark.mark);
         let refused = answer == Answer::Refute
-            && !refutation_admitted(issue.items.get(at_item), reading.agent, Some(step));
+            && !refutation_admitted(issue.items.get(at_item), input.agent, Some(step));
         if refused || !answer_admitted(&issue.items, &issue.items_due, step, at_item, answer) {
             out.push(invalid(
                 "The rules of section Checklists do not let the result act on this item so.",
