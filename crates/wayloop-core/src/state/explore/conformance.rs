@@ -420,6 +420,14 @@ fn realise_result(
             branch: checkout.branch.clone(),
             worktree: checkout.worktree.clone(),
         }
+    } else if step == IssueStep::PullRequest && outcome == ResultOutcome::Completed {
+        // I44: the result names the head the action names, required by its schema (T2b).
+        let head = commit_of(issue, view.head?)?;
+        Body::PullRequest(Box::new(
+            serde_json::from_value(serde_json::json!({"schema_version": 1,
+                "number": issue.pull_request.as_ref()?.number, "head_sha": head}))
+            .ok()?,
+        ))
     } else if outcome == ResultOutcome::Completed
         && (step == IssueStep::Review || !super::super::results::REPORTED_STEPS.contains(&step))
     {
@@ -863,7 +871,8 @@ fn counts_by_check(
 /// `verification_result`, passing when `success`; for a run of the required checks, a required
 /// check the run reports `success` passes, and one whose conclusion after the run (the one the
 /// run reports, unless `cancelled`, otherwise the one held) is `failure` or `timed_out` fails
-/// (R38); a check in neither is not reported.
+/// (R38); a check in neither is not reported. For another input, the failed checks of `checks`,
+/// which a chained row of the checks counts.
 fn reported_checks(before: &super::super::model::Issue, input: &Input) -> Vec<(ToolName, bool)> {
     use wayloop_schemas::event::EventPayload;
     use wayloop_schemas::event::kinds::CheckConclusion as K;
@@ -876,7 +885,15 @@ fn reported_checks(before: &super::super::model::Issue, input: &Input) -> Vec<(T
             .collect();
     }
     let Some(EventPayload::PullRequestChecksCompleted(run)) = &input.payload else {
-        return Vec::new();
+        // A row of the checks chained by another row (I22, I44) reads no run: its failing
+        // checks are those failed in `checks` (R38), none passes. The runs of the explorer
+        // report only required checks, so `checks` holds only those.
+        return before
+            .checks
+            .iter()
+            .filter(|(_, c)| matches!(c, K::Failure | K::TimedOut))
+            .map(|(name, _)| (name.clone(), false))
+            .collect();
     };
     let mut out = Vec::new();
     for check in run.checks.items() {
@@ -1032,6 +1049,9 @@ fn check(
                 );
                 return None;
             };
+            if chains_a_row_not_built(&model) {
+                return None;
+            }
             let decision = decider(&ledger.state, input, &at());
             let events = match decision.refusal {
                 None => decision.events,
@@ -1122,6 +1142,15 @@ fn check_no_row(
         | Outcome::NotApplicable
         | Outcome::Ambiguous(_) => {}
     }
+}
+
+/// Whether the model step chains a row that `decide` does not build yet: a row chained by the row
+/// taken is built too, the shared move of I39 apart, which is the step of `apply` after every
+/// event (I22, I44).
+fn chains_a_row_not_built(model: &super::step::Step) -> bool {
+    model.applied.iter().any(|a| {
+        a.by.is_some() && a.row.id != TransitionId::I39 && !is_built(a.row.id, None, a.before)
+    })
 }
 
 /// The check of a command that the table refuses: `decide` refuses it with the codes of the
@@ -1248,7 +1277,8 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // (#505); on 2026-12-23, the observations of a pull request from the seeds that record one
     // (T7a, first part): 350 states and 10,368 inputs more; on 2026-12-23, a failed required
     // check at `pull_request` below and at the limits of R27 (T7a, second part): 119 states and
-    // 3,008 inputs more.
+    // 3,008 inputs more; the result of `pull_request` (I44) and the row of the checks it chains:
+    // 23 states and 709 inputs more.
     assert_eq!(
         (
             report.states,
@@ -1256,7 +1286,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored
         ),
-        (546, 13_977, 760, 469)
+        (569, 14_686, 804, 492)
     );
 }
 
@@ -1324,7 +1354,9 @@ fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
         dropped.contains("I5") && dropped.contains("I28") && dropped.contains("I29"),
         "{dropped:?}"
     );
-    for row in ["I6", "I7", "I8", "I9", "I10", "I11", "I12", "I27", "I52"] {
+    for row in [
+        "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I27", "I44", "I52",
+    ] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
     assert!(
@@ -2099,12 +2131,13 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // with their payload, and the worlds with a pull request at depth 2 (10,720 worlds and
         // 158,944 inputs more): 88.8 seconds, measured on 2026-12-23 on a shared machine; with
         // I20 at `pull_request` and I12 in its place (496 inputs more): 71.1 seconds, on
-        // 2026-12-23.
+        // 2026-12-23; with the result of `pull_request` (I44, 5,904 inputs more): 108.4 seconds
+        // on a shared machine, on 2026-12-23.
         (
             32,
             178_592,
             178_592,
-            1_941_664,
+            1_947_568,
             242_744,
             8_144,
             85_328,

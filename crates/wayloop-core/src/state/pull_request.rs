@@ -11,7 +11,7 @@
 
 use serde_json::Value;
 use wayloop_schemas::event::EventPayload;
-use wayloop_schemas::event::kinds::{CheckRun, PullRequestChecksCompleted, ReviewState};
+use wayloop_schemas::event::kinds::{CheckRun, ReviewState};
 use wayloop_schemas::event::machine::InputIgnored;
 use wayloop_schemas::hash::CommitSha;
 use wayloop_schemas::value::ToolName;
@@ -124,7 +124,7 @@ pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut Inp
             .collect();
         // R27: the failure of the run leaves a check failed on `limits.same_failure` attempts,
         // the other limit besides the attempt number, read as for a verification.
-        let failing = read_run(state, issue, completed).failing;
+        let failing = read_run(state, issue, runs).failing;
         out.same_failure_at_limit = same_failure_at_limit(state, issue, &failing);
     } else if let EventPayload::PullRequestReviewSubmitted(review) = payload {
         out.changes_requested = review.state == ReviewState::ChangesRequested;
@@ -146,15 +146,11 @@ pub struct RunReading {
     pub failing: Vec<ToolName>,
 }
 
-/// The reading of the check run `completed` at the recorded head of `issue` ([`RunReading`]):
+/// The reading of the checks `runs` of a run at the recorded head of `issue` ([`RunReading`]),
+/// none for a row of the checks chained by another row (I22, I44), which reads `checks` alone:
 /// one binary search in the run for each required check of the policy.
 #[must_use]
-pub fn read_run(
-    state: &State,
-    issue: &Issue,
-    completed: &PullRequestChecksCompleted,
-) -> RunReading {
-    let runs = completed.checks.items();
+pub fn read_run(state: &State, issue: &Issue, runs: &[CheckRun]) -> RunReading {
     let mut out = RunReading::default();
     for name in state.required_checks() {
         let reported = reported(runs, name.as_str()).map(|r| r.conclusion);

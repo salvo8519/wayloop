@@ -78,7 +78,16 @@ pub(crate) fn verified_at(ledger: &mut Ledger, c: char) {
 /// [`with_pull_request`] at `pull_request` with `verified_head` at `verified` and the step
 /// `pull_request` dispatched.
 pub(crate) fn pull_request_dispatched(heads: &[char], verified: char) -> Ledger {
-    let mut ledger = with_pull_request(IssueStep::PullRequest, heads);
+    pull_request_dispatched_limited(heads, verified, &[])
+}
+
+/// [`pull_request_dispatched`] with `limits` given.
+pub(crate) fn pull_request_dispatched_limited(
+    heads: &[char],
+    verified: char,
+    limits: &[(super::super::super::config::LimitKey, u64)],
+) -> Ledger {
+    let mut ledger = with_pull_request_limited(IssueStep::PullRequest, heads, limits);
     verified_at(&mut ledger, verified);
     let dispatch = step(&mut ledger, IssueStep::PullRequest, None);
     accepted(&mut ledger, &dispatch);
