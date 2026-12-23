@@ -86,7 +86,7 @@ impl AnswerOption {
                 if issue.state >= IssueState::Step(IssueStep::Build) {
                     options.push(Self::Rebuild);
                 }
-                if issue.pull_request.is_none() {
+                if issue.without_pull_request() {
                     options.push(Self::Wait);
                 }
                 options
@@ -370,6 +370,15 @@ impl IssueView {
         self.pull_request
             .as_ref()
             .is_some_and(|pr| pr.heads.contains(&head))
+    }
+
+    /// Whether the issue has no pull request, recorded or kept in `closed_pull_request` (R85,
+    /// R88): the one test that the selector `without_pull_request` and the option `wait` read.
+    /// `pull_request_step_completed`, which R85 and R88 also read, is not a fact of the view: an
+    /// issue whose step `pull_request` completed has its pull request recorded or kept.
+    #[must_use]
+    pub const fn without_pull_request(&self) -> bool {
+        self.pull_request.is_none() && self.closed_pull_request.is_none()
     }
 
     /// Whether the question of I46 holds the issue.

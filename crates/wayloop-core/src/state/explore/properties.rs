@@ -5,22 +5,33 @@
 //! - E2: the invariants of one issue of section Invariants on the model, the predicates of the
 //!   core that `check_invariants` also reads (`invariants::of_issue`: 1, 2, 4, 9 to 12), and the
 //!   narrowing of the model states (`possible`). Invariant 3 holds by construction (the holds
-//!   are a set); 5, 6 and 8 need two issues, two sessions and the ledger, which the model of one
-//!   issue does not hold (AC56 checks them on the state, T16b explores them); the counts of
-//!   invariant 7 are abstract in the model (below or at their limit).
+//!   are a set); 6 and 8 are checked on the two sessions and on the events of each step (below);
+//!   5 needs two issues in one lane, which the model does not hold (AC56 checks it on the state,
+//!   T16c is to explore it); the counts of invariant 7 are abstract in the model (below or at
+//!   their limit).
 //! - E3 and E9: no merge gate opened or waived and no merge of I18 at a recorded head other than
 //!   `verified_head`, or while an item is neither confirmed nor dropped.
 //! - E4: no stuck state; E5: no unbounded loop.
+//! - E6 (task T16b): no `gate_waived` of a gate class of the floor (R61), and no
+//!   `approval_recorded`, `question_answered` or `gate_resolved` without a recorded approver as
+//!   actor, on every step of the issue and of the gate machine beside it.
+//! - Invariants 6 and 8 (task T16b), on the two sessions of the model and on the events a step
+//!   records.
 
 use std::collections::BTreeSet;
 
-use wayloop_schemas::event::machine::InputName;
-use wayloop_schemas::state::{HoldReason, IssueState};
+use wayloop_schemas::event::Payload;
+use wayloop_schemas::event::machine::{
+    ApprovalRecorded, GateResolved, GateWaived, InputName, QuestionAnswered,
+};
+use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 
 use super::super::checklist::confirmed_or_dropped;
 use super::super::conditions::ConditionId;
 use super::super::invariants::{Invariant, of_issue};
+use super::super::profiles::{FLOOR, GateClass};
 use super::super::selection::Outcome;
+use super::super::selectors::merge_in_floor;
 use super::super::transitions::TransitionId;
 use super::super::view::{InputView, IssueView};
 use super::environment::World;
@@ -118,6 +129,74 @@ pub(crate) fn on_step(before: &IssueView, found: &Step) -> Vec<Failure> {
         }
     }
     out
+}
+
+/// E6 on a step of `input` from the issue `before`: every `gate_waived` the step records waives a
+/// class outside the floor of R61, the class of the gate (G7) or of the row that waives it in
+/// place of opening its gate (I17, I53), the merge of an issue whose facts put it in the floor
+/// (R66, R78) included; and every `approval_recorded`, `question_answered` and `gate_resolved`
+/// has a recorded approver as actor. A `gate_waived` of a row the model does not map to a class
+/// fails too, so that a new waiving row is mapped before it is explored.
+pub(crate) fn e6(before: &IssueView, input: &InputView, found: &Step) -> Vec<Failure> {
+    let waived = <GateWaived as Payload>::KIND;
+    let by_a_person = [
+        <ApprovalRecorded as Payload>::KIND,
+        <GateResolved as Payload>::KIND,
+        <QuestionAnswered as Payload>::KIND,
+    ];
+    let mut out = Vec::new();
+    for leaf in &found.records {
+        let Some(event) = &leaf.event else {
+            continue;
+        };
+        if *event == waived {
+            match waived_class(leaf.from, before, input) {
+                None => out.push(failure(
+                    "E6",
+                    format!("{:?} records gate_waived of no class", leaf.from),
+                )),
+                Some(class) if in_the_floor(class, before) => out.push(failure(
+                    "E6",
+                    format!("{:?} waives {class:?}, of the floor", leaf.from),
+                )),
+                Some(_) => {}
+            }
+        }
+        if by_a_person.contains(event) && !input.actor_is_approver {
+            out.push(failure(
+                "E6",
+                format!("{:?} records {event:?} without an approver", leaf.from),
+            ));
+        }
+    }
+    out
+}
+
+/// The class that row `from` waives when it records `gate_waived`: the class of the gate for G7,
+/// the merge of the tier of the issue for I17 (R25), the question `lane_overlap` for I53 (R85).
+fn waived_class(from: TransitionId, before: &IssueView, input: &InputView) -> Option<GateClass> {
+    if from == TransitionId::G7 {
+        input.gate
+    } else if from == TransitionId::I17 {
+        Some(GateClass::Merge(before.tier))
+    } else if from == TransitionId::I53 {
+        Some(GateClass::Question(QuestionCategory::LaneOverlap))
+    } else {
+        None
+    }
+}
+
+/// Whether `class` is a person gate in every profile for the issue: a class of the floor, or a
+/// merge whose facts put it in the floor.
+fn in_the_floor(class: GateClass, issue: &IssueView) -> bool {
+    FLOOR.contains(&class) || (matches!(class, GateClass::Merge(_)) && merge_in_floor(issue))
+}
+
+/// Invariant 8 on the model: a step that changes what the engine holds records at least one
+/// event, so that the last event of the state is the one last applied (the ledger written only by
+/// the engine, and the state its fold).
+pub(crate) fn last_event_applied(changed: bool, recorded: bool) -> Option<Failure> {
+    (changed && !recorded).then(|| failure("E2", Invariant::LastEventApplied.id()))
 }
 
 /// An edge of the explored graph.

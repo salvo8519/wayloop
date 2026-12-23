@@ -130,6 +130,14 @@ pub fn of_issue(v: &IssueView) -> Vec<Invariant> {
     out
 }
 
+/// Invariant 6 for one checkout: the session it names is recorded and open; `open` is whether
+/// that session is open, none when the checkout names no recorded session. The one test of a
+/// checkout's session, which [`State::check_invariants`] reads on the state and the explorer on
+/// the two sessions of its model (plan rule 10; task T16b).
+pub(crate) const fn names_an_open_session(open: Option<bool>) -> bool {
+    matches!(open, Some(true))
+}
+
 impl State {
     /// Checks the invariants of section Invariants (R56, AC56), each written once: those of one
     /// issue on its projection ([`of_issue`]), the others on the state.
@@ -166,9 +174,9 @@ impl State {
                     .session
                     .as_ref()
                     .and_then(|s| self.sessions.get(s))
-                    .is_some_and(|s| s.open);
+                    .map(|s| s.open);
                 let shared = worktrees.insert(&checkout.worktree, *number).is_some();
-                if !open || shared {
+                if !names_an_open_session(open) || shared {
                     broken.push(one(Invariant::CheckoutOfAnOpenSession));
                 }
             }

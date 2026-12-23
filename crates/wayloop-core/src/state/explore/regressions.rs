@@ -102,4 +102,83 @@ mod tests {
         let failures = e2(&next[0].world);
         assert!(failures.is_empty(), "{failures:?}");
     }
+
+    #[test]
+    fn wait_is_not_an_option_while_a_closed_pull_request_is_kept() {
+        // Found by task T16b (#514, 2026-12-23): R85 offers `wait` only while the issue has no
+        // pull request, recorded or kept in `closed_pull_request`; the options of G4 read only
+        // the pull request recorded, so `wait` was offered while the hold
+        // `pull_request_closed` kept one.
+        use super::super::super::view::{AnswerOption, ClosedPullRequest, PullRequestView};
+        use wayloop_schemas::state::{HoldReason, QuestionCategory};
+        let mut world = Configuration::all()[0].initial();
+        world.model.state = IssueState::Step(IssueStep::Build);
+        world.model.holds.insert(HoldReason::PullRequestClosed);
+        world.model.closed_pull_request = Some(ClosedPullRequest {
+            pull_request: PullRequestView::opened_at(H1),
+            checks: Vec::new(),
+        });
+        let options = AnswerOption::of(QuestionCategory::LaneOverlap, &world.model);
+        assert_eq!(options, [AnswerOption::Proceed, AnswerOption::Rebuild]);
+        world.model.closed_pull_request = None;
+        let options = AnswerOption::of(QuestionCategory::LaneOverlap, &world.model);
+        assert!(options.contains(&AnswerOption::Wait));
+    }
+
+    #[test]
+    fn a_lane_overlap_waived_records_its_waiver_and_no_effect_of_its_resolution() {
+        // Exploration of the automatic waiver (G7) of a question `lane_overlap` for task T16b
+        // (#514, 2026-12-23), under the effective set of `delegated`, which R65 does not enable
+        // yet: in every state from `claim` to `verify`, I53 records `gate_waived` and the group of
+        // the events of its resolution, and applies no effect of the resolution `rebuild` of R62:
+        // no attempt counted, the issue in its state. Before `build`, `rebuild` is not an option
+        // of the question (G4, #359), so the fixed resolution would move the issue forward. The
+        // question and its options are in tasks.md, T16b, for the maintainer; this test asserts the
+        // table as written until the decision.
+        use super::super::super::profiles::effective_set;
+        use super::super::super::view::AnswerOption;
+        use super::super::step::step;
+        use wayloop_schemas::event::Payload;
+        use wayloop_schemas::event::machine::GateWaived;
+        use wayloop_schemas::state::{AutonomyProfile, QuestionCategory};
+        let delegated = effective_set(AutonomyProfile::Delegated, &[], &[]);
+        for at in [
+            IssueStep::Claim,
+            IssueStep::Reanalysis,
+            IssueStep::CounterReview,
+            IssueStep::Checklist,
+            IssueStep::Build,
+            IssueStep::Verify,
+        ] {
+            let mut world = Configuration::all()[0].initial();
+            world.model.state = IssueState::Step(at);
+            world.model.checked_out = true;
+            world.model.items.clear();
+            world.model.person_gates.clone_from(&delegated);
+            world.remote = Some(H1);
+            let mut changes = super::super::model::base_input(
+                InputName::BranchChangesObserved,
+                world.source(),
+                &world.model,
+            );
+            changes.head = Some(H1);
+            changes.lane_overlap = true;
+            let on = InputKind::Input(InputName::BranchChangesObserved);
+            let found = step(world.source(), on, &world.model, &changes).unwrap();
+            assert_eq!(found.row, TransitionId::I53);
+            assert_eq!(found.model.state, IssueState::Step(at), "{at:?}");
+            assert_eq!(found.counted, [], "{at:?}");
+            let waived = found
+                .records
+                .iter()
+                .any(|l| l.event == Some(<GateWaived as Payload>::KIND));
+            assert!(waived, "{at:?}");
+            let rebuild = AnswerOption::of(QuestionCategory::LaneOverlap, &world.model)
+                .contains(&AnswerOption::Rebuild);
+            assert_eq!(rebuild, at >= IssueStep::Build, "{at:?}");
+            let next = successors(&world, &Action::Input(on, changes), Defect::None);
+            let failures = e2(&next[0].world);
+            assert_eq!(failures, []);
+        }
+    }
 }

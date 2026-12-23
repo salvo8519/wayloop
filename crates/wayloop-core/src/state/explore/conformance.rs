@@ -895,6 +895,7 @@ fn conform(decider: Decider, depth: usize) -> Report {
                     remote: remote_of(&ledger),
                     ci_ran: BTreeSet::new(),
                     reported: [None; 2],
+                    sessions: None,
                 };
                 for action in actions(&world, Defect::None) {
                     for input in realise(&mut ledger, seed.session, &action) {

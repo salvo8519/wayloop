@@ -411,9 +411,7 @@ impl SelectorId {
                     && Self::WithoutPullRequest.holds(issue, input)
                     && at_build_or_later(issue)
             }
-            Self::WithoutPullRequest => {
-                issue.pull_request.is_none() && issue.closed_pull_request.is_none()
-            }
+            Self::WithoutPullRequest => issue.without_pull_request(),
             Self::CounterReviewSkipped => issue.counter_review_skipped,
             // R25: the tier at the head that `verify` passed, from the changed paths recorded
             // there, skips `review`, by the policy or as `small`, and R72 allows it.
@@ -499,10 +497,18 @@ fn class_waived(issue: &IssueView, class: GateClass) -> bool {
 /// security-sensitive, no rule waiver that no recorded approver gave is used, and the recorded
 /// policy lists at least one required check.
 fn merge_waivable(issue: &IssueView) -> bool {
-    Head::same(issue.changed_paths_at, issue.recorded_head())
-        && !issue.security_sensitive_change
-        && !issue.unapproved_rule_waiver
-        && required_checks_listed(issue)
+    Head::same(issue.changed_paths_at, issue.recorded_head()) && !merge_in_floor(issue)
+}
+
+/// Whether the merge gate of the issue is in the floor of R61 by the facts of the issue, beside
+/// its class: a security-sensitive changed path, a rule waiver that no recorded approver gave
+/// (R66), or a recorded policy that lists no required check (R78). The one test of the floor of
+/// a merge, which G7 reads through [`merge_waivable`] and property E6 of the explorer reads on
+/// every waiver (plan rule 10).
+pub(crate) fn merge_in_floor(issue: &IssueView) -> bool {
+    issue.security_sensitive_change
+        || issue.unapproved_rule_waiver
+        || !required_checks_listed(issue)
 }
 
 /// G6: the approval or the answer fails a guard of the row of G2 to G4 that its other clauses

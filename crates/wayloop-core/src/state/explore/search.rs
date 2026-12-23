@@ -9,12 +9,18 @@ use std::fmt::Write as _;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{CyclePhase, EvidenceKind, HoldReason, RiskTier};
 
+use super::super::invariants::Invariant;
 use super::super::selection::{Outcome, outcome, select};
-use super::super::transitions::{Effect, InputKind, ResultInput, TransitionId, counts_a_turn};
-use super::super::view::{IssueView, ItemState, ItemView, PullRequestView};
+use super::super::transitions::{
+    Effect, GatePhase, InputKind, ResultInput, Source, TransitionId, counts_a_turn, row,
+};
+use super::super::view::{InputView, IssueView, ItemState, ItemView, PullRequestView};
 use super::environment::{Action, World, actions};
 use super::model::PERSON_GATES;
-use super::properties::{Edge, Failure, e1, e2, e4, e5, excluded, on_step, stuck};
+use super::properties::{
+    Edge, Failure, e1, e2, e4, e5, e6, excluded, last_event_applied, on_step, stuck,
+};
+use super::sessions::{Sessions, releases_checkouts};
 use super::step::{Defect, model_of, step_planted};
 use crate::test_support::SplitMix64;
 
@@ -91,7 +97,15 @@ impl Configuration {
             remote: None,
             ci_ran: std::collections::BTreeSet::new(),
             reported: [None; 2],
+            sessions: None,
         }
+    }
+
+    /// The initial world with the two sessions of the model, neither started (task T16b).
+    pub(crate) fn with_sessions(self) -> World {
+        let mut world = self.initial();
+        world.sessions = Some(Sessions::NONE);
+        world
     }
 }
 
@@ -124,24 +138,156 @@ pub(crate) struct Successor {
     pub(crate) failures: Vec<Failure>,
     /// What the search counts: I39 selected by a check run, I22 from `merge`.
     pub(crate) hits: [bool; 2],
+    /// The engine recorded an event: a row recorded one, or the input was recorded as
+    /// `input_ignored` or held with `reconciliation_required` (invariant 8).
+    pub(crate) recorded: bool,
 }
 
 /// The successors of `world` by `action`: one, or two when a counter of the issue grows below
-/// its limit, since the model holds whether it reaches the limit, not its value.
+/// its limit, since the model holds whether it reaches the limit, not its value. After each, the
+/// checkout follows the issue, and invariants 6 and 8 are checked (task T16b).
 pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<Successor> {
-    let (on, input) = match action {
+    let mut out = match action {
         Action::Push(head) => {
             let mut next = world.clone();
             next.remote = Some(*head);
-            return vec![plain(next, true)];
+            vec![plain(next, true)]
         }
-        Action::ApproveMerge => {
-            let mut next = world.clone();
-            next.model.merge_gate_passed = true;
-            return vec![plain(next, false)];
+        Action::Gate(input) => gate_successors(world, input, defect),
+        Action::Input(on, input) => issue_successors(world, *on, input, defect),
+        Action::Claim(slot, input) => {
+            let claim = InputKind::Input(input.input);
+            let mut out = issue_successors(world, claim, input, defect);
+            for next in &mut out {
+                if let Some(sessions) = next.world.sessions.as_mut()
+                    && next.world.model.checked_out
+                    && !world.model.checked_out
+                {
+                    sessions.holder = Some(*slot);
+                }
+            }
+            out
         }
-        Action::Input(on, input) => (*on, input),
+        Action::Session(slot, on, input) => session_successors(world, *slot, *on, input, defect),
     };
+    for next in &mut out {
+        settle(world, next);
+    }
+    out
+}
+
+/// After a step: the checkout of the sessions follows the issue, the sessions are put in their
+/// canonical order, and invariants 6 and 8 are checked.
+fn settle(before: &World, next: &mut Successor) {
+    let checked_out = next.world.model.checked_out;
+    if let Some(sessions) = next.world.sessions.as_mut() {
+        if !checked_out {
+            sessions.holder = None;
+        }
+        *sessions = sessions.canonical();
+        if !sessions.checkout_of_an_open_session(checked_out) {
+            next.failures.push(Failure {
+                property: "E2",
+                what: Invariant::CheckoutOfAnOpenSession.id().to_owned(),
+            });
+        }
+    }
+    let changed = next.world.model != before.model || next.world.sessions != before.sessions;
+    next.failures
+        .extend(last_event_applied(changed, next.recorded));
+}
+
+/// An approval or an answer on the pending gate beside the issue: G2 resolves the merge gate,
+/// which the model of the issue reads as `merge_gate_passed`; G4 resolves a question, and the
+/// answer is then the input of the issue (I32); G6 records `input_ignored` for an input that
+/// fails their guards. With [`Defect::Unrecorded`], the merge gate passes with nothing recorded.
+fn gate_successors(world: &World, input: &InputView, defect: Defect) -> Vec<Successor> {
+    let mut next = world.clone();
+    if defect == Defect::Unrecorded && input.input == InputName::Approval {
+        next.model.merge_gate_passed = input.actor_is_approver;
+        return vec![plain(next, false)];
+    }
+    let source = Source::Gate(GatePhase::Pending);
+    let on = InputKind::Input(input.input);
+    let chosen = select(source, on, &world.model, input);
+    let found = outcome(&chosen, source, on, &world.model, input);
+    let mut failures: Vec<Failure> = e1(&found).into_iter().collect();
+    let Some(step) = step_planted(source, on, &world.model, input, defect) else {
+        return vec![plain_with(next, false, failures)];
+    };
+    failures.extend(on_step(&world.model, &step));
+    failures.extend(e6(&world.model, input, &step));
+    let resolved = step.state == Source::Gate(GatePhase::Resolved);
+    if resolved && input.input == InputName::Answer {
+        let mut out = issue_successors(world, InputKind::HoldsInput, input, defect);
+        for reached in &mut out {
+            reached.failures.extend(failures.iter().cloned());
+            reached.recorded = true;
+        }
+        return out;
+    }
+    if resolved && input.decision_approve {
+        next.model.merge_gate_passed = true;
+    }
+    let mut reached = plain_with(next, false, failures);
+    reached.row = Some(step.row);
+    reached.recorded = !step.records.is_empty();
+    vec![reached]
+}
+
+/// The input `on` of the session of `slot`: its row on the session machine, then, when that row
+/// releases the checkouts of the session and the session holds the checkout of the issue, the
+/// same input on the issue (I30, I31). With [`Defect::LeaseKeepsCheckout`], the end of a lease
+/// leaves the checkout held.
+fn session_successors(
+    world: &World,
+    slot: usize,
+    on: InputKind,
+    input: &InputView,
+    defect: Defect,
+) -> Vec<Successor> {
+    let Some(sessions) = world.sessions else {
+        return Vec::new();
+    };
+    let source = sessions.source(slot, on);
+    let chosen = select(source, on, &world.model, input);
+    let found = outcome(&chosen, source, on, &world.model, input);
+    let mut failures: Vec<Failure> = e1(&found).into_iter().collect();
+    let Some(step) = step_planted(source, on, &world.model, input, defect) else {
+        let mut refused = plain_with(world.clone(), false, failures);
+        refused.recorded = matches!(found, Outcome::Ignored(_));
+        return vec![refused];
+    };
+    failures.extend(on_step(&world.model, &step));
+    failures.extend(e6(&world.model, input, &step));
+    let mut next = world.clone();
+    if let (Source::Session(phase), Some(s)) = (step.state, next.sessions.as_mut()) {
+        s.phases[slot] = phase;
+    }
+    let releases = sessions.holder == Some(slot)
+        && row(step.row).is_some_and(releases_checkouts)
+        && !(defect == Defect::LeaseKeepsCheckout && on == InputKind::LeaseEnded);
+    if !releases {
+        let mut reached = plain_with(next, false, failures);
+        reached.row = Some(step.row);
+        reached.recorded = !step.records.is_empty();
+        return vec![reached];
+    }
+    let mut out = issue_successors(&next, on, input, defect);
+    for reached in &mut out {
+        reached.failures.extend(failures.iter().cloned());
+        reached.recorded = true;
+    }
+    out
+}
+
+/// The successors of the issue by `input` taken as `on`.
+fn issue_successors(
+    world: &World,
+    on: InputKind,
+    input: &InputView,
+    defect: Defect,
+) -> Vec<Successor> {
     let source = world.source();
     let view = &world.model;
     let chosen = select(source, on, view, input);
@@ -163,14 +309,20 @@ pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<
         next.reported[1] = input.head;
     }
     if found == Outcome::Reconciliation {
-        // R32: an observation that no row takes holds the issue for reconciliation.
+        // R32: an observation that no row takes holds the issue for reconciliation, recorded as
+        // `reconciliation_required`.
         next.model.holds.insert(HoldReason::ReconciliationRequired);
-        return vec![plain_with(next, false, failures)];
+        let mut held = plain_with(next, false, failures);
+        held.recorded = true;
+        return vec![held];
     }
     let kind = refused.unwrap_or(on);
     let Some(step) = step_planted(source, kind, &world.model, input, defect) else {
-        return vec![plain_with(next, false, failures)];
+        let mut unchanged = plain_with(next, false, failures);
+        unchanged.recorded = matches!(found, Outcome::Ignored(_));
+        return vec![unchanged];
     };
+    failures.extend(e6(view, input, &step));
     failures.extend(on_step(view, &step));
     let first = step.applied.first().map(|a| a.row.id);
     let hits = [
@@ -199,6 +351,7 @@ pub(crate) fn successors(world: &World, action: &Action, defect: Defect) -> Vec<
             growth: grows,
             failures: f,
             hits,
+            recorded: !step.records.is_empty(),
         });
     }
     out
@@ -218,6 +371,7 @@ fn plain_with(world: World, growth: bool, mut failures: Vec<Failure>) -> Success
         growth,
         failures,
         hits: [false; 2],
+        recorded: false,
     }
 }
 
@@ -367,11 +521,11 @@ pub(crate) fn explore(initial: World, depth: u32, defect: Defect) -> Report {
     report
 }
 
-/// `walks` random walks of `length` actions from the initial world of `configuration`, from
-/// `seed`, with the properties of one step. A step into `done` or `superseded` is checked and
-/// not taken, so that each walk makes `length` steps.
+/// `walks` random walks of `length` actions from `initial`, from `seed`, with the properties of
+/// one step. A step into `done` or `superseded` is checked and not taken, so that each walk makes
+/// `length` steps.
 pub(crate) fn walks(
-    configuration: Configuration,
+    initial: &World,
     walks: usize,
     length: usize,
     seed: u64,
@@ -380,7 +534,7 @@ pub(crate) fn walks(
     let mut random = SplitMix64(seed);
     let mut report = Report::default();
     for _ in 0..walks {
-        let mut world = configuration.initial();
+        let mut world = initial.clone();
         let mut path: Vec<String> = Vec::new();
         for _ in 0..length {
             let all = actions(&world, defect);
@@ -510,7 +664,26 @@ fn sequence(parent: &[Option<(usize, String)>], at: usize) -> Vec<String> {
 fn label(action: &Action) -> String {
     match action {
         Action::Push(head) => format!("push {head:?}"),
-        Action::ApproveMerge => "merge gate approved".to_owned(),
+        Action::Gate(input) => {
+            format!(
+                "{} on the gate {:?}, option {:?}, approver {}",
+                input.input.id(),
+                input.gate,
+                input.option,
+                input.actor_is_approver
+            )
+        }
+        Action::Claim(slot, input) => {
+            format!("claim by session {slot}, open {}", input.session_open)
+        }
+        Action::Session(slot, on, input) => {
+            format!(
+                "session {slot}: {} {} hand-over {}",
+                on.id(),
+                input.input.id(),
+                input.handover_carried
+            )
+        }
         Action::Input(on, input) => {
             let mut text = on.id().to_owned();
             if *on != InputKind::Input(input.input) {
@@ -549,6 +722,7 @@ mod tests {
     use wayloop_schemas::IssueStep;
     use wayloop_schemas::state::{HoldReason, IssueState};
 
+    use super::super::super::transitions::SessionPhase;
     use super::super::super::view::ClosedPullRequest;
     use super::super::model::{H1, H2};
     use super::*;
@@ -633,6 +807,60 @@ mod tests {
         assert!(failed(&planted).contains("E9"), "{:?}", planted.failures);
     }
 
+    /// Whether `report` fails invariant `invariant`.
+    fn breaks(report: &Report, invariant: Invariant) -> bool {
+        report
+            .failures
+            .keys()
+            .any(|f| f.property == "E2" && f.what == invariant.id())
+    }
+
+    #[test]
+    fn invariant_8_fails_on_a_merge_gate_passed_with_nothing_recorded() {
+        // At `merge`, the gate pending: its approval is a step of G2, which records
+        // `approval_recorded` and `gate_resolved`; passed with nothing recorded, the state
+        // changes without an event, and the last event is not the one last applied.
+        let world = at_h1(Configuration::all()[0], IssueStep::Merge, |w| {
+            w.model.items.clear();
+            w.model.changed_paths_at = Some(H1);
+        });
+        let fine = explore(world.clone(), 1, Defect::None);
+        assert!(
+            !breaks(&fine, Invariant::LastEventApplied),
+            "{:?}",
+            fine.failures
+        );
+        let planted = explore(world, 1, Defect::Unrecorded);
+        assert!(
+            breaks(&planted, Invariant::LastEventApplied),
+            "{:?}",
+            planted.failures
+        );
+    }
+
+    #[test]
+    fn invariant_6_fails_on_a_checkout_of_a_closed_session() {
+        // At `build`, checked out by an open session: the end of its lease ends the session and
+        // releases its checkout (S6, I31); kept, the checkout names a closed session.
+        let mut world = world_at(IssueStep::Build, |_| {});
+        world.sessions = Some(Sessions {
+            phases: [SessionPhase::Open, SessionPhase::None],
+            holder: Some(0),
+        });
+        let fine = explore(world.clone(), 1, Defect::None);
+        assert!(
+            !breaks(&fine, Invariant::CheckoutOfAnOpenSession),
+            "{:?}",
+            fine.failures
+        );
+        let planted = explore(world, 1, Defect::LeaseKeepsCheckout);
+        assert!(
+            breaks(&planted, Invariant::CheckoutOfAnOpenSession),
+            "{:?}",
+            planted.failures
+        );
+    }
+
     #[test]
     #[cfg_attr(debug_assertions, ignore = "a search: uv run just explore")]
     fn e4_fails_on_a_wait_for_a_head_never_pushed() {
@@ -687,36 +915,76 @@ mod tests {
     const WALK_LENGTH: usize = 400;
     /// The seed of the walks of configuration `i` is `SEED + i`.
     const SEED: u64 = 359;
+    /// The random walks with the two sessions of each configuration, of [`WALK_LENGTH`] inputs
+    /// each, from the seed `SEED + i` (task T16b): fewer than [`WALKS`], within the budget of
+    /// plan rule 10, since the search breadth first with the sessions runs under one
+    /// configuration of each effective set.
+    const SESSION_WALKS: usize = 200;
 
     /// The search of plan rule 10 on the table as written, under every configuration of the
     /// effective set of person gates at `gates`: breadth first to [`DEPTH`], each state once,
-    /// then [`WALKS`] walks of [`WALK_LENGTH`] inputs from a seed of the configuration. Checks
-    /// that it finds only the failures of [`AWAITING`] and never reaches I39 by a check run nor
-    /// I22 from `merge`; a failure message names, for each failure, the configuration, the seed
-    /// or the depth and the shortest sequence found. The core forbids printing (`lib.rs`), so
-    /// the counts appear only in the messages; the time is the one Cargo reports.
+    /// then [`WALKS`] walks of [`WALK_LENGTH`] inputs from a seed of the configuration; with the
+    /// gate machine beside the issue and, for the two sessions of task T16b, [`SESSION_WALKS`]
+    /// walks under every configuration and the search breadth first to [`DEPTH`] under the
+    /// first configuration of the set (plan rule 10, Search: the fallback of #359). Checks that
+    /// it finds only the failures of [`AWAITING`] and never reaches I39 by a check run nor I22
+    /// from `merge`; a failure message names, for each failure, the configuration, the seed or
+    /// the depth and the shortest sequence found. The core forbids printing (`lib.rs`), so the
+    /// counts appear only in the messages; the time is the one Cargo reports.
     fn search_finds_only_the_awaited(gates: usize) {
         let mut found: BTreeMap<(&str, String), String> = BTreeMap::new();
         let mut hits = [0; 2];
         let mut states = 0;
+        let mut with_sessions = 0;
         for (i, configuration) in Configuration::all().into_iter().enumerate() {
             if configuration.gates != gates {
                 continue;
             }
             let seed = SEED + i as u64;
             let deep = explore(configuration.initial(), DEPTH, Defect::None);
-            let walked = walks(configuration, WALKS, WALK_LENGTH, seed, Defect::None);
-            // A floor against a search that collapses: 19,009 states at depth 10 on 2026-12-19.
+            let walked = walks(
+                &configuration.initial(),
+                WALKS,
+                WALK_LENGTH,
+                seed,
+                Defect::None,
+            );
+            // A floor against a search that collapses: 19,521 states at depth 10 on 2026-12-23
+            // under the first configuration (19,009 on 2026-12-19, before T5 and T6).
             assert!(
                 deep.states > 15_000,
                 "configuration {i}: {} states",
                 deep.states
             );
             states += deep.states;
-            for (report, how) in [
+            let sessions = configuration.with_sessions();
+            let sessions_deep = (with_sessions == 0).then(|| {
+                let report = explore(sessions.clone(), DEPTH, Defect::None);
+                // 26,326 states at depth 10 under the first configuration on 2026-12-23.
+                assert!(
+                    report.states > 20_000,
+                    "configuration {i} with sessions: {} states",
+                    report.states
+                );
+                report
+            });
+            with_sessions += sessions_deep.as_ref().map_or(0, |r| r.states);
+            let sessions_walked = walks(&sessions, SESSION_WALKS, WALK_LENGTH, seed, Defect::None);
+            let mut reports = vec![
                 (&deep, format!("breadth first to depth {DEPTH}")),
                 (&walked, format!("walks from seed {seed}")),
-            ] {
+                (
+                    &sessions_walked,
+                    format!("walks with sessions from seed {seed}"),
+                ),
+            ];
+            if let Some(report) = &sessions_deep {
+                reports.push((
+                    report,
+                    format!("breadth first with sessions to depth {DEPTH}"),
+                ));
+            }
+            for (report, how) in reports {
                 for (f, path) in &report.failures {
                     found
                         .entry((f.property, f.what.clone()))
@@ -729,7 +997,8 @@ mod tests {
                 }
             }
         }
-        let counts = format!("{states} states, hits of I39 and I22 {hits:?}");
+        let counts =
+            format!("{states} states, {with_sessions} with sessions, hits of I39 and I22 {hits:?}");
         // 16 configurations of 19,009 states each on 2026-12-19.
         assert!(states > 240_000, "{counts}");
         // Every failure found is a counterexample reported to the maintainer; a new one, or one
