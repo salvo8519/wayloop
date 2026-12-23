@@ -385,6 +385,25 @@ fn a_sorted_set_reads_only_a_list_sorted_by_code_point_without_duplicates() {
     assert_eq!(schema["type"], "array");
 }
 
+#[test]
+fn two_sorted_sets_are_disjoint_when_no_key_is_in_both() {
+    use super::values::SortedSet;
+    use crate::value::ToolName;
+    let set = |list: &[&str]| {
+        SortedSet::new(list.iter().map(|n| ToolName::new(*n)).collect::<Vec<_>>()).unwrap()
+    };
+    for (a, b, disjoint) in [
+        (set(&[]), set(&[]), true),
+        (set(&["docs"]), set(&[]), true),
+        (set(&["docs", "unit"]), set(&["rust", "zeta"]), true),
+        (set(&["docs", "rust"]), set(&["rust"]), false),
+        (set(&["a", "b", "z"]), set(&["c", "z"]), false),
+    ] {
+        assert_eq!(a.is_disjoint(&b), disjoint, "{a:?} {b:?}");
+        assert_eq!(b.is_disjoint(&a), disjoint, "{b:?} {a:?}");
+    }
+}
+
 /// The names of the members that the schema of `T` declares, in byte order.
 fn members_of<T: JsonSchema>() -> Vec<String> {
     let schema = schema_for::<T>(Direction::Input).unwrap();

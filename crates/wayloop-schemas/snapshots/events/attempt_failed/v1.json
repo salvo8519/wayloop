@@ -80,6 +80,15 @@
           "$ref": "#/$defs/FailureNote",
           "description": "The failure note."
         },
+        "passing_checks": {
+          "description": "The names of the checks that passed, sorted by code point, each once; `[]` when none passed (R27; #505, decided by the maintainer on 2026-12-22). Only an attempt ended by the checks, `source` `verification` or `pull_request_checks`, names passing checks, those of the run that the result or the check run reports with the conclusion `success`, so that a check the run does not report keeps its count of R27; for any other source it is `[]`. A check is named in at most one of `failing_checks` and `passing_checks`.",
+          "items": {
+            "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
         "source": {
           "$ref": "#/$defs/FailureSource",
           "description": "What ended it."
@@ -99,6 +108,7 @@
         "attempt",
         "source",
         "failing_checks",
+        "passing_checks",
         "failing_items",
         "note"
       ],

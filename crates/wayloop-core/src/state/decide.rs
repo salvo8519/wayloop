@@ -1135,10 +1135,10 @@ fn confirmed_by_verify(
 }
 
 /// `attempt_failed` of the failure of the input that the row `taken` records (R26): the source of
-/// the row, the failing checks and items, and the note of the one generator of the core (Q75): a
-/// failing verification (I11), whose verdict names the failing checks and items, and the
-/// refutation of an item checked at `build` (I52, R71), which names none and whose note points to
-/// the first refuted item. The failures of later rows come with them.
+/// the row, the failing and the passing checks, the failing items, and the note of the one
+/// generator of the core (Q75): a failing verification (I11), whose verdict names the checks
+/// and the items, and the refutation of an item checked at `build` (I52, R71), which names none
+/// and whose note points to the first refuted item. The failures of later rows come with them.
 fn attempt_failed(
     context: &Context<'_>,
     taken: &Transition,
@@ -1151,17 +1151,22 @@ fn attempt_failed(
             taken.id.id()
         )));
     };
-    let (checks, items, refuted, first_error) =
+    let (checks, passing, items, refuted, first_error) =
         match (source, verified(context.input), &context.verdict) {
             (FailureSource::Verification, Some(result), Some(verdict)) => (
                 verdict.failing_checks.clone(),
+                verdict.passing_checks.clone(),
                 verdict.failing_items.clone(),
                 None,
                 result.first_error.as_ref(),
             ),
-            (FailureSource::Checklist, None, None) => {
-                (Vec::new(), Vec::new(), first_refuted(context)?, None)
-            }
+            (FailureSource::Checklist, None, None) => (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                first_refuted(context)?,
+                None,
+            ),
             _other => {
                 return Err(internal(&format!(
                     "The attempt_failed of the row {} has no facts of its source.",
@@ -1182,6 +1187,8 @@ fn attempt_failed(
         source,
         failing_checks: SortedSet::new(checks)
             .map_err(|_| internal("The failing checks are not in order."))?,
+        passing_checks: SortedSet::new(passing)
+            .map_err(|_| internal("The passing checks are not in order."))?,
         failing_items: SortedSet::new(items)
             .map_err(|_| internal("The failing items are not in order."))?,
         uncovered_units: None,

@@ -213,8 +213,16 @@ const NOT_SORTED: &str = "a list must be sorted by its key";
 /// `duplicate`, and any other list out of order with the reason `syntax`, which the loader
 /// reports with the code `event_schema` (SPEC-0003 AC46; #356, decided by the maintainer on
 /// 2026-11-28). It is written `[]` when empty.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SortedSet<T>(Vec<T>);
+
+/// The empty set, of any element type: the derive would require a default element, which an
+/// empty list never holds.
+impl<T> Default for SortedSet<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
 
 impl<T: SortKey> SortedSet<T> {
     /// The list `items` when it is sorted by key without a repeated key; otherwise the reason
@@ -239,6 +247,25 @@ impl<T: SortKey> SortedSet<T> {
     #[must_use]
     pub fn items(&self) -> &[T] {
         &self.0
+    }
+
+    /// Whether no key is in both `self` and `other`: one merge of the two sorted lists, linear in
+    /// their lengths.
+    #[must_use]
+    pub fn is_disjoint(&self, other: &Self) -> bool {
+        let (mut a, mut b) = (self.0.iter().peekable(), other.0.iter().peekable());
+        while let (Some(x), Some(y)) = (a.peek(), b.peek()) {
+            match x.sort_key().cmp(&y.sort_key()) {
+                core::cmp::Ordering::Less => {
+                    let _next = a.next();
+                }
+                core::cmp::Ordering::Greater => {
+                    let _next = b.next();
+                }
+                core::cmp::Ordering::Equal => return false,
+            }
+        }
+        true
     }
 }
 

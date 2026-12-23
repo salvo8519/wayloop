@@ -3,7 +3,8 @@
 //!
 //! - The agent and the engine produce results of the open dispatch: a completed result that
 //!   checks the items of its phase, confirms or refutes those a verifier may, a question, an
-//!   executor failure, and a result that its schema refuses.
+//!   executor failure, and a result that its schema refuses; a verification passes, fails, or
+//!   fails without reporting one of its checks (R27).
 //! - The runtime produces the end of a lease of a checked-out issue.
 //! - A person, a recorded approver, produces claims, requests of the current step, rejections and
 //!   approvals of the merge gate, answers to the questions held with each of their options,
@@ -282,12 +283,16 @@ fn results(world: &World, out: &mut Vec<Action>) {
     };
     match step {
         IssueStep::Verify => {
+            // A passing result, a failing one that reports every check, and a failing one that
+            // omits a check, whose count R27 keeps (#505, decided by the orchestrator on
+            // 2026-12-23).
             for head in world.result_heads() {
-                for passed in [true, false] {
+                for (passed, reports_every_check) in [(true, true), (false, true), (false, false)] {
                     let mut result = input(world, InputName::VerificationResult);
                     result.dispatch_current = true;
                     result.head = Some(head);
                     result.verification_passed = passed;
+                    result.reports_every_check = reports_every_check;
                     result.checklist.answers = confirmations(world, TransitionId::I10);
                     out.push(observed(result));
                 }
