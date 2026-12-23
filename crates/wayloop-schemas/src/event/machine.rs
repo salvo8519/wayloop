@@ -1446,7 +1446,9 @@ impl FailureSource {
 
     /// Whether an attempt ended by this source names failing items of the checklist: only the
     /// checks do, `verify` for its items and the required checks for the `command` items of the
-    /// phase `review` (SPEC-0002 R70; #393, decided by the maintainer on 2026-11-30).
+    /// phase `review` (SPEC-0002 R70; #393, decided by the maintainer on 2026-11-30). These are
+    /// the sources that run checks ([`Self::runs_checks`], R27): the two rules coincide by choice,
+    /// since an item fails only by a check, so one list of sources serves both (#505).
     #[must_use]
     pub const fn fails_items(self) -> bool {
         self.runs_checks()
@@ -1486,9 +1488,11 @@ pub struct AttemptFailed {
     /// The names of the checks that passed, sorted by code point, each once; `[]` when none
     /// passed (R27; #505, decided by the maintainer on 2026-12-22). Only an attempt ended by the
     /// checks, `source` `verification` or `pull_request_checks`, names passing checks, those of
-    /// the run that the result or the check run reports with the conclusion `success`, so that a
-    /// check the run does not report keeps its count of R27; for any other source it is `[]`. A
-    /// check is named in at most one of `failing_checks` and `passing_checks`.
+    /// the run that the result or the check run reports with the conclusion `success`, each a
+    /// check of the dispatch (`verification`) or of the check run (`pull_request_checks`), so
+    /// that the list is bounded as `failing_checks` is and a check the run does not report keeps
+    /// its count of R27; for any other source it is `[]`. A check is named in at most one of
+    /// `failing_checks` and `passing_checks`.
     pub passing_checks: SortedSet<ToolName>,
     /// The identifiers of the items that `verify` reported as failed, sorted by number, each
     /// once; `[]` when none (R70; #376). Only an attempt ended by the checks, `source`

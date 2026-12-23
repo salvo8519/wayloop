@@ -350,13 +350,14 @@ fn realise_verification(
 ) -> Option<super::super::results::Body> {
     use serde_json::json;
     use wayloop_schemas::state::EvidenceKind;
-    let omits = !view.reports_every_check && !view.verification_passed;
-    if !((view.reports_every_check || omits)
+    // A passing verification that omits a check has no realisation: R78 refuses it.
+    if !((view.reports_every_check || !view.verification_passed)
         && view.names_only_dispatch_checks
         && view.names_only_items_due)
     {
         return None;
     }
+    let omits = !view.reports_every_check;
     let lists = issue.stage.dispatch()?.verify.as_ref()?;
     let names = lists.checks.items();
     if omits && names.len() < 2 {
@@ -1139,9 +1140,7 @@ fn resets_an_omitted_check(
             .filter(|c| failing.binary_search(c).is_err())
             .cloned()
             .collect();
-        if let Ok(passing) = SortedSet::new(passing) {
-            payload.passing_checks = passing;
-        }
+        payload.passing_checks = SortedSet::new(passing).expect("dispatch checks are sorted");
     })
 }
 
@@ -1178,11 +1177,12 @@ fn the_conformance_of_the_counts_of_r27_fails_on_a_planted_defect() {
         counts_no_failing_check,
     ] {
         let failures = conform(decider, DEPTH).failures;
-        let counts: Vec<&String> = failures
-            .iter()
-            .filter(|f| f.contains("the counts of R27"))
-            .collect();
-        assert!(counts.iter().any(|f| f.starts_with("I11")), "{failures:?}");
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.starts_with("I11") && f.contains("the counts of R27")),
+            "{failures:?}"
+        );
     }
 }
 
