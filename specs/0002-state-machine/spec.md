@@ -1779,7 +1779,7 @@ source; a `verification_result` supplies only `first_error`, in its member of th
 no member of a result carries a note that the engine rewrites. For the source `checklist` (I52),
 which names no failing check or item, `first_error` names the first refuted item and points to its
 `checklist_item_refuted`, which holds its reason: a reason of up to 2,000 characters is pointed to,
-not cut to the 1,000 characters of `first_error` (#48, reading of the orchestrator on 2026-12-23,
+not cut to the 1,000 characters of `first_error` (#48, decided by the maintainer on 2026-12-23,
 question (k) of T6b, fourth part).
 
 Payloads of the kinds owned by this specification, version 1. The header fields (`issue`,
