@@ -3,7 +3,9 @@
 //! failed check), AC38 (its clause of `timed_out`), AC74, and the counts of R27 of a check run:
 //! a required check the run reported `success` resets its count, a failing one counts one more,
 //! and a check the run does not report, or reports `cancelled`, keeps its count (#505 and note
-//! (j) of T6b, the same meaning as for `verification`, decided by the maintainer on 2026-12-23).
+//! (j) of T6b, the same meaning as for `verification`, decided by the maintainer on 2026-12-23);
+//! a check counts only when the run reports it failing, and a run that reports no failure starts
+//! no attempt (decided by the maintainer on 2026-12-24).
 
 use std::collections::BTreeMap;
 
@@ -98,6 +100,31 @@ fn ac38_r27_timed_out_is_failed_and_a_cancelled_or_omitted_check_keeps_its_count
     assert_eq!(
         counts(&ledger.state),
         BTreeMap::from([("docs".to_owned(), 1), ("rust".to_owned(), 1)])
+    );
+}
+
+#[test]
+fn r27_a_check_failed_earlier_and_not_reported_now_starts_no_attempt() {
+    // R27, I51 (decided by the maintainer on 2026-12-24): `rust` failed at the recorded head in
+    // an earlier run, counted when it arrived; a run that reports `docs` `success` and not
+    // `rust` starts no attempt and changes no count: the run is recorded alone and the issue
+    // stays at `pull_request`.
+    let mut ledger = failing_at_pull_request(&[(LimitKey::SameFailure, 5)], &[("rust", 1)]);
+    ledger.state.issues.get_mut(&number(ISSUE)).unwrap().checks =
+        super::pull_request::conclusions(&[(
+            "rust",
+            wayloop_schemas::event::kinds::CheckConclusion::Failure,
+        )]);
+    let input = checks_at("check:2", '1', &[("docs", "success")]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I51]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["pull_request_checks_completed"]);
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.attempt, 1);
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::PullRequest));
+    assert_eq!(
+        counts(&ledger.state),
+        BTreeMap::from([("rust".to_owned(), 1)])
     );
 }
 

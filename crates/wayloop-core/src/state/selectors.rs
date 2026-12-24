@@ -85,7 +85,8 @@ wayloop_schemas::closed_enum! {
         CheckRunAtThePullRequest = "check_run_at_the_pull_request",
         /// The check run names a head of the pull request not in `heads` (I47).
         HeadNotInHeads = "head_not_in_heads",
-        /// Not at `merge`, or at `merge` while `required_check_failed` does not hold (I42).
+        /// Not at `merge`, or at `merge` while `required_check_failed` does not hold or the run
+        /// reports no failure (I42; the last, R27, decided by the maintainer on 2026-12-24).
         NoFailureAtMerge = "no_failure_at_merge",
         /// The merge gate class of the issue is a person gate: its tier at the recorded head is
         /// in the effective set (R60), a changed path is security-sensitive or a rule waiver
@@ -98,8 +99,13 @@ wayloop_schemas::closed_enum! {
         /// Neither `required_checks_green` nor `required_check_failed` holds, or
         /// `verified_head_unpublished` holds, or the checks are green at `verified_head` while the
         /// `pull_request` step has not completed or the issue is checked out (I51; the last,
-        /// #359, decided by the maintainer on 2026-12-19).
+        /// #359, decided by the maintainer on 2026-12-19), or `required_check_failed` holds while
+        /// the run reports no failure (R27, decided by the maintainer on 2026-12-24).
         ChecksUndecidedOrStepPending = "checks_undecided_or_step_pending",
+        /// The check run reports a required check `failure` or `timed_out` (R27, I20): a run that
+        /// reports no failure starts no attempt, since an earlier failure was counted when it
+        /// arrived (decided by the maintainer on 2026-12-24).
+        RunReportsAFailure = "run_reports_a_failure",
         /// The `pull_request` step has completed and the issue is not checked out: the merge gate
         /// opens only after that step (I16, I17, I54; #359, decided by the maintainer on
         /// 2026-12-19).
@@ -256,6 +262,7 @@ impl SelectorId {
             | Self::ObservedAtRecordedHead
             | Self::CheckRunAtThePullRequest
             | Self::HeadNotInHeads
+            | Self::RunReportsAFailure
             | Self::MergeGateKept
             | Self::ItemsConfirmedOrDropped
             | Self::MergeGateApprovedOrWaived
@@ -359,6 +366,7 @@ impl SelectorId {
             Self::NoFailureAtMerge => {
                 issue.state != IssueState::Step(IssueStep::Merge)
                     || !condition(ConditionId::RequiredCheckFailed)
+                    || !run_reports_a_failure(input)
             }
             Self::MergeGateKept => {
                 !(class_waived(issue, GateClass::Merge(issue.tier)) && merge_waivable(issue))
@@ -371,7 +379,10 @@ impl SelectorId {
                     || (condition(ConditionId::RequiredChecksGreen)
                         && condition(ConditionId::AtVerifiedHead)
                         && !pull_request_step_done(issue))
+                    || (condition(ConditionId::RequiredCheckFailed)
+                        && !run_reports_a_failure(input))
             }
+            Self::RunReportsAFailure => run_reports_a_failure(input),
             Self::PullRequestStepDone => pull_request_step_done(issue),
             Self::MergeGateApprovedOrWaived => issue.merge_gate_passed,
             Self::ClosedByPullRequest => input.by_pull_request,
@@ -476,6 +487,16 @@ fn at_build_or_later(issue: &IssueView) -> bool {
 }
 
 /// Whether the merge gate of the issue is pending: at `merge`, neither `approved` nor waived.
+/// R27: the check run reports a required check failed (`failure`, `timed_out`), by the one
+/// reading of a failed required check.
+fn run_reports_a_failure(input: &InputView) -> bool {
+    input
+        .run
+        .iter()
+        .flatten()
+        .any(|c| super::conditions::fails(*c))
+}
+
 fn merge_gate_pending(issue: &IssueView) -> bool {
     issue.state == IssueState::Step(IssueStep::Merge) && !issue.merge_gate_passed
 }

@@ -135,6 +135,40 @@ pub fn select(
     chosen
 }
 
+/// The rows of `rows`, the rows of the checks (I12, I16, I17, I20, I54), that the conclusions
+/// recorded at the recorded head of `issue` select in `source`, for a row that chains one of them
+/// (I15, I22, I26, I44): each with the input kind it is taken as, and the view of the input it
+/// reads. The conclusions recorded at the head are read as the run (decided by the maintainer on
+/// 2026-12-24), and `same_failure_at_limit` is the limit of R27 on the same check that the
+/// failures of that run reach, which the caller reads from the counts it holds (the state for
+/// `decide`; the model of the explorer folds it into its dimension of the attempts). Selected as a
+/// check run at that head, or as a chained row; each row once. The one selection of the row of the
+/// checks, which `decide` and the model step of the explorer call.
+#[must_use]
+pub fn checks_selection(
+    source: Source,
+    issue: &IssueView,
+    rows: &[TransitionId],
+    same_failure_at_limit: bool,
+) -> (InputView, Vec<(Selected, InputKind)>) {
+    let mut run = InputView::new(InputName::PullRequestChecksCompleted);
+    run.head = issue.recorded_head();
+    run.run.clone_from(&issue.checks);
+    run.same_failure_at_limit = same_failure_at_limit;
+    let mut found: Vec<(Selected, InputKind)> = Vec::new();
+    for on in [
+        InputKind::Input(InputName::PullRequestChecksCompleted),
+        InputKind::Chained,
+    ] {
+        for s in select(source, on, issue, &run) {
+            if rows.contains(&s.row.id) && !found.iter().any(|(f, _)| f.row.id == s.row.id) {
+                found.push((s, on));
+            }
+        }
+    }
+    (run, found)
+}
+
 /// The row of the outcome of a result that I52 takes: the row the result selects when it
 /// refutes nothing, or the failing row that I12 replaces at the limits of R27 (I52, "the guards
 /// of the row of its outcome"); none when the result selects no row without its refutations, and

@@ -1647,8 +1647,8 @@ fn a_rejection_at_merge_records_the_review_only_when_it_is_the_input() {
 
 #[test]
 fn a_failed_required_check_withdraws_the_gate_only_at_merge() {
-    // I20: a required check failed at the recorded head: `build`, `head_pending`;
-    // `gate_withdrawn` only at `merge`.
+    // I20: a required check failed at the recorded head, which the run reports (R27, decided by
+    // the maintainer on 2026-12-24): `build`, `head_pending`; `gate_withdrawn` only at `merge`.
     let run = InputKind::Input(InputName::PullRequestChecksCompleted);
     for (step, withdrawn) in [(IssueStep::Merge, true), (IssueStep::PullRequest, false)] {
         let found = step_after(
@@ -1656,8 +1656,9 @@ fn a_failed_required_check_withdraws_the_gate_only_at_merge() {
             run,
             |i, n| {
                 Dim::Heads.set(6 + 4 + 1, i, n);
-                // `success` and `failure`.
+                // `success` and `failure`, held and reported by the run.
                 Dim::Checks.set(6, i, n);
+                Dim::Run.set(7, i, n);
             },
             |_| {},
         );

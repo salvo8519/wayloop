@@ -511,7 +511,8 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         SelectorId::CheckRunAtThePullRequest | SelectorId::AtPullRequestWithoutDispatch => {
             &[Dim::Heads, Dim::Dispatch]
         }
-        SelectorId::NoFailureAtMerge => &[Dim::Heads, Dim::Checks],
+        SelectorId::NoFailureAtMerge => &[Dim::Heads, Dim::Checks, Dim::Run],
+        SelectorId::RunReportsAFailure => &[Dim::Run],
         SelectorId::ChecksUndecidedOrStepPending => {
             &[Dim::Heads, Dim::Checks, Dim::PassCompleted, Dim::CheckedOut]
         }

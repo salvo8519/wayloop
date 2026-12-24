@@ -123,7 +123,7 @@ fn seeds() -> Vec<Seed> {
         // At `verify` with a `file`, a `test` and a `command` item checked, so that a passing
         // verification confirms items (I10); with the checks `docs` and `rust`, each failed once,
         // so that a verification that omits one keeps its count and one that passes it resets it
-        // (R27; #505, decided by the orchestrator on 2026-12-23).
+        // (R27; #505, decided by the maintainer on 2026-12-22).
         Seed {
             ledger: counted_at_verify(),
             session: SESSION_A,
@@ -835,7 +835,7 @@ fn counters_grown(
 /// model step give on the checks the realised input reports, in order: `failures_reset` resets
 /// the checks reported `success`, `failures_counted` adds one to those reported otherwise, a check
 /// not reported keeps its count, and `attempts_reset` resets every count (R27; #505, decided by
-/// the orchestrator on 2026-12-23). The checks are read from the input itself, not from the
+/// the maintainer on 2026-12-22). The checks are read from the input itself, not from the
 /// verdict of the core, so that the reading of the core is compared with an independent one.
 fn counts_by_check(
     before: &super::super::model::Issue,
@@ -869,10 +869,10 @@ fn counts_by_check(
 /// The checks that the realised input reports for the counts of R27, each with whether it passed,
 /// read from the input itself, independently of the readings of the core: every check of a
 /// `verification_result`, passing when `success`; for a run of the required checks, a required
-/// check the run reports `success` passes, and one whose conclusion after the run (the one the
-/// run reports, unless `cancelled`, otherwise the one held) is `failure` or `timed_out` fails
-/// (R38); a check in neither is not reported. For another input, the failed checks of `checks`,
-/// which a chained row of the checks counts.
+/// check the run reports `success` passes and one it reports `failure` or `timed_out` fails
+/// (R27, R38); a check it does not report or reports `cancelled` is in neither. For another
+/// input, the conclusions recorded in `checks`, which a chained row of the checks reads as its
+/// run.
 fn reported_checks(before: &super::super::model::Issue, input: &Input) -> Vec<(ToolName, bool)> {
     use wayloop_schemas::event::EventPayload;
     use wayloop_schemas::event::kinds::CheckConclusion as K;
@@ -884,31 +884,27 @@ fn reported_checks(before: &super::super::model::Issue, input: &Input) -> Vec<(T
             .map(|run| (run.name.clone(), run.conclusion == K::Success))
             .collect();
     }
-    let Some(EventPayload::PullRequestChecksCompleted(run)) = &input.payload else {
-        // A row of the checks chained by another row (I22, I44) reads no run: its failing
-        // checks are those failed in `checks` (R38), none passes. The runs of the explorer
-        // report only required checks, so `checks` holds only those.
-        return before
+    // A run reports its own conclusions; a row of the checks chained by another row (I22, I44)
+    // reads the conclusions recorded at the head as its run (decided by the maintainer on
+    // 2026-12-24). The runs of the explorer report only required checks, so `checks` holds only
+    // those.
+    let conclusions: Vec<(ToolName, K)> = match &input.payload {
+        Some(EventPayload::PullRequestChecksCompleted(run)) => run
             .checks
+            .items()
             .iter()
-            .filter(|(_, c)| matches!(c, K::Failure | K::TimedOut))
-            .map(|(name, _)| (name.clone(), false))
-            .collect();
+            .map(|c| (c.name.clone(), c.conclusion))
+            .collect(),
+        _chained => before.checks.iter().map(|(n, c)| (n.clone(), *c)).collect(),
     };
-    let mut out = Vec::new();
-    for check in run.checks.items() {
-        let after = if check.conclusion == K::Cancelled {
-            before.checks.get(&check.name).copied()
-        } else {
-            Some(check.conclusion)
-        };
-        if check.conclusion == K::Success {
-            out.push((check.name.clone(), true));
-        } else if matches!(after, Some(K::Failure | K::TimedOut)) {
-            out.push((check.name.clone(), false));
-        }
-    }
-    out
+    conclusions
+        .into_iter()
+        .filter_map(|(name, c)| match c {
+            K::Success => Some((name, true)),
+            K::Failure | K::TimedOut => Some((name, false)),
+            K::Cancelled => None,
+        })
+        .collect()
 }
 
 /// Whether the model step dispatches `review`, which counts against the verification reserve.

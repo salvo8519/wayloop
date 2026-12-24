@@ -1856,6 +1856,7 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[
             Select::Is(Sel::CheckRunAtThePullRequest),
             Select::When(C::RequiredCheckFailed),
+            Select::Is(Sel::RunReportsAFailure),
             Select::Unless(C::VerifiedHeadUnpublished),
             Select::Not(Sel::AttemptLimitsReached),
         ],

@@ -1008,6 +1008,9 @@ fn chain_checks(
     at: &Timestamp,
     sink: &mut Sink,
 ) -> Result<(), Box<ErrorReport>> {
+    // The state after the events of the row so far, cloned once for the row it chains: the cost
+    // grows with the issues and the gates of the state, not with the input, and a row chains at
+    // most one row of the checks.
     let state = sink.state.clone();
     let Some(issue) = state.issues.get(&context.number) else {
         return Err(internal(
@@ -1015,20 +1018,11 @@ fn chain_checks(
         ));
     };
     let view = view_of(&state, context.number, issue);
-    let mut run = super::view::InputView::new(InputName::PullRequestChecksCompleted);
-    run.head = view.recorded_head();
     let source = Source::Issue(view.state);
-    let mut found: Vec<(super::selection::Selected, InputKind)> = Vec::new();
-    for on in [
-        InputKind::Input(InputName::PullRequestChecksCompleted),
-        InputKind::Chained,
-    ] {
-        for s in select(source, on, &view, &run) {
-            if rows.contains(&s.row.id) && !found.iter().any(|(f, _)| f.row.id == s.row.id) {
-                found.push((s, on));
-            }
-        }
-    }
+    let recorded = super::pull_request::recorded_run(issue);
+    let failing = super::pull_request::read_run(&state, &recorded).failing;
+    let at_limit = verification::same_failure_at_limit(&state, issue, &failing);
+    let (run, found) = super::selection::checks_selection(source, &view, rows, at_limit);
     let (chosen, on) = match found.as_slice() {
         [] => return Ok(()),
         [one] => *one,
@@ -1424,13 +1418,14 @@ fn attempt_failed(
 }
 
 /// The reading of the check run that the input carries at the recorded head (I20), for its
-/// `attempt_failed`; a row of the checks chained by another row (I22, I44) reads no run.
+/// `attempt_failed`; a row of the checks chained by another row (I22, I44) reads the conclusions
+/// recorded at the head as its run ([`recorded_run`](super::pull_request::recorded_run)).
 fn checks_run(context: &Context<'_>) -> super::pull_request::RunReading {
-    let runs = match &context.input.payload {
-        Some(EventPayload::PullRequestChecksCompleted(completed)) => completed.checks.items(),
-        _chained_or_other => &[],
-    };
-    super::pull_request::read_run(context.state, context.issue, runs)
+    if let Some(EventPayload::PullRequestChecksCompleted(completed)) = &context.input.payload {
+        return super::pull_request::read_run(context.state, completed.checks.items());
+    }
+    let recorded = super::pull_request::recorded_run(context.issue);
+    super::pull_request::read_run(context.state, &recorded)
 }
 
 /// The identifier of the first item that the result refutes, by number (R71, R92): the item that
@@ -1623,14 +1618,22 @@ fn single_rejection_error(
     // I44, R37: the result of `pull_request` names a head other than `verified_head`; the head
     // named in `found`, `verified_head` in `expected` (section Errors).
     if code == RESULT_HEAD_MISMATCH.code()
-        && let (Some(named), Some(verified)) = (
-            named_head(context.input),
-            context
-                .issue
-                .verified_head
-                .and_then(|h| context.issue.sha_of(h)),
-        )
+        && let Some(Body::PullRequest(result)) = context.input.result.as_ref().map(|r| &r.body)
     {
+        // The guard fails only against a verified head the issue met: a result of
+        // `pull_request` rejected while no verified head is recorded, or one whose commit the
+        // issue never met, is an incoherent state, never an error built by a guess.
+        let Some(verified) = context
+            .issue
+            .verified_head
+            .and_then(|h| context.issue.sha_of(h))
+        else {
+            return Err(internal(
+                "result_head_mismatch for a result of pull_request while the issue records no \
+                 verified head that it met: the state is incoherent.",
+            ));
+        };
+        let named = &result.head_sha;
         return Ok(RESULT_HEAD_MISMATCH
             .error(
                 "The result of pull_request names a head other than the head that verify \

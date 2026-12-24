@@ -97,11 +97,93 @@ fn ac1_i44_chains_i20_for_a_failed_required_check_recorded_at_the_verified_head(
     );
     let failed = payload(&events[2]);
     assert_eq!(failed["source"], "pull_request_checks");
+    // The conclusions recorded during the dispatch are read as the run of the chained row
+    // (decided by the maintainer on 2026-12-24): `rust` counts, `docs` resets.
     assert_eq!(failed["failing_checks"], json!(["rust"]));
-    assert_eq!(failed["passing_checks"], json!([]));
+    assert_eq!(failed["passing_checks"], json!(["docs"]));
     let i = issue(&ledger);
     assert_eq!(i.state(), IssueState::Step(IssueStep::Build));
     assert!(i.pull_request.as_ref().unwrap().head_pending);
+}
+
+/// [`pull_request_dispatched_limited`] at H1 with `rust` failed during the dispatch and its count
+/// `count`.
+fn failed_during_the_dispatch(limits: &[(LimitKey, u64)], count: u64) -> Ledger {
+    let mut ledger = pull_request_dispatched_limited(&['1'], '1', limits);
+    with_checks(
+        &mut ledger,
+        conclusions(&[(
+            "rust",
+            wayloop_schemas::event::kinds::CheckConclusion::Failure,
+        )]),
+    );
+    let i = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    i.failures
+        .insert(wayloop_schemas::value::ToolName::new("rust"), count);
+    ledger
+}
+
+#[test]
+fn ac74_i44_chains_i12_when_the_same_check_reaches_its_limit() {
+    // R27, review of #515 item 1: the row of the checks chained at the close reads the limit of
+    // R27 on the same check from the counts of the state: with `limits.same_failure` 2 and `rust`
+    // failed once, its failure recorded during the dispatch takes I12 in place of I20.
+    let mut ledger = failed_during_the_dispatch(&[(LimitKey::SameFailure, 2)], 1);
+    let input = result_at(&ledger, '1');
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        [
+            "step_completed",
+            "checkout_released",
+            "attempt_failed",
+            "gate_opened",
+            "issue_blocked"
+        ]
+    );
+    assert!(issue(&ledger).holds_reason(HoldReason::Question));
+}
+
+#[test]
+fn ac29_i44_chains_i12_at_the_attempt_limit() {
+    // R27: at `limits.attempts`, the failure recorded during the dispatch takes I12 at the close.
+    let mut ledger = failed_during_the_dispatch(&[(LimitKey::SameFailure, 5)], 0);
+    let limit = ledger
+        .state
+        .settings
+        .as_ref()
+        .unwrap()
+        .limits
+        .attempts
+        .get()
+        .get();
+    ledger.state.issues.get_mut(&number(ISSUE)).unwrap().attempt = limit;
+    let input = result_at(&ledger, '1');
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events)[2..],
+        ["attempt_failed", "gate_opened", "issue_blocked"]
+    );
+}
+
+#[test]
+fn r37_i44_a_mismatch_with_no_verified_head_is_an_incoherent_state() {
+    // Review of #515, item 4: `result_head_mismatch` is built against the verified head the
+    // issue met; with none recorded the state is incoherent, refused as an internal error that
+    // says so, and nothing is recorded.
+    let mut ledger = pull_request_dispatched(&['1'], '1');
+    ledger
+        .state
+        .issues
+        .get_mut(&number(ISSUE))
+        .unwrap()
+        .verified_head = None;
+    let decision = decide(&ledger.state, &result_at(&ledger, '1'), &at());
+    assert_eq!(decision.events, Vec::new());
+    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
+    assert_eq!(refusal["errors"][0]["code"], "internal_error");
+    let message = refusal["errors"][0]["message"].as_str().unwrap();
+    assert!(message.contains("incoherent"), "{message}");
 }
 
 #[test]
