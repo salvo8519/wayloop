@@ -252,7 +252,7 @@ fn every_kind() -> Vec<(&'static str, Value, Value)> {
         (
             "pull_request_opened",
             observed(9),
-            json!({"number": 31, "branch": "feat/12-x", "head_sha": A, "title": "feat(core): x"}),
+            json!({"number": 31, "branch": "feat/12-x", "head_sha": A, "title": "feat(core): x", "closing_issues": [12]}),
         ),
         (
             "pull_request_reopened",
@@ -456,7 +456,7 @@ fn cycle() -> Vec<(&'static str, Value, Value)> {
     script.push((
         "pull_request_opened",
         observed(102),
-        json!({"number": 31, "branch": "feat/12-x", "head_sha": A, "title": "feat(core): x"}),
+        json!({"number": 31, "branch": "feat/12-x", "head_sha": A, "title": "feat(core): x", "closing_issues": [12]}),
     ));
     script.push((
         "step_completed",

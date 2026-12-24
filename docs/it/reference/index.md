@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: acad3238929c
+source_hash: 0ea0af45a6c8
 ---
 # Riferimento
 
@@ -101,6 +101,12 @@ errore portati dagli eventi, e quelli delle guardie della macchina a stati, sono
 
 Un elemento di tipo task di `plan_observed` porta il suo `title`, obbligatorio, come lo dà il
 tracker: il motore ne deriva il branch del claim del task, mai dal claim.
+
+Un `pull_request_opened` porta `closing_issues`, obbligatorio: le issue che il suo corpo chiude
+con una parola chiave di chiusura, lette come `wayloop validate` legge i collegamenti di una pull
+request, ordinate per numero, ciascuna una volta, `[]` quando non ne chiude nessuna, e al più
+due: quando il corpo ne chiude più di una, le prime due nell'ordine del corpo, dove la lettura si
+ferma. Il corpo resta sul tracker.
 
 L'identificativo di una voce di una checklist è nel formato con nome `item-id`, `C` e un numero
 da 1 a 4294967295 senza zeri iniziali, e gli elenchi di identificativi sono ordinati per quel

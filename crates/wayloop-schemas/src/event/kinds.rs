@@ -268,6 +268,11 @@ impl Rules for RulingRecorded {
     }
 }
 
+/// The most issues that `closing_issues` of `pull_request_opened` holds: the reading of the
+/// links of SPEC-0001 R10 stops at the second distinct issue, which is enough to tell that the
+/// body closes more than one (Q1 of #515, decided by the maintainer on 2026-12-24).
+pub const CLOSING_ISSUES_MAX: usize = 2;
+
 /// `pull_request_opened`: the tracker reports a new pull request (SPEC-0003 R9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PullRequestOpened {
@@ -279,6 +284,14 @@ pub struct PullRequestOpened {
     pub head_sha: CommitSha,
     /// Its title.
     pub title: Text,
+    /// The issues its body closes with a closing keyword, read as SPEC-0001 R10 reads the links
+    /// of a body: sorted by number, each once, `[]` when it closes none, and, when it closes more
+    /// than one, the first two distinct in the order of the body, where the reading stops; the
+    /// body stays on the tracker, at `number`. The row I15 of SPEC-0002 reads it ((o) of T7a,
+    /// decided by the maintainer on 2026-12-23; its form, Q1 of #515, decided by the maintainer
+    /// on 2026-12-24).
+    #[schemars(length(max = CLOSING_ISSUES_MAX))]
+    pub closing_issues: SortedSet<IssueNumber>,
 }
 
 /// `pull_request_synchronized`: the head of a pull request changed (SPEC-0003 R9).

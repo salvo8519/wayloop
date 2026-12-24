@@ -37,7 +37,8 @@ fn issue(ledger: &Ledger) -> &super::super::super::model::Issue {
 /// A `pull_request_opened` of the pull request 32 at the head `c`.
 fn opened_at(id: &str, c: char) -> super::super::Input {
     let payload = serde_json::from_value(json!({"number": 32,
-        "branch": "feat/12-record-a-time-entry", "head_sha": sha(c), "title": "Record a time entry"}))
+        "branch": "feat/12-record-a-time-entry", "head_sha": sha(c), "title": "Record a time entry",
+        "closing_issues": [12]}))
     .unwrap();
     observation(
         InputName::PullRequestOpened,

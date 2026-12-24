@@ -8,6 +8,12 @@
 //! on 2026-11-28). The number is `[1-9][0-9]*` within the range of an issue number, as in a
 //! branch; any other number links nothing.
 //!
+//! [`closing`] reads, by the same rule, the issues a body closes: the keywords of [`CLOSING`]
+//! only. [`closing_issues`] gives them as the member `closing_issues` of `pull_request_opened`,
+//! which the tracker adapter writes from the body and the row I15 of SPEC-0002 reads ((o) of
+//! T7a, decided by the maintainer on 2026-12-23; one reader shared with R10, Q1 of #515, decided
+//! by the maintainer on 2026-12-24).
+//!
 //! [`errors`] checks that the body links exactly one issue, that the set, when it holds that
 //! issue, holds it as a planned task or a gate issue, and that the branch, when it names an
 //! issue, names the same one. The label [`NO_ISSUE`] waives the rule ([`waived`]).
@@ -17,6 +23,7 @@
 //! body and never with its square. The reading stops at the second issue, and no error copies
 //! the issues of the body.
 
+use wayloop_schemas::event::values::SortedSet;
 use wayloop_schemas::value::IssueNumber;
 
 use super::branch::{self, issue_number};
@@ -66,12 +73,47 @@ pub(crate) fn waived<'l>(mut labels: impl Iterator<Item = &'l str>) -> bool {
     labels.any(|label| label == NO_ISSUE)
 }
 
-/// The issues that `body` links.
+/// The issues that `body` links, with a keyword of [`CLOSING`] or [`REFERRING`].
 pub(crate) fn linked(body: &str) -> Linked {
+    read_links(body, &|head| {
+        CLOSING
+            .iter()
+            .chain(&REFERRING)
+            .any(|keyword| ends_with_word(head, keyword))
+    })
+}
+
+/// The issues that `body` closes, with a keyword of [`CLOSING`]: the reading of [`linked`] with
+/// the closing keywords only.
+pub(crate) fn closing(body: &str) -> Linked {
+    read_links(body, &|head| {
+        CLOSING.iter().any(|keyword| ends_with_word(head, keyword))
+    })
+}
+
+/// The member `closing_issues` of `pull_request_opened`: the issues that `body` closes, sorted
+/// by number, empty when it closes none, and, when it closes more than one, the first two
+/// distinct in the order of the body, where the reading stops; the body itself stays on the
+/// tracker, at the number of the pull request (SPEC-0002 I15; Q1 of #515, decided by the
+/// maintainer on 2026-12-24).
+#[must_use]
+pub fn closing_issues(body: &str) -> SortedSet<IssueNumber> {
+    let issues = match closing(body) {
+        Linked::None => Vec::new(),
+        Linked::One(one) => vec![one],
+        Linked::Several(one, other) => vec![one.min(other), one.max(other)],
+    };
+    // Sorted and distinct by construction: `Several` holds two distinct issues.
+    SortedSet::new(issues).unwrap_or_default()
+}
+
+/// The issues that `body` links with a keyword that `keyword` accepts at the end of the text
+/// before a `#`, up to the second distinct one.
+fn read_links(body: &str, keyword: &dyn Fn(&[u8]) -> bool) -> Linked {
     let bytes = body.as_bytes();
     let mut first = None;
     for (hash, _) in body.match_indices('#') {
-        let Some(issue) = link_at(bytes, hash) else {
+        let Some(issue) = link_at(bytes, hash, keyword) else {
             continue;
         };
         match first {
@@ -83,8 +125,9 @@ pub(crate) fn linked(body: &str) -> Linked {
     first.map_or(Linked::None, Linked::One)
 }
 
-/// The issue linked by the `#` at the byte `hash` of `bytes`, when a keyword comes before it.
-fn link_at(bytes: &[u8], hash: usize) -> Option<IssueNumber> {
+/// The issue linked by the `#` at the byte `hash` of `bytes`, when a keyword that `keyword`
+/// accepts comes before it.
+fn link_at(bytes: &[u8], hash: usize, keyword: &dyn Fn(&[u8]) -> bool) -> Option<IssueNumber> {
     let after = bytes.get(hash + 1..)?;
     let digits = after.iter().take_while(|b| b.is_ascii_digit()).count();
     if after.get(digits).is_some_and(|b| is_word(*b)) {
@@ -102,11 +145,7 @@ fn link_at(bytes: &[u8], hash: usize) -> Option<IssueNumber> {
     }
     let head = before.get(..before.len() - blanks)?;
     let head = head.strip_suffix(b":").unwrap_or(head);
-    CLOSING
-        .iter()
-        .chain(&REFERRING)
-        .any(|keyword| ends_with_word(head, keyword))
-        .then_some(issue)
+    keyword(head).then_some(issue)
 }
 
 /// Whether `head` ends with the word `keyword`, without regard to ASCII case.

@@ -99,6 +99,12 @@ that the events carry, and those of the guards of the state machine, are on
 An item of type task of `plan_observed` carries its `title`, required, as the tracker gives it:
 the engine derives the branch of the claim of the task from it, never from the claim.
 
+A `pull_request_opened` carries `closing_issues`, required: the issues its body closes with a
+closing keyword, read as `wayloop validate` reads the links of a pull request, sorted by number,
+each once, `[]` when it closes none, and at most two: when the body closes more than one, the
+first two in the order of the body, where the reading stops. The body itself stays on the
+tracker.
+
 The identifier of an item of a checklist is in the named format `item-id`, `C` and a number
 from 1 to 4294967295 without a leading zero, and lists of identifiers are ordered by that
 number, `C9` before `C10`. An item is `{id, phase, kind}` with the one target member of its

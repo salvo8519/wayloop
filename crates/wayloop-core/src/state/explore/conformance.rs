@@ -350,9 +350,10 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
         ledger.events.len(),
         head.as_str()
     );
-    // I39: a pull request opened at a head other than `verified_head`; one that the action says
-    // closes the issue is decided by I15 on a member of `pull_request_opened` that the third part
-    // of T7a adds ((o) of T7a), so it is not realised.
+    // I39: a pull request opened at a head other than `verified_head`, whose body closes no
+    // issue (`closing_issues` `[]`); one that the action says closes the issue is realised with
+    // I15, which reads `closing_issues` ((o) of T7a; Q1 of #515, decided by the maintainer on
+    // 2026-12-24), in the pull request 3b of #515.
     if view.input == InputName::PullRequestOpened {
         if view.closes_issue {
             return None;
@@ -360,7 +361,7 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
         let payload = EventPayload::PullRequestOpened(
             serde_json::from_value(
                 json!({"number": 32, "branch": "feat/12-record-a-time-entry",
-                "head_sha": head, "title": "Record a time entry"}),
+                "head_sha": head, "title": "Record a time entry", "closing_issues": []}),
             )
             .ok()?,
         );

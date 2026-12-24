@@ -5,7 +5,10 @@ use core::num::NonZeroU64;
 
 use wayloop_schemas::value::IssueNumber;
 
-use super::{At, CLOSING, Known, Linked, NO_ISSUE, REFERRING, errors, linked, waived};
+use super::{
+    At, CLOSING, Known, Linked, NO_ISSUE, REFERRING, closing, closing_issues, errors, linked,
+    waived,
+};
 use crate::artifacts::codes;
 use crate::naming::branch;
 use crate::{Pointer, Reason};
@@ -73,6 +76,26 @@ fn every_keyword_links_in_any_case_with_an_optional_colon() {
 /// test performs no I/O.
 const LINK_CASES: &str = include_str!("link_cases.json");
 
+/// The issues of the column `column` of a shared case, in the order of the body.
+fn column(case: &serde_json::Value, column: &str) -> Vec<IssueNumber> {
+    case[column]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| issue(n.as_u64().unwrap()))
+        .collect()
+}
+
+/// The reading that a list of at most two issues of the table stands for.
+fn reading(issues: &[IssueNumber]) -> Linked {
+    match issues[..] {
+        [] => Linked::None,
+        [one] => Linked::One(one),
+        [one, other] => Linked::Several(one, other),
+        _ => panic!("at most two issues: {issues:?}"),
+    }
+}
+
 #[test]
 fn each_shared_link_case_gives_the_issues_of_the_table() {
     let cases: serde_json::Value = serde_json::from_str(LINK_CASES).unwrap();
@@ -80,20 +103,29 @@ fn each_shared_link_case_gives_the_issues_of_the_table() {
     assert!(cases.len() > 30, "{}", cases.len());
     for case in cases {
         let body = case["body"].as_str().unwrap();
-        let issues: Vec<IssueNumber> = case["issues"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| issue(n.as_u64().unwrap()))
-            .collect();
-        let expected = match issues[..] {
-            [] => Linked::None,
-            [one] => Linked::One(one),
-            [one, other] => Linked::Several(one, other),
-            _ => panic!("at most two issues: {case}"),
-        };
-        assert_eq!(linked(body), expected, "{body:?}");
+        assert_eq!(linked(body), reading(&column(case, "issues")), "{body:?}");
+        // The closing keywords only (SPEC-0002 I15; Q2 of #515, decided by the orchestrator on
+        // 2026-12-24), and the member `closing_issues` of `pull_request_opened`, sorted by
+        // number (Q1 of #515, decided by the maintainer on 2026-12-24).
+        let mut closes = column(case, "closes");
+        assert_eq!(closing(body), reading(&closes), "{body:?}");
+        closes.sort_unstable();
+        assert_eq!(closing_issues(body).items(), closes, "{body:?}");
     }
+}
+
+#[test]
+fn a_referring_keyword_closes_nothing() {
+    for keyword in REFERRING {
+        assert_eq!(closing(&format!("{keyword} #12")), Linked::None);
+    }
+    for keyword in CLOSING {
+        assert_eq!(closing(&format!("{keyword} #12")), one(12), "{keyword}");
+    }
+    assert_eq!(closing("Refs #12\nCloses #13"), one(13));
+    // Two issues are kept sorted by number, whatever the order of the body.
+    let two = closing_issues("Closes #10\nCloses #9\nCloses #8");
+    assert_eq!(two.items(), [issue(9), issue(10)]);
 }
 
 #[test]

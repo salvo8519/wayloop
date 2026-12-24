@@ -282,12 +282,16 @@ LINK_CASES: list[dict[str, Any]] = json.loads(
 def test_each_shared_link_case_gives_the_issues_of_the_engine(case: dict[str, Any]) -> None:
     # The same table is read by crates/wayloop-core/src/naming/pull_request/tests.rs, which
     # keeps the first two distinct issues in the order of the body; the script gives a set.
-    issues = conventions.linked_issues(case["body"])
-    expected = case["issues"]
-    if len(expected) < 2:
-        assert issues == set(expected)
-    else:
-        assert set(expected) <= issues
+    for found, expected in [
+        (conventions.linked_issues(case["body"]), case["issues"]),
+        # The closing keywords only: the issues that `closing_issues` of `pull_request_opened`
+        # holds (SPEC-0002 I15; Q2 of #515, decided by the orchestrator on 2026-12-24).
+        (conventions.closed_issues(case["body"]), case["closes"]),
+    ]:
+        if len(expected) < 2:
+            assert found == set(expected)
+        else:
+            assert set(expected) <= found
 
 
 def test_the_white_space_of_the_script_is_that_of_rust() -> None:
