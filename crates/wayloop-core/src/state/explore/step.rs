@@ -249,6 +249,9 @@ pub(crate) enum Defect {
     /// The end of the lease of a session ends the session and leaves its checkout held, as if
     /// S6 chained no I31 (invariant 6; task T16b).
     LeaseKeepsCheckout,
+    /// The engine withdraws a resolved gate that is no approved merge gate, a rejected gate or
+    /// an answered question, which no row of the table takes (E1; review of #515).
+    WithdrawsRejectedGate,
 }
 
 /// Whether the defect [`Defect::WaivesFloor`] or [`Defect::WaivesMergeInFloor`] takes G7 for
@@ -266,7 +269,8 @@ fn waives_the_floor(defect: Defect, source: Source, on: InputKind, input: &Input
         | Defect::NothingPushed
         | Defect::Unrecorded
         | Defect::SilentAnswer
-        | Defect::LeaseKeepsCheckout => return false,
+        | Defect::LeaseKeepsCheckout
+        | Defect::WithdrawsRejectedGate => return false,
     };
     source == Source::Gate(GatePhase::None)
         && on == InputKind::ApprovalState
@@ -322,7 +326,8 @@ pub(crate) fn step_planted(
         | Defect::WaivesMergeInFloor
         | Defect::Unrecorded
         | Defect::SilentAnswer
-        | Defect::LeaseKeepsCheckout => false,
+        | Defect::LeaseKeepsCheckout
+        | Defect::WithdrawsRejectedGate => false,
     };
     if planted_merge {
         chosen = only(TransitionId::I16);
@@ -869,6 +874,21 @@ impl Run {
             }
             Effect::VerifiedHeadSet => v.verified_head = input.head,
             Effect::VerifiedHeadCleared => v.verified_head = None,
+            Effect::MergeGateOpened => {
+                v.merge_gate_opened = true;
+                v.merge_gate_passed = false;
+                v.merge_gate_waived = false;
+            }
+            Effect::MergeGateWaived => {
+                v.merge_gate_opened = false;
+                v.merge_gate_passed = true;
+                v.merge_gate_waived = true;
+            }
+            Effect::MergeGateCleared => {
+                v.merge_gate_opened = false;
+                v.merge_gate_passed = false;
+                v.merge_gate_waived = false;
+            }
             Effect::PullRequestClosedKept => {
                 if let Some(pull_request) = v.pull_request.take() {
                     v.closed_pull_request = Some(ClosedPullRequest {

@@ -26,8 +26,8 @@ use wayloop_schemas::event::kinds::{
 };
 use wayloop_schemas::event::machine::{
     ArtifactStatusChanged, AttemptFailed, ExecutorError, FailureCause, FailureSource, GateOpened,
-    HoldRemoved, InputName, IssueBlocked, IssueUnblocked, Question, StepCompleted, StepFailed,
-    StepOutcome, StepRetried, StepStarted,
+    GateWithdrawn, HoldRemoved, InputName, IssueBlocked, IssueUnblocked, Question, StepCompleted,
+    StepFailed, StepOutcome, StepRetried, StepStarted, WithdrawalReason,
 };
 use wayloop_schemas::event::values::{Attempts, Lens, Retries, RetryNumber, SortedSet, StoredFile};
 use wayloop_schemas::event::{Actor, Cause, Event, EventKind, EventPayload, Payload};
@@ -85,6 +85,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I21,
     TransitionId::I22,
     TransitionId::I23,
+    TransitionId::I25,
     TransitionId::I27,
     TransitionId::I28,
     TransitionId::I29,
@@ -99,24 +100,13 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I52,
 ];
 
-/// The rows of [`BUILT`] that `decide` does not build yet from `merge`: I20, I22 and I39, whose
-/// `gate_withdrawn` at `merge` withdraws the pending or the approved merge gate, which needs the
-/// reference of the approved gate in the state and in the model of the explorer ((p) of T7a,
-/// decided by the maintainer on 2026-12-23).
-pub const AWAITING_AT_MERGE: &[TransitionId] =
-    &[TransitionId::I20, TransitionId::I22, TransitionId::I39];
-
-/// Whether `decide` builds the row `id`, taken from `source` for an input whose failing row, for
-/// I12, is `failing`: the row is in [`BUILT`], and so is the failing row that I12 replaces, whose
-/// events up to `attempt_failed` I12 records; the row taken is not one of [`AWAITING_AT_MERGE`]
-/// at `merge`.
+/// Whether `decide` builds the row `id` for an input whose failing row, for I12, is `failing`:
+/// the row is in [`BUILT`], and so is the failing row that I12 replaces, whose events up to
+/// `attempt_failed` I12 records.
 #[must_use]
-pub fn is_built(id: TransitionId, failing: Option<&Transition>, source: Source) -> bool {
+pub fn is_built(id: TransitionId, failing: Option<&Transition>) -> bool {
     let taken = failing.map_or(id, |f| f.id);
-    let at_merge = source == Source::Issue(IssueState::Step(IssueStep::Merge));
-    BUILT.contains(&id)
-        && BUILT.contains(&taken)
-        && !(at_merge && AWAITING_AT_MERGE.contains(&taken))
+    BUILT.contains(&id) && BUILT.contains(&taken)
 }
 
 /// The steps whose `step_started` names a verifier (the contract of `step_started`; R49, R81);
@@ -379,7 +369,7 @@ fn decided(
         return Err(waiting);
     }
     match found {
-        Outcome::Row(id) if is_built(id, context.failing, context.source) => {
+        Outcome::Row(id) if is_built(id, context.failing) => {
             let taken = at_the_limits(&mut context, row_of(id)?)?;
             build(&context, taken, context.on, &[], at).map(Decision::accepted)
         }
@@ -1042,7 +1032,7 @@ fn chain_checks(
             ));
         }
     };
-    if !is_built(chosen.row.id, chosen.failing, source) {
+    if !is_built(chosen.row.id, chosen.failing) {
         return Err(internal(&format!(
             "The row {} that the checks select is decided by a later task of SPEC-0002 and is \
              not built yet.",
@@ -1136,9 +1126,12 @@ fn event_of(
             return Err(internal("A release selected with no checkout."));
         };
         // R35: the close of the dispatch of `pull_request` releases the checkout while the
-        // issue waits for its checks (I44); a hold releases it otherwise (R88, I4).
+        // issue waits for its checks (I44); the close of the pull request releases it (R36,
+        // I25); a hold releases it otherwise (R88, I4).
         let reason = if taken.id == TransitionId::I44 {
             ReleaseReason::AwaitingChecks
+        } else if taken.id == TransitionId::I25 {
+            ReleaseReason::PullRequestClosed
         } else {
             ReleaseReason::Held
         };
@@ -1174,11 +1167,55 @@ fn event_of(
         let opened = gate_opened(context, taken)?;
         return Ok(vec![draft(context, &engine_actor(), at, &opened)]);
     }
+    if *kind == GateWithdrawn::KIND
+        && let Some(withdrawn) = merge_gate_withdrawn(context, taken.id)?
+    {
+        return Ok(vec![draft(context, &engine_actor(), at, &withdrawn)]);
+    }
     Err(internal(&format!(
         "The event {} of the row {} is built by a later task.",
         kind.id(),
         taken.id.id()
     )))
+}
+
+/// The reason with which a row withdraws the merge gate of its issue (R16, G5): a failed required
+/// check (I20), a new head (I22, I39) or the close of the pull request (I25, R36); none for a row
+/// that withdraws another gate, or the merge gate for another reason, which its task builds.
+fn merge_withdrawal(id: TransitionId) -> Option<WithdrawalReason> {
+    if id == TransitionId::I20 {
+        Some(WithdrawalReason::ChecksFailed)
+    } else if id == TransitionId::I22 || id == TransitionId::I39 {
+        Some(WithdrawalReason::HeadChanged)
+    } else if id == TransitionId::I25 {
+        Some(WithdrawalReason::PullRequestClosed)
+    } else {
+        None
+    }
+}
+
+/// `gate_withdrawn` of the merge gate of the issue by the row `id`, whose clause
+/// `merge_gate_to_withdraw` holds: the opened gate, pending or approved, that the state keeps,
+/// with the reason of the row ((p) of T7a, decided by the maintainer on 2026-12-23). None for a
+/// row of another withdrawal; an internal error when the state keeps no opened merge gate, which
+/// the clause excludes.
+fn merge_gate_withdrawn(
+    context: &Context<'_>,
+    id: TransitionId,
+) -> Result<Option<GateWithdrawn>, Box<ErrorReport>> {
+    let Some(reason) = merge_withdrawal(id) else {
+        return Ok(None);
+    };
+    let Some(gate) = context.issue.merge_gate.opened() else {
+        return Err(internal(&format!(
+            "The row {} withdraws a merge gate that the state does not keep opened.",
+            id.id()
+        )));
+    };
+    Ok(Some(GateWithdrawn {
+        gate: gate.clone(),
+        reason,
+    }))
 }
 
 /// R31 (#48, decided by the maintainer on 2026-12-19): one `hold_removed` for each hold that the

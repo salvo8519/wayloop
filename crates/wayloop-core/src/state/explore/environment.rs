@@ -312,7 +312,8 @@ fn people(world: &World, out: &mut Vec<Action>) {
             covered_by_reserve(v.step(), v.state, v.counters.review_reserve_at_limit);
         out.push(observed(request));
     }
-    if v.state == IssueState::Step(IssueStep::Merge) && !v.merge_gate_passed {
+    if v.state == IssueState::Step(IssueStep::Merge) && v.merge_gate_opened && !v.merge_gate_passed
+    {
         for approver in [true, false] {
             let mut approval = input(world, InputName::Approval);
             approval.decision_approve = true;

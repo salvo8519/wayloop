@@ -5,8 +5,8 @@
 //! `dispatch_stale`), R31 (the hold `pull_request_closed` removed with `hold_removed` and
 //! `issue_unblocked`), and the first of the two gaps of `apply` found in T7a: a new head other than
 //! `verified_head` returns the issue to `verify` also while `verified_head` is not in `heads`. The
-//! second, at `merge` under a waived merge gate, is tested on `apply` (`apply/tests.rs`), since
-//! I22 and I39 at `merge` wait for (p).
+//! second, at `merge` under a waived merge gate, is tested on `apply` (`apply/tests.rs`) and here
+//! with I22 and I39 at `merge`, which withdraw a pending or an approved merge gate ((p) of T7a).
 
 use std::collections::BTreeMap;
 
@@ -17,13 +17,13 @@ use wayloop_schemas::event::kinds::CheckConclusion;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{HoldReason, IssueState};
 
-use super::super::super::model::{ClosedPullRequest, Hold};
+use super::super::super::model::{ClosedPullRequest, Hold, MergeGate};
 use super::super::super::results::Body;
 use super::super::super::transitions::TransitionId;
 use super::super::decide;
 use super::pull_request::{
-    conclusions, head, observation, pull_request_dispatched, synchronized, verified_at,
-    with_pull_request,
+    GateAt, closed_at, conclusions, head, merge_gate_at, merge_gate_ref, observation,
+    pull_request_dispatched, synchronized, verified_at, with_pull_request,
 };
 use super::reports::sha;
 use super::steps::{call, result_of};
@@ -196,18 +196,128 @@ fn r31_i39_a_new_pull_request_removes_the_hold_of_the_closed_one() {
 }
 
 #[test]
-fn p_i22_and_i39_at_merge_wait_for_the_reference_of_the_approved_merge_gate() {
-    // (p), decided by the maintainer on 2026-12-23: at `merge` a new head withdraws the approved
-    // merge gate; until that part is built, I22 and I39 at `merge` are refused as internal errors
-    // naming the row, and nothing is recorded.
-    for (c, row) in [('1', "I22"), ('2', "I39")] {
-        let mut ledger = with_pull_request(IssueStep::Merge, &['0']);
+fn p_a_new_head_at_merge_withdraws_a_pending_or_an_approved_merge_gate() {
+    // (p) of T7a (decided by the maintainer on 2026-12-23), R37: at `merge` a new head other than
+    // `verified_head` (I39) returns the issue to `verify`, and one at `verified_head` (I22, the
+    // safety net of a recorded head other than `verified_head`) to `pull_request`; each records
+    // `gate_withdrawn` (`head_changed`) for an opened gate, and none under a waiver. The merge
+    // gate is cleared in every case.
+    for gate in [GateAt::Pending, GateAt::Approved, GateAt::Waived] {
+        for (c, row, to) in [
+            ('1', TransitionId::I22, IssueStep::PullRequest),
+            ('2', TransitionId::I39, IssueStep::Verify),
+        ] {
+            let mut ledger = with_pull_request(IssueStep::Merge, &['0']);
+            verified_at(&mut ledger, '1');
+            merge_gate_at(&mut ledger.state, gate);
+            let input = synchronized("sync", c, '0');
+            assert_eq!(selected(&ledger, &input), [row], "{gate:?}");
+            let events = accepted(&mut ledger, &input);
+            let withdrawn = gate != GateAt::Waived;
+            let expected: &[&str] = if withdrawn {
+                &["pull_request_synchronized", "gate_withdrawn"]
+            } else {
+                &["pull_request_synchronized"]
+            };
+            assert_eq!(kinds(&events), expected, "{gate:?} {row:?}");
+            if withdrawn {
+                assert_eq!(payload(&events[1])["reason"], "head_changed");
+                assert_eq!(
+                    payload(&events[1])["gate"],
+                    serde_json::to_value(merge_gate_ref()).unwrap()
+                );
+            }
+            let i = issue(&ledger);
+            assert_eq!(i.state(), IssueState::Step(to), "{gate:?} {row:?}");
+            assert_eq!(i.merge_gate, MergeGate::None, "{gate:?} {row:?}");
+        }
+    }
+}
+
+#[test]
+fn r36_a_closed_pull_request_withdraws_a_pending_or_an_approved_merge_gate() {
+    // R16, R36, I25 (reading confirmed by the orchestrator on 2026-12-24): the pull request
+    // cleared and kept, `gate_withdrawn` (`pull_request_closed`) for a pending or an approved
+    // merge gate, named by its reference, none under a waiver, the hold `pull_request_closed`;
+    // the issue stays at `merge`, its opened gate cleared and a waived gate kept until the issue
+    // leaves `merge`.
+    for gate in [GateAt::Pending, GateAt::Approved, GateAt::Waived] {
+        let mut ledger = with_pull_request(IssueStep::Merge, &['1']);
         verified_at(&mut ledger, '1');
-        let input = synchronized("sync", c, '0');
-        let decision = decide(&ledger.state, &input, &at());
-        assert_eq!(decision.events, Vec::new(), "{row}");
-        let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
-        let message = refusal["errors"][0]["message"].as_str().unwrap();
-        assert!(message.contains(row), "{row}: {message}");
+        merge_gate_at(&mut ledger.state, gate);
+        let input = closed_at("closed", '1');
+        assert_eq!(selected(&ledger, &input), [TransitionId::I25], "{gate:?}");
+        let events = accepted(&mut ledger, &input);
+        let withdrawn = gate != GateAt::Waived;
+        let mut expected = vec!["pull_request_closed"];
+        if withdrawn {
+            expected.push("gate_withdrawn");
+        }
+        // At `merge` the issue holds no checkout, released by I44 (R35).
+        expected.push("issue_blocked");
+        assert_eq!(kinds(&events), expected, "{gate:?}");
+        if withdrawn {
+            assert_eq!(payload(&events[1])["reason"], "pull_request_closed");
+            assert_eq!(
+                payload(&events[1])["gate"],
+                serde_json::to_value(merge_gate_ref()).unwrap()
+            );
+        }
+        let i = issue(&ledger);
+        assert_eq!(i.state(), IssueState::Step(IssueStep::Merge), "{gate:?}");
+        assert!(i.pull_request.is_none() && i.closed_pull_request.is_some());
+        assert!(i.holds.contains_key(&(HoldReason::PullRequestClosed, None)));
+        let kept = if withdrawn {
+            MergeGate::None
+        } else {
+            MergeGate::Waived
+        };
+        assert_eq!(i.merge_gate, kept, "{gate:?}");
+    }
+}
+
+#[test]
+fn r36_a_closed_pull_request_releases_the_checkout_with_its_reason() {
+    // I25 at `build`, checked out: the pull request kept, the checkout released with the reason
+    // `pull_request_closed`, the hold; no merge gate to withdraw.
+    let mut ledger = with_pull_request(IssueStep::Build, &['1']);
+    assert!(issue(&ledger).stage.checkout().is_some());
+    let input = closed_at("closed", '1');
+    assert_eq!(selected(&ledger, &input), [TransitionId::I25]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        ["pull_request_closed", "checkout_released", "issue_blocked"]
+    );
+    assert_eq!(payload(&events[1])["reason"], "pull_request_closed");
+    assert_eq!(payload(&events[2])["reason"], "pull_request_closed");
+    let i = issue(&ledger);
+    assert_eq!(i.state(), IssueState::Step(IssueStep::Build));
+    assert!(i.stage.checkout().is_none());
+}
+
+#[test]
+fn r36_a_new_pull_request_after_a_close_at_merge_withdraws_no_gate_again() {
+    // I25 then I39 at `merge` (review of #515, item 1): the close withdraws the pending or the
+    // approved merge gate and leaves the issue at `merge` with no gate; a pull request opened at
+    // another head then returns the issue to `verify`, removes the hold with the closed pull
+    // request and withdraws nothing, since no gate is opened.
+    for gate in [GateAt::Pending, GateAt::Approved] {
+        let mut ledger = with_pull_request(IssueStep::Merge, &['1']);
+        verified_at(&mut ledger, '1');
+        merge_gate_at(&mut ledger.state, gate);
+        let _closed = accepted(&mut ledger, &closed_at("closed", '1'));
+        assert_eq!(issue(&ledger).merge_gate, MergeGate::None, "{gate:?}");
+        let input = opened_at("opened:2", '2');
+        assert_eq!(selected(&ledger, &input), [TransitionId::I39], "{gate:?}");
+        let events = accepted(&mut ledger, &input);
+        assert_eq!(
+            kinds(&events),
+            ["pull_request_opened", "hold_removed", "issue_unblocked"],
+            "{gate:?}"
+        );
+        let i = issue(&ledger);
+        assert_eq!(i.state(), IssueState::Step(IssueStep::Verify), "{gate:?}");
+        assert_eq!(i.merge_gate, MergeGate::None, "{gate:?}");
     }
 }

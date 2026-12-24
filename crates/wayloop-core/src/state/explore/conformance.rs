@@ -34,6 +34,7 @@ use wayloop_schemas::value::{ActorId, IssueNumber, ToolName};
 
 use super::super::apply::apply;
 use super::super::config::LimitKey;
+use super::super::decide::tests::pull_request::{GateAt, merge_gate_at};
 use super::super::decide::tests::refutations::{CHECKER, review_with_c1, with_c1};
 use super::super::decide::tests::reports::at_step;
 use super::super::decide::tests::steps::at_review;
@@ -308,6 +309,10 @@ fn realise_one(ledger: &mut Ledger, session: &str, action: &Action) -> Option<In
             Some(command(ledger, *name, session, request))
         }
         InputClass::Command | InputClass::Result => None,
+        // The approval of the merge gate, which the environment offers at `merge` only, is by a
+        // recorded approver, which the tracker of a recorded observation is not: its rows (G2,
+        // G3, I19) are built by T7b, which realises it.
+        InputClass::Observation if *name == InputName::Approval => None,
         InputClass::Observation => Some(recorded_observation(*name)),
     }
 }
@@ -324,6 +329,20 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
     use serde_json::json;
     use wayloop_schemas::event::EventPayload;
     let issue = ledger.state.issues.get(&number(ISSUE))?;
+    // I25: the close of the recorded pull request, at its recorded head, which the model does
+    // not name as a head of the input.
+    if view.input == InputName::PullRequestClosed {
+        let pr = issue.pull_request.as_ref()?;
+        let recorded = commit_of(issue, pr.head)?;
+        let payload = EventPayload::PullRequestClosed(
+            serde_json::from_value(json!({"number": pr.number,
+                "branch": "feat/12-record-a-time-entry", "head_sha": recorded,
+                "closed_at": "2027-01-15T17:41:00Z", "occurrence": 1}))
+            .ok()?,
+        );
+        let id = format!("observation:closed:{}", ledger.events.len());
+        return Some(observation(view.input, &id, payload));
+    }
     let head = commit_of(issue, view.head?)?;
     let id = format!(
         "observation:{}:{}:{}",
@@ -374,7 +393,12 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
                 "suite": "ci", "checks": checks}))
             .ok()?,
         )
-    } else if view.input == InputName::PullRequestReviewSubmitted && view.changes_requested {
+    } else if view.input == InputName::PullRequestReviewSubmitted
+        && view.changes_requested
+        // At `merge` the review is I19, whose guard reads the reviewer as a recorded approver,
+        // which T7b realises with the approvals of the merge gate.
+        && issue.state() != wayloop_schemas::state::IssueState::Step(IssueStep::Merge)
+    {
         EventPayload::PullRequestReviewSubmitted(
             serde_json::from_value(json!({"number": pr.number, "head_sha": head,
                 "reviewer": "maintainer", "state": "changes_requested"}))
@@ -1079,7 +1103,7 @@ fn check(
     };
     match found {
         Outcome::Row(_) | Outcome::Rejected { .. }
-            if taken.is_some_and(|(id, _)| is_built(id, failing, source)) =>
+            if taken.is_some_and(|(id, _)| is_built(id, failing)) =>
         {
             let (id, kind) = taken?;
             let Some(model) = step(source, kind, &view, &realised) else {
@@ -1189,9 +1213,10 @@ fn check_no_row(
 /// taken is built too, the shared move of I39 apart, which is the step of `apply` after every
 /// event (I22, I44).
 fn chains_a_row_not_built(model: &super::step::Step) -> bool {
-    model.applied.iter().any(|a| {
-        a.by.is_some() && a.row.id != TransitionId::I39 && !is_built(a.row.id, None, a.before)
-    })
+    model
+        .applied
+        .iter()
+        .any(|a| a.by.is_some() && a.row.id != TransitionId::I39 && !is_built(a.row.id, None))
 }
 
 /// The check of a command that the table refuses: `decide` refuses it with the codes of the
@@ -1320,7 +1345,9 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // check at `pull_request` below and at the limits of R27 (T7a, second part): 119 states and
     // 3,008 inputs more; the result of `pull_request` (I44) and the row of the checks it chains:
     // 23 states and 709 inputs more; a new head and a pull request opened at `pull_request`
-    // (I22, I39, T7a part 2b): 106 states and 3,371 inputs more.
+    // (I22, I39, T7a part 2b): 106 states and 3,371 inputs more; the close of the pull request
+    // (I25, with R16 and R36): 149 states, 1,816 inputs and 298 refusals more, the commands
+    // refused while the hold `pull_request_closed` holds.
     assert_eq!(
         (
             report.states,
@@ -1328,7 +1355,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored
         ),
-        (675, 18_057, 926, 598)
+        (824, 19_873, 1_224, 598)
     );
 }
 
@@ -1629,6 +1656,70 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     );
 }
 
+#[test]
+fn the_conformance_of_the_rows_at_merge_fails_on_a_planted_defect() {
+    // (p) of T7a: at `merge` a failed required check (I20), a new head (I39) and the close of
+    // the pull request (I25; R16 and R36, reading confirmed by the orchestrator on 2026-12-24)
+    // withdraw the pending or the approved merge gate, which the model records as
+    // `gate_withdrawn` under the clause `merge_gate_to_withdraw`; a waived gate records none.
+    // I22 at `merge` is reached by no world (the recorded head is `verified_head` there) and is
+    // covered by its hand cases.
+    let failures = |decider: Decider| -> Vec<String> {
+        let mut out = Breadth::default();
+        for configuration in super::search::Configuration::all() {
+            let base = base(&configuration);
+            let mut seen = BTreeSet::new();
+            if let Some(world) = merge_world(configuration) {
+                search_from(decider, &base, world, 1, &mut seen, &mut out);
+            }
+        }
+        out.report.failures
+    };
+    let failing = |decider: Decider| -> BTreeSet<String> {
+        failures(decider)
+            .iter()
+            .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(failures(decide), Vec::<String>::new());
+    let dropped = failing(drops_gate_withdrawn);
+    for row in ["I20", "I25", "I39"] {
+        assert!(dropped.contains(row), "{row}: {dropped:?}");
+    }
+    let waived = failing(withdraws_a_waived_gate);
+    for row in ["I20", "I25", "I39"] {
+        assert!(waived.contains(row), "{row}: {waived:?}");
+    }
+}
+
+/// `decide` with a planted defect: no merge gate is withdrawn.
+fn drops_gate_withdrawn(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    decision.events.retain(|e| e.kind.id() != "gate_withdrawn");
+    decision
+}
+
+/// `decide` with a planted defect: a waived merge gate is taken as approved, so that its return
+/// from `merge` withdraws a gate it never opened.
+fn withdraws_a_waived_gate(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    use super::super::model::MergeGate;
+    let mut state = state.clone();
+    if let Some(issue) = state.issues.get_mut(&number(ISSUE))
+        && issue.merge_gate == MergeGate::Waived
+    {
+        merge_gate_at(&mut state, GateAt::Approved);
+    }
+    decide(&state, input, at)
+}
+
 /// `decide` with a planted defect: the checklist events of a result are not recorded.
 fn drops_the_checklist_events(
     state: &State,
@@ -1720,7 +1811,7 @@ fn base(configuration: &super::search::Configuration) -> Ledger {
 /// The state of `base` with the issue in the facts of `world` that the built rows read, set
 /// field by field; the plan, the policy and the sessions of `base` unchanged.
 fn realise_world(base: &Ledger, world: &World) -> Ledger {
-    use super::super::model::{ChangedPaths, Checkout, Checks, Dispatch, Hold, MergeGate};
+    use super::super::model::{ChangedPaths, Checkout, Checks, Dispatch, Hold};
     use super::super::rules::Cycle;
     let v = &world.model;
     let mut ledger = Ledger {
@@ -1812,13 +1903,27 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
         });
     }
     issue.pull_request_pass_completed = v.pull_request_pass_completed;
-    if v.merge_gate_passed {
-        issue.merge_gate = MergeGate::Passed;
-    }
+    realise_merge_gate(&mut ledger.state, v);
     if v.no_coverage_unit {
         ledger.state.plan.units.clear();
     }
     ledger
+}
+
+/// The merge gate of the world, by the one realisation of the tests ([`merge_gate_at`]), as the
+/// view holds it: waived, opened and approved, opened and pending, or no gate, as before `merge`
+/// and after a withdrawal at `merge` (I25; review of #515).
+fn realise_merge_gate(state: &mut State, v: &IssueView) {
+    let gate = if v.merge_gate_waived {
+        GateAt::Waived
+    } else if v.merge_gate_opened && v.merge_gate_passed {
+        GateAt::Approved
+    } else if v.merge_gate_opened {
+        GateAt::Pending
+    } else {
+        return;
+    };
+    merge_gate_at(state, gate);
 }
 
 /// The agent of the dispatch of the world, met by the state as `step_started` meets it, and the
@@ -1938,11 +2043,12 @@ fn breadth(depth: u32, later_depth: u32) -> Breadth {
         seeds.extend(
             pull_request_worlds(configuration)
                 .into_iter()
+                .chain(merge_world(configuration))
                 .map(|w| (w, PULL_REQUEST_DEPTH)),
         );
         for (seed, depth) in seeds {
             if seen.insert(seed.clone()) {
-                search_from(&base, seed, depth, &mut seen, &mut out);
+                search_from(decide, &base, seed, depth, &mut seen, &mut out);
             }
         }
     }
@@ -1955,9 +2061,10 @@ fn breadth(depth: u32, later_depth: u32) -> Breadth {
 const LATER_STEPS: [IssueStep; 2] = [IssueStep::Verify, IssueStep::Review];
 
 /// The worlds of `configuration` at each of [`LATER_STEPS`], as the explorer reaches them: checked
-/// out, no dispatch, `verify` passed at H1 when past it, pushed, with the changed paths observed and reported
-/// there, and the declared items checked by the agent of the explorer at the step that checks
-/// their phase, those that `verify` confirms confirmed once the issue is past `verify`.
+/// out, no dispatch, `verify` passed at H1 when past it, pushed, with the changed paths observed
+/// and reported there, and the declared items checked by the agent of the explorer at the step
+/// that checks their phase, those that `verify` confirms confirmed once the issue is past
+/// `verify`.
 fn later_seeds(configuration: super::search::Configuration) -> Vec<World> {
     use super::super::checklist::confirmation;
     use super::super::view::ItemState;
@@ -2032,9 +2139,40 @@ fn pull_request_worlds(configuration: super::search::Configuration) -> Vec<World
     ]
 }
 
+/// The world of `configuration` at `merge` (T7a, (p), decided by the maintainer on 2026-12-23),
+/// as I16 or I17 leave it from the world at `pull_request` of [`pull_request_worlds`]: the
+/// `pull_request` step completed, not checked out, every required check `success` at H1, every
+/// item confirmed, and the merge gate pending when its class is kept, or waived (R60, R66, R78);
+/// an approval of the pending gate reaches the approved one within the depth.
+fn merge_world(configuration: super::search::Configuration) -> Option<World> {
+    use super::super::view::ItemState;
+    let mut world = pull_request_worlds(configuration).into_iter().next()?;
+    let v = &mut world.model;
+    v.state = wayloop_schemas::state::IssueState::Step(IssueStep::Merge);
+    v.checked_out = false;
+    v.pull_request_pass_completed = true;
+    v.checks.fill(Some(
+        wayloop_schemas::event::kinds::CheckConclusion::Success,
+    ));
+    for item in &mut v.items {
+        item.state = ItemState::Confirmed;
+    }
+    let input = super::model::base_input(
+        InputName::PullRequestChecksCompleted,
+        super::super::transitions::Source::Issue(v.state),
+        v,
+    );
+    let waived = !super::super::selectors::SelectorId::MergeGateKept.holds(v, &input);
+    v.merge_gate_opened = !waived;
+    v.merge_gate_passed = waived;
+    v.merge_gate_waived = waived;
+    Some(world)
+}
+
 /// The breadth-first search of the conformance from `seed` to `depth`, each world once across the
 /// seeds of its configuration.
 fn search_from(
+    decider: Decider,
     base: &Ledger,
     seed: World,
     depth: u32,
@@ -2056,14 +2194,15 @@ fn search_from(
                     }
                 }
             }
-            check_world(base, &world, &all, out);
+            check_world(decider, base, &world, &all, out);
         }
         frontier = next;
     }
 }
 
-/// The checks of one world: realised, then every action whose outcome the built rows decide.
-fn check_world(base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) {
+/// The checks of one world by `decider`: realised, then every action whose outcome the built rows
+/// decide.
+fn check_world(decider: Decider, base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) {
     let mut ledger = realise_world(base, world);
     let Some(found) = ledger.state.view(number(ISSUE)) else {
         return;
@@ -2098,7 +2237,7 @@ fn check_world(base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) 
     for (action, input) in inputs {
         if world.model.no_coverage_unit && input.name == InputName::ClaimRequested {
             out.claims_by_r73 += 1;
-            let codes: Vec<String> = match decide(&ledger.state, &input, &at()).refusal {
+            let codes: Vec<String> = match decider(&ledger.state, &input, &at()).refusal {
                 None => Vec::new(),
                 Some(report) => report.errors().map(|e| e.code().id().to_owned()).collect(),
             };
@@ -2112,7 +2251,7 @@ fn check_world(base: &Ledger, world: &World, all: &[Action], out: &mut Breadth) 
             }
             continue;
         }
-        let _reached = check(decide, &ledger, &input, action, &mut out.report, &path);
+        let _reached = check(decider, &ledger, &input, action, &mut out.report, &path);
     }
 }
 
@@ -2178,15 +2317,24 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // 2026-12-23; with the result of `pull_request` (I44, 5,904 inputs more): 108.4 seconds
         // on a shared machine, on 2026-12-23; with a new head and a pull request opened at
         // `pull_request` (I22, I39; 2,848 inputs more): 95.8 seconds in a release build with
-        // one thread, `uv run just explore` 236.6 seconds on two cores, on 2026-12-24.
+        // one thread, `uv run just explore` 236.6 seconds on two cores, on 2026-12-24; with the
+        // world at `merge` of each configuration and I20 and I39 at `merge` ((p) of T7a; 2,506
+        // worlds and 25,287 inputs more): 113.8 seconds in a release build with one thread, 108.5
+        // before it on the same machine, on 2026-12-24; with the close of the pull request (I25,
+        // R16 and R36), which clears a pending or an approved merge gate at `merge` (14 worlds
+        // fewer, 9,641 inputs more): 132.4 seconds in a release build with one thread on a
+        // machine slower that day (the search of the explorer, whose states are unchanged, went
+        // from 112.8 to 151.6 seconds), on 2026-12-24; with no merge gate at `merge` after a
+        // withdrawal, which no approval reaches, and the merge gate cleared by the rejection of
+        // I19 (review of #515; 76 worlds and 926 inputs fewer): 98.3 seconds, on 2026-12-24.
         (
             32,
-            178_592,
-            178_592,
-            1_950_416,
-            242_744,
-            8_144,
-            85_328,
+            181_008,
+            181_008,
+            1_984_418,
+            245_382,
+            8_848,
+            86_298,
             "{}".to_owned()
         ),
     );

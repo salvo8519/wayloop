@@ -405,15 +405,38 @@ pub struct ChangedPaths {
     pub paths: BTreeSet<ProjectPath>,
 }
 
-/// The state of the merge gate of an issue, which the merge of I18 reads.
+/// The state of the merge gate of an issue, which the merge of I18 reads. An opened gate keeps
+/// its reference while it is pending or approved, so that a new head or a failed required check
+/// withdraws it with `gate_withdrawn` (I20, I22, I39); a waived gate has no `gate_opened`, so it
+/// has nothing to withdraw ((p) of T7a, decided by the maintainer on 2026-12-23).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeGate {
     /// No merge gate is opened or waived.
     None,
     /// Opened and pending.
     Pending(GateRef),
-    /// Approved, or waived (I17).
-    Passed,
+    /// Opened and approved.
+    Approved(GateRef),
+    /// Waived (I17).
+    Waived,
+}
+
+impl MergeGate {
+    /// The merge gate is approved or waived, which the merge of I18 needs.
+    #[must_use]
+    pub const fn passed(&self) -> bool {
+        matches!(self, Self::Approved(_) | Self::Waived)
+    }
+
+    /// The opened gate, pending or approved, that a withdrawal names; none for a waived gate or
+    /// no gate.
+    #[must_use]
+    pub const fn opened(&self) -> Option<&GateRef> {
+        match self {
+            Self::Pending(at) | Self::Approved(at) => Some(at),
+            Self::None | Self::Waived => None,
+        }
+    }
 }
 
 /// The wait for the required checks of R38 (field `checks_wait`).

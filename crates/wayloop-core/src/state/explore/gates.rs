@@ -2,11 +2,12 @@
 //! G7 on a gate of every gate class that the table Profiles and the floor hold, under every
 //! effective set of person gates, with property E6 and invariant 8 on every step.
 //!
-//! A gate world is the state of one gate, `none`, `pending`, `resolved` or `withdrawn`; its class
-//! and the facts of its issue are fixed for one search. The actors are those of plan rule 10,
-//! Environment: the engine brings a subject to its approval state, with its subject guards
-//! holding or not; a person, a recorded approver or not, approves, rejects or answers with every
-//! option; the engine withdraws a pending gate. The issue of the gate is the issue of the
+//! A gate world is the state of one gate, `none`, `pending`, `resolved` (approved, or rejected
+//! and answered) or `withdrawn`; its class and the facts of its issue are fixed for one search.
+//! The actors are those of plan rule 10, Environment: the engine brings a subject to its approval
+//! state, with its subject guards holding or not; a person, a recorded approver or not, approves,
+//! rejects or answers with every option; the engine withdraws a gate that G5 lets it withdraw, a
+//! pending gate and an approved merge gate. The issue of the gate is the issue of the
 //! configuration at `merge`, its pull request at the head `verify` passed with the changed paths
 //! recorded there, so that the facts of R66 and R78 decide the waiver of a merge as on the issue.
 //!
@@ -21,6 +22,8 @@ use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{AutonomyProfile, RiskTier};
 
 use super::super::profiles::{GateClass, classes, effective_set};
+use super::super::selection::Outcome;
+use super::super::selectors::SelectorId;
 use super::super::transitions::{GatePhase, InputKind, Source};
 use super::super::view::{AnswerOption, InputView, IssueView};
 use super::model::{Dim, H1, PERSON_GATES, base_input, possible};
@@ -83,11 +86,15 @@ fn gate_input(
 /// the narrowing of the model keeps (`possible`): in `none`, the subject at its approval state
 /// with its subject guards holding and not; in `pending`, an approval that approves and one that
 /// rejects, an answer with no option and with each option, each by a recorded approver and by
-/// another actor, and a withdrawal. A gate `resolved` or `withdrawn` takes no input.
+/// another actor, and a withdrawal; in `resolved` with the resolution `resolved`, the withdrawal
+/// that the selector of G5 admits, of an approved merge gate (review of #515), and with
+/// [`Defect::WithdrawsRejectedGate`] any withdrawal. A gate `withdrawn` takes no input.
 pub(crate) fn gate_actions(
     phase: GatePhase,
+    resolved: Option<bool>,
     class: GateClass,
     issue: &IssueView,
+    defect: Defect,
 ) -> Vec<(InputKind, InputView)> {
     let mut out = Vec::new();
     match phase {
@@ -119,7 +126,19 @@ pub(crate) fn gate_actions(
                 gate_input(InputName::Approval, phase, class, issue, true),
             ));
         }
-        GatePhase::Resolved | GatePhase::Withdrawn => {}
+        // An approved merge gate is withdrawn by a new head, a failed required check or the close
+        // of its pull request (G5; (p) of T7a, decided by the maintainer on 2026-12-23), by the
+        // one selector of G5 that the table reads.
+        GatePhase::Resolved => {
+            let mut withdrawal = gate_input(InputName::Approval, phase, class, issue, true);
+            withdrawal.gate_resolved = resolved;
+            if defect == Defect::WithdrawsRejectedGate
+                || SelectorId::WithdrawableGate.holds(issue, &withdrawal)
+            {
+                out.push((InputKind::WithdrawalTrigger, withdrawal));
+            }
+        }
+        GatePhase::Withdrawn => {}
     }
     out.retain(|(_, input)| possible(Source::Gate(phase), issue, input));
     out
@@ -156,14 +175,32 @@ pub(crate) fn gate_step(
 /// every phase reached, each phase once.
 pub(crate) fn explore_gate(class: GateClass, issue: &IssueView, defect: Defect) -> GateReport {
     let mut report = GateReport::default();
-    let mut reached: Vec<(GatePhase, Vec<String>)> = vec![(GatePhase::None, Vec::new())];
+    // Each phase with its resolution once resolved: approved by an approval that approves (G2),
+    // otherwise rejected or answered (G3, G4).
+    let mut reached: Vec<(GatePhase, Option<bool>, Vec<String>)> =
+        vec![(GatePhase::None, None, Vec::new())];
     let mut at = 0;
-    while let Some((phase, path)) = reached.get(at).cloned() {
+    while let Some((phase, resolved, path)) = reached.get(at).cloned() {
         at += 1;
-        for (on, input) in gate_actions(phase, class, issue) {
+        for (on, input) in gate_actions(phase, resolved, class, issue, defect) {
             let (next, checked) = gate_step(phase, on, issue, &input, defect);
+            let resolution = match next {
+                GatePhase::Resolved if phase == GatePhase::Pending => {
+                    Some(input.input == InputName::Approval && input.decision_approve)
+                }
+                GatePhase::Resolved => resolved,
+                GatePhase::None | GatePhase::Pending | GatePhase::Withdrawn => None,
+            };
             let mut failures = checked.failures.clone();
             failures.extend(last_event_applied(next != phase, checked.recorded()));
+            // E1 for the engine: a withdrawal it triggers is one that G5 takes, never of a
+            // rejected gate or an answered question (review of #515).
+            if on == InputKind::WithdrawalTrigger && checked.outcome == Outcome::NotApplicable {
+                failures.push(Failure {
+                    property: "E1",
+                    what: "a withdrawal that G5 does not take".to_owned(),
+                });
+            }
             report.steps += 1;
             let mut here = path.clone();
             here.push(format!(
@@ -176,8 +213,11 @@ pub(crate) fn explore_gate(class: GateClass, issue: &IssueView, defect: Defect) 
             for f in failures {
                 report.failures.entry(f).or_insert_with(|| here.clone());
             }
-            if !reached.iter().any(|(p, _)| *p == next) {
-                reached.push((next, here));
+            if !reached
+                .iter()
+                .any(|(p, r, _)| *p == next && *r == resolution)
+            {
+                reached.push((next, resolution, here));
             }
         }
     }
@@ -253,6 +293,26 @@ mod tests {
     /// The properties that fail in `report`.
     fn failed(report: &GateReport) -> BTreeSet<&'static str> {
         report.failures.keys().map(|f| f.property).collect()
+    }
+
+    #[test]
+    fn e1_fails_on_a_withdrawal_of_a_rejected_gate() {
+        // G5 withdraws a resolved gate only when it is an approved merge gate (review of #515):
+        // the engine offers no other withdrawal, and the table takes none, so the defect that
+        // withdraws a rejected merge gate or an answered question selects no row (E1).
+        let issue = issue_of(Configuration::all()[0], &effective_sets()[0], false);
+        for class in [
+            GateClass::Merge(RiskTier::Substantial),
+            GateClass::Question(QuestionCategory::RepeatedFailure),
+        ] {
+            assert!(!failed(&explore_gate(class, &issue, Defect::None)).contains("E1"));
+            let planted = explore_gate(class, &issue, Defect::WithdrawsRejectedGate);
+            assert!(
+                failed(&planted).contains("E1"),
+                "{class:?} {:?}",
+                planted.failures
+            );
+        }
     }
 
     #[test]

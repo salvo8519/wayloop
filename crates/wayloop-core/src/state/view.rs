@@ -319,6 +319,13 @@ pub struct IssueView {
     pub unapproved_rule_waiver: bool,
     /// The merge gate of the issue is `approved` or waived.
     pub merge_gate_passed: bool,
+    /// The merge gate of the issue is opened, pending or `approved`, and keeps the reference that
+    /// a withdrawal names ([`MergeGate::opened`](super::model::MergeGate::opened)): none for a
+    /// waived gate or no gate, as after a withdrawal at `merge` (I25).
+    pub merge_gate_opened: bool,
+    /// The merge gate of the issue is waived (I17), so that no `gate_withdrawn` names it ((p) of
+    /// T7a, decided by the maintainer on 2026-12-23); it implies `merge_gate_passed`.
+    pub merge_gate_waived: bool,
     /// The task has no coverage unit (I46).
     pub no_coverage_unit: bool,
     /// The questions that hold the issue, each once: the hold `question` is held exactly while
@@ -372,6 +379,8 @@ impl Default for IssueView {
             security_sensitive_change: false,
             unapproved_rule_waiver: false,
             merge_gate_passed: false,
+            merge_gate_opened: false,
+            merge_gate_waived: false,
             no_coverage_unit: false,
             questions: BTreeSet::new(),
             no_unit_acknowledged: false,
@@ -521,6 +530,10 @@ pub struct InputView {
     pub question: Option<QuestionView>,
     /// The class of the gate the input concerns; its kind is [`GateClass::kind`].
     pub gate: Option<GateClass>,
+    /// The resolution of the gate the input concerns, once resolved: `true` approved, `false`
+    /// rejected or answered (G2 to G4); none while it is not resolved. G5 withdraws a resolved
+    /// gate only when it is an approved merge gate (review of #515).
+    pub gate_resolved: Option<bool>,
     /// The result cites the open dispatch of its issue (R21).
     pub dispatch_current: bool,
     /// The context a result names is its dispatch (R84).
@@ -653,6 +666,7 @@ impl InputView {
             },
             question: None,
             gate: None,
+            gate_resolved: None,
             dispatch_current: false,
             context_fresh: false,
             schema_valid: false,
@@ -1014,7 +1028,9 @@ mod projection {
             security_sensitive_change: security_sensitive(rules, issue),
             // shortcut: no event records waiver labels, revisit with SPEC-0021 R13.
             unapproved_rule_waiver: false,
-            merge_gate_passed: issue.merge_gate == MergeGate::Passed,
+            merge_gate_passed: issue.merge_gate.passed(),
+            merge_gate_opened: issue.merge_gate.opened().is_some(),
+            merge_gate_waived: issue.merge_gate == MergeGate::Waived,
             no_coverage_unit: task.is_some_and(|t| !has_coverage_unit(state, t)),
             questions,
             no_unit_acknowledged: issue.no_unit_acknowledged,

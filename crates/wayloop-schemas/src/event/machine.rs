@@ -841,7 +841,8 @@ crate::contract_enum! {
     }
 }
 
-/// `gate_withdrawn`: the engine withdrew a pending gate (SPEC-0002 G5).
+/// `gate_withdrawn`: the engine withdrew a gate that was pending, or a merge gate that was
+/// approved; never a waived gate, which has no `gate_opened` (SPEC-0002 G5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GateWithdrawn {
     /// The gate, by the hash of its `gate_opened` event.

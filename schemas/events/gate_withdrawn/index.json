@@ -5,7 +5,7 @@
     "1": {
       "file": "events/gate_withdrawn/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "f5c54cdf0398cc228b38000e0aa7fc46e3bccbb7b0bd39324e886fc6550ab112"
+      "sha256": "0261b1aa79889945fb33cdadceae1638c64b5c0b73645592b6c0b463fcdde5a7"
     }
   }
 }

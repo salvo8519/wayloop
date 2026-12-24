@@ -980,6 +980,8 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         security_sensitive_change: _,   // Dim::MergeFacts
         unapproved_rule_waiver: _,      // Dim::MergeFacts
         merge_gate_passed: _,           // Dim::MergeGate
+        merge_gate_waived: _,           // Dim::MergeGate
+        merge_gate_opened: _,           // Dim::MergeGate
         no_coverage_unit: _,            // Dim::Coverage
         pending_checks: _,              // the model step (I47)
         closed_pull_request: _,         // the model step (I25), from Dim::Holds
@@ -1004,6 +1006,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         checklist: _,                        // Dim::Refutes; declarations by falsify
         question: _,                         // randomise_unowned, Dim::Raised, Dim::Gate
         gate: _,                             // Dim::Gate
+        gate_resolved: _,                    // the gate machine (`gate_actions`)
         dispatch_current: _,                 // Dim::Dispatch
         context_fresh: _,                    // randomise_unowned
         schema_valid: _,                     // randomise_unowned
@@ -1579,24 +1582,30 @@ fn small_changes_at_verified_head_skip_review_and_move_with_the_head() {
 }
 
 #[test]
-fn a_closed_pull_request_withdraws_only_a_pending_merge_gate() {
-    // I25 (#358, decided by the maintainer on 2026-12-18): the pull request cleared and kept,
-    // the hold `pull_request_closed`, the checkout released; `gate_withdrawn` only at `merge`
-    // with the merge gate pending.
+fn a_closed_pull_request_withdraws_a_pending_or_an_approved_merge_gate() {
+    // I25 (#358, decided by the maintainer on 2026-12-18; R16 and R36, reading confirmed by the
+    // orchestrator on 2026-12-24): the pull request cleared and kept, the hold
+    // `pull_request_closed`, the checkout released; `gate_withdrawn` only at `merge` with the
+    // merge gate pending (1) or approved (2), which it clears, and none for a waived gate (3),
+    // which it keeps, or for no gate (0), which a withdrawal left (review of #515).
     use wayloop_schemas::state::HoldReason;
     let closed = InputKind::Input(InputName::PullRequestClosed);
     // Without a checkout, no `checkout_released`.
     let cases = [
-        (IssueStep::Merge, true, true),
-        (IssueStep::PullRequest, false, true),
-        (IssueStep::PullRequest, false, false),
+        (IssueStep::Merge, 1, true, true),
+        (IssueStep::Merge, 2, true, true),
+        (IssueStep::Merge, 3, false, true),
+        (IssueStep::Merge, 0, false, true),
+        (IssueStep::PullRequest, 0, false, true),
+        (IssueStep::PullRequest, 0, false, false),
     ];
-    for (step, withdrawn, checked_out) in cases {
+    for (step, gate, withdrawn, checked_out) in cases {
         let found = step_after(
             at_step(step),
             closed,
             |i, n| {
                 Dim::Heads.set(6 + 4 + 1, i, n);
+                Dim::MergeGate.set(gate, i, n);
                 i.checked_out = checked_out;
             },
             |_| {},
@@ -1616,6 +1625,9 @@ fn a_closed_pull_request_withdraws_only_a_pending_merge_gate() {
         assert!(v.pull_request.is_none() && !v.checked_out);
         assert!(v.holds.contains(&HoldReason::PullRequestClosed));
         assert!(found.model.closed_pull_request.is_some());
+        assert_eq!(v.merge_gate_waived, gate == 3, "{gate}");
+        assert_eq!(v.merge_gate_passed, gate == 3, "{gate}");
+        assert!(!v.merge_gate_opened, "{gate}");
     }
 }
 
@@ -1660,6 +1672,8 @@ fn a_failed_required_check_withdraws_the_gate_only_at_merge() {
                 // `success` and `failure`, held after a run that reports the failure.
                 Dim::Checks.set(6, i, n);
                 Dim::RunFails.set(1, i, n);
+                // The merge gate pending, opened by I16.
+                Dim::MergeGate.set(1, i, n);
             },
             |_| {},
         );
@@ -2244,7 +2258,10 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
     // `decision`): its hand cases cover it (#359).
     let unreachable: &[(TransitionId, Select)] = &[
         (TransitionId::I32, Select::Is(SelectorId::Rebuilds)),
-        (TransitionId::I22, Select::Is(SelectorId::MergeGatePending)),
+        (
+            TransitionId::I22,
+            Select::Is(SelectorId::MergeGateToWithdraw),
+        ),
         (TransitionId::I53, ENTERS_A_HOLD),
         (TransitionId::I53, Select::Is(SelectorId::LaneOverlapWaived)),
         // The items of the model hold no `command` item of `review` (plan rule 10, E9): the
