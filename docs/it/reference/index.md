@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 0ea0af45a6c8
+source_hash: a199911f287b
 ---
 # Riferimento
 
@@ -107,6 +107,11 @@ con una parola chiave di chiusura, lette come `wayloop validate` legge i collega
 request, ordinate per numero, ciascuna una volta, `[]` quando non ne chiude nessuna, e al più
 due: quando il corpo ne chiude più di una, le prime due nell'ordine del corpo, dove la lettura si
 ferma. Il corpo resta sul tracker.
+
+Un `gate_waived` di una domanda porta la risoluzione fissa della sua categoria. Per una domanda
+`lane_overlap`, la risoluzione è letta dalle opzioni della domanda: `rebuild` quando offre
+`rebuild`, altrimenti `wait` quando offre `wait`; una domanda che non offre nessuna delle due non
+è oggetto di deroga, e il suo gate è aperto per una persona.
 
 L'identificativo di una voce di una checklist è nel formato con nome `item-id`, `C` e un numero
 da 1 a 4294967295 senza zeri iniziali, e gli elenchi di identificativi sono ordinati per quel

@@ -377,6 +377,19 @@ fn payloads() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            "gate_waived",
+            json!({
+                "kind": "question",
+                "question": {
+                    "category": "lane_overlap", "text": "crates/b/x.rs is in lane B.",
+                    "options": ["proceed", "wait"],
+                    "lane": "lane-b", "paths": ["crates/b/x.rs"]
+                },
+                "resolution": "wait", "profile": "delegated", "critical": true,
+                "policy_revision": HASH, "policy_approved_by": "@example-owner"
+            }),
+        ),
+        (
             "gate_withdrawn",
             json!({"gate": GATE, "reason": "review_left"}),
         ),
@@ -1441,7 +1454,40 @@ fn waived_rule_cases() -> Vec<RuleCase> {
     let unrecommended =
         json!({"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A.", "B."]});
     let misrecommended = json!({"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A."], "recommendation": "B."});
+    let overlap = |options: Value| {
+        json!({"category": "lane_overlap", "text": "crates/b/x.rs is in lane B.", "options": options,
+            "lane": "lane-b", "paths": ["crates/b/x.rs"]})
+    };
+    let all = overlap(json!(["proceed", "rebuild", "wait"]));
+    let proceed = overlap(json!(["proceed"]));
     vec![
+        // A waived `lane_overlap` takes `rebuild` when its question offers it, else `wait` when
+        // it offers that, else it is not waived (Q4 and Q5 of #515, decided by the maintainer
+        // on 2026-12-24).
+        (
+            "gate_waived",
+            waived(
+                "question",
+                json!({"question": all, "resolution": "wait", "critical": true}),
+            ),
+            true,
+        ),
+        (
+            "gate_waived",
+            waived(
+                "question",
+                json!({"question": overlap(json!(["proceed", "wait"])), "resolution": "rebuild", "critical": true}),
+            ),
+            true,
+        ),
+        (
+            "gate_waived",
+            waived(
+                "question",
+                json!({"question": proceed, "resolution": "wait", "critical": true}),
+            ),
+            true,
+        ),
         // The resolution is the one of the category of the question (R62).
         (
             "gate_waived",

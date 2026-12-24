@@ -885,8 +885,9 @@ pub struct GateWaived {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
     /// The fixed resolution of the waived question, the one of its category (R62, table
-    /// Questions); `recommendation_taken` only for a question with a recommendation; required
-    /// when `kind` is `question`, absent otherwise.
+    /// Questions), for `lane_overlap` `rebuild` when its options offer it, else `wait` (Q5 of
+    /// #515, decided by the maintainer on 2026-12-24); `recommendation_taken` only for a
+    /// question with a recommendation; required when `kind` is `question`, absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<WaivedResolution>,
     /// The proposal of the validated result that the waiver applies, as stored; required when
@@ -967,21 +968,28 @@ impl Rules for GateWaived {
 }
 
 /// The rules of the resolution of a waived question (R62): its category is not in the floor,
-/// the resolution is the one of the category, and `recommendation_taken` takes a
-/// recommendation that the question gives. A question without its resolution is refused by
-/// the schema; an event built in Rust without it fails the first rule that compares it.
+/// the resolution is the one of the category, read for `lane_overlap` from the options of the
+/// question (Q5 of #515, decided by the maintainer on 2026-12-24), and `recommendation_taken`
+/// takes a recommendation that the question gives. A question without its resolution is
+/// refused by the schema; an event built in Rust without it fails the first rule that compares
+/// it.
 fn check_waived_resolution(
     question: &Question,
     resolution: Option<WaivedResolution>,
 ) -> Result<(), &'static str> {
-    let fixed = question.category.waived_resolution();
     rule(
-        fixed.is_some(),
+        question.category.waived_resolution(|_| true).is_some(),
         "a question of a category of the floor is never waived",
     )?;
+    let offered = |option: WaivedResolution| {
+        question
+            .options
+            .iter()
+            .any(|text| text.as_str() == option.id())
+    };
     rule(
-        resolution == fixed,
-        "the resolution of a waived question is the one of its category",
+        resolution == question.category.waived_resolution(offered),
+        "the resolution of a waived question is the one of its category and its options",
     )?;
     rule(
         resolution != Some(WaivedResolution::RecommendationTaken)

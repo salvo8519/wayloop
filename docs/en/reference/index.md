@@ -105,6 +105,11 @@ each once, `[]` when it closes none, and at most two: when the body closes more 
 first two in the order of the body, where the reading stops. The body itself stays on the
 tracker.
 
+A `gate_waived` of a question carries the fixed resolution of its category. For a question
+`lane_overlap`, the resolution is read from the options of the question: `rebuild` when it
+offers `rebuild`, else `wait` when it offers `wait`; a question that offers neither is not
+waived, and its gate is opened for a person.
+
 The identifier of an item of a checklist is in the named format `item-id`, `C` and a number
 from 1 to 4294967295 without a leading zero, and lists of identifiers are ordered by that
 number, `C9` before `C10`. An item is `{id, phase, kind}` with the one target member of its

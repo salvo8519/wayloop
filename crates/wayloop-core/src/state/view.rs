@@ -110,6 +110,16 @@ mod tests {
     use wayloop_schemas::state::{HoldReason, IssueState, QuestionCategory};
 
     #[test]
+    fn the_options_a_waiver_reads_are_spelt_as_the_waived_resolutions() {
+        // The contract of `gate_waived` reads the resolution of a waived `lane_overlap` from the
+        // options of its question, which these options write (Q5 of #515, decided by the
+        // maintainer on 2026-12-24): the two spellings stay one.
+        use wayloop_schemas::state::WaivedResolution;
+        assert_eq!(AnswerOption::Rebuild.id(), WaivedResolution::Rebuild.id());
+        assert_eq!(AnswerOption::Wait.id(), WaivedResolution::Wait.id());
+    }
+
+    #[test]
     fn wait_is_not_an_option_while_a_closed_pull_request_is_kept() {
         // Found by task T16b (#514, 2026-12-23): R85 offers `wait` only while the issue has no
         // pull request, recorded or kept in `closed_pull_request`; the options read only the
