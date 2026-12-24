@@ -12,7 +12,7 @@ use wayloop_schemas::value::{IssueNumber, ToolName};
 
 use super::super::explore::model::possible;
 use super::super::invariants::{Broken, Invariant};
-use super::super::model::{Checkout, Dispatch, Hold, Issue, Stage, State};
+use super::super::model::{Checkout, Dispatch, Hold, Issue, MergeGate, Stage, State};
 use super::super::rules::Cycle;
 use super::super::transitions::Source;
 use super::super::view::{Head, InputView, ItemState, ItemView};
@@ -1003,6 +1003,25 @@ fn merge_gate(script: &[(&str, Value, Value)]) -> String {
             .unwrap() as u64
             + 1,
     )
+}
+
+#[test]
+fn a_new_head_at_merge_under_a_passed_gate_returns_to_verify_and_clears_the_gate() {
+    // I39, the second gap of `apply` found in T7a: at `merge` with the merge gate passed (waived,
+    // so that no `gate_withdrawn` returns the issue to `pull_request`), a new head other than
+    // `verified_head` returns the issue to `verify` with `verified_head` cleared; the gate passed
+    // for the earlier head no longer holds (decided by the orchestrator on 2026-12-24).
+    let mut script = at_merge();
+    script.push(sync(1, A, B));
+    let events = numbered(&script);
+    let (last, before) = events.split_last().unwrap();
+    let mut state = folded(before);
+    state.issues.get_mut(&issue_number()).unwrap().merge_gate = MergeGate::Passed;
+    let state = apply(state, last);
+    let i = issue(&state);
+    assert_eq!(i.state(), IssueState::Step(IssueStep::Verify));
+    assert_eq!(i.verified_head, None);
+    assert_eq!(i.merge_gate, MergeGate::None);
 }
 
 #[test]
