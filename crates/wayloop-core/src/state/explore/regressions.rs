@@ -92,7 +92,7 @@ mod tests {
             &world.model,
         );
         run.head = Some(H1);
-        run.run = vec![Some(CheckConclusion::Success); 2];
+        run.set_run(vec![Some(CheckConclusion::Success); 2]);
         let action = Action::Input(InputKind::Input(InputName::PullRequestChecksCompleted), run);
         let next = successors(&world, &action, Defect::None);
         assert_eq!(next[0].row, Some(TransitionId::I51));

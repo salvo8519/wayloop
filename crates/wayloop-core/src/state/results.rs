@@ -12,7 +12,7 @@ use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::kinds::ExecutorCallRecorded;
 use wayloop_schemas::event::machine::{ExecutorError, InputName};
 use wayloop_schemas::event::values::StoredFile;
-use wayloop_schemas::result::{Objection, StepReport, VerifyResult};
+use wayloop_schemas::result::{Objection, PullRequestResult, StepReport, VerifyResult};
 use wayloop_schemas::value::ToolName;
 
 use super::codes;
@@ -66,6 +66,9 @@ pub enum Body {
     /// A `verification_result`, valid against the schema of `results/verify` (R96; I10 to I12):
     /// facts only, whose outcome the engine decides ([`verification`](super::verification)).
     Verification(Box<VerifyResult>),
+    /// A result of `pull_request`, outcome `completed`, valid against the schema of its step: the
+    /// pull request and the head of the branch of the issue on the tracker after the step (I44).
+    PullRequest(Box<PullRequestResult>),
 }
 
 /// The result of an executor step other than `verify` (R92 to R95; #426, decided by the
@@ -88,7 +91,11 @@ impl Body {
     pub fn verification(&self) -> Option<&VerifyResult> {
         match self {
             Self::Verification(result) => Some(result),
-            Self::Failure(_) | Self::Invalid(_) | Self::Claim { .. } | Self::Report(_) => None,
+            Self::Failure(_)
+            | Self::Invalid(_)
+            | Self::Claim { .. }
+            | Self::Report(_)
+            | Self::PullRequest(_) => None,
         }
     }
 
@@ -97,9 +104,11 @@ impl Body {
     #[must_use]
     pub fn outcome(&self) -> ResultOutcome {
         match self {
-            Self::Failure(_) | Self::Invalid(_) | Self::Claim { .. } | Self::Verification(_) => {
-                ResultOutcome::Completed
-            }
+            Self::Failure(_)
+            | Self::Invalid(_)
+            | Self::Claim { .. }
+            | Self::Verification(_)
+            | Self::PullRequest(_) => ResultOutcome::Completed,
             Self::Report(reported) => reported.outcome,
         }
     }
@@ -163,6 +172,9 @@ pub fn form_defect(step: IssueStep, body: &Body) -> Option<&'static str> {
         Body::Claim { .. } if step != IssueStep::Claim => {
             Some("The runtime built a result of claim for a dispatch of another step.")
         }
+        Body::PullRequest(_) if step != IssueStep::PullRequest => {
+            Some("The runtime built a result of pull_request for a dispatch of another step.")
+        }
         Body::Report(reported) if !REPORTED_STEPS.contains(&step) => {
             (reported.outcome == ResultOutcome::Completed).then_some(
                 "The runtime built a completed step report for a step whose result is not one.",
@@ -179,6 +191,7 @@ pub fn form_defect(step: IssueStep, body: &Body) -> Option<&'static str> {
         Body::Claim { .. }
         | Body::Report(_)
         | Body::Verification(_)
+        | Body::PullRequest(_)
         | Body::Failure(_)
         | Body::Invalid(_) => None,
     }
@@ -286,7 +299,14 @@ pub(super) fn project(
         Body::Verification(verified) if out.schema_valid => {
             super::verification::project(state, issue, verified, verdict, out);
         }
-        Body::Report(_) | Body::Verification(_) | Body::Failure(_) | Body::Invalid(_) => {}
+        Body::PullRequest(result) if out.schema_valid => {
+            out.head = Some(issue.head_named(&result.head_sha));
+        }
+        Body::Report(_)
+        | Body::Verification(_)
+        | Body::PullRequest(_)
+        | Body::Failure(_)
+        | Body::Invalid(_) => {}
     }
 }
 

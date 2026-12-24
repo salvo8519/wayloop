@@ -90,12 +90,7 @@ impl ConditionId {
             Self::RequiredChecksGreen => {
                 checks_after(issue, input).all(|c| c == Some(CheckConclusion::Success))
             }
-            Self::RequiredCheckFailed => checks_after(issue, input).any(|c| {
-                matches!(
-                    c,
-                    Some(CheckConclusion::Failure | CheckConclusion::TimedOut)
-                )
-            }),
+            Self::RequiredCheckFailed => checks_after(issue, input).any(|c| c.is_some_and(fails)),
             Self::AwaitingRequiredChecks => {
                 issue.state == IssueState::Step(IssueStep::PullRequest)
                     && !issue.dispatch_open
@@ -149,6 +144,17 @@ pub(crate) fn after_run<'a>(
             .filter(|c| replaces(*c))
             .or(*held)
     })
+}
+
+/// R38: whether a required check of that conclusion has failed: `failure`, and `timed_out`, which
+/// R38 treats as failed. The one reading of a failed required check, which the condition
+/// `required_check_failed` and the failing checks of `attempt_failed` (I20) read.
+#[must_use]
+pub(crate) const fn fails(conclusion: CheckConclusion) -> bool {
+    matches!(
+        conclusion,
+        CheckConclusion::Failure | CheckConclusion::TimedOut
+    )
 }
 
 /// R38: whether a conclusion that a run reports replaces the conclusion held for its check; a

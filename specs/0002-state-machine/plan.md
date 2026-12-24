@@ -356,7 +356,17 @@ task applies them, and the review checks them.
       `contract`, so a defect specific to the waiver of its merge is not explored; AC17 and AC90
       test it on the state. Heads
       are abstract values `H1` to `H3`; the conclusion of each required check is `success`,
-      `failure`, `timed_out` or `cancelled`. The model step interprets the row of the table:
+      `failure`, `timed_out` or `cancelled`. A check run is varied through `checks` after it;
+      the one fact of the run that a selector reads, whether it reports a required check failed
+      (`run_reports_a_failure` of I20, I42 and I51; R27, decided by the maintainer on
+      2026-12-24), is a dimension of two values (`run_fails`), not the product of the
+      conclusions of the run, which multiplied every pair of a check run by 25: measured on
+      2026-12-24 in release mode with one thread, the enumeration of the rows took 863.5 seconds
+      with the product against 61.5 on `main` and 82.1 with the two values, the selection of the
+      pairs 48.5 against 2.0 and 3.5, and the whole step 1,303.9 seconds against 396.1 and 423.7
+      (#515); `uv run just explore` on two cores took 268.5 seconds with the two values. A run that
+      reports a failure is possible only at the recorded head with a required check failed
+      after it, or at another head. The model step interprets the row of the table:
       selectors, guards in the order of R6, then `to` and `records` with their chained rows
       (T15). The enumeration of T15 leaves out the model states that no sequence of inputs
       reaches, each for a reason read from the table, not from an invariant of the

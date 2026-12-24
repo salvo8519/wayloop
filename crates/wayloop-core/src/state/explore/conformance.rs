@@ -123,7 +123,7 @@ fn seeds() -> Vec<Seed> {
         // At `verify` with a `file`, a `test` and a `command` item checked, so that a passing
         // verification confirms items (I10); with the checks `docs` and `rust`, each failed once,
         // so that a verification that omits one keeps its count and one that passes it resets it
-        // (R27; #505, decided by the orchestrator on 2026-12-23).
+        // (R27; #505, decided by the maintainer on 2026-12-22).
         Seed {
             ledger: counted_at_verify(),
             session: SESSION_A,
@@ -203,16 +203,36 @@ fn seeds() -> Vec<Seed> {
 /// observed (I21, I49); at `pull_request` with no dispatch while `verified_head` is not in
 /// `heads` (I51).
 fn pull_request_seeds() -> Vec<Seed> {
+    use super::super::decide::tests::pull_request::with_pull_request_limited;
     use super::super::decide::tests::pull_request::{
         pull_request_dispatched, verified_at, with_pull_request,
     };
     let mut unpublished = with_pull_request(IssueStep::PullRequest, &['a']);
     verified_at(&mut unpublished, 'b');
+    // At `pull_request` with no dispatch at `verified_head`, `docs` and `rust` each failed once
+    // below a `limits.same_failure` of 5, so that a failed run counts one and resets the other
+    // (I20, R27); and at the limit of the attempts, so that it takes I12.
+    let mut counted = with_pull_request_limited(
+        IssueStep::PullRequest,
+        &['a'],
+        &[(LimitKey::SameFailure, 5)],
+    );
+    verified_at(&mut counted, 'a');
+    if let Some(issue) = counted.state.issues.get_mut(&number(ISSUE)) {
+        for name in ["docs", "rust"] {
+            let _before = issue.failures.insert(ToolName::new(name), 1);
+        }
+    }
+    let mut at_limit =
+        with_pull_request_limited(IssueStep::PullRequest, &['a'], &[(LimitKey::Attempts, 1)]);
+    verified_at(&mut at_limit, 'a');
     [
         with_pull_request(IssueStep::Build, &['a']),
         with_pull_request(IssueStep::Build, &['a', 'b']),
         pull_request_dispatched(&['a'], 'b'),
         unpublished,
+        counted,
+        at_limit,
     ]
     .into_iter()
     .map(|ledger| Seed {
@@ -400,6 +420,14 @@ fn realise_result(
             branch: checkout.branch.clone(),
             worktree: checkout.worktree.clone(),
         }
+    } else if step == IssueStep::PullRequest && outcome == ResultOutcome::Completed {
+        // I44: the result names the head the action names, required by its schema (T2b).
+        let head = commit_of(issue, view.head?)?;
+        Body::PullRequest(Box::new(
+            serde_json::from_value(serde_json::json!({"schema_version": 1,
+                "number": issue.pull_request.as_ref()?.number, "head_sha": head}))
+            .ok()?,
+        ))
     } else if outcome == ResultOutcome::Completed
         && (step == IssueStep::Review || !super::super::results::REPORTED_STEPS.contains(&step))
     {
@@ -807,7 +835,7 @@ fn counters_grown(
 /// model step give on the checks the realised input reports, in order: `failures_reset` resets
 /// the checks reported `success`, `failures_counted` adds one to those reported otherwise, a check
 /// not reported keeps its count, and `attempts_reset` resets every count (R27; #505, decided by
-/// the orchestrator on 2026-12-23). The checks are read from the input itself, not from the
+/// the maintainer on 2026-12-22). The checks are read from the input itself, not from the
 /// verdict of the core, so that the reading of the core is compared with an independent one.
 fn counts_by_check(
     before: &super::super::model::Issue,
@@ -816,23 +844,17 @@ fn counts_by_check(
     input: &Input,
 ) -> Option<String> {
     use super::super::transitions::Effect;
-    use wayloop_schemas::event::kinds::CheckConclusion;
-    let runs = input
-        .result
-        .as_ref()
-        .and_then(|r| r.body.verification())
-        .map_or(&[][..], |v| v.checks.items());
+    let reported = reported_checks(before, input);
     let mut want = before.failures.clone();
     for effect in &model.recounted {
         if *effect == Effect::AttemptsReset {
             want.clear();
         }
-        for run in runs {
-            let passed = run.conclusion == CheckConclusion::Success;
-            if *effect == Effect::FailuresReset && passed {
-                let _reset = want.remove(&run.name);
-            } else if *effect == Effect::FailuresCounted && !passed {
-                *want.entry(run.name.clone()).or_insert(0) += 1;
+        for (name, passed) in &reported {
+            if *effect == Effect::FailuresReset && *passed {
+                let _reset = want.remove(name);
+            } else if *effect == Effect::FailuresCounted && !*passed {
+                *want.entry(name.clone()).or_insert(0) += 1;
             }
         }
     }
@@ -842,6 +864,47 @@ fn counts_by_check(
             after.failures
         )
     })
+}
+
+/// The checks that the realised input reports for the counts of R27, each with whether it passed,
+/// read from the input itself, independently of the readings of the core: every check of a
+/// `verification_result`, passing when `success`; for a run of the required checks, a required
+/// check the run reports `success` passes and one it reports `failure` or `timed_out` fails
+/// (R27, R38); a check it does not report or reports `cancelled` is in neither. For another
+/// input, the conclusions recorded in `checks`, which a chained row of the checks reads as its
+/// run.
+fn reported_checks(before: &super::super::model::Issue, input: &Input) -> Vec<(ToolName, bool)> {
+    use wayloop_schemas::event::EventPayload;
+    use wayloop_schemas::event::kinds::CheckConclusion as K;
+    if let Some(verified) = input.result.as_ref().and_then(|r| r.body.verification()) {
+        return verified
+            .checks
+            .items()
+            .iter()
+            .map(|run| (run.name.clone(), run.conclusion == K::Success))
+            .collect();
+    }
+    // A run reports its own conclusions; a row of the checks chained by another row (I22, I44)
+    // reads the conclusions recorded at the head as its run (decided by the maintainer on
+    // 2026-12-24). The runs of the explorer report only required checks, so `checks` holds only
+    // those.
+    let conclusions: Vec<(ToolName, K)> = match &input.payload {
+        Some(EventPayload::PullRequestChecksCompleted(run)) => run
+            .checks
+            .items()
+            .iter()
+            .map(|c| (c.name.clone(), c.conclusion))
+            .collect(),
+        _chained => before.checks.iter().map(|(n, c)| (n.clone(), *c)).collect(),
+    };
+    conclusions
+        .into_iter()
+        .filter_map(|(name, c)| match c {
+            K::Success => Some((name, true)),
+            K::Failure | K::TimedOut => Some((name, false)),
+            K::Cancelled => None,
+        })
+        .collect()
 }
 
 /// Whether the model step dispatches `review`, which counts against the verification reserve.
@@ -971,7 +1034,7 @@ fn check(
     };
     match found {
         Outcome::Row(_) | Outcome::Rejected { .. }
-            if taken.is_some_and(|(id, _)| is_built(id, failing)) =>
+            if taken.is_some_and(|(id, _)| is_built(id, failing, source)) =>
         {
             let (id, kind) = taken?;
             let Some(model) = step(source, kind, &view, &realised) else {
@@ -982,6 +1045,9 @@ fn check(
                 );
                 return None;
             };
+            if chains_a_row_not_built(&model) {
+                return None;
+            }
             let decision = decider(&ledger.state, input, &at());
             let events = match decision.refusal {
                 None => decision.events,
@@ -1072,6 +1138,15 @@ fn check_no_row(
         | Outcome::NotApplicable
         | Outcome::Ambiguous(_) => {}
     }
+}
+
+/// Whether the model step chains a row that `decide` does not build yet: a row chained by the row
+/// taken is built too, the shared move of I39 apart, which is the step of `apply` after every
+/// event (I22, I44).
+fn chains_a_row_not_built(model: &super::step::Step) -> bool {
+    model.applied.iter().any(|a| {
+        a.by.is_some() && a.row.id != TransitionId::I39 && !is_built(a.row.id, None, a.before)
+    })
 }
 
 /// The check of a command that the table refuses: `decide` refuses it with the codes of the
@@ -1196,7 +1271,10 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // distinct states expanded, the inputs compared, the refusals and the ignored observations
     // among them; one input more on 2026-12-23, the failed verification that omits a check
     // (#505); on 2026-12-23, the observations of a pull request from the seeds that record one
-    // (T7a, first part): 350 states and 10,368 inputs more.
+    // (T7a, first part): 350 states and 10,368 inputs more; on 2026-12-23, a failed required
+    // check at `pull_request` below and at the limits of R27 (T7a, second part): 119 states and
+    // 3,008 inputs more; the result of `pull_request` (I44) and the row of the checks it chains:
+    // 23 states and 709 inputs more.
     assert_eq!(
         (
             report.states,
@@ -1204,7 +1282,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored
         ),
-        (427, 10_969, 589, 350)
+        (569, 14_686, 804, 492)
     );
 }
 
@@ -1272,7 +1350,9 @@ fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
         dropped.contains("I5") && dropped.contains("I28") && dropped.contains("I29"),
         "{dropped:?}"
     );
-    for row in ["I6", "I7", "I8", "I9", "I10", "I11", "I12", "I27", "I52"] {
+    for row in [
+        "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I27", "I44", "I52",
+    ] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
     assert!(
@@ -1404,6 +1484,18 @@ fn the_conformance_of_the_counts_of_r27_fails_on_a_planted_defect() {
             "{failures:?}"
         );
     }
+    // The same for a failed run of the required checks (I20; note (j) of T6b, the same meaning
+    // decided by the maintainer on 2026-12-23): a passing check kept and a failing check not
+    // counted are each seen on I20.
+    for decider in [keeps_a_passing_check as Decider, counts_no_failing_check] {
+        let failures = conform(decider, DEPTH).failures;
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.starts_with("I20") && f.contains("the counts of R27")),
+            "{failures:?}"
+        );
+    }
 }
 
 /// `decide` with a planted defect: the observed event of an observation is not recorded.
@@ -1466,7 +1558,7 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
             .collect()
     };
     let dropped = failing(drops_the_observed_event);
-    for row in ["I21", "I23", "I41", "I42", "I47", "I49", "I51"] {
+    for row in ["I20", "I21", "I23", "I41", "I42", "I47", "I49", "I51"] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
     // A run whose conclusions are rewritten is seen in the projection after `apply`, through
@@ -2033,12 +2125,15 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // on 2026-12-23; with each refutation also raising a question, `review` included
         // (1,472 more), on 2026-12-23; with the observations of a pull request of T7a, realised
         // with their payload, and the worlds with a pull request at depth 2 (10,720 worlds and
-        // 158,944 inputs more): 88.8 seconds, measured on 2026-12-23 on a shared machine.
+        // 158,944 inputs more): 88.8 seconds, measured on 2026-12-23 on a shared machine; with
+        // I20 at `pull_request` and I12 in its place (496 inputs more): 71.1 seconds, on
+        // 2026-12-23; with the result of `pull_request` (I44, 5,904 inputs more): 108.4 seconds
+        // on a shared machine, on 2026-12-23.
         (
             32,
             178_592,
             178_592,
-            1_941_168,
+            1_947_568,
             242_744,
             8_144,
             85_328,

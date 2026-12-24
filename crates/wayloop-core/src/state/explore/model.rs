@@ -110,6 +110,12 @@ wayloop_schemas::closed_enum! {
         /// [`Dim::Checks`] already takes every value that `checks` can hold after one; the test
         /// of the named conditions varies it.
         Run = "run",
+        /// The check run reports a required check failed (R27, I20; decided by the maintainer on
+        /// 2026-12-24), the one fact of the run that selectors read: two values, rather than the
+        /// conclusions of [`Dim::Run`], since `checks` after the run is already varied by
+        /// [`Dim::Checks`]; a run that reports a failure leaves `required_check_failed`
+        /// holding, which [`possible`] keeps.
+        RunFails = "run_fails",
         /// Turns at their limit.
         Turns = "turns",
         /// A failure reaches the limits of R27.
@@ -237,6 +243,7 @@ impl Dim {
             Self::Gate => GATES.len(),
             Self::Option => 1 + AnswerOption::ALL.len(),
             Self::Dispatch
+            | Self::RunFails
             | Self::HeadPending
             | Self::PassCompleted
             | Self::CheckedOut
@@ -308,6 +315,7 @@ impl Dim {
                     CONCLUSIONS[v % CONCLUSIONS.len()],
                 ];
             }
+            Self::RunFails => input.run_reports_a_failure = on,
             Self::Turns => issue.counters.turns_at_limit = on,
             Self::Attempts => issue.counters.attempts_at_limit = on,
             Self::Retries => issue.counters.retries_at_limit = on,
@@ -511,10 +519,15 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         SelectorId::CheckRunAtThePullRequest | SelectorId::AtPullRequestWithoutDispatch => {
             &[Dim::Heads, Dim::Dispatch]
         }
-        SelectorId::NoFailureAtMerge => &[Dim::Heads, Dim::Checks],
-        SelectorId::ChecksUndecidedOrStepPending => {
-            &[Dim::Heads, Dim::Checks, Dim::PassCompleted, Dim::CheckedOut]
-        }
+        SelectorId::NoFailureAtMerge => &[Dim::Heads, Dim::Checks, Dim::RunFails],
+        SelectorId::RunReportsAFailure => &[Dim::RunFails],
+        SelectorId::ChecksUndecidedOrStepPending => &[
+            Dim::Heads,
+            Dim::Checks,
+            Dim::PassCompleted,
+            Dim::CheckedOut,
+            Dim::RunFails,
+        ],
         SelectorId::PullRequestStepDone => &[Dim::PassCompleted, Dim::CheckedOut],
         SelectorId::MergeGateKept => &[Dim::MergeClass, Dim::MergeFacts, Dim::Checks, Dim::Heads],
         SelectorId::ItemsConfirmedOrDropped
@@ -737,6 +750,19 @@ pub(crate) fn possible(source: Source, issue: &IssueView, input: &InputView) -> 
         && !(matches!(source, Source::Issue(_))
             && ((input.input == InputName::SessionEndRequested && !input.handover_carried)
                 || (input.input == InputName::Approval && input.decision_approve)))
+        && run_fails_possible(issue, input)
+}
+
+/// [`Dim::RunFails`]: only a check run reports a failure, and one at the recorded head leaves a
+/// required check failed in `checks` after it, which [`Dim::Checks`] holds; a run at another head
+/// is applied to no conclusion that the selectors read.
+fn run_fails_possible(issue: &IssueView, input: &InputView) -> bool {
+    !input.run_reports_a_failure
+        || (input.input == InputName::PullRequestChecksCompleted
+            && (!issue
+                .recorded_head()
+                .is_some_and(|head| input.is_check_run_at(head))
+                || ConditionId::RequiredCheckFailed.holds(issue, input)))
 }
 
 /// Whether every `input` names a head: every observation of a pull request or of a branch, and

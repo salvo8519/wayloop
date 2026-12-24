@@ -78,8 +78,10 @@ impl Verdict {
     }
 }
 
-/// Whether `run` passes: its conclusion is `success` (R96).
-fn passes(conclusion: CheckConclusion) -> bool {
+/// Whether `run` passes: its conclusion is `success` (R96); the one reading of a passing check,
+/// for a verification and for a check run of the pull request (R27; #505 and note (j) of T6b,
+/// the same meaning decided by the maintainer on 2026-12-23).
+pub(super) fn passes(conclusion: CheckConclusion) -> bool {
     conclusion == CheckConclusion::Success
 }
 
@@ -193,7 +195,7 @@ pub fn verdict(issue: &Issue, result: &VerifyResult) -> Option<Verdict> {
 /// R27: the failure leaves a check failed on `limits.same_failure` consecutive attempts, its
 /// count before the failure plus this one; at the limit while no limit is recorded, as every
 /// counter of the issue (`attempts_at_limit`).
-fn same_failure_at_limit(state: &State, issue: &Issue, failing: &[ToolName]) -> bool {
+pub(super) fn same_failure_at_limit(state: &State, issue: &Issue, failing: &[ToolName]) -> bool {
     let Some(limit) = state
         .settings
         .as_ref()

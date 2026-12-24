@@ -40,7 +40,7 @@ use wayloop_schemas::validate::Status;
 use wayloop_schemas::value::{
     ArtifactId, ErrorCount, ExternalId, IssueNumber, PolicyName, SessionId, ToolName,
 };
-use wayloop_schemas::{CheckoutHolder, IssueStep};
+use wayloop_schemas::{CheckoutHolder, IssueStep, RESULT_HEAD_MISMATCH};
 
 use super::apply::apply;
 use super::codes;
@@ -81,6 +81,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I10,
     TransitionId::I11,
     TransitionId::I12,
+    TransitionId::I20,
     TransitionId::I21,
     TransitionId::I23,
     TransitionId::I27,
@@ -88,6 +89,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I29,
     TransitionId::I41,
     TransitionId::I42,
+    TransitionId::I44,
     TransitionId::I46,
     TransitionId::I47,
     TransitionId::I49,
@@ -95,12 +97,23 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I52,
 ];
 
-/// Whether `decide` builds the row `id` taken for an input whose failing row, for I12, is
-/// `failing`: the row is in [`BUILT`], and so is the failing row that I12 replaces, whose events
-/// up to `attempt_failed` I12 records.
+/// The rows of [`BUILT`] that `decide` does not build yet from `merge`: I20, whose
+/// `gate_withdrawn` at `merge` withdraws the pending or the approved merge gate, which needs the
+/// reference of the approved gate in the state and in the model of the explorer ((p) of T7a,
+/// decided by the maintainer on 2026-12-23).
+pub const AWAITING_AT_MERGE: &[TransitionId] = &[TransitionId::I20];
+
+/// Whether `decide` builds the row `id`, taken from `source` for an input whose failing row, for
+/// I12, is `failing`: the row is in [`BUILT`], and so is the failing row that I12 replaces, whose
+/// events up to `attempt_failed` I12 records; the row taken is not one of [`AWAITING_AT_MERGE`]
+/// at `merge`.
 #[must_use]
-pub fn is_built(id: TransitionId, failing: Option<&Transition>) -> bool {
-    BUILT.contains(&id) && failing.is_none_or(|f| BUILT.contains(&f.id))
+pub fn is_built(id: TransitionId, failing: Option<&Transition>, source: Source) -> bool {
+    let taken = failing.map_or(id, |f| f.id);
+    let at_merge = source == Source::Issue(IssueState::Step(IssueStep::Merge));
+    BUILT.contains(&id)
+        && BUILT.contains(&taken)
+        && !(at_merge && AWAITING_AT_MERGE.contains(&taken))
 }
 
 /// The steps whose `step_started` names a verifier (the contract of `step_started`; R49, R81);
@@ -363,7 +376,7 @@ fn decided(
         return Err(waiting);
     }
     match found {
-        Outcome::Row(id) if is_built(id, context.failing) => {
+        Outcome::Row(id) if is_built(id, context.failing, context.source) => {
             let taken = at_the_limits(&mut context, row_of(id)?)?;
             build(&context, taken, context.on, &[], at).map(Decision::accepted)
         }
@@ -499,6 +512,16 @@ fn context_of<'s>(
         view,
         input_view,
         cause,
+    }
+}
+
+/// The head that the result `input` names: the head a verification verified (I10), or the head
+/// of the branch that the result of `pull_request` names (I44); none for another result.
+fn named_head(input: &Input) -> Option<&wayloop_schemas::hash::CommitSha> {
+    match &input.result.as_ref()?.body {
+        Body::Verification(result) => Some(&result.head_sha),
+        Body::PullRequest(result) => Some(&result.head_sha),
+        Body::Failure(_) | Body::Invalid(_) | Body::Claim { .. } | Body::Report(_) => None,
     }
 }
 
@@ -825,6 +848,7 @@ fn build(
         taken,
         on,
         rejection,
+        chained: false,
     };
     record(context, &row, taken.records, at, &mut sink)?;
     Ok(sink.events)
@@ -836,6 +860,9 @@ struct Row<'r> {
     taken: &'r Transition,
     on: InputKind,
     rejection: &'r [crate::Code],
+    /// The row is chained by another row: it records its events except its own observed event,
+    /// which it did not receive (I15, I22, I26, I44).
+    chained: bool,
 }
 
 /// The events of a row as they are built: each draft is finished from the last event and applied
@@ -895,6 +922,9 @@ fn record(
     let taken = row.taken;
     for entry in records {
         if let Record::Event(kind) = entry {
+            if row.chained && kind.id() == context.input.name.id() {
+                continue;
+            }
             for draft in event_of(context, row, kind, at, sink)? {
                 sink.push(draft)?;
             }
@@ -933,6 +963,7 @@ fn record(
                 taken: failing,
                 on: row.on,
                 rejection: row.rejection,
+                chained: row.chained,
             };
             record(
                 context,
@@ -941,6 +972,12 @@ fn record(
                 at,
                 sink,
             )?;
+        } else if let Record::ChainOneOf(rows) = entry {
+            chain_checks(context, rows, at, sink)?;
+        } else if *entry == Record::Chain(TransitionId::I39) && taken.id == TransitionId::I44 {
+            // The shared move of I39 at the close of the dispatch is the step of `apply` that
+            // follows every event of the issue (section The functions of the core): at
+            // `pull_request`, I39 applied at once records nothing beyond the events of I44.
         } else if *entry == Record::Chain(TransitionId::I39) && taken.id == TransitionId::I10 {
             // The shared move of I39 never applies after I10, so it records nothing here: it
             // needs `moved_after_verify` after the row, the verified head `h` in `heads` and not
@@ -957,6 +994,85 @@ fn record(
         }
     }
     Ok(())
+}
+
+/// The row of `rows`, the rows of the checks (I12, I16, I17, I20, I54), that the checks recorded at
+/// the recorded head select in the state after the events of `sink`, chained by the row being
+/// built (I15, I22, I44): selected as a check run at that head that reports nothing, or as a
+/// chained row, as the model step of the explorer selects it, and recorded without its observed
+/// event. Nothing when they select none; an internal failure when they select more than one, a
+/// defect of the selectors, or a row not built yet, whose events are never guessed.
+fn chain_checks(
+    context: &Context<'_>,
+    rows: &[TransitionId],
+    at: &Timestamp,
+    sink: &mut Sink,
+) -> Result<(), Box<ErrorReport>> {
+    // The state after the events of the row so far, cloned once for the row it chains: the cost
+    // grows with the issues and the gates of the state, not with the input, and a row chains at
+    // most one row of the checks.
+    let state = sink.state.clone();
+    let Some(issue) = state.issues.get(&context.number) else {
+        return Err(internal(
+            "A row of the checks chained for an issue the state does not hold.",
+        ));
+    };
+    let view = view_of(&state, context.number, issue);
+    let source = Source::Issue(view.state);
+    let recorded = super::pull_request::recorded_run(issue);
+    let failing = super::pull_request::read_run(&state, &recorded).failing;
+    let at_limit = verification::same_failure_at_limit(&state, issue, &failing);
+    let (run, found) = super::selection::checks_selection(source, &view, rows, at_limit);
+    let (chosen, on) = match found.as_slice() {
+        [] => return Ok(()),
+        [one] => *one,
+        _two_or_more => {
+            return Err(internal(
+                "The checks select more than one row of the checks.",
+            ));
+        }
+    };
+    if !is_built(chosen.row.id, chosen.failing, source) {
+        return Err(internal(&format!(
+            "The row {} that the checks select is decided by a later task of SPEC-0002 and is \
+             not built yet.",
+            chosen.taken().id.id()
+        )));
+    }
+    let input = Input {
+        name: InputName::PullRequestChecksCompleted,
+        issue: context.input.issue,
+        actor: context.input.actor.clone(),
+        session: context.input.session.clone(),
+        input_hash: None,
+        expected_revision: None,
+        dispatch: None,
+        external_id: None,
+        request: Request::default(),
+        result: None,
+        payload: None,
+    };
+    let chained = Context {
+        state: &state,
+        input: &input,
+        number: context.number,
+        issue,
+        view,
+        input_view: run,
+        reading: None,
+        verdict: None,
+        failing: chosen.failing,
+        source,
+        on,
+        cause: context.cause.clone(),
+    };
+    let row = Row {
+        taken: chosen.row,
+        on,
+        rejection: &[],
+        chained: true,
+    };
+    record(&chained, &row, chosen.row.records, at, sink)
 }
 
 /// The draft of an event of the issue of the input, caused by it.
@@ -987,6 +1103,11 @@ fn event_of(
 ) -> Result<Vec<serde_json::Map<String, Value>>, Box<ErrorReport>> {
     let taken = row.taken;
     let input = context.input;
+    // R26: the failure of an attempt, of a result (I11, I52) or of a check run (I20).
+    if *kind == AttemptFailed::KIND {
+        let failed = attempt_failed(context, row.taken)?;
+        return Ok(vec![draft(context, &engine_actor(), at, &failed)]);
+    }
     if let Some(drafts) = result_event(context, row, kind, at)? {
         return Ok(drafts);
     }
@@ -1001,9 +1122,16 @@ fn event_of(
         let Some(checkout) = context.issue.stage.checkout() else {
             return Err(internal("A release selected with no checkout."));
         };
+        // R35: the close of the dispatch of `pull_request` releases the checkout while the
+        // issue waits for its checks (I44); a hold releases it otherwise (R88, I4).
+        let reason = if taken.id == TransitionId::I44 {
+            ReleaseReason::AwaitingChecks
+        } else {
+            ReleaseReason::Held
+        };
         let released = CheckoutReleased {
             holder: checkout.holder.clone(),
-            reason: ReleaseReason::Held,
+            reason,
             lease_ended_at: None,
         };
         return Ok(vec![draft(context, &engine_actor(), at, &released)]);
@@ -1120,14 +1248,6 @@ fn result_event(
     {
         return confirmed_by_verify(context, result, at).map(Some);
     }
-    if *kind == AttemptFailed::KIND {
-        return Ok(Some(vec![draft(
-            context,
-            &engine,
-            at,
-            &attempt_failed(context, row.taken)?,
-        )]));
-    }
     let known = [
         ResultRejected::KIND,
         StepRetried::KIND,
@@ -1162,9 +1282,11 @@ fn result_event(
         let cause = match carried.body {
             Body::Failure(ExecutorError::Error) => FailureCause::Error,
             Body::Failure(ExecutorError::Timeout) => FailureCause::Timeout,
-            Body::Invalid(_) | Body::Claim { .. } | Body::Report(_) | Body::Verification(_) => {
-                FailureCause::ResultRejected
-            }
+            Body::Invalid(_)
+            | Body::Claim { .. }
+            | Body::Report(_)
+            | Body::Verification(_)
+            | Body::PullRequest(_) => FailureCause::ResultRejected,
         };
         json!(StepFailed {
             step,
@@ -1184,8 +1306,9 @@ fn result_event(
             outcome,
             skipped: skipped(context, row.taken, dispatch.step),
             output: stored(carried).0,
-            // I10: the head that `verify` verified, which `apply` sets as `verified_head`.
-            head_sha: verified(context.input).map(|r| r.head_sha.clone()),
+            // I10: the head that `verify` verified, which `apply` sets as `verified_head`; I44:
+            // the head of the branch on the tracker that the result of `pull_request` names.
+            head_sha: named_head(context.input).cloned(),
         })
     };
     Ok(Some(vec![header(
@@ -1229,8 +1352,10 @@ fn confirmed_by_verify(
 /// `attempt_failed` of the failure of the input that the row `taken` records (R26): the source of
 /// the row, the failing and the passing checks, the failing items, and the note of the one
 /// generator of the core (Q75): a failing verification (I11), whose verdict names the checks
-/// and the items, and the refutation of an item checked at `build` (I52, R71), which names none
-/// and whose note points to the first refuted item. The failures of later rows come with them.
+/// and the items, a failed run of the required checks (I20), whose reading names the checks
+/// ([`read_run`](super::pull_request::read_run)), and the refutation of an item checked at
+/// `build` (I52, R71), which names none and whose note points to the first refuted item. The
+/// failures of later rows come with them.
 fn attempt_failed(
     context: &Context<'_>,
     taken: &Transition,
@@ -1252,6 +1377,10 @@ fn attempt_failed(
                 None,
                 result.first_error.as_ref(),
             ),
+            (FailureSource::PullRequestChecks, None, None) => {
+                let run = checks_run(context);
+                (run.failing, run.passing, Vec::new(), None, None)
+            }
             (FailureSource::Checklist, None, None) => (
                 Vec::new(),
                 Vec::new(),
@@ -1286,6 +1415,17 @@ fn attempt_failed(
         uncovered_units: None,
         note,
     })
+}
+
+/// The reading of the check run that the input carries at the recorded head (I20), for its
+/// `attempt_failed`; a row of the checks chained by another row (I22, I44) reads the conclusions
+/// recorded at the head as its run ([`recorded_run`](super::pull_request::recorded_run)).
+fn checks_run(context: &Context<'_>) -> super::pull_request::RunReading {
+    if let Some(EventPayload::PullRequestChecksCompleted(completed)) = &context.input.payload {
+        return super::pull_request::read_run(context.state, completed.checks.items());
+    }
+    let recorded = super::pull_request::recorded_run(context.issue);
+    super::pull_request::read_run(context.state, &recorded)
 }
 
 /// The identifier of the first item that the result refutes, by number (R71, R92): the item that
@@ -1475,6 +1615,35 @@ fn single_rejection_error(
     if *code == codes::RESULT_KIND_MISMATCH {
         return Ok(kind_mismatch(context));
     }
+    // I44, R37: the result of `pull_request` names a head other than `verified_head`; the head
+    // named in `found`, `verified_head` in `expected` (section Errors).
+    if code == RESULT_HEAD_MISMATCH.code()
+        && let Some(Body::PullRequest(result)) = context.input.result.as_ref().map(|r| &r.body)
+    {
+        // The guard fails only against a verified head the issue met: a result of
+        // `pull_request` rejected while no verified head is recorded, or one whose commit the
+        // issue never met, is an incoherent state, never an error built by a guess.
+        let Some(verified) = context
+            .issue
+            .verified_head
+            .and_then(|h| context.issue.sha_of(h))
+        else {
+            return Err(internal(
+                "result_head_mismatch for a result of pull_request while the issue records no \
+                 verified head that it met: the state is incoherent.",
+            ));
+        };
+        let named = &result.head_sha;
+        return Ok(RESULT_HEAD_MISMATCH
+            .error(
+                "The result of pull_request names a head other than the head that verify \
+                 verified, while the pull request has not moved after verify.",
+                at("head_sha"),
+                Reason::State,
+                named,
+            )
+            .with_expected([verified.as_str()]));
+    }
     Err(internal(&format!(
         "The rejection with {code} is built by a later task."
     )))
@@ -1533,7 +1702,8 @@ fn gate_opened(context: &Context<'_>, taken: &Transition) -> Result<GateOpened, 
                 Body::Failure(_)
                 | Body::Invalid(_)
                 | Body::Claim { .. }
-                | Body::Verification(_) => None,
+                | Body::Verification(_)
+                | Body::PullRequest(_) => None,
             });
             let Some(raised) = raised else {
                 return Err(internal("A question raised by a result that carries none."));

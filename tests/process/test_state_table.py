@@ -1104,6 +1104,7 @@ GUARD_SELECTORS: tuple[tuple[str, tuple[str, ...]], ...] = (
         r"the `pull_request` step has completed and the issue is not checked out",
         ("pull_request_step_done",),
     ),
+    (r"the run reports a required check failed", ("run_reports_a_failure",)),
     (
         r"not at `merge`, or at `merge` while `required_check_failed` does not hold",
         ("no_failure_at_merge",),

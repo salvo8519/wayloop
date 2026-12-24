@@ -41,7 +41,16 @@ fn commit(c: char) -> CommitSha {
 /// The ledger at `to` with the required checks `docs` and `rust`, and the pull request recorded
 /// with the heads `heads` in order, the last the recorded head.
 pub(crate) fn with_pull_request(to: IssueStep, heads: &[char]) -> Ledger {
-    let mut ledger = at_step(to, RiskTier::Substantial, &[]);
+    with_pull_request_limited(to, heads, &[])
+}
+
+/// [`with_pull_request`] with `limits` given.
+pub(crate) fn with_pull_request_limited(
+    to: IssueStep,
+    heads: &[char],
+    limits: &[(super::super::super::config::LimitKey, u64)],
+) -> Ledger {
+    let mut ledger = at_step(to, RiskTier::Substantial, limits);
     if let Some(policy) = ledger.state.policy.as_mut() {
         policy.rules.required_checks =
             SortedSet::new(vec![ToolName::new("docs"), ToolName::new("rust")]).unwrap();
@@ -69,7 +78,16 @@ pub(crate) fn verified_at(ledger: &mut Ledger, c: char) {
 /// [`with_pull_request`] at `pull_request` with `verified_head` at `verified` and the step
 /// `pull_request` dispatched.
 pub(crate) fn pull_request_dispatched(heads: &[char], verified: char) -> Ledger {
-    let mut ledger = with_pull_request(IssueStep::PullRequest, heads);
+    pull_request_dispatched_limited(heads, verified, &[])
+}
+
+/// [`pull_request_dispatched`] with `limits` given.
+pub(crate) fn pull_request_dispatched_limited(
+    heads: &[char],
+    verified: char,
+    limits: &[(super::super::super::config::LimitKey, u64)],
+) -> Ledger {
+    let mut ledger = with_pull_request_limited(IssueStep::PullRequest, heads, limits);
     verified_at(&mut ledger, verified);
     let dispatch = step(&mut ledger, IssueStep::PullRequest, None);
     accepted(&mut ledger, &dispatch);
@@ -94,7 +112,7 @@ fn synchronized(id: &str, c: char, from: char) -> Input {
 }
 
 /// A `pull_request_checks_completed` at the head `c` with the conclusions `checks`.
-fn checks_at(id: &str, c: char, checks: &[(&str, &str)]) -> Input {
+pub(crate) fn checks_at(id: &str, c: char, checks: &[(&str, &str)]) -> Input {
     let checks: Vec<Value> = checks
         .iter()
         .map(|(name, conclusion)| json!({"name": name, "conclusion": conclusion}))
@@ -135,7 +153,7 @@ fn head(ledger: &Ledger, c: char) -> Head {
 }
 
 /// The conclusions `(name, conclusion)` as the state holds them.
-fn conclusions(checks: &[(&str, CheckConclusion)]) -> Checks {
+pub(crate) fn conclusions(checks: &[(&str, CheckConclusion)]) -> Checks {
     checks
         .iter()
         .map(|(name, c)| (ToolName::new(*name), *c))
@@ -467,33 +485,6 @@ fn section_input_classes_an_observation_without_its_payload_is_a_defect_of_the_r
 }
 
 #[test]
-fn r27_a_failed_check_run_at_the_limits_waits_for_its_failing_row_i20() {
-    // I12 is built only with the failing row it replaces (`is_built`): a failed required check at
-    // `pull_request` with no dispatch, at `limits.attempts`, selects I12 for I20, which a later
-    // part of T7a builds; `decide` refuses it as an internal error naming I20 and records nothing.
-    let mut ledger = with_pull_request(IssueStep::PullRequest, &['1']);
-    verified_at(&mut ledger, '1');
-    let limit = ledger
-        .state
-        .settings
-        .as_ref()
-        .unwrap()
-        .limits
-        .attempts
-        .get()
-        .get();
-    ledger.state.issues.get_mut(&number(ISSUE)).unwrap().attempt = limit;
-    let input = checks_at("check:1", '1', &[("docs", "success"), ("rust", "failure")]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I12]);
-    let decision = decide(&ledger.state, &input, &at());
-    assert_eq!(decision.events, Vec::new());
-    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
-    assert_eq!(refusal["errors"][0]["code"], "internal_error");
-    let message = refusal["errors"][0]["message"].as_str().unwrap();
-    assert!(message.contains("I20"), "{message}");
-}
-
-#[test]
 fn heads_keep_their_order_and_answer_membership_from_their_set() {
     // Review of #515, item 8: `heads` keeps every push in order, a head recorded again appended
     // again, and whether a head is in it is read from the set of its members.
@@ -503,28 +494,6 @@ fn heads_keep_their_order_and_answer_membership_from_their_set() {
     assert_eq!(heads.members().len(), 2);
     assert!(heads.contains(Head(2)));
     assert!(!heads.contains(Head(3)));
-}
-
-#[test]
-fn i12_is_built_only_with_the_failing_row_it_replaces() {
-    use super::super::super::transitions::row;
-    use super::super::is_built;
-    assert!(!is_built(TransitionId::I12, row(TransitionId::I20)));
-    assert!(is_built(TransitionId::I12, row(TransitionId::I11)));
-    assert!(is_built(TransitionId::I12, None));
-    assert!(!is_built(TransitionId::I20, None));
-}
-
-#[test]
-fn ac45_a_command_or_a_result_that_carries_a_payload_is_refused_with_input_class() {
-    // R4: the payload is a member of an observation only.
-    let mut ledger = with_pull_request(IssueStep::Build, &['1']);
-    let mut command = step(&mut ledger, IssueStep::Build, None);
-    command.payload = synchronized("sync:2", '2', '1').payload;
-    let refusal = decide(&ledger.state, &command, &at()).refusal.unwrap();
-    let value = serde_json::to_value(&*refusal).unwrap();
-    assert_eq!(value["errors"][0]["code"], "input_class");
-    assert_eq!(value["errors"][0]["pointer"], "/payload");
 }
 
 /// The observations of the property test, by index: two synchronisations, three check runs and

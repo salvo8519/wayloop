@@ -998,6 +998,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         external_id_recorded: _,             // Dim::ExternalId
         head: _,                             // Dim::Heads
         run: _,                              // Dim::Run
+        run_reports_a_failure: _,            // Dim::RunFails
         step: _,                             // Dim::Step
         agent: _,                            // fixed: the agent of the model
         checklist: _,                        // Dim::Refutes; declarations by falsify
@@ -1647,8 +1648,8 @@ fn a_rejection_at_merge_records_the_review_only_when_it_is_the_input() {
 
 #[test]
 fn a_failed_required_check_withdraws_the_gate_only_at_merge() {
-    // I20: a required check failed at the recorded head: `build`, `head_pending`;
-    // `gate_withdrawn` only at `merge`.
+    // I20: a required check failed at the recorded head, which the run reports (R27, decided by
+    // the maintainer on 2026-12-24): `build`, `head_pending`; `gate_withdrawn` only at `merge`.
     let run = InputKind::Input(InputName::PullRequestChecksCompleted);
     for (step, withdrawn) in [(IssueStep::Merge, true), (IssueStep::PullRequest, false)] {
         let found = step_after(
@@ -1656,8 +1657,9 @@ fn a_failed_required_check_withdraws_the_gate_only_at_merge() {
             run,
             |i, n| {
                 Dim::Heads.set(6 + 4 + 1, i, n);
-                // `success` and `failure`.
+                // `success` and `failure`, held after a run that reports the failure.
                 Dim::Checks.set(6, i, n);
+                Dim::RunFails.set(1, i, n);
             },
             |_| {},
         );
@@ -1689,7 +1691,7 @@ fn an_observation_at_a_stale_head_is_ignored_and_a_run_kept() {
                 // Recorded H1, heads {H1, H2}, the input at H2.
                 Dim::Heads.set(6 + 16 + 2, i, n);
                 Dim::Checks.set(5, i, n);
-                n.run = vec![Some(K::Failure), None];
+                n.set_run(vec![Some(K::Failure), None]);
             },
             |_| {},
         );

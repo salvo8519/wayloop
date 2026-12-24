@@ -1856,6 +1856,7 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[
             Select::Is(Sel::CheckRunAtThePullRequest),
             Select::When(C::RequiredCheckFailed),
+            Select::Is(Sel::RunReportsAFailure),
             Select::Unless(C::VerifiedHeadUnpublished),
             Select::Not(Sel::AttemptLimitsReached),
         ],
@@ -1865,6 +1866,8 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::ChecksUpdated,
             Effect::AttemptPlusOne,
             Effect::HeadPending,
+            Effect::FailuresReset,
+            Effect::FailuresCounted,
         ],
         records: &[
             ev!(PullRequestChecksCompleted),

@@ -1143,20 +1143,9 @@ impl Run {
     /// issue is in, chained by `by`: selected as a check run at that head that reports nothing,
     /// or as a chained row (I15, I22, I26, I44). The row of the checks is decided once per input.
     fn chain_checks(&mut self, rows: &[TransitionId], by: TransitionId) {
-        let v = &self.model;
-        let mut run = InputView::new(InputName::PullRequestChecksCompleted);
-        run.head = v.recorded_head();
-        let mut found: Vec<(Selected, InputKind)> = Vec::new();
-        for on in [
-            InputKind::Input(InputName::PullRequestChecksCompleted),
-            InputKind::Chained,
-        ] {
-            for s in select(self.state, on, v, &run) {
-                if rows.contains(&s.row.id) && !found.iter().any(|(f, _)| f.row.id == s.row.id) {
-                    found.push((s, on));
-                }
-            }
-        }
+        // The limit of R27 on the same check is folded into the dimension of the attempts.
+        let (run, found) =
+            super::super::selection::checks_selection(self.state, &self.model, rows, false);
         if let Some((s, on)) = self.one(by, found, |(s, _)| s.row.id) {
             self.checks_chained = true;
             self.take(s, on, &run, Some(by));
