@@ -42,7 +42,7 @@ from typing import Any
 import _github
 import yaml
 from _labels import EPIC, MAINTAINER, NEEDS_DECISION, PARALLEL, REPORT_LABELS, label_names
-from conventions import closed_issues
+from conventions import branch_issue, closed_issues
 
 ROOT = Path(__file__).resolve().parents[1]
 ROADMAP = ROOT / "roadmap" / "roadmap.yaml"
@@ -366,35 +366,65 @@ def differences(
     return drift, untriaged
 
 
-def open_pull_roadmaps() -> dict[int, tuple[dict[str, Any], set[int]]]:
+def roadmap_at(ref: str) -> dict[str, Any] | None:
+    """The roadmap file at `ref` of this repository, or None when it has none."""
+    content = _github.api(f"repos/{REPO}/contents/roadmap/roadmap.yaml?ref={ref}", required=False)
+    if content is None:
+        # A pull request or branch made before the roadmap existed has no roadmap file.
+        return None
+    data = yaml.safe_load(base64.b64decode(content["content"]).decode("utf-8"))
+    return data if isinstance(data, dict) else None
+
+
+# A roadmap file that may resolve a difference, keyed by the pull request number or the branch
+# name it comes from, with the issues it closes.
+Plans = dict[int | str, tuple[dict[str, Any], set[int]]]
+
+
+def open_pull_roadmaps() -> Plans:
     """Roadmap file and closed issues of every open pull request from this repository.
 
     Pull requests from forks are ignored: anyone can open one, and a roadmap file in a fork
     must not be able to hide a difference.
     """
-    out: dict[int, tuple[dict[str, Any], set[int]]] = {}
+    out: Plans = {}
     for pr in _github.pages(f"repos/{REPO}/pulls?state=open"):
         if (pr.get("head") or {}).get("repo", {}).get("full_name") != REPO:
             continue
-        sha = pr["head"]["sha"]
-        content = _github.api(
-            f"repos/{REPO}/contents/roadmap/roadmap.yaml?ref={sha}", required=False
-        )
-        if content is None:
-            # A pull request opened before the roadmap existed has no roadmap file.
-            continue
-        text = base64.b64decode(content["content"]).decode("utf-8")
-        data = yaml.safe_load(text)
-        if isinstance(data, dict):
+        data = roadmap_at(pr["head"]["sha"])
+        if data is not None:
             out[pr["number"]] = (data, closed_issues(pr.get("body") or ""))
     return out
 
 
+def named_for(drift: list[tuple[int, str]], names: list[str] | dict[str, Any]) -> list[str]:
+    """The branches named `<type>/<issue>-<slug>` for an issue of a difference."""
+    wanted = {n for n, _ in drift}
+    return [b for b in names if branch_issue(b) in wanted]
+
+
+def branch_roadmaps(drift: list[tuple[int, str]], branches: dict[str, dict[str, Any]]) -> Plans:
+    """The roadmap files of the branches named for an issue of a difference.
+
+    `roadmap.py new` runs on the branch of the issue, which may be pushed hours before its pull
+    request opens (#520). Only branches of this repository exist here: a fork cannot push one.
+    A branch closes nothing: its pull request does.
+    """
+    return {b: (branches[b], set()) for b in named_for(drift, branches)}
+
+
+def pushed_branch_roadmaps(drift: list[tuple[int, str]]) -> Plans:
+    """`branch_roadmaps` over the pushed branches; only the named ones are read."""
+    names = [b["name"] for b in _github.pages(f"repos/{REPO}/branches")]
+    loaded = {b: data for b in named_for(drift, names) if (data := roadmap_at(b)) is not None}
+    return branch_roadmaps(drift, loaded)
+
+
 def pending_in(
     drift: list[tuple[int, str]],
-    pulls: dict[int, tuple[dict[str, Any], set[int]]],
+    pulls: Plans,
     issues: dict[int, dict[str, Any]],
-) -> dict[int, int]:
+) -> dict[int, int | str]:
     """Issue -> pull request, for every difference that an open pull request already resolves.
 
     A difference on an issue is pending when, once the pull request is merged, its roadmap file
@@ -403,8 +433,8 @@ def pending_in(
     marked as closed (completed). Such differences are expected while the pull request is under
     review: an issue created with `new`, or closed by the pull request that marks it done.
     """
-    resolved: dict[int, int] = {}
-    for number, (data, closes) in sorted(pulls.items()):
+    resolved: dict[int, int | str] = {}
+    for number, (data, closes) in sorted(pulls.items(), key=lambda kv: str(kv[0])):
         after = dict(issues)
         for n in closes:
             if n in after:
@@ -439,6 +469,14 @@ def recently_created(
     return recent
 
 
+def resolved_by(source: int | str) -> str:
+    return (
+        f"resolved by pull request #{source}"
+        if isinstance(source, int)
+        else f"planned on branch {source}"
+    )
+
+
 def sync(write: bool, apply_milestones: bool) -> int:
     data = load()
     issues = github_issues()
@@ -463,17 +501,16 @@ def sync(write: bool, apply_milestones: bool) -> int:
     if write:
         render(data)
     if drift and not (write or apply_milestones):
-        pending = pending_in(drift, open_pull_roadmaps(), issues)
-        waiting = [
-            f"{msg} (resolved by pull request #{pending[n]})" for n, msg in drift if n in pending
-        ]
+        pending = pending_in(drift, open_pull_roadmaps() | pushed_branch_roadmaps(drift), issues)
+        waiting = [f"{msg} ({resolved_by(pending[n])})" for n, msg in drift if n in pending]
         drift = [(n, msg) for n, msg in drift if n not in pending]
         recent = recently_created(drift, issues, datetime.now(UTC))
         waiting += [f"{msg} (created moments ago)" for n, msg in drift if n in recent]
         drift = [(n, msg) for n, msg in drift if n not in recent]
         if waiting:
             print(
-                "Differences resolved by open pull requests (warning):\n  " + "\n  ".join(waiting)
+                "Differences resolved by open pull requests or planned on branches (warning):\n  "
+                + "\n  ".join(waiting)
             )
     if drift:
         print("Roadmap and GitHub differ:\n  " + "\n  ".join(msg for _, msg in drift))

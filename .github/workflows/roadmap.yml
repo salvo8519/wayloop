@@ -3,8 +3,9 @@ name: Roadmap sync
 # Reports any difference between roadmap/roadmap.yaml and GitHub: an issue closed or reopened
 # without updating the file, a milestone changed on GitHub, an open issue missing from the
 # roadmap. Read-only: the fix is `python scripts/roadmap.py sync --write` in a pull request.
-# A difference that the roadmap file of an open pull request (from this repository) already
-# resolves is reported as a warning: it disappears when that pull request is merged.
+# A difference that the roadmap file of an open pull request (from this repository), or of a
+# pushed branch named for the issue, already resolves is reported as a warning: it disappears
+# when that pull request is merged.
 # An issue created in the last 30 minutes and not yet planned is a warning too: `roadmap.py new`
 # creates the issue a few minutes before the pull request that plans it.
 on:
@@ -28,8 +29,10 @@ permissions:
   pull-requests: read
 
 concurrency:
+  # Runs queue: a merge that closes an issue fires a push run and an issues run, and a cancelled
+  # push run never closes the failure issue, which reacts to push and scheduled runs (#520).
   group: roadmap-sync
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   drift:

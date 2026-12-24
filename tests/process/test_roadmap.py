@@ -145,6 +145,25 @@ def test_new_issue_is_pending_while_its_pull_request_is_open() -> None:
     assert roadmap.pending_in(drift, {}, issues) == {}
 
 
+def test_new_issue_is_pending_while_a_branch_named_for_it_plans_it() -> None:
+    # `roadmap.py new` runs on the branch of the issue; its pull request may open hours later.
+    main = data()
+    branch = copy.deepcopy(main)
+    branch["milestones"][0]["epics"][0]["tasks"].append(
+        {"issue": 99997, "title": "Planned on a branch", "status": "open"}
+    )
+    issues = github_view(branch)
+    drift, _ = roadmap.differences(copy.deepcopy(main), issues)
+    branches = {"feat/99997-planned-on-a-branch": branch, "feat/12-other": branch}
+    assert roadmap.branch_roadmaps(drift, branches) == {
+        "feat/99997-planned-on-a-branch": (branch, set())
+    }
+    pulls = roadmap.branch_roadmaps(drift, branches)
+    assert roadmap.pending_in(drift, pulls, issues) == {99997: "feat/99997-planned-on-a-branch"}
+    # A branch named for another issue does not hide the difference.
+    assert roadmap.branch_roadmaps(drift, {"feat/12-other": branch}) == {}
+
+
 def test_a_pull_request_that_does_not_resolve_leaves_the_difference() -> None:
     main = data()
     issues = github_view(main)
