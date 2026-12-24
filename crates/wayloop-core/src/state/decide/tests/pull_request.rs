@@ -34,7 +34,7 @@ use super::{
 const PULL_REQUEST: u64 = 31;
 
 /// The commit of the head named `c` in the tests.
-fn commit(c: char) -> CommitSha {
+pub(crate) fn commit(c: char) -> CommitSha {
     CommitSha::parse(&sha(c)).unwrap()
 }
 
@@ -100,7 +100,7 @@ pub(crate) fn observation(name: InputName, id: &str, payload: EventPayload) -> I
 }
 
 /// A `pull_request_synchronized` to the head `c`, from the head `from`.
-fn synchronized(id: &str, c: char, from: char) -> Input {
+pub(crate) fn synchronized(id: &str, c: char, from: char) -> Input {
     let payload = serde_json::from_value(json!({"number": PULL_REQUEST,
         "branch": "feat/12-record-a-time-entry", "head_sha": sha(c), "previous_head_sha": sha(from)}))
     .unwrap();
@@ -148,7 +148,7 @@ fn pull_request(ledger: &Ledger) -> PullRequest {
 }
 
 /// The head of the commit `c` in the issue.
-fn head(ledger: &Ledger, c: char) -> Head {
+pub(crate) fn head(ledger: &Ledger, c: char) -> Head {
     ledger.state.issues[&number(ISSUE)].head_index[&commit(c)]
 }
 

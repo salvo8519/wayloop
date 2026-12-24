@@ -1021,7 +1021,7 @@ fn pull_request_opened(issue: &mut Issue, opened: &PullRequestOpened) {
     });
     issue.closed_pull_request = None;
     issue.remove_holds(HoldReason::PullRequestClosed);
-    if issue.state() == IssueState::Step(IssueStep::Merge) {
+    if !returns_to_verify(issue, head) && issue.state() == IssueState::Step(IssueStep::Merge) {
         move_to(issue, IssueState::Step(IssueStep::PullRequest));
     }
 }
@@ -1039,6 +1039,31 @@ fn moved_head(issue: &mut Issue, sha: &CommitSha) {
         pr.head_pending = false;
     }
     returns_from_review(issue, head);
+    let _returned = returns_to_verify(issue, head);
+}
+
+/// I39: at `pull_request` or `merge`, a head of the pull request other than `verified_head`
+/// returns the issue to `verify`, with an open dispatch cancelled and kept (R75) and
+/// `verified_head` cleared, no attempt counted: also while `verified_head` is not in `heads`,
+/// which the shared move of I39 does not cover, and at `merge` under a waived merge gate, which
+/// no `gate_withdrawn` returns to `pull_request` (the gaps of `apply` found in T7a). Returns
+/// whether it moved the issue.
+fn returns_to_verify(issue: &mut Issue, head: super::view::Head) -> bool {
+    let at = |step| issue.state() == IssueState::Step(step);
+    if !(at(IssueStep::PullRequest) || at(IssueStep::Merge)) || issue.verified_head == Some(head) {
+        return false;
+    }
+    removal_effects(
+        issue,
+        Removal {
+            effects: &[Effect::DispatchCancelled],
+            to: &[],
+        },
+        None,
+    );
+    issue.verified_head = None;
+    move_to(issue, IssueState::Step(IssueStep::Verify));
+    true
 }
 
 /// I43: at `review`, a head other than `verified_head` returns the issue to `verify`, with the

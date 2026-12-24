@@ -1,0 +1,193 @@
+//! The tests of `decide` for a new head of the pull request at `pull_request` (task T7a, second
+//! part, Tests first): the cases of AC1 for I22 and I39 at `pull_request`, AC68 (its clause of a
+//! pull request opened at another head), AC84 (its clause of a synchronisation at another head),
+//! R75 (a dispatch closed by I39 kept in `cancelled_dispatches`), R31 (the hold
+//! `pull_request_closed` removed with `hold_removed` and `issue_unblocked`), and the two gaps of
+//! `apply` found in T7a: a new head other than `verified_head` returns the issue to `verify` also
+//! while `verified_head` is not in `heads`.
+
+use std::collections::BTreeMap;
+
+use serde_json::json;
+use wayloop_schemas::IssueStep;
+use wayloop_schemas::event::EventPayload;
+use wayloop_schemas::event::kinds::CheckConclusion;
+use wayloop_schemas::event::machine::InputName;
+use wayloop_schemas::state::{HoldReason, IssueState};
+
+use super::super::super::model::{ClosedPullRequest, Hold};
+use super::super::super::transitions::TransitionId;
+use super::super::decide;
+use super::pull_request::{
+    conclusions, head, observation, pull_request_dispatched, synchronized, verified_at,
+    with_pull_request,
+};
+use super::reports::sha;
+use super::{ISSUE, Ledger, accepted, at, kinds, number, payload, selected};
+
+/// The issue of the tests.
+fn issue(ledger: &Ledger) -> &super::super::super::model::Issue {
+    &ledger.state.issues[&number(ISSUE)]
+}
+
+/// A `pull_request_opened` of the pull request 32 at the head `c`.
+fn opened_at(id: &str, c: char) -> super::super::Input {
+    let payload = serde_json::from_value(json!({"number": 32,
+        "branch": "feat/12-record-a-time-entry", "head_sha": sha(c), "title": "Record a time entry"}))
+    .unwrap();
+    observation(
+        InputName::PullRequestOpened,
+        id,
+        EventPayload::PullRequestOpened(payload),
+    )
+}
+
+#[test]
+fn ac1_i22_the_verified_head_pushed_by_the_step_is_recorded_at_pull_request() {
+    // I22: with no dispatch, recorded at H1 and `verify` passed at H2, which the step pushed:
+    // its synchronisation records H2 and, with no conclusion at H2, chains no row of the checks.
+    let mut ledger = with_pull_request(IssueStep::PullRequest, &['1']);
+    verified_at(&mut ledger, '2');
+    let input = synchronized("sync:2", '2', '1');
+    assert_eq!(selected(&ledger, &input), [TransitionId::I22]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["pull_request_synchronized"]);
+    let i = issue(&ledger);
+    assert_eq!(i.state(), IssueState::Step(IssueStep::PullRequest));
+    assert_eq!(i.pull_request.as_ref().unwrap().head, head(&ledger, '2'));
+}
+
+#[test]
+fn ac65_i22_chains_i20_for_a_failure_kept_in_pending_checks() {
+    // AC65, I22, I47: a failure of `rust` at H2 kept in `pending_checks` before H2 was observed is
+    // in `checks` once H2 is recorded, and the row of the checks it selects is I20, chained
+    // without its observed event: the issue at `build`.
+    let mut ledger = with_pull_request(IssueStep::PullRequest, &['1']);
+    verified_at(&mut ledger, '2');
+    let i = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    let h2 = i.head_of(&super::pull_request::commit('2'));
+    i.pending_checks
+        .insert(h2, conclusions(&[("rust", CheckConclusion::Failure)]));
+    let input = synchronized("sync:2", '2', '1');
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        ["pull_request_synchronized", "attempt_failed"]
+    );
+    assert_eq!(payload(&events[1])["failing_checks"], json!(["rust"]));
+    assert_eq!(issue(&ledger).state(), IssueState::Step(IssueStep::Build));
+}
+
+#[test]
+fn ac84_i39_a_synchronisation_at_another_head_returns_to_verify() {
+    // I39, AC84: recorded at H1 with `verified_head` H1, a push of H2 outside the engine returns
+    // the issue to `verify`, `verified_head` cleared, no attempt counted.
+    let mut ledger = with_pull_request(IssueStep::PullRequest, &['1']);
+    verified_at(&mut ledger, '1');
+    let input = synchronized("sync:2", '2', '1');
+    assert_eq!(selected(&ledger, &input), [TransitionId::I39]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["pull_request_synchronized"]);
+    let i = issue(&ledger);
+    assert_eq!(i.state(), IssueState::Step(IssueStep::Verify));
+    assert_eq!(i.verified_head, None);
+    assert_eq!(i.attempt, 1);
+}
+
+#[test]
+fn i39_a_head_other_than_an_unpublished_verified_head_returns_to_verify() {
+    // The first gap of `apply` found in T7a: `verify` passed at H2, never pushed, and H3 is
+    // observed. `moved_after_verify` does not hold, since H2 is not in `heads`, so no shared move
+    // applies; I39 still returns the issue to `verify`, as its column To says.
+    let mut ledger = with_pull_request(IssueStep::PullRequest, &['1']);
+    verified_at(&mut ledger, '2');
+    let input = synchronized("sync:3", '3', '1');
+    assert_eq!(selected(&ledger, &input), [TransitionId::I39]);
+    accepted(&mut ledger, &input);
+    assert_eq!(issue(&ledger).state(), IssueState::Step(IssueStep::Verify));
+}
+
+#[test]
+fn r75_i39_during_the_dispatch_cancels_it_and_keeps_it() {
+    // I39, R75: the dispatch of `pull_request` open, a push of another head closes it and keeps
+    // it in `cancelled_dispatches`, so that its late result is refused with `dispatch_stale`.
+    let mut ledger = pull_request_dispatched(&['1'], '1');
+    let dispatch = issue(&ledger).stage.dispatch().unwrap().at.clone();
+    let input = synchronized("sync:2", '2', '1');
+    assert_eq!(selected(&ledger, &input), [TransitionId::I39]);
+    accepted(&mut ledger, &input);
+    let i = issue(&ledger);
+    assert_eq!(i.state(), IssueState::Step(IssueStep::Verify));
+    assert!(i.stage.dispatch().is_none());
+    assert!(i.cancelled_dispatches.contains_key(&dispatch));
+}
+
+#[test]
+fn ac68_i39_a_pull_request_opened_at_another_head_returns_to_verify() {
+    // AC68: with `verified_head` H1 and no pull request, a pull request opened at H2 is recorded
+    // and the issue is at `verify`, no attempt counted.
+    let mut ledger = with_pull_request(IssueStep::PullRequest, &['1']);
+    verified_at(&mut ledger, '1');
+    ledger
+        .state
+        .issues
+        .get_mut(&number(ISSUE))
+        .unwrap()
+        .pull_request = None;
+    let input = opened_at("opened:2", '2');
+    assert_eq!(selected(&ledger, &input), [TransitionId::I39]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["pull_request_opened"]);
+    let i = issue(&ledger);
+    assert_eq!(i.state(), IssueState::Step(IssueStep::Verify));
+    assert_eq!(i.pull_request.as_ref().unwrap().head, head(&ledger, '2'));
+}
+
+#[test]
+fn r31_i39_a_new_pull_request_removes_the_hold_of_the_closed_one() {
+    // I39, R31, final check 3: held with `pull_request_closed`, its pull request kept in
+    // `closed_pull_request`, a new pull request opened at another head removes that hold with
+    // `closed_pull_request`: `hold_removed` with the final state `verify`, then `issue_unblocked`
+    // since it was the last hold.
+    let mut ledger = with_pull_request(IssueStep::PullRequest, &['1']);
+    verified_at(&mut ledger, '1');
+    let i = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    let closed = i.pull_request.take().unwrap();
+    i.closed_pull_request = Some(ClosedPullRequest {
+        pull_request: closed,
+        checks: BTreeMap::new(),
+    });
+    i.holds
+        .insert((HoldReason::PullRequestClosed, None), Hold { code: None });
+    let input = opened_at("opened:2", '2');
+    assert_eq!(selected(&ledger, &input), [TransitionId::I39]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        ["pull_request_opened", "hold_removed", "issue_unblocked"]
+    );
+    assert_eq!(payload(&events[1])["reason"], "pull_request_closed");
+    assert_eq!(payload(&events[1])["issue_state"], "verify");
+    assert_eq!(payload(&events[2])["resumed_at"], "verify");
+    let i = issue(&ledger);
+    assert_eq!(i.holds, BTreeMap::new());
+    assert!(i.closed_pull_request.is_none());
+    assert_eq!(i.state(), IssueState::Step(IssueStep::Verify));
+}
+
+#[test]
+fn p_i22_and_i39_at_merge_wait_for_the_reference_of_the_approved_merge_gate() {
+    // (p), decided by the maintainer on 2026-12-23: at `merge` a new head withdraws the approved
+    // merge gate; until that part is built, I22 and I39 at `merge` are refused as internal errors
+    // naming the row, and nothing is recorded.
+    for (c, row) in [('1', "I22"), ('2', "I39")] {
+        let mut ledger = with_pull_request(IssueStep::Merge, &['0']);
+        verified_at(&mut ledger, '1');
+        let input = synchronized("sync", c, '0');
+        let decision = decide(&ledger.state, &input, &at());
+        assert_eq!(decision.events, Vec::new(), "{row}");
+        let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
+        let message = refusal["errors"][0]["message"].as_str().unwrap();
+        assert!(message.contains(row), "{row}: {message}");
+    }
+}

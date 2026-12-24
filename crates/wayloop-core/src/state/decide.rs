@@ -26,8 +26,8 @@ use wayloop_schemas::event::kinds::{
 };
 use wayloop_schemas::event::machine::{
     ArtifactStatusChanged, AttemptFailed, ExecutorError, FailureCause, FailureSource, GateOpened,
-    InputName, IssueBlocked, Question, StepCompleted, StepFailed, StepOutcome, StepRetried,
-    StepStarted,
+    HoldRemoved, InputName, IssueBlocked, IssueUnblocked, Question, StepCompleted, StepFailed,
+    StepOutcome, StepRetried, StepStarted,
 };
 use wayloop_schemas::event::values::{Attempts, Lens, Retries, RetryNumber, SortedSet, StoredFile};
 use wayloop_schemas::event::{Actor, Cause, Event, EventKind, EventPayload, Payload};
@@ -83,10 +83,12 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I12,
     TransitionId::I20,
     TransitionId::I21,
+    TransitionId::I22,
     TransitionId::I23,
     TransitionId::I27,
     TransitionId::I28,
     TransitionId::I29,
+    TransitionId::I39,
     TransitionId::I41,
     TransitionId::I42,
     TransitionId::I44,
@@ -97,11 +99,12 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I52,
 ];
 
-/// The rows of [`BUILT`] that `decide` does not build yet from `merge`: I20, whose
+/// The rows of [`BUILT`] that `decide` does not build yet from `merge`: I20, I22 and I39, whose
 /// `gate_withdrawn` at `merge` withdraws the pending or the approved merge gate, which needs the
 /// reference of the approved gate in the state and in the model of the explorer ((p) of T7a,
 /// decided by the maintainer on 2026-12-23).
-pub const AWAITING_AT_MERGE: &[TransitionId] = &[TransitionId::I20];
+pub const AWAITING_AT_MERGE: &[TransitionId] =
+    &[TransitionId::I20, TransitionId::I22, TransitionId::I39];
 
 /// Whether `decide` builds the row `id`, taken from `source` for an input whose failing row, for
 /// I12, is `failing`: the row is in [`BUILT`], and so is the failing row that I12 replaces, whose
@@ -972,6 +975,13 @@ fn record(
                 at,
                 sink,
             )?;
+        } else if *entry == Record::ObservedEvent {
+            // I39: the observation that the row received (`pull_request_opened`,
+            // `pull_request_synchronized` or `pull_request_checks_completed`); a row chained by
+            // another row received none.
+            if !row.chained {
+                sink.push(observed(context, at)?)?;
+            }
         } else if let Record::ChainOneOf(rows) = entry {
             chain_checks(context, rows, at, sink)?;
         } else if *entry == Record::Chain(TransitionId::I39) && taken.id == TransitionId::I44 {
@@ -1114,6 +1124,9 @@ fn event_of(
     if let Some(drafts) = observation_event(context, row, kind, at)? {
         return Ok(drafts);
     }
+    if *kind == HoldRemoved::KIND || *kind == IssueUnblocked::KIND {
+        return Ok(unblocked(context, row, kind, at, sink));
+    }
     if *kind == CheckoutAcquired::KIND {
         let acquired = checkout_acquired(context)?;
         return Ok(vec![draft(context, &input.actor, at, &acquired)]);
@@ -1166,6 +1179,56 @@ fn event_of(
         kind.id(),
         taken.id.id()
     )))
+}
+
+/// R31 (#48, decided by the maintainer on 2026-12-19): one `hold_removed` for each hold that the
+/// events of the row so far removed, by the row of the input and never by a row it chains, each
+/// naming the final state of the input, which its column To reaches; and `issue_unblocked` last,
+/// at that state, when the row removed the last hold. Nothing when it removed none. The holds of
+/// an issue are few, keyed by reason and gate, so the comparison is bounded by them.
+fn unblocked(
+    context: &Context<'_>,
+    row: &Row<'_>,
+    kind: &EventKind,
+    at: &Timestamp,
+    sink: &Sink,
+) -> Vec<serde_json::Map<String, Value>> {
+    if row.chained {
+        return Vec::new();
+    }
+    let now = sink.state.issues.get(&context.number).map(|i| &i.holds);
+    let held = |key: &super::model::HoldKey| now.is_some_and(|h| h.contains_key(key));
+    let target = row
+        .taken
+        .reached(context.source, row.on, &context.view, &context.input_view)
+        .unwrap_or(context.view.state);
+    if *kind == IssueUnblocked::KIND {
+        let none_left = now.is_none_or(std::collections::BTreeMap::is_empty);
+        return if none_left && !context.issue.holds.is_empty() {
+            vec![draft(
+                context,
+                &engine_actor(),
+                at,
+                &IssueUnblocked { resumed_at: target },
+            )]
+        } else {
+            Vec::new()
+        };
+    }
+    context
+        .issue
+        .holds
+        .keys()
+        .filter(|key| !held(key))
+        .map(|(reason, gate)| {
+            let removed = HoldRemoved {
+                reason: *reason,
+                gate: gate.clone(),
+                issue_state: target,
+            };
+            draft(context, &engine_actor(), at, &removed)
+        })
+        .collect()
 }
 
 /// The draft of the observed event of an observation, by the actor of the observation: the

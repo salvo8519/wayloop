@@ -324,15 +324,31 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
     use serde_json::json;
     use wayloop_schemas::event::EventPayload;
     let issue = ledger.state.issues.get(&number(ISSUE))?;
-    let pr = issue.pull_request.as_ref()?;
     let head = commit_of(issue, view.head?)?;
-    let recorded = commit_of(issue, pr.head)?;
     let id = format!(
         "observation:{}:{}:{}",
         view.input.id(),
         ledger.events.len(),
         head.as_str()
     );
+    // I39: a pull request opened at a head other than `verified_head`; one that the action says
+    // closes the issue is decided by I15 on a member of `pull_request_opened` that the third part
+    // of T7a adds ((o) of T7a), so it is not realised.
+    if view.input == InputName::PullRequestOpened {
+        if view.closes_issue {
+            return None;
+        }
+        let payload = EventPayload::PullRequestOpened(
+            serde_json::from_value(
+                json!({"number": 32, "branch": "feat/12-record-a-time-entry",
+                "head_sha": head, "title": "Record a time entry"}),
+            )
+            .ok()?,
+        );
+        return Some(observation(view.input, &id, payload));
+    }
+    let pr = issue.pull_request.as_ref()?;
+    let recorded = commit_of(issue, pr.head)?;
     let payload = if view.input == InputName::PullRequestSynchronized {
         let previous = if head == recorded {
             wayloop_schemas::hash::CommitSha::parse(&format!("{:040x}", 0xdead_u32))?
@@ -844,7 +860,7 @@ fn counts_by_check(
     input: &Input,
 ) -> Option<String> {
     use super::super::transitions::Effect;
-    let reported = reported_checks(before, input);
+    let reported = reported_checks(after, input);
     let mut want = before.failures.clone();
     for effect in &model.recounted {
         if *effect == Effect::AttemptsReset {
@@ -871,9 +887,10 @@ fn counts_by_check(
 /// `verification_result`, passing when `success`; for a run of the required checks, a required
 /// check the run reports `success` passes and one it reports `failure` or `timed_out` fails
 /// (R27, R38); a check it does not report or reports `cancelled` is in neither. For another
-/// input, the conclusions recorded in `checks`, which a chained row of the checks reads as its
-/// run.
-fn reported_checks(before: &super::super::model::Issue, input: &Input) -> Vec<(ToolName, bool)> {
+/// input, the conclusions recorded in `checks` at the head the issue ends at, which a chained row
+/// of the checks reads as its run: unchanged by I44, those of the new head after I22. A row of the
+/// checks changes no conclusion, so `checks` after the input is what it read.
+fn reported_checks(after: &super::super::model::Issue, input: &Input) -> Vec<(ToolName, bool)> {
     use wayloop_schemas::event::EventPayload;
     use wayloop_schemas::event::kinds::CheckConclusion as K;
     if let Some(verified) = input.result.as_ref().and_then(|r| r.body.verification()) {
@@ -895,7 +912,7 @@ fn reported_checks(before: &super::super::model::Issue, input: &Input) -> Vec<(T
             .iter()
             .map(|c| (c.name.clone(), c.conclusion))
             .collect(),
-        _chained => before.checks.iter().map(|(n, c)| (n.clone(), *c)).collect(),
+        _chained => after.checks.iter().map(|(n, c)| (n.clone(), *c)).collect(),
     };
     conclusions
         .into_iter()
@@ -1274,7 +1291,8 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // (T7a, first part): 350 states and 10,368 inputs more; on 2026-12-23, a failed required
     // check at `pull_request` below and at the limits of R27 (T7a, second part): 119 states and
     // 3,008 inputs more; the result of `pull_request` (I44) and the row of the checks it chains:
-    // 23 states and 709 inputs more.
+    // 23 states and 709 inputs more; a new head and a pull request opened at `pull_request`
+    // (I22, I39, T7a part 2b): 106 states and 3,371 inputs more.
     assert_eq!(
         (
             report.states,
@@ -1282,7 +1300,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored
         ),
-        (569, 14_686, 804, 492)
+        (675, 18_057, 926, 598)
     );
 }
 
@@ -1558,7 +1576,9 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
             .collect()
     };
     let dropped = failing(drops_the_observed_event);
-    for row in ["I20", "I21", "I23", "I41", "I42", "I47", "I49", "I51"] {
+    for row in [
+        "I20", "I21", "I22", "I23", "I39", "I41", "I42", "I47", "I49", "I51",
+    ] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
     // A run whose conclusions are rewritten is seen in the projection after `apply`, through
@@ -2128,12 +2148,13 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // 158,944 inputs more): 88.8 seconds, measured on 2026-12-23 on a shared machine; with
         // I20 at `pull_request` and I12 in its place (496 inputs more): 71.1 seconds, on
         // 2026-12-23; with the result of `pull_request` (I44, 5,904 inputs more): 108.4 seconds
-        // on a shared machine, on 2026-12-23.
+        // on a shared machine, on 2026-12-23; with a new head and a pull request opened at
+        // `pull_request` (I22, I39; 2,848 inputs more), on 2026-12-24.
         (
             32,
             178_592,
             178_592,
-            1_947_568,
+            1_950_416,
             242_744,
             8_144,
             85_328,
