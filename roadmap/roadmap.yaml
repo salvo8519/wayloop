@@ -190,6 +190,7 @@ milestones:
           - { issue: 372, title: "Specifications follow the configurable autonomy profiles", spec: "0002", status: done }
           - { issue: 390, title: "The runtime library builds without its test-support feature and with no warning", status: done }
           - { issue: 510, title: "Pull request gates are fast and targeted; complete checks run on main and at release", status: done }
+          - { issue: 520, title: "The roadmap sync accepts an issue planned on a pushed branch", status: done }
       - title: "State machine"
         issue: 21
         labels: ["area:core"]
