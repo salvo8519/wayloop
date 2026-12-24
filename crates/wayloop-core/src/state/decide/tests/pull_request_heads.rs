@@ -295,3 +295,29 @@ fn r36_a_closed_pull_request_releases_the_checkout_with_its_reason() {
     assert_eq!(i.state(), IssueState::Step(IssueStep::Build));
     assert!(i.stage.checkout().is_none());
 }
+
+#[test]
+fn r36_a_new_pull_request_after_a_close_at_merge_withdraws_no_gate_again() {
+    // I25 then I39 at `merge` (review of #515, item 1): the close withdraws the pending or the
+    // approved merge gate and leaves the issue at `merge` with no gate; a pull request opened at
+    // another head then returns the issue to `verify`, removes the hold with the closed pull
+    // request and withdraws nothing, since no gate is opened.
+    for gate in [GateAt::Pending, GateAt::Approved] {
+        let mut ledger = with_pull_request(IssueStep::Merge, &['1']);
+        verified_at(&mut ledger, '1');
+        merge_gate_at(&mut ledger.state, gate);
+        let _closed = accepted(&mut ledger, &closed_at("closed", '1'));
+        assert_eq!(issue(&ledger).merge_gate, MergeGate::None, "{gate:?}");
+        let input = opened_at("opened:2", '2');
+        assert_eq!(selected(&ledger, &input), [TransitionId::I39], "{gate:?}");
+        let events = accepted(&mut ledger, &input);
+        assert_eq!(
+            kinds(&events),
+            ["pull_request_opened", "hold_removed", "issue_unblocked"],
+            "{gate:?}"
+        );
+        let i = issue(&ledger);
+        assert_eq!(i.state(), IssueState::Step(IssueStep::Verify), "{gate:?}");
+        assert_eq!(i.merge_gate, MergeGate::None, "{gate:?}");
+    }
+}

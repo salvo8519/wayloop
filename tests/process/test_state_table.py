@@ -864,7 +864,8 @@ EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (r"`verified_head` set to that head", ("verified_head_set",)),
     (r"`verified_head` cleared", ("verified_head_cleared",)),
-    # I17; I20, I22, I39 ((p) of T7a, decided by the maintainer on 2026-12-23).
+    # I16, I17; I20, I22, I25, I39 ((p) of T7a, decided by the maintainer on 2026-12-23).
+    (r"the merge gate opened", ("merge_gate_opened",)),
     (r"the merge gate waived", ("merge_gate_waived",)),
     (r"the merge gate cleared", ("merge_gate_cleared",)),
     # I25: what the close of the pull request leaves to the return from `merge`.
@@ -1044,6 +1045,8 @@ FROM_SELECTORS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"held with `pull_request_closed`", ("held_pull_request_closed",)),
     (r"^`N`, held$", ("held",)),
     (r"kind `question`", ("question_gate",)),
+    # G5: a resolved gate only as an approved merge gate (review of #515).
+    (r"`resolved` for an approved merge gate", ("withdrawable_gate",)),
 )
 INPUT_SELECTORS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"^Any observation whose `external_id` is recorded$", ("external_id_recorded",)),
