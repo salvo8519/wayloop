@@ -1006,7 +1006,7 @@ fn merge_gate(script: &[(&str, Value, Value)]) -> String {
 }
 
 #[test]
-fn a_new_head_at_merge_under_a_passed_gate_returns_to_verify_and_clears_the_gate() {
+fn a_new_head_at_merge_under_a_waived_gate_returns_to_verify_and_clears_the_gate() {
     // I39, the second gap of `apply` found in T7a: at `merge` with the merge gate passed (waived,
     // so that no `gate_withdrawn` returns the issue to `pull_request`), a new head other than
     // `verified_head` returns the issue to `verify` with `verified_head` cleared; the gate passed

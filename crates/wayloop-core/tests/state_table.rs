@@ -339,6 +339,7 @@ fn effect(effect: Effect) -> Vec<String> {
         Effect::SeenChecksKept => "seen_checks_kept",
         Effect::VerifiedHeadSet => "verified_head_set",
         Effect::VerifiedHeadCleared => "verified_head_cleared",
+        Effect::MergeGateOpened => "merge_gate_opened",
         Effect::MergeGateWaived => "merge_gate_waived",
         Effect::MergeGateCleared => "merge_gate_cleared",
         Effect::PullRequestRecorded => "pull_request_recorded",
@@ -675,6 +676,8 @@ const CONFLICTING_PAIRS: &[(Effect, Effect)] = &[
     (Effect::HeadPending, Effect::HeadPendingCleared),
     (Effect::VerifiedHeadSet, Effect::VerifiedHeadCleared),
     (Effect::MergeGateWaived, Effect::MergeGateCleared),
+    (Effect::MergeGateOpened, Effect::MergeGateWaived),
+    (Effect::MergeGateOpened, Effect::MergeGateCleared),
     (
         Effect::PullRequestPassCompleted,
         Effect::PullRequestPassCleared,

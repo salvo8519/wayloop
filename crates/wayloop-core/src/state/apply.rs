@@ -916,6 +916,7 @@ fn removal_effects(issue: &mut Issue, removal: Removal, overlap: Option<&Overlap
             | Effect::SeenChecksKept
             | Effect::VerifiedHeadSet
             | Effect::VerifiedHeadCleared
+            | Effect::MergeGateOpened
             | Effect::MergeGateWaived
             | Effect::MergeGateCleared
             | Effect::PullRequestRecorded
@@ -971,8 +972,8 @@ fn attempt_failed(issue: &mut Issue, failed: &AttemptFailed) {
     }
 }
 
-/// The effect `merge_gate_cleared` of a return from `merge`, by `attempt_failed` (I20, to
-/// `build`) and by the observed head (I22 to `pull_request`, I39 to `verify`): a gate passed for
+/// The effect `merge_gate_cleared` of a return from `merge`, by `attempt_failed` (I19 and I20,
+/// to `build`) and by the observed head (I22 to `pull_request`, I39 to `verify`): a gate passed for
 /// one head and one run no longer holds once the issue leaves `merge`. A pending or an approved
 /// gate is also withdrawn by its `gate_withdrawn`; a waived gate has nothing to withdraw, so the
 /// return alone clears it ((p) of T7a, decided by the maintainer on 2026-12-23).

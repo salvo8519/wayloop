@@ -134,8 +134,8 @@ wayloop_schemas::closed_enum! {
         /// The checklist: every item confirmed, one checked and not confirmed, or no item, as
         /// before the first result that declares one.
         Items = "items",
-        /// The merge gate at `merge`: pending, approved or waived ((p) of T7a, decided by the
-        /// maintainer on 2026-12-23).
+        /// The merge gate: none, pending, approved or waived ((p) of T7a, decided by the
+        /// maintainer on 2026-12-23; none at `merge` after a withdrawal, review of #515).
         MergeGate = "merge_gate",
         /// The step a command requests: the current one or another.
         Step = "step",
@@ -231,14 +231,14 @@ impl Dim {
     /// The number of values of the fact.
     pub(crate) const fn size(self) -> usize {
         match self {
-            Self::Items | Self::Refutes | Self::MergeGate => 3,
+            Self::Items | Self::Refutes => 3,
             // No pull request: `verified_head` absent or H1, the input at no head, H1 or H2;
             // a pull request at H1: four sets of heads, four verified heads, four input heads.
             Self::Heads => 2 * 3 + 4 * 4 * 4,
             // No required check, or two with an unordered pair of conclusions.
             Self::Checks => 1 + PAIRS.len(),
             Self::Run => CONCLUSIONS.len() * CONCLUSIONS.len(),
-            Self::Holds | Self::MergeClass | Self::Conflict => 4,
+            Self::Holds | Self::MergeClass | Self::Conflict | Self::MergeGate => 4,
             Self::MergeFacts => 2 * 2 * 3,
             Self::Lens => 2 * TALLIES.len(),
             Self::Gate => GATES.len(),
@@ -338,9 +338,12 @@ impl Dim {
                 issue.changed_paths_at = [None, Some(H1), Some(H2)][v % 3];
             }
             Self::Items => issue.items = if v == 2 { Vec::new() } else { items(on) },
+            // No gate, as before `merge` and after a withdrawal at `merge` (I25); pending;
+            // approved; waived (review of #515).
             Self::MergeGate => {
-                issue.merge_gate_passed = v >= 1;
-                issue.merge_gate_waived = v == 2;
+                issue.merge_gate_opened = v == 1 || v == 2;
+                issue.merge_gate_passed = v >= 2;
+                issue.merge_gate_waived = v == 3;
             }
             Self::Step => {
                 input.step = if on {
@@ -557,7 +560,9 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         ],
         SelectorId::DecisionApprove => &[Dim::Decision],
         SelectorId::ChangesRequested => &[Dim::ChangesRequested],
-        SelectorId::QuestionGate => &[Dim::Gate],
+        // The resolution of the gate of G5 is a fact of the gate machine (`gate_actions`), not
+        // of the issue.
+        SelectorId::QuestionGate | SelectorId::WithdrawableGate => &[Dim::Gate],
         // The category of a question of a gate is that of its class (`Dim::Gate`).
         SelectorId::QuestionCounted => &[Dim::Raised, Dim::Gate],
         SelectorId::GateClassWaived => &[Dim::Gate, Dim::MergeClass],
@@ -819,14 +824,18 @@ pub(crate) fn possible_reads(source: Source, name: InputName) -> Vec<Dim> {
     dims
 }
 
-/// The base issue of `source`: in that state, every guard of the issue holding; an issue at
-/// `build` for the source of a session or of a gate, whose rows read no state of the issue.
+/// The base issue of `source`: in that state, every guard of the issue holding; at `merge`, the
+/// merge gate pending, as I16 opens it (review of #515), the other values of [`Dim::MergeGate`]
+/// varied where a selector reads them; an issue at `build` for the source of a session or of a
+/// gate, whose rows read no state of the issue.
 pub(crate) fn base_issue(source: Source) -> IssueView {
+    let state = match source {
+        Source::Issue(state) => state,
+        Source::Session(_) | Source::Gate(_) => IssueState::Step(IssueStep::Build),
+    };
     IssueView {
-        state: match source {
-            Source::Issue(state) => state,
-            Source::Session(_) | Source::Gate(_) => IssueState::Step(IssueStep::Build),
-        },
+        state,
+        merge_gate_opened: state == IssueState::Step(IssueStep::Merge),
         ..IssueView::default()
     }
 }

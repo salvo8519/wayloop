@@ -509,6 +509,8 @@ pub enum Effect {
     VerifiedHeadSet,
     /// `verified_head` cleared.
     VerifiedHeadCleared,
+    /// The merge gate opened and pending (I16), which a withdrawal names (review of #515).
+    MergeGateOpened,
     /// The merge gate waived (I17), which no `gate_withdrawn` names ((p) of T7a).
     MergeGateWaived,
     /// The merge gate cleared by a return from `merge` (I20, I22, I39): a pending or an approved
@@ -694,6 +696,7 @@ impl Effect {
             | Self::SeenChecksKept
             | Self::VerifiedHeadSet
             | Self::VerifiedHeadCleared
+            | Self::MergeGateOpened
             | Self::MergeGateWaived
             | Self::MergeGateCleared
             | Self::PullRequestRecorded
@@ -1769,6 +1772,7 @@ pub const TRANSITIONS: &[Transition] = &[
                 CHECKS_LISTED,
                 &[Effect::ReviewItemsConfirmed(EvidenceKind::Command)],
             ),
+            Effect::MergeGateOpened,
         ],
         records: &[
             ev!(PullRequestChecksCompleted),
@@ -1849,7 +1853,7 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         guards: &[Guard::Check(G::ActorIsApprover)],
         to: &[to(IssueStep::Build)],
-        effects: &[Effect::AttemptPlusOne],
+        effects: &[Effect::AttemptPlusOne, Effect::MergeGateCleared],
         records: &[
             Record::ForInput(
                 InputKind::Input(In::PullRequestReviewSubmitted),
@@ -2722,9 +2726,10 @@ pub const TRANSITIONS: &[Transition] = &[
     Transition {
         id: T::G5,
         // A merge gate is also withdrawn once approved ((p) of T7a, decided by the maintainer on
-        // 2026-12-23).
+        // 2026-12-23), never a rejected gate or an answered question (review of #515).
         from: &[GATE_PENDING, GATE_RESOLVED],
         input: &[InputKind::WithdrawalTrigger],
+        selectors: &[Select::Is(Sel::WithdrawableGate)],
         to: &[Target::Gate(GatePhase::Withdrawn)],
         records: &[
             ev!(GateWithdrawn),

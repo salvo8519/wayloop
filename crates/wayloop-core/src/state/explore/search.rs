@@ -201,8 +201,8 @@ fn settle(before: &World, next: &mut Successor) {
 /// An approval or an answer on the pending gate beside the issue ([`gate_step`]): G2 resolves
 /// the merge gate, which the model of the issue reads as approved (`merge_gate_passed`, not
 /// `merge_gate_waived`); G4 resolves a question, and the answer is then the input of the issue
-/// (I32); G6 records `input_ignored` for an input that fails their guards. With [`Defect::Unrecorded`], the merge gate passes with
-/// nothing recorded.
+/// (I32); G6 records `input_ignored` for an input that fails their guards. With
+/// [`Defect::Unrecorded`], the merge gate passes with nothing recorded.
 fn gate_successors(world: &World, input: &InputView, defect: Defect) -> Vec<Successor> {
     let mut next = world.clone();
     if defect == Defect::Unrecorded && input.input == InputName::Approval {
@@ -805,6 +805,8 @@ mod tests {
         let world = at_h1(Configuration::all()[0], IssueStep::Merge, |w| {
             w.model.items.clear();
             w.model.changed_paths_at = Some(H1);
+            // The gate opened by I16.
+            w.model.merge_gate_opened = true;
         });
         let fine = explore(world.clone(), 1, Defect::None);
         assert!(
@@ -896,8 +898,11 @@ mod tests {
     fn e5_fails_on_a_return_to_verify_that_counts_nothing() {
         // A return to `verify` on the head a result of `pull_request` names, counting nothing,
         // loops `verify` and `pull_request` through a dispatch: the tier `small` with the paths
-        // recorded at H1 skips `review`, so no turn grows. E5 finds it within depth 6; the table
-        // as written has no loop through two states there.
+        // recorded at H1 skips `review`, so no turn grows. E5 finds it within depth 7: the row of
+        // the checks that the planted return still chains (I16) opens the merge gate of the model
+        // once, so the loop starts one pass later than with depth 6 before the merge gate was a
+        // fact of its own (review of #515, 2.6 to 10.6 seconds in a release build); the table as
+        // written has no loop through two states there.
         let world = at_h1(Configuration::all()[0], IssueStep::PullRequest, |w| {
             w.model.checked_out = true;
             w.model.changed_paths_at = Some(H1);
@@ -911,10 +916,10 @@ mod tests {
         };
         assert!(through_two(&explore(
             world.clone(),
-            6,
+            7,
             Defect::UncountedReturn
         )));
-        assert!(!through_two(&explore(world, 6, Defect::None)));
+        assert!(!through_two(&explore(world, 7, Defect::None)));
     }
 
     /// The depth of the breadth-first search of each configuration (#359, decided by the

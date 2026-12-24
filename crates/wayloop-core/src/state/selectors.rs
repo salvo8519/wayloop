@@ -179,10 +179,13 @@ wayloop_schemas::closed_enum! {
         /// derived items of that kind at the first row only (section Checklists, Later passes).
         ReviewCommandsDefined = "review_commands_defined",
         /// The merge gate has an opened gate to withdraw: the issue is at `merge` and its gate is
-        /// pending or `approved`, not waived, which has no `gate_opened` (I20, I22, I39; (p) of
-        /// T7a, decided by the maintainer on 2026-12-23; I25, R16 and R36, reading confirmed by
-        /// the orchestrator on 2026-12-24).
+        /// opened, pending or `approved`; not waived, which has no `gate_opened`, nor withdrawn
+        /// already (I20, I22, I39; (p) of T7a, decided by the maintainer on 2026-12-23; I25, R16
+        /// and R36, reading confirmed by the orchestrator on 2026-12-24).
         MergeGateToWithdraw = "merge_gate_to_withdraw",
+        /// The gate the input concerns can be withdrawn: not resolved, or an approved merge gate
+        /// (G5; (p) of T7a, decided by the maintainer on 2026-12-23; review of #515).
+        WithdrawableGate = "withdrawable_gate",
         /// A gate of the issue is pending: the merge gate, or the question of a hold `question`
         /// (I24, I34).
         GatePending = "gate_pending",
@@ -293,6 +296,7 @@ impl SelectorId {
             | Self::ReviewRequirementsDefined
             | Self::ReviewCommandsDefined
             | Self::MergeGateToWithdraw
+            | Self::WithdrawableGate
             | Self::GatePending
             | Self::CheckedOut
             | Self::ReopensAtANewHead
@@ -441,8 +445,11 @@ impl SelectorId {
             Self::ReviewCommandsDefined => {
                 checklist::review_items_defined(issue, EvidenceKind::Command)
             }
+            Self::WithdrawableGate => input.gate_resolved.is_none_or(|approved| {
+                approved && input.gate.is_some_and(|g| g.kind() == GateKind::Merge)
+            }),
             Self::MergeGateToWithdraw => {
-                issue.state == IssueState::Step(IssueStep::Merge) && !issue.merge_gate_waived
+                issue.state == IssueState::Step(IssueStep::Merge) && issue.merge_gate_opened
             }
             Self::GatePending => {
                 merge_gate_pending(issue) || issue.holds.contains(&HoldReason::Question)
@@ -496,9 +503,12 @@ const fn run_reports_a_failure(input: &InputView) -> bool {
     input.run_reports_a_failure
 }
 
-/// Whether the merge gate of the issue is pending: at `merge`, neither `approved` nor waived.
+/// Whether the merge gate of the issue is pending: at `merge`, opened and neither `approved` nor
+/// waived; no gate after a withdrawal at `merge` (I25) is not pending (review of #515).
 fn merge_gate_pending(issue: &IssueView) -> bool {
-    issue.state == IssueState::Step(IssueStep::Merge) && !issue.merge_gate_passed
+    issue.state == IssueState::Step(IssueStep::Merge)
+        && issue.merge_gate_opened
+        && !issue.merge_gate_passed
 }
 
 /// Whether the class of the question `lane_overlap` is waived for the issue (R85, G7).

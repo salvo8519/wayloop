@@ -1910,16 +1910,15 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
     ledger
 }
 
-/// The merge gate of the world, by the one realisation of the tests ([`merge_gate_at`]): at
-/// `merge` pending, approved or waived; outside `merge`, an approval or a waiver as the view
-/// holds it, and no gate otherwise.
+/// The merge gate of the world, by the one realisation of the tests ([`merge_gate_at`]), as the
+/// view holds it: waived, opened and approved, opened and pending, or no gate, as before `merge`
+/// and after a withdrawal at `merge` (I25; review of #515).
 fn realise_merge_gate(state: &mut State, v: &IssueView) {
-    let at_merge = v.state == wayloop_schemas::state::IssueState::Step(IssueStep::Merge);
     let gate = if v.merge_gate_waived {
         GateAt::Waived
-    } else if v.merge_gate_passed {
+    } else if v.merge_gate_opened && v.merge_gate_passed {
         GateAt::Approved
-    } else if at_merge {
+    } else if v.merge_gate_opened {
         GateAt::Pending
     } else {
         return;
@@ -2062,9 +2061,10 @@ fn breadth(depth: u32, later_depth: u32) -> Breadth {
 const LATER_STEPS: [IssueStep; 2] = [IssueStep::Verify, IssueStep::Review];
 
 /// The worlds of `configuration` at each of [`LATER_STEPS`], as the explorer reaches them: checked
-/// out, no dispatch, `verify` passed at H1 when past it, pushed, with the changed paths observed and reported
-/// there, and the declared items checked by the agent of the explorer at the step that checks
-/// their phase, those that `verify` confirms confirmed once the issue is past `verify`.
+/// out, no dispatch, `verify` passed at H1 when past it, pushed, with the changed paths observed
+/// and reported there, and the declared items checked by the agent of the explorer at the step
+/// that checks their phase, those that `verify` confirms confirmed once the issue is past
+/// `verify`.
 fn later_seeds(configuration: super::search::Configuration) -> Vec<World> {
     use super::super::checklist::confirmation;
     use super::super::view::ItemState;
@@ -2163,6 +2163,7 @@ fn merge_world(configuration: super::search::Configuration) -> Option<World> {
         v,
     );
     let waived = !super::super::selectors::SelectorId::MergeGateKept.holds(v, &input);
+    v.merge_gate_opened = !waived;
     v.merge_gate_passed = waived;
     v.merge_gate_waived = waived;
     Some(world)
@@ -2323,15 +2324,17 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // R16 and R36), which clears a pending or an approved merge gate at `merge` (14 worlds
         // fewer, 9,641 inputs more): 132.4 seconds in a release build with one thread on a
         // machine slower that day (the search of the explorer, whose states are unchanged, went
-        // from 112.8 to 151.6 seconds), on 2026-12-24.
+        // from 112.8 to 151.6 seconds), on 2026-12-24; with no merge gate at `merge` after a
+        // withdrawal, which no approval reaches, and the merge gate cleared by the rejection of
+        // I19 (review of #515; 76 worlds and 926 inputs fewer): 98.3 seconds, on 2026-12-24.
         (
             32,
-            181_084,
-            181_084,
-            1_985_344,
-            245_466,
-            8_908,
-            86_336,
+            181_008,
+            181_008,
+            1_984_418,
+            245_382,
+            8_848,
+            86_298,
             "{}".to_owned()
         ),
     );
