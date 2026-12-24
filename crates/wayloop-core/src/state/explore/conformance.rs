@@ -329,6 +329,20 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
     use serde_json::json;
     use wayloop_schemas::event::EventPayload;
     let issue = ledger.state.issues.get(&number(ISSUE))?;
+    // I25: the close of the recorded pull request, at its recorded head, which the model does
+    // not name as a head of the input.
+    if view.input == InputName::PullRequestClosed {
+        let pr = issue.pull_request.as_ref()?;
+        let recorded = commit_of(issue, pr.head)?;
+        let payload = EventPayload::PullRequestClosed(
+            serde_json::from_value(json!({"number": pr.number,
+                "branch": "feat/12-record-a-time-entry", "head_sha": recorded,
+                "closed_at": "2027-01-15T17:41:00Z", "occurrence": 1}))
+            .ok()?,
+        );
+        let id = format!("observation:closed:{}", ledger.events.len());
+        return Some(observation(view.input, &id, payload));
+    }
     let head = commit_of(issue, view.head?)?;
     let id = format!(
         "observation:{}:{}:{}",
@@ -1331,7 +1345,9 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // check at `pull_request` below and at the limits of R27 (T7a, second part): 119 states and
     // 3,008 inputs more; the result of `pull_request` (I44) and the row of the checks it chains:
     // 23 states and 709 inputs more; a new head and a pull request opened at `pull_request`
-    // (I22, I39, T7a part 2b): 106 states and 3,371 inputs more.
+    // (I22, I39, T7a part 2b): 106 states and 3,371 inputs more; the close of the pull request
+    // (I25, with R16 and R36): 149 states, 1,816 inputs and 298 refusals more, the commands
+    // refused while the hold `pull_request_closed` holds.
     assert_eq!(
         (
             report.states,
@@ -1339,7 +1355,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored
         ),
-        (675, 18_057, 926, 598)
+        (824, 19_873, 1_224, 598)
     );
 }
 
@@ -1642,10 +1658,12 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
 
 #[test]
 fn the_conformance_of_the_rows_at_merge_fails_on_a_planted_defect() {
-    // (p) of T7a: at `merge` a failed required check (I20) and a new head (I39) withdraw the
-    // pending or the approved merge gate, which the model records as `gate_withdrawn` under the
-    // clause `merge_gate_to_withdraw`; a waived gate records none. I22 at `merge` is reached by
-    // no world (the recorded head is `verified_head` there) and is covered by its hand cases.
+    // (p) of T7a: at `merge` a failed required check (I20), a new head (I39) and the close of
+    // the pull request (I25; R16 and R36, reading confirmed by the orchestrator on 2026-12-24)
+    // withdraw the pending or the approved merge gate, which the model records as
+    // `gate_withdrawn` under the clause `merge_gate_to_withdraw`; a waived gate records none.
+    // I22 at `merge` is reached by no world (the recorded head is `verified_head` there) and is
+    // covered by its hand cases.
     let failures = |decider: Decider| -> Vec<String> {
         let mut out = Breadth::default();
         for configuration in super::search::Configuration::all() {
@@ -1665,11 +1683,11 @@ fn the_conformance_of_the_rows_at_merge_fails_on_a_planted_defect() {
     };
     assert_eq!(failures(decide), Vec::<String>::new());
     let dropped = failing(drops_gate_withdrawn);
-    for row in ["I20", "I39"] {
+    for row in ["I20", "I25", "I39"] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
     let waived = failing(withdraws_a_waived_gate);
-    for row in ["I20", "I39"] {
+    for row in ["I20", "I25", "I39"] {
         assert!(waived.contains(row), "{row}: {waived:?}");
     }
 }
@@ -2301,15 +2319,19 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // one thread, `uv run just explore` 236.6 seconds on two cores, on 2026-12-24; with the
         // world at `merge` of each configuration and I20 and I39 at `merge` ((p) of T7a; 2,506
         // worlds and 25,287 inputs more): 113.8 seconds in a release build with one thread, 108.5
-        // before it on the same machine, on 2026-12-24.
+        // before it on the same machine, on 2026-12-24; with the close of the pull request (I25,
+        // R16 and R36), which clears a pending or an approved merge gate at `merge` (14 worlds
+        // fewer, 9,641 inputs more): 132.4 seconds in a release build with one thread on a
+        // machine slower that day (the search of the explorer, whose states are unchanged, went
+        // from 112.8 to 151.6 seconds), on 2026-12-24.
         (
             32,
-            181_098,
-            181_098,
-            1_975_703,
-            245_487,
+            181_084,
+            181_084,
+            1_985_344,
+            245_466,
             8_908,
-            86_343,
+            86_336,
             "{}".to_owned()
         ),
     );

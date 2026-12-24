@@ -536,9 +536,9 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         SelectorId::ItemsConfirmedOrDropped
         | SelectorId::ReviewRequirementsDefined
         | SelectorId::ReviewCommandsDefined => &[Dim::Items],
-        SelectorId::MergeGateApprovedOrWaived
-        | SelectorId::MergeGatePending
-        | SelectorId::MergeGateToWithdraw => &[Dim::MergeGate],
+        SelectorId::MergeGateApprovedOrWaived | SelectorId::MergeGateToWithdraw => {
+            &[Dim::MergeGate]
+        }
         SelectorId::ClosedByPullRequest => &[Dim::ByPullRequest],
         SelectorId::TierSmall => &[Dim::TierSmall],
         SelectorId::RefutesItem => &[Dim::Refutes],

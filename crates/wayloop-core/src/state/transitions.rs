@@ -513,7 +513,8 @@ pub enum Effect {
     MergeGateWaived,
     /// The merge gate cleared by a return from `merge` (I20, I22, I39): a pending or an approved
     /// gate after its `gate_withdrawn`, a waived gate with no event ((p) of T7a, decided by the
-    /// maintainer on 2026-12-23).
+    /// maintainer on 2026-12-23); and by the close of the pull request (I25), a pending or an
+    /// approved gate only, a waived gate being cleared by the return from `merge` that follows.
     MergeGateCleared,
     /// The pull request recorded.
     PullRequestRecorded,
@@ -1348,9 +1349,7 @@ const QUESTION_COUNTED: Select = Select::Is(SelectorId::QuestionCounted);
 const CHECKS_LISTED: Select = Select::Is(SelectorId::RequiredChecksListed);
 /// I15, I26: the issue is at `merge`.
 const AT_MERGE: Select = Select::Is(SelectorId::AtMerge);
-/// I25: the merge gate is pending.
-const MERGE_GATE_PENDING: Select = Select::Is(SelectorId::MergeGatePending);
-/// I20, I22, I39: the merge gate is pending or approved, an opened gate to withdraw.
+/// I20, I22, I25, I39: the merge gate is pending or approved, an opened gate to withdraw.
 const MERGE_GATE_TO_WITHDRAW: Select = Select::Is(SelectorId::MergeGateToWithdraw);
 /// I24, I34: a gate of the issue is pending.
 const A_GATE_PENDING: Select = Select::Is(SelectorId::GatePending);
@@ -1977,10 +1976,11 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::PullRequestClosedKept,
             Effect::Hold(HoldReason::PullRequestClosed),
             Effect::Released,
+            Effect::If(MERGE_GATE_TO_WITHDRAW, &[Effect::MergeGateCleared]),
         ],
         records: &[
             ev!(PullRequestClosed),
-            Record::If(MERGE_GATE_PENDING, WITHDRAWN),
+            Record::If(MERGE_GATE_TO_WITHDRAW, WITHDRAWN),
             Record::If(CHECKED_OUT, RELEASED),
             ev!(IssueBlocked),
         ],

@@ -178,12 +178,10 @@ wayloop_schemas::closed_enum! {
         /// The checklist holds a `command` item of the phase `review`: I16 and I17 define the
         /// derived items of that kind at the first row only (section Checklists, Later passes).
         ReviewCommandsDefined = "review_commands_defined",
-        /// The merge gate is pending: the issue is at `merge` and its gate neither `approved` nor
-        /// waived (I25).
-        MergeGatePending = "merge_gate_pending",
         /// The merge gate has an opened gate to withdraw: the issue is at `merge` and its gate is
         /// pending or `approved`, not waived, which has no `gate_opened` (I20, I22, I39; (p) of
-        /// T7a, decided by the maintainer on 2026-12-23).
+        /// T7a, decided by the maintainer on 2026-12-23; I25, R16 and R36, reading confirmed by
+        /// the orchestrator on 2026-12-24).
         MergeGateToWithdraw = "merge_gate_to_withdraw",
         /// A gate of the issue is pending: the merge gate, or the question of a hold `question`
         /// (I24, I34).
@@ -294,7 +292,6 @@ impl SelectorId {
             | Self::RequiredChecksListed
             | Self::ReviewRequirementsDefined
             | Self::ReviewCommandsDefined
-            | Self::MergeGatePending
             | Self::MergeGateToWithdraw
             | Self::GatePending
             | Self::CheckedOut
@@ -444,7 +441,6 @@ impl SelectorId {
             Self::ReviewCommandsDefined => {
                 checklist::review_items_defined(issue, EvidenceKind::Command)
             }
-            Self::MergeGatePending => merge_gate_pending(issue),
             Self::MergeGateToWithdraw => {
                 issue.state == IssueState::Step(IssueStep::Merge) && !issue.merge_gate_waived
             }

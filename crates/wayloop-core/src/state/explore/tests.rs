@@ -1580,24 +1580,29 @@ fn small_changes_at_verified_head_skip_review_and_move_with_the_head() {
 }
 
 #[test]
-fn a_closed_pull_request_withdraws_only_a_pending_merge_gate() {
-    // I25 (#358, decided by the maintainer on 2026-12-18): the pull request cleared and kept,
-    // the hold `pull_request_closed`, the checkout released; `gate_withdrawn` only at `merge`
-    // with the merge gate pending.
+fn a_closed_pull_request_withdraws_a_pending_or_an_approved_merge_gate() {
+    // I25 (#358, decided by the maintainer on 2026-12-18; R16 and R36, reading confirmed by the
+    // orchestrator on 2026-12-24): the pull request cleared and kept, the hold
+    // `pull_request_closed`, the checkout released; `gate_withdrawn` only at `merge` with the
+    // merge gate pending (0) or approved (1), which it clears, and none for a waived gate (2),
+    // which it keeps.
     use wayloop_schemas::state::HoldReason;
     let closed = InputKind::Input(InputName::PullRequestClosed);
     // Without a checkout, no `checkout_released`.
     let cases = [
-        (IssueStep::Merge, true, true),
-        (IssueStep::PullRequest, false, true),
-        (IssueStep::PullRequest, false, false),
+        (IssueStep::Merge, 0, true, true),
+        (IssueStep::Merge, 1, true, true),
+        (IssueStep::Merge, 2, false, true),
+        (IssueStep::PullRequest, 0, false, true),
+        (IssueStep::PullRequest, 0, false, false),
     ];
-    for (step, withdrawn, checked_out) in cases {
+    for (step, gate, withdrawn, checked_out) in cases {
         let found = step_after(
             at_step(step),
             closed,
             |i, n| {
                 Dim::Heads.set(6 + 4 + 1, i, n);
+                Dim::MergeGate.set(gate, i, n);
                 i.checked_out = checked_out;
             },
             |_| {},
@@ -1617,6 +1622,8 @@ fn a_closed_pull_request_withdraws_only_a_pending_merge_gate() {
         assert!(v.pull_request.is_none() && !v.checked_out);
         assert!(v.holds.contains(&HoldReason::PullRequestClosed));
         assert!(found.model.closed_pull_request.is_some());
+        assert_eq!(v.merge_gate_waived, gate == 2, "{gate}");
+        assert_eq!(v.merge_gate_passed, gate == 2, "{gate}");
     }
 }
 

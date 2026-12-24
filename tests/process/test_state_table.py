@@ -413,13 +413,12 @@ REFUSED_RESULTS = ("refused:step_result", "refused:verification_result")
 # #358, review of the step of the effects, 2026-12-19), written as `state_table.rs` prints it; a
 # record inside several parts carries the clauses of each, the outer first.
 CHECKED_OUT = "if:checked_out"
-MERGE_GATE_PENDING = "if:merge_gate_pending"
 NO_UNIT_QUESTION = "if:no_unit_question_pending"
 RELEASED_IF_CHECKED_OUT = (r"`checkout_released` if checked out", (CHECKED_OUT,))
 MERGE_GATE_TO_WITHDRAW = "if:merge_gate_to_withdraw"
-WITHDRAWN_FOR_THE_MERGE_GATE = (r"`gate_withdrawn` for a pending merge gate", (MERGE_GATE_PENDING,))
-# I22, I39: the pending or the approved merge gate, a waived gate having nothing to withdraw ((p)
-# of T7a, decided by the maintainer on 2026-12-23).
+# I22, I25, I39: the pending or the approved merge gate, a waived gate having nothing to withdraw
+# ((p) of T7a, decided by the maintainer on 2026-12-23; I25, R16 and R36, reading confirmed by the
+# orchestrator on 2026-12-24).
 WITHDRAWN_FOR_AN_OPENED_MERGE_GATE = (
     r"`gate_withdrawn` for a pending merge gate or an approved one",
     (MERGE_GATE_TO_WITHDRAW,),
@@ -468,7 +467,7 @@ RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         RELEASED_IF_CHECKED_OUT,
     ),
     "I25": (
-        WITHDRAWN_FOR_THE_MERGE_GATE,
+        WITHDRAWN_FOR_AN_OPENED_MERGE_GATE,
         RELEASED_IF_CHECKED_OUT,
     ),
     "I26": (
@@ -868,6 +867,8 @@ EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # I17; I20, I22, I39 ((p) of T7a, decided by the maintainer on 2026-12-23).
     (r"the merge gate waived", ("merge_gate_waived",)),
     (r"the merge gate cleared", ("merge_gate_cleared",)),
+    # I25: what the close of the pull request leaves to the return from `merge`.
+    (r"a waived gate being cleared by the return from `merge` that follows", ()),
     (r"pull request recorded", ("pull_request_recorded",)),
     (r"pull request cleared and kept in `closed_pull_request`", ("pull_request_closed_kept",)),
     (r"`closed_pull_request` deleted", ("closed_pull_request_dropped",)),
@@ -946,6 +947,7 @@ EFFECT_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "I13": ((r"`pull_request_pass_completed` cleared when it moves", ("if:last_lens",)),),
     # R83: only the questions of the categories `decision` and `methodology_choice` count (#48,
     # reading confirmed by the orchestrator on 2026-12-22).
+    "I25": ((r"the merge gate cleared when it is withdrawn", (MERGE_GATE_TO_WITHDRAW,)),),
     "I27": ((r"`agent_questions` plus one for those categories", ("if:question_counted",)),),
     "I31": ((r"when a dispatch was open, attempt plus one", ("if:dispatch_is_open",)),),
     "I32": (

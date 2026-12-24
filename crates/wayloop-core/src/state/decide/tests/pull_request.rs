@@ -159,6 +159,19 @@ pub(crate) fn synchronized(id: &str, c: char, from: char) -> Input {
     )
 }
 
+/// A `pull_request_closed` of the pull request of the tests at the head `c`.
+pub(crate) fn closed_at(id: &str, c: char) -> Input {
+    let payload = serde_json::from_value(json!({"number": PULL_REQUEST,
+        "branch": "feat/12-record-a-time-entry", "head_sha": sha(c),
+        "closed_at": "2027-01-15T17:41:00Z", "occurrence": 1}))
+    .unwrap();
+    observation(
+        InputName::PullRequestClosed,
+        id,
+        EventPayload::PullRequestClosed(payload),
+    )
+}
+
 /// A `pull_request_checks_completed` at the head `c` with the conclusions `checks`.
 pub(crate) fn checks_at(id: &str, c: char, checks: &[(&str, &str)]) -> Input {
     let checks: Vec<Value> = checks

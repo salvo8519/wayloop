@@ -85,6 +85,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I21,
     TransitionId::I22,
     TransitionId::I23,
+    TransitionId::I25,
     TransitionId::I27,
     TransitionId::I28,
     TransitionId::I29,
@@ -1125,9 +1126,12 @@ fn event_of(
             return Err(internal("A release selected with no checkout."));
         };
         // R35: the close of the dispatch of `pull_request` releases the checkout while the
-        // issue waits for its checks (I44); a hold releases it otherwise (R88, I4).
+        // issue waits for its checks (I44); the close of the pull request releases it (R36,
+        // I25); a hold releases it otherwise (R88, I4).
         let reason = if taken.id == TransitionId::I44 {
             ReleaseReason::AwaitingChecks
+        } else if taken.id == TransitionId::I25 {
+            ReleaseReason::PullRequestClosed
         } else {
             ReleaseReason::Held
         };
@@ -1176,13 +1180,15 @@ fn event_of(
 }
 
 /// The reason with which a row withdraws the merge gate of its issue (R16, G5): a failed required
-/// check (I20) or a new head (I22, I39); none for a row that withdraws another gate, or the merge
-/// gate for another reason, which its task builds.
+/// check (I20), a new head (I22, I39) or the close of the pull request (I25, R36); none for a row
+/// that withdraws another gate, or the merge gate for another reason, which its task builds.
 fn merge_withdrawal(id: TransitionId) -> Option<WithdrawalReason> {
     if id == TransitionId::I20 {
         Some(WithdrawalReason::ChecksFailed)
     } else if id == TransitionId::I22 || id == TransitionId::I39 {
         Some(WithdrawalReason::HeadChanged)
+    } else if id == TransitionId::I25 {
+        Some(WithdrawalReason::PullRequestClosed)
     } else {
         None
     }
