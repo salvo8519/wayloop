@@ -573,7 +573,7 @@ fn tracker(world: &World, defect: Defect, out: &mut Vec<Action>) {
         for run in runs(v.checks.len()) {
             let mut checks = input(world, InputName::PullRequestChecksCompleted);
             checks.head = Some(head);
-            checks.run = run;
+            checks.set_run(run);
             out.push(observed(checks));
         }
     }

@@ -117,11 +117,13 @@ pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut Inp
     out.head = head_sha(payload).map(|sha| issue.head_named(sha));
     if let EventPayload::PullRequestChecksCompleted(completed) = payload {
         let runs = completed.checks.items();
-        out.run = state
-            .required_checks()
-            .iter()
-            .map(|name| reported(runs, name.as_str()).map(|r| r.conclusion))
-            .collect();
+        out.set_run(
+            state
+                .required_checks()
+                .iter()
+                .map(|name| reported(runs, name.as_str()).map(|r| r.conclusion))
+                .collect(),
+        );
         // R27: the failure of the run leaves a check failed on `limits.same_failure` attempts,
         // the other limit besides the attempt number, read as for a verification.
         let failing = read_run(state, runs).failing;

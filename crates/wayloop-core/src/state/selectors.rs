@@ -489,12 +489,8 @@ fn at_build_or_later(issue: &IssueView) -> bool {
 /// Whether the merge gate of the issue is pending: at `merge`, neither `approved` nor waived.
 /// R27: the check run reports a required check failed (`failure`, `timed_out`), by the one
 /// reading of a failed required check.
-fn run_reports_a_failure(input: &InputView) -> bool {
-    input
-        .run
-        .iter()
-        .flatten()
-        .any(|c| super::conditions::fails(*c))
+const fn run_reports_a_failure(input: &InputView) -> bool {
+    input.run_reports_a_failure
 }
 
 fn merge_gate_pending(issue: &IssueView) -> bool {

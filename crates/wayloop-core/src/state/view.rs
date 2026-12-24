@@ -506,6 +506,11 @@ pub struct InputView {
     /// For a check run, for each required check of the recorded policy, in its order, the
     /// conclusion the run reports for it, absent when it does not report it.
     pub run: Vec<Option<CheckConclusion>>,
+    /// The check run reports a required check `failure` or `timed_out` (R27, I20; decided by the
+    /// maintainer on 2026-12-24): read from `run` when it is set ([`InputView::set_run`]), and a
+    /// fact of its own in the model of the explorer, which varies `checks` after the run instead
+    /// of the run (plan rule 10).
+    pub run_reports_a_failure: bool,
     /// The step a command requests, or the step of the dispatch of a result.
     pub step: Option<IssueStep>,
     /// The agent of a result.
@@ -638,6 +643,7 @@ impl InputView {
             external_id_recorded: false,
             head: None,
             run: Vec::new(),
+            run_reports_a_failure: false,
             step: None,
             agent: None,
             checklist: ChecklistPart {
@@ -696,6 +702,13 @@ impl InputView {
             waiver_conditions_hold: false,
             counter_review_recorded: false,
         }
+    }
+
+    /// Sets the run of a check run and the fact that it reports a failure, from the one reading
+    /// of a failed required check (`conditions::fails`).
+    pub fn set_run(&mut self, run: Vec<Option<CheckConclusion>>) {
+        self.run_reports_a_failure = run.iter().flatten().any(|c| super::conditions::fails(*c));
+        self.run = run;
     }
 
     /// Whether the input is a check run at `head`.

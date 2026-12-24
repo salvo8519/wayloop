@@ -153,7 +153,7 @@ pub fn checks_selection(
 ) -> (InputView, Vec<(Selected, InputKind)>) {
     let mut run = InputView::new(InputName::PullRequestChecksCompleted);
     run.head = issue.recorded_head();
-    run.run.clone_from(&issue.checks);
+    run.set_run(issue.checks.clone());
     run.same_failure_at_limit = same_failure_at_limit;
     let mut found: Vec<(Selected, InputKind)> = Vec::new();
     for on in [
