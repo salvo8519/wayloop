@@ -1198,6 +1198,9 @@ fn unblocked(
     }
     let now = sink.state.issues.get(&context.number).map(|i| &i.holds);
     let held = |key: &super::model::HoldKey| now.is_some_and(|h| h.contains_key(key));
+    // The state the column To of the row reaches (the source for a target `same`); none for a
+    // target that the effects of the row compute (I32, I52, I53) or of another machine, whose
+    // final state the rows that build it name, so that the issue is taken where it is.
     let target = row
         .taken
         .reached(context.source, row.on, &context.view, &context.input_view)

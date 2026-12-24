@@ -860,7 +860,7 @@ fn counts_by_check(
     input: &Input,
 ) -> Option<String> {
     use super::super::transitions::Effect;
-    let reported = reported_checks(after, input);
+    let reported = reported_checks(before, input);
     let mut want = before.failures.clone();
     for effect in &model.recounted {
         if *effect == Effect::AttemptsReset {
@@ -887,10 +887,10 @@ fn counts_by_check(
 /// `verification_result`, passing when `success`; for a run of the required checks, a required
 /// check the run reports `success` passes and one it reports `failure` or `timed_out` fails
 /// (R27, R38); a check it does not report or reports `cancelled` is in neither. For another
-/// input, the conclusions recorded in `checks` at the head the issue ends at, which a chained row
-/// of the checks reads as its run: unchanged by I44, those of the new head after I22. A row of the
-/// checks changes no conclusion, so `checks` after the input is what it read.
-fn reported_checks(after: &super::super::model::Issue, input: &Input) -> Vec<(ToolName, bool)> {
+/// input, the conclusions recorded at the head of arrival before the input, which a chained row
+/// of the checks reads as its run ([`arrival_checks`]); never the state after `apply`, the output
+/// of the core.
+fn reported_checks(before: &super::super::model::Issue, input: &Input) -> Vec<(ToolName, bool)> {
     use wayloop_schemas::event::EventPayload;
     use wayloop_schemas::event::kinds::CheckConclusion as K;
     if let Some(verified) = input.result.as_ref().and_then(|r| r.body.verification()) {
@@ -912,7 +912,10 @@ fn reported_checks(after: &super::super::model::Issue, input: &Input) -> Vec<(To
             .iter()
             .map(|c| (c.name.clone(), c.conclusion))
             .collect(),
-        _chained => after.checks.iter().map(|(n, c)| (n.clone(), *c)).collect(),
+        _chained => arrival_checks(before, input)
+            .iter()
+            .map(|(n, c)| (n.clone(), *c))
+            .collect(),
     };
     conclusions
         .into_iter()
@@ -922,6 +925,31 @@ fn reported_checks(after: &super::super::model::Issue, input: &Input) -> Vec<(To
             K::Cancelled => None,
         })
         .collect()
+}
+
+/// The conclusions recorded before the input at the head the issue arrives at: for a
+/// `pull_request_synchronized` (I22), those kept at that head, in `seen_checks` when it was the
+/// recorded head before, otherwise in `pending_checks`, none when neither holds it; for any
+/// other input (I44), `checks` at the recorded head. Read from the state before the input, so
+/// that the oracle of R27 stays independent of `apply`.
+fn arrival_checks(
+    before: &super::super::model::Issue,
+    input: &Input,
+) -> super::super::model::Checks {
+    use wayloop_schemas::event::EventPayload;
+    let Some(EventPayload::PullRequestSynchronized(sync)) = &input.payload else {
+        return before.checks.clone();
+    };
+    let Some(head) = before.head_index.get(&sync.head_sha) else {
+        return super::super::model::Checks::new();
+    };
+    before
+        .pull_request
+        .as_ref()
+        .and_then(|pr| pr.seen_checks.get(head))
+        .or_else(|| before.pending_checks.get(head))
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// Whether the model step dispatches `review`, which counts against the verification reserve.
@@ -2149,7 +2177,8 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // I20 at `pull_request` and I12 in its place (496 inputs more): 71.1 seconds, on
         // 2026-12-23; with the result of `pull_request` (I44, 5,904 inputs more): 108.4 seconds
         // on a shared machine, on 2026-12-23; with a new head and a pull request opened at
-        // `pull_request` (I22, I39; 2,848 inputs more), on 2026-12-24.
+        // `pull_request` (I22, I39; 2,848 inputs more): 95.8 seconds in a release build with
+        // one thread, `uv run just explore` 236.6 seconds on two cores, on 2026-12-24.
         (
             32,
             178_592,

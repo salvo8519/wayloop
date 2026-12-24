@@ -1,10 +1,12 @@
 //! The tests of `decide` for a new head of the pull request at `pull_request` (task T7a, second
 //! part, Tests first): the cases of AC1 for I22 and I39 at `pull_request`, AC68 (its clause of a
 //! pull request opened at another head), AC84 (its clause of a synchronisation at another head),
-//! R75 (a dispatch closed by I39 kept in `cancelled_dispatches`), R31 (the hold
-//! `pull_request_closed` removed with `hold_removed` and `issue_unblocked`), and the two gaps of
-//! `apply` found in T7a: a new head other than `verified_head` returns the issue to `verify` also
-//! while `verified_head` is not in `heads`.
+//! R75 (a dispatch closed by I39 kept in `cancelled_dispatches`, its late result refused with
+//! `dispatch_stale`), R31 (the hold `pull_request_closed` removed with `hold_removed` and
+//! `issue_unblocked`), and the first of the two gaps of `apply` found in T7a: a new head other than
+//! `verified_head` returns the issue to `verify` also while `verified_head` is not in `heads`. The
+//! second, at `merge` under a waived merge gate, is tested on `apply` (`apply/tests.rs`), since
+//! I22 and I39 at `merge` wait for (p).
 
 use std::collections::BTreeMap;
 
@@ -16,6 +18,7 @@ use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{HoldReason, IssueState};
 
 use super::super::super::model::{ClosedPullRequest, Hold};
+use super::super::super::results::Body;
 use super::super::super::transitions::TransitionId;
 use super::super::decide;
 use super::pull_request::{
@@ -23,6 +26,7 @@ use super::pull_request::{
     with_pull_request,
 };
 use super::reports::sha;
+use super::steps::{call, result_of};
 use super::{ISSUE, Ledger, accepted, at, kinds, number, payload, selected};
 
 /// The issue of the tests.
@@ -120,6 +124,22 @@ fn r75_i39_during_the_dispatch_cancels_it_and_keeps_it() {
     assert_eq!(i.state(), IssueState::Step(IssueStep::Verify));
     assert!(i.stage.dispatch().is_none());
     assert!(i.cancelled_dispatches.contains_key(&dispatch));
+    // R21, AC105: the late result of the closed dispatch is refused with `dispatch_stale`, and
+    // the call it carries is recorded as its cost, alone.
+    let body = Body::PullRequest(Box::new(
+        serde_json::from_value(json!({"schema_version": 1, "number": 31, "head_sha": sha('1')}))
+            .unwrap(),
+    ));
+    let late = result_of(
+        dispatch,
+        InputName::StepResult,
+        body,
+        Some(call("pull_request")),
+    );
+    let decision = decide(&ledger.state, &late, &at());
+    assert_eq!(kinds(&decision.events), ["executor_call_recorded"]);
+    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
+    assert_eq!(refusal["errors"][0]["code"], "dispatch_stale");
 }
 
 #[test]
