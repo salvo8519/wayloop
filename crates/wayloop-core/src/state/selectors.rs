@@ -179,8 +179,12 @@ wayloop_schemas::closed_enum! {
         /// derived items of that kind at the first row only (section Checklists, Later passes).
         ReviewCommandsDefined = "review_commands_defined",
         /// The merge gate is pending: the issue is at `merge` and its gate neither `approved` nor
-        /// waived (I22, I25, I39).
+        /// waived (I25).
         MergeGatePending = "merge_gate_pending",
+        /// The merge gate has an opened gate to withdraw: the issue is at `merge` and its gate is
+        /// pending or `approved`, not waived, which has no `gate_opened` (I20, I22, I39; (p) of
+        /// T7a, decided by the maintainer on 2026-12-23).
+        MergeGateToWithdraw = "merge_gate_to_withdraw",
         /// A gate of the issue is pending: the merge gate, or the question of a hold `question`
         /// (I24, I34).
         GatePending = "gate_pending",
@@ -291,6 +295,7 @@ impl SelectorId {
             | Self::ReviewRequirementsDefined
             | Self::ReviewCommandsDefined
             | Self::MergeGatePending
+            | Self::MergeGateToWithdraw
             | Self::GatePending
             | Self::CheckedOut
             | Self::ReopensAtANewHead
@@ -440,6 +445,9 @@ impl SelectorId {
                 checklist::review_items_defined(issue, EvidenceKind::Command)
             }
             Self::MergeGatePending => merge_gate_pending(issue),
+            Self::MergeGateToWithdraw => {
+                issue.state == IssueState::Step(IssueStep::Merge) && !issue.merge_gate_waived
+            }
             Self::GatePending => {
                 merge_gate_pending(issue) || issue.holds.contains(&HoldReason::Question)
             }
@@ -486,13 +494,13 @@ fn at_build_or_later(issue: &IssueView) -> bool {
     issue.state >= IssueState::Step(IssueStep::Build)
 }
 
-/// Whether the merge gate of the issue is pending: at `merge`, neither `approved` nor waived.
 /// R27: the check run reports a required check failed (`failure`, `timed_out`), by the one
 /// reading of a failed required check.
 const fn run_reports_a_failure(input: &InputView) -> bool {
     input.run_reports_a_failure
 }
 
+/// Whether the merge gate of the issue is pending: at `merge`, neither `approved` nor waived.
 fn merge_gate_pending(issue: &IssueView) -> bool {
     issue.state == IssueState::Step(IssueStep::Merge) && !issue.merge_gate_passed
 }

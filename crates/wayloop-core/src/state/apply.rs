@@ -33,7 +33,6 @@ use wayloop_schemas::event::kinds::{
 use wayloop_schemas::event::machine::{
     AttemptFailed, BranchChangesObserved, FailureSource, GateOpened, HoldRemoved, InputName,
     IssueBlocked, PolicySet, QuestionAnswered, StepCompleted, StepOutcome, StepStarted,
-    WithdrawalReason,
 };
 use wayloop_schemas::event::values::Lens;
 use wayloop_schemas::event::{Cause, Event, EventPayload};
@@ -185,17 +184,16 @@ impl State {
             EventPayload::GateResolved(resolved) => {
                 let gate = resolved.gate.clone();
                 let approved = resolved.resolution == Resolution::Approved;
-                self.close_gate(&gate, GateState::Resolved(approved), false);
+                self.close_gate(&gate, GateState::Resolved(approved));
             }
             EventPayload::GateWithdrawn(withdrawn) => {
-                let moved = withdrawn.reason == WithdrawalReason::HeadChanged;
-                self.close_gate(&withdrawn.gate, GateState::Withdrawn, moved);
+                self.close_gate(&withdrawn.gate, GateState::Withdrawn);
             }
             EventPayload::GateWaived(waived) => {
                 if waived.kind == GateKind::Merge
                     && let Some(i) = self.issue_mut(issue)
                 {
-                    i.merge_gate = MergeGate::Passed;
+                    i.merge_gate = MergeGate::Waived;
                     move_to(i, IssueState::Step(IssueStep::Merge));
                 }
             }
@@ -485,12 +483,11 @@ impl State {
         }
     }
 
-    /// A gate resolved or withdrawn: its state, and for the
-    /// merge gate of an issue, passed when approved, none otherwise. A merge gate withdrawn
-    /// because the head changed (`head_changed`) returns an issue at `merge` to `pull_request`
-    /// (I22, I39); the rows that withdraw it for another reason keep the state or move the issue
-    /// by their own events (I20 by `attempt_failed`, I25 at the same state).
-    fn close_gate(&mut self, at: &GateRef, to: GateState, head_moved: bool) {
+    /// A gate resolved or withdrawn: its state, and for the merge gate of an issue, approved
+    /// with its reference when approved, none otherwise. The rows that withdraw a merge gate move
+    /// the issue by their other events: the observed head of I22 and I39, which precedes the
+    /// withdrawal, `attempt_failed` of I20; I25 keeps the state.
+    fn close_gate(&mut self, at: &GateRef, to: GateState) {
         let Some(gate) = self.gates.get_mut(at) else {
             return;
         };
@@ -501,13 +498,10 @@ impl State {
         };
         if kind == GateKind::Merge {
             issue.merge_gate = if to == GateState::Resolved(true) {
-                MergeGate::Passed
+                MergeGate::Approved(at.clone())
             } else {
                 MergeGate::None
             };
-            if head_moved && issue.state() == IssueState::Step(IssueStep::Merge) {
-                move_to(issue, IssueState::Step(IssueStep::PullRequest));
-            }
         }
     }
 
@@ -922,6 +916,8 @@ fn removal_effects(issue: &mut Issue, removal: Removal, overlap: Option<&Overlap
             | Effect::SeenChecksKept
             | Effect::VerifiedHeadSet
             | Effect::VerifiedHeadCleared
+            | Effect::MergeGateWaived
+            | Effect::MergeGateCleared
             | Effect::PullRequestRecorded
             | Effect::PullRequestClosedKept
             | Effect::ClosedPullRequestRestored
@@ -970,7 +966,19 @@ fn attempt_failed(issue: &mut Issue, failed: &AttemptFailed) {
     }
     let build = IssueState::Step(IssueStep::Build);
     if failed.source != FailureSource::LeaseExpired && issue.state() >= build {
+        merge_gate_cleared(issue);
         move_to(issue, build);
+    }
+}
+
+/// The effect `merge_gate_cleared` of a return from `merge`, by `attempt_failed` (I20, to
+/// `build`) and by the observed head (I22 to `pull_request`, I39 to `verify`): a gate passed for
+/// one head and one run no longer holds once the issue leaves `merge`. A pending or an approved
+/// gate is also withdrawn by its `gate_withdrawn`; a waived gate has nothing to withdraw, so the
+/// return alone clears it ((p) of T7a, decided by the maintainer on 2026-12-23).
+fn merge_gate_cleared(issue: &mut Issue) {
+    if issue.state() == IssueState::Step(IssueStep::Merge) {
+        issue.merge_gate = MergeGate::None;
     }
 }
 
@@ -1027,7 +1035,10 @@ fn pull_request_opened(issue: &mut Issue, opened: &PullRequestOpened) {
 
 /// A head of the branch of the issue observed on its pull request (I21, I22, I39, I41, I43): the
 /// head recorded as the field `seen_checks` says and `head_pending` cleared when it is a new
-/// head; at `review`, a head other than `verified_head` returns the issue to `verify` (I43).
+/// head; at `review`, `pull_request` or `merge`, a head other than `verified_head` returns the
+/// issue to `verify` (I39, I43); at `merge`, a new head at `verified_head` returns it to
+/// `pull_request` with its merge gate cleared (I22), also under a waived gate, which no
+/// `gate_withdrawn` names ((p) of T7a, decided by the maintainer on 2026-12-23).
 fn moved_head(issue: &mut Issue, sha: &CommitSha) {
     let head = issue.head_of(sha);
     if issue.recorded_head() == Some(head) {
@@ -1037,14 +1048,16 @@ fn moved_head(issue: &mut Issue, sha: &CommitSha) {
     if let Some(pr) = issue.pull_request.as_mut() {
         pr.head_pending = false;
     }
-    let _returned = returns_to_verify(issue, head);
+    if !returns_to_verify(issue, head) && issue.state() == IssueState::Step(IssueStep::Merge) {
+        merge_gate_cleared(issue);
+        move_to(issue, IssueState::Step(IssueStep::PullRequest));
+    }
 }
 
 /// The one rule of the return to `verify` (I39, I43, the shared move of I39): the open dispatch
 /// cancelled and kept (R75), `verified_head` cleared, no attempt counted; and from `merge`, the
-/// merge gate cleared, since a gate passed for one head no longer holds for another (decided by
-/// the orchestrator on 2026-12-24; an approved gate is also withdrawn by its `gate_withdrawn`,
-/// (p) of T7a).
+/// merge gate cleared ([`merge_gate_cleared`]), since a gate passed for one head no longer holds
+/// for another (decided by the orchestrator on 2026-12-24).
 fn back_to_verify(issue: &mut Issue) {
     removal_effects(
         issue,
@@ -1054,9 +1067,7 @@ fn back_to_verify(issue: &mut Issue) {
         },
         None,
     );
-    if issue.state() == IssueState::Step(IssueStep::Merge) {
-        issue.merge_gate = MergeGate::None;
-    }
+    merge_gate_cleared(issue);
     issue.verified_head = None;
     move_to(issue, IssueState::Step(IssueStep::Verify));
 }

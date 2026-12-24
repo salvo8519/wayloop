@@ -1016,7 +1016,7 @@ fn a_new_head_at_merge_under_a_passed_gate_returns_to_verify_and_clears_the_gate
     let events = numbered(&script);
     let (last, before) = events.split_last().unwrap();
     let mut state = folded(before);
-    state.issues.get_mut(&issue_number()).unwrap().merge_gate = MergeGate::Passed;
+    state.issues.get_mut(&issue_number()).unwrap().merge_gate = MergeGate::Waived;
     let state = apply(state, last);
     let i = issue(&state);
     assert_eq!(i.state(), IssueState::Step(IssueStep::Verify));

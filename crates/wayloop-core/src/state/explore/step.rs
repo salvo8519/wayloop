@@ -869,6 +869,14 @@ impl Run {
             }
             Effect::VerifiedHeadSet => v.verified_head = input.head,
             Effect::VerifiedHeadCleared => v.verified_head = None,
+            Effect::MergeGateWaived => {
+                v.merge_gate_passed = true;
+                v.merge_gate_waived = true;
+            }
+            Effect::MergeGateCleared => {
+                v.merge_gate_passed = false;
+                v.merge_gate_waived = false;
+            }
             Effect::PullRequestClosedKept => {
                 if let Some(pull_request) = v.pull_request.take() {
                     v.closed_pull_request = Some(ClosedPullRequest {

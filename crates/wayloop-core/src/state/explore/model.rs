@@ -134,7 +134,8 @@ wayloop_schemas::closed_enum! {
         /// The checklist: every item confirmed, one checked and not confirmed, or no item, as
         /// before the first result that declares one.
         Items = "items",
-        /// The merge gate approved or waived.
+        /// The merge gate at `merge`: pending, approved or waived ((p) of T7a, decided by the
+        /// maintainer on 2026-12-23).
         MergeGate = "merge_gate",
         /// The step a command requests: the current one or another.
         Step = "step",
@@ -230,7 +231,7 @@ impl Dim {
     /// The number of values of the fact.
     pub(crate) const fn size(self) -> usize {
         match self {
-            Self::Items | Self::Refutes => 3,
+            Self::Items | Self::Refutes | Self::MergeGate => 3,
             // No pull request: `verified_head` absent or H1, the input at no head, H1 or H2;
             // a pull request at H1: four sets of heads, four verified heads, four input heads.
             Self::Heads => 2 * 3 + 4 * 4 * 4,
@@ -252,7 +253,6 @@ impl Dim {
             | Self::Retries
             | Self::AgentQuestions
             | Self::Coverage
-            | Self::MergeGate
             | Self::Step
             | Self::ExternalId
             | Self::Inconsistent
@@ -338,7 +338,10 @@ impl Dim {
                 issue.changed_paths_at = [None, Some(H1), Some(H2)][v % 3];
             }
             Self::Items => issue.items = if v == 2 { Vec::new() } else { items(on) },
-            Self::MergeGate => issue.merge_gate_passed = on,
+            Self::MergeGate => {
+                issue.merge_gate_passed = v >= 1;
+                issue.merge_gate_waived = v == 2;
+            }
             Self::Step => {
                 input.step = if on {
                     Some(if issue.step() == Some(IssueStep::Review) {
@@ -533,7 +536,9 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         SelectorId::ItemsConfirmedOrDropped
         | SelectorId::ReviewRequirementsDefined
         | SelectorId::ReviewCommandsDefined => &[Dim::Items],
-        SelectorId::MergeGateApprovedOrWaived | SelectorId::MergeGatePending => &[Dim::MergeGate],
+        SelectorId::MergeGateApprovedOrWaived
+        | SelectorId::MergeGatePending
+        | SelectorId::MergeGateToWithdraw => &[Dim::MergeGate],
         SelectorId::ClosedByPullRequest => &[Dim::ByPullRequest],
         SelectorId::TierSmall => &[Dim::TierSmall],
         SelectorId::RefutesItem => &[Dim::Refutes],

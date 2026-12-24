@@ -15,11 +15,14 @@ use wayloop_schemas::state::{HoldReason, IssueState};
 use wayloop_schemas::value::ToolName;
 
 use super::super::super::config::LimitKey;
-use super::super::super::model::State;
-use super::super::super::transitions::{Source, TransitionId, row};
-use super::super::{decide, is_built};
-use super::pull_request::{checks_at, verified_at, with_pull_request, with_pull_request_limited};
-use super::{ISSUE, Ledger, accepted, at, kinds, number, payload, selected};
+use super::super::super::model::{GateState, MergeGate, State};
+use super::super::super::transitions::{TransitionId, row};
+use super::super::is_built;
+use super::pull_request::{
+    GateAt, checks_at, merge_gate_at, merge_gate_ref, verified_at, with_pull_request,
+    with_pull_request_limited,
+};
+use super::{ISSUE, Ledger, accepted, kinds, number, payload, selected};
 
 /// The issue of the tests at `pull_request` with no dispatch, recorded and verified at H1, the
 /// counts of R27 `counts` given.
@@ -60,7 +63,7 @@ fn ac1_i20_a_failed_required_check_returns_the_issue_to_build_with_its_counts() 
     // set, the count of `docs` reset and that of `rust` plus one.
     let mut ledger =
         failing_at_pull_request(&[(LimitKey::SameFailure, 5)], &[("docs", 2), ("rust", 1)]);
-    let input = checks_at("check:1", '1', &[("docs", "success"), ("rust", "failure")]);
+    let input = rust_failed();
     assert_eq!(selected(&ledger, &input), [TransitionId::I20]);
     let events = accepted(&mut ledger, &input);
     assert_eq!(
@@ -134,7 +137,7 @@ fn ac74_the_same_check_failed_at_its_limit_opens_repeated_failure() {
     // `rust` as a required check takes I12 in place of I20: the run, `attempt_failed`, the
     // question `repeated_failure` and its hold, the issue at `build`.
     let mut ledger = failing_at_pull_request(&[(LimitKey::SameFailure, 2)], &[("rust", 1)]);
-    let input = checks_at("check:1", '1', &[("docs", "success"), ("rust", "failure")]);
+    let input = rust_failed();
     assert_eq!(selected(&ledger, &input), [TransitionId::I12]);
     let events = accepted(&mut ledger, &input);
     assert_eq!(
@@ -160,6 +163,21 @@ fn ac74_the_same_check_failed_at_its_limit_opens_repeated_failure() {
 fn ac29_a_failed_check_run_at_the_attempt_limit_takes_i12() {
     // R27, I12: at `limits.attempts`, a failed required check takes I12 for I20.
     let mut ledger = failing_at_pull_request(&[], &[]);
+    at_the_attempt_limit(&mut ledger);
+    let input = rust_failed();
+    assert_eq!(selected(&ledger, &input), [TransitionId::I12]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events)[1], "attempt_failed");
+    assert_eq!(kinds(&events).last(), Some(&"issue_blocked"));
+}
+
+/// The run at H1 that reports `docs` `success` and `rust` failed.
+fn rust_failed() -> super::super::Input {
+    checks_at("check:1", '1', &[("docs", "success"), ("rust", "failure")])
+}
+
+/// Sets the attempt of the issue of the tests at `limits.attempts`.
+fn at_the_attempt_limit(ledger: &mut Ledger) {
     let limit = ledger
         .state
         .settings
@@ -170,51 +188,94 @@ fn ac29_a_failed_check_run_at_the_attempt_limit_takes_i12() {
         .get()
         .get();
     ledger.state.issues.get_mut(&number(ISSUE)).unwrap().attempt = limit;
-    let input = checks_at("check:1", '1', &[("docs", "success"), ("rust", "failure")]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I12]);
-    let events = accepted(&mut ledger, &input);
-    assert_eq!(kinds(&events)[1], "attempt_failed");
-    assert_eq!(kinds(&events).last(), Some(&"issue_blocked"));
 }
 
-#[test]
-fn p_i20_at_merge_waits_for_the_reference_of_the_approved_merge_gate() {
-    // (p), decided by the maintainer on 2026-12-23: at `merge` the failed check withdraws the
-    // approved or pending merge gate, which needs the merge gate in the model of the explorer;
-    // until it is built, I20 at `merge` is refused as an internal error naming I20 and records
-    // nothing.
+/// The issue of the tests at `merge`, recorded and verified at H1, with the merge gate `gate`.
+fn at_merge_with(gate: GateAt) -> Ledger {
     let mut ledger = with_pull_request(IssueStep::Merge, &['1']);
     verified_at(&mut ledger, '1');
-    let input = checks_at("check:1", '1', &[("docs", "success"), ("rust", "failure")]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I20]);
-    let decision = decide(&ledger.state, &input, &at());
-    assert_eq!(decision.events, Vec::new());
-    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
-    assert_eq!(refusal["errors"][0]["code"], "internal_error");
-    let message = refusal["errors"][0]["message"].as_str().unwrap();
-    assert!(message.contains("I20"), "{message}");
+    merge_gate_at(&mut ledger.state, gate);
+    ledger
 }
 
 #[test]
-fn a_row_is_built_only_with_its_failing_row_and_at_the_states_built() {
-    let pull_request = Source::Issue(IssueState::Step(IssueStep::PullRequest));
-    let merge = Source::Issue(IssueState::Step(IssueStep::Merge));
-    assert!(is_built(
-        TransitionId::I12,
-        row(TransitionId::I20),
-        pull_request
-    ));
-    assert!(is_built(
-        TransitionId::I12,
-        row(TransitionId::I11),
-        pull_request
-    ));
-    assert!(is_built(TransitionId::I20, None, pull_request));
-    assert!(!is_built(TransitionId::I20, None, merge));
-    assert!(!is_built(TransitionId::I12, row(TransitionId::I20), merge));
-    assert!(!is_built(
-        TransitionId::I12,
-        row(TransitionId::I14),
-        pull_request
-    ));
+fn ac65_a_failed_check_at_merge_withdraws_a_pending_or_an_approved_merge_gate() {
+    // AC65, I20 at `merge`, (p) of T7a (decided by the maintainer on 2026-12-23): the gate
+    // withdrawn with `checks_failed`, named by its reference, then `attempt_failed`, and the
+    // issue at `build` with no merge gate.
+    for gate in [GateAt::Pending, GateAt::Approved] {
+        let mut ledger = at_merge_with(gate);
+        let input = rust_failed();
+        assert_eq!(selected(&ledger, &input), [TransitionId::I20], "{gate:?}");
+        let events = accepted(&mut ledger, &input);
+        assert_eq!(
+            kinds(&events),
+            [
+                "pull_request_checks_completed",
+                "gate_withdrawn",
+                "attempt_failed"
+            ],
+            "{gate:?}"
+        );
+        assert_eq!(
+            payload(&events[1])["gate"],
+            serde_json::to_value(merge_gate_ref()).unwrap()
+        );
+        assert_eq!(payload(&events[1])["reason"], "checks_failed");
+        let issue = &ledger.state.issues[&number(ISSUE)];
+        assert_eq!(issue.state(), IssueState::Step(IssueStep::Build));
+        assert_eq!(issue.merge_gate, MergeGate::None);
+        assert_eq!(
+            ledger.state.gates[&merge_gate_ref()].state,
+            GateState::Withdrawn
+        );
+    }
+}
+
+#[test]
+fn p_a_failed_check_at_merge_under_a_waived_gate_withdraws_nothing() {
+    // (p) of T7a: a waived gate has no `gate_opened` to withdraw; the move to `build` clears it.
+    let mut ledger = at_merge_with(GateAt::Waived);
+    let input = rust_failed();
+    assert_eq!(selected(&ledger, &input), [TransitionId::I20]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        ["pull_request_checks_completed", "attempt_failed"]
+    );
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::Build));
+    assert_eq!(issue.merge_gate, MergeGate::None);
+}
+
+#[test]
+fn ac29_a_failed_check_at_merge_at_the_attempt_limit_withdraws_the_gate_then_holds() {
+    // R27, I12 in place of I20 at `merge`: the events of I20 through `attempt_failed`, the
+    // withdrawal included, then the question `repeated_failure`.
+    let mut ledger = at_merge_with(GateAt::Approved);
+    at_the_attempt_limit(&mut ledger);
+    let input = rust_failed();
+    assert_eq!(selected(&ledger, &input), [TransitionId::I12]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        &kinds(&events)[..3],
+        [
+            "pull_request_checks_completed",
+            "gate_withdrawn",
+            "attempt_failed"
+        ]
+    );
+    assert_eq!(kinds(&events).last(), Some(&"issue_blocked"));
+    assert_eq!(
+        ledger.state.issues[&number(ISSUE)].merge_gate,
+        MergeGate::None
+    );
+}
+
+#[test]
+fn a_row_is_built_only_with_its_failing_row() {
+    assert!(is_built(TransitionId::I12, row(TransitionId::I20)));
+    assert!(is_built(TransitionId::I12, row(TransitionId::I11)));
+    assert!(is_built(TransitionId::I20, None));
+    assert!(!is_built(TransitionId::I12, row(TransitionId::I14)));
 }

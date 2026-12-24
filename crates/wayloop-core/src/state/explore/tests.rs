@@ -980,6 +980,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         security_sensitive_change: _,   // Dim::MergeFacts
         unapproved_rule_waiver: _,      // Dim::MergeFacts
         merge_gate_passed: _,           // Dim::MergeGate
+        merge_gate_waived: _,           // Dim::MergeGate
         no_coverage_unit: _,            // Dim::Coverage
         pending_checks: _,              // the model step (I47)
         closed_pull_request: _,         // the model step (I25), from Dim::Holds
@@ -2244,7 +2245,10 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
     // `decision`): its hand cases cover it (#359).
     let unreachable: &[(TransitionId, Select)] = &[
         (TransitionId::I32, Select::Is(SelectorId::Rebuilds)),
-        (TransitionId::I22, Select::Is(SelectorId::MergeGatePending)),
+        (
+            TransitionId::I22,
+            Select::Is(SelectorId::MergeGateToWithdraw),
+        ),
         (TransitionId::I53, ENTERS_A_HOLD),
         (TransitionId::I53, Select::Is(SelectorId::LaneOverlapWaived)),
         // The items of the model hold no `command` item of `review` (plan rule 10, E9): the

@@ -509,6 +509,12 @@ pub enum Effect {
     VerifiedHeadSet,
     /// `verified_head` cleared.
     VerifiedHeadCleared,
+    /// The merge gate waived (I17), which no `gate_withdrawn` names ((p) of T7a).
+    MergeGateWaived,
+    /// The merge gate cleared by a return from `merge` (I20, I22, I39): a pending or an approved
+    /// gate after its `gate_withdrawn`, a waived gate with no event ((p) of T7a, decided by the
+    /// maintainer on 2026-12-23).
+    MergeGateCleared,
     /// The pull request recorded.
     PullRequestRecorded,
     /// The pull request cleared and kept in `closed_pull_request`.
@@ -687,6 +693,8 @@ impl Effect {
             | Self::SeenChecksKept
             | Self::VerifiedHeadSet
             | Self::VerifiedHeadCleared
+            | Self::MergeGateWaived
+            | Self::MergeGateCleared
             | Self::PullRequestRecorded
             | Self::PullRequestClosedKept
             | Self::ClosedPullRequestRestored
@@ -1204,6 +1212,8 @@ const SAME: &[Target] = &[Target::Same];
 
 const SESSION_OPEN: Source = Source::Session(SessionPhase::Open);
 const GATE_PENDING: Source = Source::Gate(GatePhase::Pending);
+/// G5: a resolved gate, an approved merge gate.
+const GATE_RESOLVED: Source = Source::Gate(GatePhase::Resolved);
 
 /// The empty row: the defaults of every row of the table, each overridden by the rows that set
 /// it.
@@ -1336,10 +1346,12 @@ const LAST_LENS: Select = Select::Is(SelectorId::LastLens);
 const QUESTION_COUNTED: Select = Select::Is(SelectorId::QuestionCounted);
 /// I16, I17: the recorded policy lists a required check.
 const CHECKS_LISTED: Select = Select::Is(SelectorId::RequiredChecksListed);
-/// I20, I15, I26: the issue is at `merge`.
+/// I15, I26: the issue is at `merge`.
 const AT_MERGE: Select = Select::Is(SelectorId::AtMerge);
-/// I22, I25, I39: the merge gate is pending.
+/// I25: the merge gate is pending.
 const MERGE_GATE_PENDING: Select = Select::Is(SelectorId::MergeGatePending);
+/// I20, I22, I39: the merge gate is pending or approved, an opened gate to withdraw.
+const MERGE_GATE_TO_WITHDRAW: Select = Select::Is(SelectorId::MergeGateToWithdraw);
 /// I24, I34: a gate of the issue is pending.
 const A_GATE_PENDING: Select = Select::Is(SelectorId::GatePending);
 /// I24, I25, I34, I44: the issue is checked out.
@@ -1785,6 +1797,7 @@ pub const TRANSITIONS: &[Transition] = &[
         effects: &[
             Effect::ChecksUpdated,
             Effect::ReviewItemsConfirmed(EvidenceKind::Command),
+            Effect::MergeGateWaived,
         ],
         records: &[
             ev!(PullRequestChecksCompleted),
@@ -1868,10 +1881,11 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::HeadPending,
             Effect::FailuresReset,
             Effect::FailuresCounted,
+            Effect::MergeGateCleared,
         ],
         records: &[
             ev!(PullRequestChecksCompleted),
-            Record::If(AT_MERGE, WITHDRAWN),
+            Record::If(MERGE_GATE_TO_WITHDRAW, WITHDRAWN),
             ev!(AttemptFailed),
         ],
         ..ROW
@@ -1897,9 +1911,15 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::Is(Sel::PullRequestRecorded),
         ],
         to: &[to(IssueStep::PullRequest)],
+        // The effects of a new head (`RECORDS_A_NEW_HEAD`), with the return from `merge`.
+        effects: &[
+            Effect::HeadRecorded,
+            Effect::HeadPendingCleared,
+            Effect::MergeGateCleared,
+        ],
         records: &[
             ev!(PullRequestSynchronized),
-            Record::If(MERGE_GATE_PENDING, WITHDRAWN),
+            Record::If(MERGE_GATE_TO_WITHDRAW, WITHDRAWN),
             Record::ChainOneOf(ROW_OF_THE_CHECKS),
         ],
         ..RECORDS_A_NEW_HEAD
@@ -2247,6 +2267,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::HeadRecorded,
             Effect::DispatchCancelled,
             Effect::VerifiedHeadCleared,
+            Effect::MergeGateCleared,
             Effect::ForInput(
                 InputKind::Input(In::PullRequestOpened),
                 &[
@@ -2261,7 +2282,7 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         records: &[
             Record::ObservedEvent,
-            Record::If(MERGE_GATE_PENDING, WITHDRAWN),
+            Record::If(MERGE_GATE_TO_WITHDRAW, WITHDRAWN),
             ev!(HoldRemoved),
             ev!(IssueUnblocked),
         ],
@@ -2700,7 +2721,9 @@ pub const TRANSITIONS: &[Transition] = &[
     },
     Transition {
         id: T::G5,
-        from: &[GATE_PENDING],
+        // A merge gate is also withdrawn once approved ((p) of T7a, decided by the maintainer on
+        // 2026-12-23).
+        from: &[GATE_PENDING, GATE_RESOLVED],
         input: &[InputKind::WithdrawalTrigger],
         to: &[Target::Gate(GatePhase::Withdrawn)],
         records: &[

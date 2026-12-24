@@ -69,6 +69,54 @@ pub(crate) fn with_pull_request_limited(
     ledger
 }
 
+/// The merge gate of the issue of the tests, as the view holds it ((p) of T7a, decided by the
+/// maintainer on 2026-12-23).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GateAt {
+    /// Opened and pending.
+    Pending,
+    /// Opened and approved.
+    Approved,
+    /// Waived (I17), with no gate opened.
+    Waived,
+}
+
+/// The gate of [`merge_gate_at`], as the hash of a `gate_opened` names it.
+pub(crate) fn merge_gate_ref() -> wayloop_schemas::hash::GateRef {
+    wayloop_schemas::hash::GateRef::new(wayloop_schemas::hash::Sha256::from_digest(&[9; 32]))
+}
+
+/// Gives the issue of the tests the merge gate `gate`: an opened gate kept in the state with its
+/// reference, [`merge_gate_ref`], pending or approved, or a waiver with no gate. The one
+/// realisation of a merge gate for the tests of `decide` and for the conformance.
+pub(crate) fn merge_gate_at(state: &mut super::super::super::model::State, gate: GateAt) {
+    use super::super::super::model::{Gate, GateState, MergeGate};
+    let at = merge_gate_ref();
+    let (merge_gate, opened) = match gate {
+        GateAt::Pending => (MergeGate::Pending(at.clone()), Some(GateState::Pending)),
+        GateAt::Approved => (
+            MergeGate::Approved(at.clone()),
+            Some(GateState::Resolved(true)),
+        ),
+        GateAt::Waived => (MergeGate::Waived, None),
+    };
+    if let Some(issue) = state.issues.get_mut(&number(ISSUE)) {
+        issue.merge_gate = merge_gate;
+    }
+    if let Some(gate_state) = opened {
+        let _before = state.gates.insert(
+            at,
+            Gate {
+                kind: wayloop_schemas::state::GateKind::Merge,
+                issue: Some(number(ISSUE)),
+                question: None,
+                state: gate_state,
+                overlap: None,
+            },
+        );
+    }
+}
+
 /// Sets `verified_head` of the issue to the head `c`, met now when the issue has not met it.
 pub(crate) fn verified_at(ledger: &mut Ledger, c: char) {
     let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();

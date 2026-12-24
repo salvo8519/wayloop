@@ -6,7 +6,7 @@
 //! and the facts of its issue are fixed for one search. The actors are those of plan rule 10,
 //! Environment: the engine brings a subject to its approval state, with its subject guards
 //! holding or not; a person, a recorded approver or not, approves, rejects or answers with every
-//! option; the engine withdraws a pending gate. The issue of the gate is the issue of the
+//! option; the engine withdraws a pending gate, and an approved merge gate. The issue of the gate is the issue of the
 //! configuration at `merge`, its pull request at the head `verify` passed with the changed paths
 //! recorded there, so that the facts of R66 and R78 decide the waiver of a merge as on the issue.
 //!
@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::kinds::CheckConclusion;
 use wayloop_schemas::event::machine::InputName;
-use wayloop_schemas::state::{AutonomyProfile, RiskTier};
+use wayloop_schemas::state::{AutonomyProfile, GateKind, RiskTier};
 
 use super::super::profiles::{GateClass, classes, effective_set};
 use super::super::transitions::{GatePhase, InputKind, Source};
@@ -83,7 +83,8 @@ fn gate_input(
 /// the narrowing of the model keeps (`possible`): in `none`, the subject at its approval state
 /// with its subject guards holding and not; in `pending`, an approval that approves and one that
 /// rejects, an answer with no option and with each option, each by a recorded approver and by
-/// another actor, and a withdrawal. A gate `resolved` or `withdrawn` takes no input.
+/// another actor, and a withdrawal; in `resolved`, the withdrawal of a merge gate. Any other gate
+/// `resolved`, and a gate `withdrawn`, takes no input.
 pub(crate) fn gate_actions(
     phase: GatePhase,
     class: GateClass,
@@ -114,6 +115,15 @@ pub(crate) fn gate_actions(
                     out.push((InputKind::Input(InputName::Answer), answer));
                 }
             }
+            out.push((
+                InputKind::WithdrawalTrigger,
+                gate_input(InputName::Approval, phase, class, issue, true),
+            ));
+        }
+        // An approved merge gate is withdrawn by a new head or a failed required check (G5;
+        // (p) of T7a, decided by the maintainer on 2026-12-23). The phase does not tell an
+        // approval from a rejection, which the issue model does (I19 moves the issue to `build`).
+        GatePhase::Resolved if class.kind() == GateKind::Merge => {
             out.push((
                 InputKind::WithdrawalTrigger,
                 gate_input(InputName::Approval, phase, class, issue, true),

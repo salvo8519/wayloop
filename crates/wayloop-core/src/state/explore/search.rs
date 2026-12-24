@@ -199,9 +199,9 @@ fn settle(before: &World, next: &mut Successor) {
 }
 
 /// An approval or an answer on the pending gate beside the issue ([`gate_step`]): G2 resolves
-/// the merge gate, which the model of the issue reads as `merge_gate_passed`; G4 resolves a
-/// question, and the answer is then the input of the issue (I32); G6 records `input_ignored` for
-/// an input that fails their guards. With [`Defect::Unrecorded`], the merge gate passes with
+/// the merge gate, which the model of the issue reads as approved (`merge_gate_passed`, not
+/// `merge_gate_waived`); G4 resolves a question, and the answer is then the input of the issue
+/// (I32); G6 records `input_ignored` for an input that fails their guards. With [`Defect::Unrecorded`], the merge gate passes with
 /// nothing recorded.
 fn gate_successors(world: &World, input: &InputView, defect: Defect) -> Vec<Successor> {
     let mut next = world.clone();
@@ -218,6 +218,7 @@ fn gate_successors(world: &World, input: &InputView, defect: Defect) -> Vec<Succ
     }
     if resolved && input.decision_approve {
         next.model.merge_gate_passed = true;
+        next.model.merge_gate_waived = false;
     }
     vec![from_step(next, &checked)]
 }

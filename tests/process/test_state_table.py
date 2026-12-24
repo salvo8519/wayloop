@@ -416,7 +416,14 @@ CHECKED_OUT = "if:checked_out"
 MERGE_GATE_PENDING = "if:merge_gate_pending"
 NO_UNIT_QUESTION = "if:no_unit_question_pending"
 RELEASED_IF_CHECKED_OUT = (r"`checkout_released` if checked out", (CHECKED_OUT,))
+MERGE_GATE_TO_WITHDRAW = "if:merge_gate_to_withdraw"
 WITHDRAWN_FOR_THE_MERGE_GATE = (r"`gate_withdrawn` for a pending merge gate", (MERGE_GATE_PENDING,))
+# I22, I39: the pending or the approved merge gate, a waived gate having nothing to withdraw ((p)
+# of T7a, decided by the maintainer on 2026-12-23).
+WITHDRAWN_FOR_AN_OPENED_MERGE_GATE = (
+    r"`gate_withdrawn` for a pending merge gate or an approved one",
+    (MERGE_GATE_TO_WITHDRAW,),
+)
 WITHDRAWN_FOR_THE_QUESTION_OF_I46 = (
     r"when the question of I46 is pending, `gate_withdrawn`",
     (NO_UNIT_QUESTION,),
@@ -451,8 +458,8 @@ RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ("pull_request_review_submitted",),
         ),
     ),
-    "I20": ((r"`gate_withdrawn` at `merge`", ("if:at_merge",)),),
-    "I22": (WITHDRAWN_FOR_THE_MERGE_GATE,),
+    "I20": ((r"`gate_withdrawn` at `merge`", (MERGE_GATE_TO_WITHDRAW,)),),
+    "I22": (WITHDRAWN_FOR_AN_OPENED_MERGE_GATE,),
     "I23": (
         (r"For a check run, `pull_request_checks_completed`", ("pull_request_checks_completed",)),
     ),
@@ -480,7 +487,7 @@ RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         RELEASED_IF_CHECKED_OUT,
         (r"`gate_withdrawn` for each pending gate", ("if:gate_pending",)),
     ),
-    "I39": (WITHDRAWN_FOR_THE_MERGE_GATE,),
+    "I39": (WITHDRAWN_FOR_AN_OPENED_MERGE_GATE,),
     "I43": (WITHDRAWN_FOR_THE_QUESTION_OF_I46,),
     "I44": (
         RELEASED_IF_CHECKED_OUT,
@@ -858,6 +865,9 @@ EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (r"`verified_head` set to that head", ("verified_head_set",)),
     (r"`verified_head` cleared", ("verified_head_cleared",)),
+    # I17; I20, I22, I39 ((p) of T7a, decided by the maintainer on 2026-12-23).
+    (r"the merge gate waived", ("merge_gate_waived",)),
+    (r"the merge gate cleared", ("merge_gate_cleared",)),
     (r"pull request recorded", ("pull_request_recorded",)),
     (r"pull request cleared and kept in `closed_pull_request`", ("pull_request_closed_kept",)),
     (r"`closed_pull_request` deleted", ("closed_pull_request_dropped",)),

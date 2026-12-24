@@ -319,6 +319,9 @@ pub struct IssueView {
     pub unapproved_rule_waiver: bool,
     /// The merge gate of the issue is `approved` or waived.
     pub merge_gate_passed: bool,
+    /// The merge gate of the issue is waived (I17), so that no `gate_withdrawn` names it ((p) of
+    /// T7a, decided by the maintainer on 2026-12-23); it implies `merge_gate_passed`.
+    pub merge_gate_waived: bool,
     /// The task has no coverage unit (I46).
     pub no_coverage_unit: bool,
     /// The questions that hold the issue, each once: the hold `question` is held exactly while
@@ -372,6 +375,7 @@ impl Default for IssueView {
             security_sensitive_change: false,
             unapproved_rule_waiver: false,
             merge_gate_passed: false,
+            merge_gate_waived: false,
             no_coverage_unit: false,
             questions: BTreeSet::new(),
             no_unit_acknowledged: false,
@@ -1014,7 +1018,8 @@ mod projection {
             security_sensitive_change: security_sensitive(rules, issue),
             // shortcut: no event records waiver labels, revisit with SPEC-0021 R13.
             unapproved_rule_waiver: false,
-            merge_gate_passed: issue.merge_gate == MergeGate::Passed,
+            merge_gate_passed: issue.merge_gate.passed(),
+            merge_gate_waived: issue.merge_gate == MergeGate::Waived,
             no_coverage_unit: task.is_some_and(|t| !has_coverage_unit(state, t)),
             questions,
             no_unit_acknowledged: issue.no_unit_acknowledged,
