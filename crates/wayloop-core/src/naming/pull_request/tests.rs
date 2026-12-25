@@ -171,6 +171,21 @@ fn ac23_one_issue_named_by_the_branch_passes_and_no_issue_is_missing() {
         faults("Refs #12", Some("feat/12-record-entry"), unknown),
         []
     );
+    // `Refs` links a gate issue, which the pull request does not complete; the pull request of
+    // a task closes it (SPEC-0001 R10 as amended, Q3 of #515, decided by the maintainer on
+    // 2026-12-24): a task linked only with `Refs` lacks its closing link, `missing` at the body.
+    assert_eq!(
+        faults("Refs #12", Some("feat/12-record-entry"), |_| Known::Gate),
+        []
+    );
+    assert_eq!(
+        faults("Refs #12", Some("feat/12-record-entry"), |_| Known::Task),
+        [("/body".to_owned(), Reason::Missing, vec![])]
+    );
+    assert_eq!(
+        faults("Refs #12\nCloses #12", Some("feat/12-x"), |_| Known::Task),
+        []
+    );
     assert_eq!(
         faults(
             "Text without a link.",
@@ -211,10 +226,9 @@ fn an_issue_the_set_gives_must_be_a_planned_task_or_a_gate_issue() {
         faults("Closes #10", Some("feat/10-x"), epic),
         [("/body".to_owned(), Reason::Enum, vec![])]
     );
-    assert_eq!(
-        faults("Closes #12", Some("feat/12-x"), |_| Known::Planned),
-        []
-    );
+    for planned in [Known::Task, Known::Gate] {
+        assert_eq!(faults("Closes #12", Some("feat/12-x"), |_| planned), []);
+    }
     // Both faults are reported, the body first.
     assert_eq!(faults("Closes #10", Some("feat/11-x"), epic).len(), 2);
 }

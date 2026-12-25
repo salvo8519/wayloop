@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: edb9ddab7036
+source_hash: 79fc5edc0506
 ---
 # wayloop validate
 
@@ -167,7 +167,7 @@ letto; il messaggio per una persona, con il percorso, va sullo standard error.
 | `areas` | L'`area` di ogni epic e di ogni task è un'area della policy (vedi Aree di epic e task più sotto) |
 | `branch_name` | Il `branch` di ogni pull request segue la grammatica dei branch, con un tipo della policy (vedi Branch e intestazioni dei commit più sotto) |
 | `commit_header` | L'`header` di ogni commit e il `title` di ogni pull request seguono la grammatica delle intestazioni dei commit, con un tipo e uno scope della policy, e un commit la cui intestazione segnala una modifica incompatibile ha il suo paragrafo |
-| `pull_request_link` | Il `body` di ogni pull request collega esattamente una issue, un task o una issue di gate quando l'insieme contiene quella issue, e la issue che il suo branch nomina; l'etichetta `no-issue` deroga alla regola (vedi Collegamenti alle issue delle pull request più sotto) |
+| `pull_request_link` | Il `body` di ogni pull request collega esattamente una issue, un task o una issue di gate quando l'insieme contiene quella issue, un task con una parola chiave di chiusura, e la issue che il suo branch nomina; l'etichetta `no-issue` deroga alla regola (vedi Collegamenti alle issue delle pull request più sotto) |
 | `artifact_locations` | Nel progetto in cui i documenti sono stati scoperti esiste almeno una cartella di una posizione; solo con `locations`, dopo i controlli precedenti |
 
 Ogni schema è un controllo, `schema_<kind>` o `schema_<input_kind>`, elencato in
@@ -630,6 +630,7 @@ qualunque siano i suoi altri errori, e la rifiuta con il codice `pull_request_li
 | Il corpo collega una issue | `missing` | `/body` |
 | Il corpo collega una sola issue; la stessa issue collegata due volte è una | `conflict` | `/body` |
 | Quando un epic o una story dell'insieme porta la issue come sua `issue`, e nessun task o issue di gate la porta, la pull request non collega né un task né una issue di gate | `enum` | `/body` |
+| Quando un task dell'insieme porta la issue, il corpo la chiude con una parola chiave di chiusura: la pull request di un task lo completa, e `Refs` collega solo una issue di gate | `missing` | `/body` |
 | Il branch, quando il suo `branch` non ha dato errori di schema e nomina una issue, nomina la issue che il corpo collega | `conflict` | `/branch`, con `/branch` e `/body` in `pointers` |
 
 Una issue che nessuna issue di gate, epic, story o task dell'insieme porta non è controllata
@@ -829,7 +830,7 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 | `title_duplicate` | `duplicate` | 1 | Due o più titoli di epic o task, in qualunque stato tranne `superseded`, sono uguali dopo la normalizzazione: ciascuno è rifiutato in `/title`, e nomina un altro in `related`, il primo il secondo, ogni successivo il primo |
 | `branch_name` | `syntax`, `length`, `enum` | 1 | Il `branch` di una pull request viola la grammatica dei branch: la sua forma o un numero di issue fuori dal suo intervallo (`syntax`), uno slug di più di cinque parole o un nome di più di 100 caratteri (`length`), o un tipo fuori dalla policy (`enum`, con i tipi in `expected`); vedi Branch e intestazioni dei commit |
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | L'`header` di un commit o il `title` di una pull request viola la grammatica delle intestazioni: la sua forma o il suo oggetto (`syntax`), nessuno scope (`missing`), un tipo o uno scope fuori dalla policy (`enum`), più di 72 caratteri (`length`); o un commit segnala una modifica incompatibile senza il suo paragrafo o footer (`requires` in `/body`); un'intestazione scritta da git è esente; vedi Branch e intestazioni dei commit |
-| `pull_request_link` | `missing`, `conflict`, `enum` | 1 | Il `body` di una pull request non collega nessuna issue (`missing`), ne collega più di una (`conflict` in `/body`), o collega una issue che l'insieme dà come epic o story (`enum` in `/body`, senza `expected`), oppure il suo `branch` nomina un'altra issue (`conflict` in `/branch`); l'etichetta `no-issue` deroga alla regola; vedi Collegamenti alle issue delle pull request |
+| `pull_request_link` | `missing`, `conflict`, `enum` | 1 | Il `body` di una pull request non collega nessuna issue (`missing`), ne collega più di una (`conflict` in `/body`), collega una issue che l'insieme dà come epic o story (`enum` in `/body`, senza `expected`), o collega un task con il solo `Refs` (`missing`), oppure il suo `branch` nomina un'altra issue (`conflict` in `/branch`); l'etichetta `no-issue` deroga alla regola; vedi Collegamenti alle issue delle pull request |
 | `usage` | `syntax` | 2 | La riga di comando non è compresa; `command` è il comando indicato, vuoto quando nessuno |
 | `input_unreadable` | `missing`, `state` | 3 | Il file di input, un file indicato o una cartella del progetto non esiste (`missing`) o non può essere letto (`state`), oppure il riferimento di `--base` non indica alcun commit (`missing`), oppure git non può leggerlo o il suo commit contiene più di 10.000 artefatti salvati (`state`); l'envelope non contiene percorsi né riferimenti |
 | `internal_error` | `internal` | 5 | Il motore non ha potuto calcolare il risultato; l'input può essere valido |

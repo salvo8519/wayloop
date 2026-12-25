@@ -30,7 +30,7 @@ Every level of the loop must have a validated structure so that the engine can c
 - **R7**: THE ENGINE SHALL refuse an epic or task title with a type prefix, a bracket tag or a final full stop, and accept a title that starts with a command name.
 - **R8**: THE ENGINE SHALL refuse two epic or task titles of one project, in any status except `superseded`, that are equal after normalisation.
 - **R9**: THE ENGINE SHALL refuse a task in a non-terminal status that has no parent epic, a task in a non-terminal status that has no milestone, and a task in a non-terminal status that cites a specification or a requirement that does not exist.
-- **R10**: WHEN a `pull_request` is validated, THE ENGINE SHALL require that its body links exactly one issue, which is a planned task or a gate issue, with a closing keyword or with `Refs`, and that its branch names the same issue, unless the rule is waived by the label `no-issue` (SPEC-0021 R2).
+- **R10**: WHEN a `pull_request` is validated, THE ENGINE SHALL require that its body links exactly one issue, which is a planned task or a gate issue, with a closing keyword or with `Refs`, a planned task with a closing keyword only, and that its branch names the same issue, unless the rule is waived by the label `no-issue` (SPEC-0021 R2). The pull request of a task of the cycle closes its issue; `Refs` links only a gate issue, which a later pull request refers to without completing it (#515, Q3, decided by the maintainer on 2026-12-24). The rule binds the pull requests that `wayloop validate` reads and that the engine makes for the projects it runs, where one task has one pull request; it is not the rule of the process of this repository, whose `scripts/conventions.py` accepts `Refs` for the pull requests of a part of a task, since one task of the repository may take several pull requests (#515, decided by the orchestrator on 2026-12-25).
 - **R11**: THE ENGINE SHALL validate and produce branch names and commit headers with the grammar of the section Naming grammar, with the types and scopes of the project policy.
 - **R12**: WHEN an artifact stored as Markdown or as a tracker item is validated, THE ENGINE SHALL normalise it into the document model of its type before applying the schema, and report every error with a JSON pointer into the document model and the source location in the field `source`.
 - **R13**: IF a status change is not listed among the allowed transitions of the artifact type, THEN THE ENGINE SHALL refuse it with the reason `state` and the allowed target statuses in `expected`.
@@ -73,7 +73,7 @@ Every level of the loop must have a validated structure so that the engine can c
 - **AC20** (R11): Given a header of 73 characters, when validated, then it is refused with the reason `length`; given one of 72 characters, then it passes. Verification: TDD.
 - **AC21** (R11): Given the header `feature(core): add x` or `feat(kernel): add x`, when validated, then it is refused with the reason `enum` and `expected` lists the types or the scopes of the policy. Verification: TDD, with `examples/policy.yaml`.
 - **AC22** (R11): Given the header `feat(core): Add the ledger` or `feat(core): add the ledger.`, when validated, then it is refused with the reason `syntax` at the subject; given `feat(ledger): chain events by hash [SPEC-0003 R2]`, then it passes. Verification: TDD.
-- **AC23** (R10): Given a pull request that adds a brief and closes its gate issue, when validated, then it passes; given a pull request with `Refs #12` and the branch `feat/12-record-entry`, then it passes; given a pull request without a linked issue and with the label `no-issue`, then the rule is waived and a waiver event is recorded. Verification: TDD.
+- **AC23** (R10): Given a pull request that adds a brief and closes its gate issue, when validated, then it passes; given a pull request with `Refs #12` and the branch `feat/12-record-entry`, where the set does not hold issue 12 or gives it as a gate issue, then it passes; given the same pull request where a task of the set carries issue 12, then it is refused with `pull_request_link`, `missing` at `/body` (#515, Q3, decided by the maintainer on 2026-12-24); given a pull request without a linked issue and with the label `no-issue`, then the rule is waived and a waiver event is recorded. Verification: TDD.
 - **AC24** (R3, R4): Given a task in status `done` that cites a superseded specification, when validated, then it passes with a warning that names the field and the superseded identifier. Verification: TDD.
 - **AC25** (R16): Given a document with `schema_version: 99`, when validated, then it is refused with the pointer `/schema_version`, the reason `enum` and the known versions in `expected`; given a document of an earlier known version, then it is migrated and validated. Verification: TDD.
 - **AC26** (R17): Given an approval on the gate issue of a draft brief, when it is processed, then a ledger event is recorded and a pull request sets `status: approved` in the file; given a brief file set to `approved` by hand without an approval event, then it is reported with the reason `conflict` and the ledger status is kept. Verification: TDD.
@@ -747,7 +747,8 @@ prose, in the language of the project.
 Issue links in the body (R10). A closing keyword (`Closes`, `Fixes`, `Resolves` and their
 forms, without regard to ASCII case) followed by `#<n>` links an issue the pull request completes;
 `Refs #<n>` links an issue it does not complete, as the conventions page says. Exactly one issue
-is linked, and it is a planned task or a gate issue; with `Refs`, the task is not marked done.
+is linked, and it is a planned task or a gate issue; a task is linked with a closing keyword, and
+`Refs` links only a gate issue (#515, Q3, decided by the maintainer on 2026-12-24).
 The issue number of the branch equals the linked issue. The label `no-issue` is the waiver of
 this rule under SPEC-0021 R2, for trivial changes; its use is recorded (SPEC-0021 R7).
 
@@ -766,7 +767,9 @@ the engine and the pull request workflow agree (#160, decided by the maintainer 
 - The same issue linked twice is one issue. The body is read once and the reading stops at the
   second distinct issue; the error of two issues names the first two, never the whole list.
 - The issue is checked against its kind only when the set holds it: when a gate issue, an epic,
-  a story or a task of the set carries it as its `issue`, one of them is a task or a gate issue.
+  a story or a task of the set carries it as its `issue`, one of them is a task or a gate issue,
+  and when a task carries it, the issue is read as the issue of a task, which asks more of its
+  pull request.
   A hand-over names the issue of its work, not an issue of its own, and is not read. An issue
   the set does not hold is not checked further.
 - The branch is compared when it raised no error of its schema and names an issue: an exempt
@@ -775,7 +778,10 @@ the engine and the pull request workflow agree (#160, decided by the maintainer 
 - Errors, with the code `pull_request_link` and no `fix` nor `expected`: no issue, `missing` at
   `/body`; two issues, `conflict` at `/body`; an issue the set gives only as an epic or a story,
   `enum` at `/body`, one reason for each condition (#160, decided by the maintainer on
-  2026-11-28); a branch that names another issue, `conflict` at `/branch` with `/branch` and
+  2026-11-28); a task of the set linked only with `Refs`, `missing` at `/body`, since the link
+  that the rule requires of a task, a closing one, is absent, as it is for no issue (#515, Q3,
+  decided by the maintainer on 2026-12-24; the reason, proposed by the implementer under the
+  rule of #160 and confirmed by the orchestrator on 2026-12-25); a branch that names another issue, `conflict` at `/branch` with `/branch` and
   `/body` in `pointers`. A body refused by its schema is not read. The error `enum` has no
   `expected`: `expected` lists the values accepted at the pointer, and the accepted kinds, a
   task or a gate issue, are not values of the body, while the accepted issue numbers are a list

@@ -81,16 +81,26 @@ const TRACKED: [ArtifactKind; 4] = [
     ArtifactKind::Task,
 ];
 
-/// The kinds whose issue a pull request may link: a planned task or a gate issue (R10).
-const PLANNED: [ArtifactKind; 2] = [ArtifactKind::Task, ArtifactKind::Gate];
+/// How much the rule asks of the pull request that links an issue the set gives as `known`
+/// (R10): a task most, then a gate issue, then any other carrier; the greater carrier of an
+/// issue is the one the set gives for it.
+const fn rank(known: Known<'_>) -> u8 {
+    match known {
+        Known::Task => 2,
+        Known::Gate => 1,
+        Known::Unknown | Known::Other(_) => 0,
+    }
+}
 
 /// What the set says of each issue that a tracker item of the index carries: built once and
 /// read by the links of pull requests (R10).
 pub(super) type Issues<'i> = BTreeMap<IssueNumber, Known<'i>>;
 
-/// The issues of the tracker items of `index` that passed their schema: [`Known::Planned`]
-/// when a task or a gate issue carries the issue, else [`Known::Other`] with the identifier of
-/// the first carrier.
+/// The issues of the tracker items of `index` that passed their schema: [`Known::Task`] when a
+/// task carries the issue, else [`Known::Gate`] when a gate issue does, else [`Known::Other`]
+/// with the identifier of the first carrier. A task outranks a gate issue, since the rule asks
+/// more of its pull request (SPEC-0001 R10 as amended, Q3 of #515, decided by the maintainer on
+/// 2026-12-24).
 pub(super) fn issues<'i>(index: &'i [Indexed<'_>]) -> Issues<'i> {
     let mut issues = Issues::new();
     for artifact in index.iter().filter(|a| TRACKED.contains(&a.kind)) {
@@ -103,13 +113,15 @@ pub(super) fn issues<'i>(index: &'i [Indexed<'_>]) -> Issues<'i> {
         let Some(issue) = issue else {
             continue;
         };
-        let known = if PLANNED.contains(&artifact.kind) {
-            Known::Planned
+        let known = if artifact.kind == ArtifactKind::Task {
+            Known::Task
+        } else if artifact.kind == ArtifactKind::Gate {
+            Known::Gate
         } else {
             Known::Other(artifact.id.as_str())
         };
         let slot = issues.entry(issue).or_insert(known);
-        if known == Known::Planned {
+        if rank(known) > rank(*slot) {
             *slot = known;
         }
     }

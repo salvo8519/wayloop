@@ -15,12 +15,14 @@
 //! by the maintainer on 2026-12-24).
 //!
 //! [`errors`] checks that the body links exactly one issue, that the set, when it holds that
-//! issue, holds it as a planned task or a gate issue, and that the branch, when it names an
-//! issue, names the same one. The label [`NO_ISSUE`] waives the rule ([`waived`]).
+//! issue, holds it as a planned task or a gate issue, that a task is linked with a closing
+//! keyword, and that the branch, when it names an issue, names the same one. The label
+//! [`NO_ISSUE`] waives the rule ([`waived`]).
 //!
-//! The body is read once: each `#` is looked at with the blanks and the keyword before it and
-//! the digits after it, and no two `#` share them, so the cost grows with the length of the
-//! body and never with its square. The reading stops at the second issue, and no error copies
+//! The body is read once, and once more for its closing links when the set gives its issue as a
+//! task: each `#` is looked at with the blanks and the keyword before it and the digits after
+//! it, and no two `#` share them, so the cost grows with the length of the body and never with
+//! its square. The reading stops at the second issue, and no error copies
 //! the issues of the body.
 
 use wayloop_schemas::event::values::SortedSet;
@@ -62,8 +64,12 @@ pub(crate) enum Linked {
 pub(crate) enum Known<'s> {
     /// No artifact of the set carries the issue: the set does not say what it is.
     Unknown,
-    /// A task or a gate issue of the set carries it.
-    Planned,
+    /// A task of the set carries it: its pull request closes it with a closing keyword
+    /// (SPEC-0001 R10 as amended, Q3 of #515, decided by the maintainer on 2026-12-24).
+    Task,
+    /// A gate issue of the set carries it, and no task does: its pull request closes it or
+    /// refers to it with `Refs`.
+    Gate,
     /// Only artifacts of other kinds carry it; the identifier of the first.
     Other(&'s str),
 }
@@ -177,10 +183,13 @@ pub(crate) struct At<'p> {
 
 /// Every error of the link of a pull request whose body is `body` and whose branch is `branch`,
 /// when the branch is read, with what the set says of an issue from `known`: none when the
-/// body links one issue that the set does not give as another kind and the branch names that
-/// issue or none; else `missing` at the body for no issue, `conflict` at the body for two
-/// issues, `enum` at the body for an issue of another kind, then `conflict` at the branch for
-/// another issue (#160, decided by the maintainer on 2026-11-28: one reason, one condition).
+/// body links one issue that the set does not give as another kind, closes it when the set gives
+/// it as a task, and the branch names that issue or none; else `missing` at the body for no
+/// issue, `conflict` at the body for two issues, `enum` at the body for an issue of another
+/// kind, `missing` at the body for a task linked only with `Refs`, whose closing link is absent
+/// (SPEC-0001 R10 as amended, Q3 of #515, decided by the maintainer on 2026-12-24; the reason
+/// confirmed by the orchestrator on 2026-12-25), then `conflict` at the branch for another
+/// issue (#160, decided by the maintainer on 2026-11-28: one reason, one condition).
 /// The caller has already left out a pull request [`waived`] by its labels.
 pub(crate) fn errors<'s>(
     body: &str,
@@ -209,12 +218,22 @@ pub(crate) fn errors<'s>(
         Linked::One(issue) => issue,
     };
     let mut errors = Vec::new();
-    if let Known::Other(id) = known(issue) {
-        let message = format!(
-            "The body links #{issue}, the issue of {id}, which is neither a task nor a gate \
-             issue."
-        );
-        errors.push(error(message, at.body, Reason::Enum));
+    match known(issue) {
+        Known::Other(id) => {
+            let message = format!(
+                "The body links #{issue}, the issue of {id}, which is neither a task nor a gate \
+                 issue."
+            );
+            errors.push(error(message, at.body, Reason::Enum));
+        }
+        Known::Task if closing(body) == Linked::None => {
+            let message = format!(
+                "The body links the task #{issue} with `Refs` only: the pull request of a task \
+                 closes it, so write `Closes #{issue}`; `Refs` links a gate issue."
+            );
+            errors.push(error(message, at.body, Reason::Missing));
+        }
+        Known::Unknown | Known::Task | Known::Gate => {}
     }
     let named = branch.and_then(branch::issue);
     if let Some(named) = named.filter(|named| *named != issue) {
