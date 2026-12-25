@@ -161,10 +161,11 @@ the maintainer on 2026-11-28).
 The check `branch_types` reads the `branch_type` of each task that passed its schema and gives
 one, in every status, against the types of the policy, in the same way; a type outside the
 policy is refused with its own code, `branch_type_outside_policy`, the reason `enum` at
-`/branch_type` and the types of the policy in `expected`, without `fix` (#529, decided by the
-maintainer on 2026-12-25: one code, one meaning, as `area_outside_policy`). A task without
-`branch_type` gives no error and no default: `validate` derives no branch (#529, decided by the
-orchestrator on 2026-12-25).
+`/branch_type` and the types of the policy in `expected`; the error carries no member `fix`
+(#529, decided by the maintainer on 2026-12-25: one code, one meaning, as
+`area_outside_policy`). A task without
+`branch_type` gives no error and no default: `validate` derives no branch (#529, proposed by the
+orchestrator on 2026-12-25, submitted to the maintainer with the merge).
 
 ### Identifiers
 
@@ -650,7 +651,7 @@ A reviewable change of a living specification (ADR 0014, SPEC-0009 R2).
 | `expanded_from` | `TASK` identifier | no | Task this subtask was expanded from (SPEC-0013 R3); that task is superseded and lists this one in its `superseded_by` |
 | `parallel` | boolean | no | Can run in parallel with other tasks of the epic |
 | `issue` | integer | when `status` is `implementing` or `done` | Tracker number, cited by branches and pull requests (R10, R11) |
-| `branch_type` | a commit type of the project policy (R21), checked by `branch_types` | no | Type of the branch the engine derives for the issue of the task (R11, SPEC-0002 section Names of a checkout); when absent, `feat`, reported as a default applied where the engine derives the branch (#529, decided by the orchestrator on 2026-12-25) (decided by the maintainer on 2026-11-25, SPEC-0002 Q16; named `branch_type`, not `type`, because `type` names the artifact type of an item of the plan observation of SPEC-0002: decided by the maintainer on 2026-11-25, second counter-review of SPEC-0002 and SPEC-0003, B10) |
+| `branch_type` | a commit type of the project policy (R21), checked by `branch_types` | no | Type of the branch the engine derives for the issue of the task (R11, SPEC-0002 section Names of a checkout); when absent, `feat` (decided by the maintainer on 2026-11-25, SPEC-0002 Q16), reported as a default applied where the engine derives the branch (#529, proposed by the orchestrator on 2026-12-25, submitted to the maintainer with the merge; named `branch_type`, not `type`, because `type` names the artifact type of an item of the plan observation of SPEC-0002: decided by the maintainer on 2026-11-25, second counter-review of SPEC-0002 and SPEC-0003, B10) |
 
 - Identifier: `TASK-<seq>`. Title rules: R7 and R8.
 - The member `branch_type` is an additive change of the contract `artifacts/task`, and of the items of type `task` of `plan_observed` (SPEC-0002); until the claim reads it from the plan (SPEC-0002 T13, second part), the engine uses `feat` for every task (decided by the maintainer on 2026-11-25, SPEC-0002 Q16; the member built in #529).

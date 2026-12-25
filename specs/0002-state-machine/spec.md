@@ -670,17 +670,18 @@ The engine derives the branch and the worktree of an issue at its first claim an
 in `checkout_acquired`; later claims of the issue reuse them (R20; decided by the maintainer on
 2026-11-25, counter-review item 28). The branch is the output of the producer of SPEC-0001 R11
 for the type, the issue and the title of its task, the title as `plan_observed` carries it, never a title
-given by the claim (#48, decided by the maintainer on 2026-12-19). The type is the member `branch_type` of the
-task (SPEC-0001, Task, as amended), and `feat` while the task has none, until that member is built
+given by the claim (#48, decided by the maintainer on 2026-12-19). The type is the member
+`branch_type` of the task (SPEC-0001, Task, as amended), and `feat` while the task has none
 (decided by the maintainer on 2026-11-25; the member named `branch_type`, not `type`, because
 `type` already names the artifact type of an item of `plan_observed`: decided by the maintainer
 on 2026-11-25, second counter-review B10). A task without `branch_type` gets `feat`, and the
-claim reports it as a default applied, never silently (#529, decided by the orchestrator on
-2026-12-25, constitution III and IX). A claim of a task whose `branch_type` is not a type of the
-recorded policy derives no branch: it holds only that issue, with a reason of its own, until the
-task or the policy is corrected, and never falls back to `feat` (#529, decided by the maintainer
-on 2026-12-25); the name of the reason, its row of the table Holds and the inputs that remove it
-are written here before the second part of T13 is built. The worktree is named `<project>-<issue>`, where
+claim reports it as a default applied, never silently (#529, proposed by the orchestrator on
+2026-12-25 under constitution III and IX, submitted to the maintainer with the merge). A claim
+of a task whose `branch_type` is not a type of the recorded policy derives no branch: it holds
+only that issue, with a reason of its own, until the task or the policy is corrected, and never
+falls back to `feat` (#529, decided by the maintainer on 2026-12-25); the name of the reason,
+its row of the table Holds and the inputs that remove it are written here before the second
+part of T13 is built. The worktree is named `<project>-<issue>`, where
 `<project>` is the name of the project (decided by the maintainer on 2026-11-25). The name is the
 key `project.name` of `wayloop.toml`, given to `wayloop init`, which refuses it with
 `project_name_invalid` when it is absent (reason `missing`) or not a slug of SPEC-0001 R11, one

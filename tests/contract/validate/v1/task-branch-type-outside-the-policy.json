@@ -1,8 +1,7 @@
 {
-  "description": "The same documents against a policy whose types are feat and docs: the task that names the branch type fix is refused with branch_type_outside_policy, reason enum at /branch_type, and the types of the policy in expected, without fix; the task without a branch type gives no error.",
+  "description": "The same documents against a policy whose types are feat and docs: the task that names the branch type fix is refused with branch_type_outside_policy, reason enum at /branch_type, and the types of the policy in expected; the error carries no member fix; the task without a branch type gives no error.",
   "covers": [
-    "SPEC-0001 R21",
-    "SPEC-0002 AC64"
+    "SPEC-0001 R21"
   ],
   "input": {
     "documents": [
