@@ -675,8 +675,8 @@ given by the claim (#48, decided by the maintainer on 2026-12-19). The type is t
 (decided by the maintainer on 2026-11-25; the member named `branch_type`, not `type`, because
 `type` already names the artifact type of an item of `plan_observed`: decided by the maintainer
 on 2026-11-25, second counter-review B10). A task without `branch_type` gets `feat`, and the
-claim reports it as a default applied, never silently (#529, proposed by the orchestrator on
-2026-12-25 under constitution III and IX, submitted to the maintainer with the merge). A claim
+claim reports it as a default applied, never silently (#529, decided by the maintainer on
+2026-12-25, under constitution III and IX). A claim
 of a task whose `branch_type` is not a type of the recorded policy derives no branch: it holds
 only that issue, with a reason of its own, until the task or the policy is corrected, and never
 falls back to `feat` (#529, decided by the maintainer on 2026-12-25); the name of the reason,
