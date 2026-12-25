@@ -34,7 +34,7 @@ pub const MARKDOWN: Check = Check::new("markdown");
 // when the schema is built, in `not_done` otherwise. The checks run on every set are `markdown`,
 // `document_kind`, `schema_version`, `schema_<kind>` of each built type, `identifier_format`,
 // `identifier_duplicate`, `identifier_location`, `links`, `parts`, `title_format`,
-// `title_duplicate`, `areas`, `branch_name`, `commit_header` and `pull_request_link`, in the
+// `title_duplicate`, `areas`, `branch_types`, `branch_name`, `commit_header` and `pull_request_link`, in the
 // order of the stages of the plan, with `statuses` after `parts` when `base` is given; then
 // `adr_citations` when `adrs` is given and `artifact_locations` when `locations` is given.
 /// Links between artifacts and the hierarchy of plan items (R3, R4, R9, R15).
@@ -60,3 +60,6 @@ pub const PULL_REQUEST_LINK: Check = Check::new("pull_request_link");
 /// The `area` of each epic and task is an area of the project policy, or of the default
 /// policy when none is given (R21).
 pub const AREAS: Check = Check::new("areas");
+/// The `branch_type` of each task that gives one is a type of the project policy, or of the
+/// default policy when none is given (R21; SPEC-0002, Names of a checkout).
+pub const BRANCH_TYPES: Check = Check::new("branch_types");

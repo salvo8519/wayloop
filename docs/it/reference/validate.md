@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 79fc5edc0506
+source_hash: 37fba7ec0bbc
 ---
 # wayloop validate
 
@@ -17,8 +17,8 @@ più sotto). Tra documenti, gli identificativi sono controllati per unicità e r
 percorso del loro file, i collegamenti tra artefatti sono risolti (vedi Collegamenti più sotto),
 le parti degli artefatti e le operazioni delle modifiche a delta sono controllate (vedi Parti
 più sotto), i titoli di epic e task sono controllati per la loro forma e la loro unicità, le aree
-di epic e task sono controllate rispetto alla policy (vedi Aree di epic e task più sotto), i nomi
-dei branch e le intestazioni dei commit di pull request e commit sono controllati rispetto alla
+di epic e task e i tipi di branch dei task sono controllati rispetto alla policy (vedi Aree di
+epic e task e Tipi di branch dei task più sotto), i nomi dei branch e le intestazioni dei commit di pull request e commit sono controllati rispetto alla
 loro grammatica (vedi Branch e intestazioni dei commit più sotto), e la issue collegata da ogni
 pull request è controllata (vedi Collegamenti alle issue delle pull request più sotto), e lo
 stato di ogni artefatto è controllato rispetto al suo stato sul branch predefinito (vedi Stati
@@ -165,6 +165,7 @@ letto; il messaggio per una persona, con il percorso, va sullo standard error.
 | `title_format` | Il titolo di ogni epic e di ogni task non ha un prefisso di tipo, né un tag tra parentesi quadre all'inizio o alla fine, né un punto finale, né un controllo del testo bidirezionale (vedi Titoli di epic e task più sotto) |
 | `title_duplicate` | Due titoli di epic e task, in qualunque stato tranne `superseded`, non sono mai uguali dopo la normalizzazione |
 | `areas` | L'`area` di ogni epic e di ogni task è un'area della policy (vedi Aree di epic e task più sotto) |
+| `branch_types` | Il `branch_type` di ogni task che lo indica è un tipo della policy (vedi Tipi di branch dei task più sotto) |
 | `branch_name` | Il `branch` di ogni pull request segue la grammatica dei branch, con un tipo della policy (vedi Branch e intestazioni dei commit più sotto) |
 | `commit_header` | L'`header` di ogni commit e il `title` di ogni pull request seguono la grammatica delle intestazioni dei commit, con un tipo e uno scope della policy, e un commit la cui intestazione segnala una modifica incompatibile ha il suo paragrafo |
 | `pull_request_link` | Il `body` di ogni pull request collega esattamente una issue, un task o una issue di gate quando l'insieme contiene quella issue, un task con una parola chiave di chiusura, e la issue che il suo branch nomina; l'etichetta `no-issue` deroga alla regola (vedi Collegamenti alle issue delle pull request più sotto) |
@@ -534,6 +535,18 @@ lo contenga. Un'area fuori dalla policy è rifiutata con `area_outside_policy`, 
 in `/area` e le aree della policy in `expected`: rispetto alle aree `cli` e `docs`, l'area `core` è
 rifiutata. Senza `policy`, le aree sono quelle della policy predefinita.
 
+### Tipi di branch dei task
+
+Un task può indicare in `branch_type` il tipo del branch della sua issue, per esempio `fix`. Il
+membro è facoltativo: un task senza di esso è valido, e il suo tipo di branch è `feat`. `validate`
+non deriva alcun branch, quindi non riporta alcun valore predefinito per un task senza di esso.
+Il `branch_type` di ogni task che ha superato il suo schema è un tipo della policy, in ogni stato.
+Lo schema controlla la forma del nome; il controllo `branch_types` controlla che la policy lo
+contenga. Un tipo fuori dalla policy è rifiutato con `branch_type_outside_policy`, il motivo
+`enum` in `/branch_type` e i tipi della policy in `expected`, senza `fix`: rispetto ai tipi `feat`
+e `docs`, il tipo di branch `fix` è rifiutato. Senza `policy`, i tipi sono quelli della policy
+predefinita.
+
 ### Branch e intestazioni dei commit
 
 Il `branch` di una pull request è controllato da `branch_name`, e l'`header` di un commit e il
@@ -655,7 +668,7 @@ un membro assente. Lo schema di input è chiuso: un membro che non elenca è rif
 | --- | --- | --- | --- |
 | `documents` | lista di oggetti | sì | Una voce per ogni artefatto o input memorizzato; `[]` significa nessuno |
 | `base` | lista di `{id, status}` | no | Stati sul branch predefinito degli artefatti dell'insieme, per il controllo `statuses`; una voce per identificativo: un identificativo dato una seconda volta è rifiutato come input del comando (`command_input`, `duplicate` nel suo `id`, l'`id` della prima voce e poi il proprio in `pointers`), perché il motore non sceglie tra due stati. Una voce che non indica alcun artefatto dell'insieme non viene letta. Assente: il controllo non è eseguito. La riga di comando lo legge da git (vedi Uso) |
-| `policy` | oggetto `{types, scopes, areas}`: al massimo 32 tipi, 256 scope e 256 aree, ciascuno un nome della policy, una parola minuscola di lettere ASCII, cifre e trattini che inizia con una lettera, di al massimo 32 caratteri (formato `policy-name`) | no | La parte della policy del progetto che il modello legge. I controlli `title_format` e `branch_name` ne leggono i `types`, il controllo `commit_header` i `types` e gli `scopes`, il controllo `areas` le `areas`. Assente: vale la policy predefinita, la policy del repository di Wayloop, e `meta.defaults_applied` la elenca quando l'insieme contiene un epic, un task, una pull request o un commit, i cui controlli la leggono. Una policy con più nomi, o con un nome fuori dalla sua forma o più lungo di 32 caratteri, è rifiutata come input del comando (`command_input`), nella lista o nel nome, e nessun controllo dei documenti viene eseguito |
+| `policy` | oggetto `{types, scopes, areas}`: al massimo 32 tipi, 256 scope e 256 aree, ciascuno un nome della policy, una parola minuscola di lettere ASCII, cifre e trattini che inizia con una lettera, di al massimo 32 caratteri (formato `policy-name`) | no | La parte della policy del progetto che il modello legge. I controlli `title_format`, `branch_types` e `branch_name` ne leggono i `types`, il controllo `commit_header` i `types` e gli `scopes`, il controllo `areas` le `areas`. Assente: vale la policy predefinita, la policy del repository di Wayloop, e `meta.defaults_applied` la elenca quando l'insieme contiene un epic, un task, una pull request o un commit, i cui controlli la leggono. Una policy con più nomi, o con un nome fuori dalla sua forma o più lungo di 32 caratteri, è rifiutata come input del comando (`command_input`), nella lista o nel nome, e nessun controllo dei documenti viene eseguito |
 | `adrs` | lista di interi da 1 | no | Numeri degli ADR del progetto, per il controllo `adr_citations`. Assente: le citazioni non sono controllate, e il controllo non è eseguito. La riga di comando lo compila dai nomi dei file di `docs/en/project/adr/` quando quella cartella esiste |
 | `milestones` | lista di identificativi di milestone, come `M0` | no | Identificativi delle milestone elencate nel file della roadmap, per il controllo `links`: un collegamento a una di esse si risolve quando nessun artefatto dell'insieme lo porta. Il loro ordine e un identificativo ripetuto non hanno significato. Assente: i collegamenti alle milestone si risolvono solo sull'insieme. La riga di comando lo compila da `roadmap/roadmap.yaml` quando quel file esiste ed è letto |
 | `roadmap_unreadable` | oggetto `{fault, line, message}` | no | Il file della roadmap esiste ma non è stato letto, e perché: `fault` è `syntax` (il file non è un solo documento YAML la cui radice è una mappa), `length` (il file supera 1 MiB o il suo documento occuperebbe più di 8 MiB di byte contati), `link` (il file, o una cartella sopra di esso, è un link simbolico), `not_a_file` (al loro posto c'è altro) o `read` (la piattaforma non ha lasciato leggerlo); `line`, un intero da 1, è la riga del difetto, data solo con il difetto `syntax` e assente quando nessuna riga si applica: accanto a un altro difetto è rifiutata come input del comando (`command_input`, `conflict` in `/roadmap_unreadable/line`, senza `fix`); `message` è ciò che hanno riportato il parser o la piattaforma, per una persona, che l'avviso cita, al massimo 80 caratteri. Dà l'avviso `roadmap_unreadable`. Le milestone date accanto a esso si risolvono comunque; la riga di comando non dà mai entrambi. Assente: nulla da segnalare |
@@ -771,7 +784,8 @@ vedono i successivi. L'ordine è fisso:
 2. Altrimenti, gli errori dei documenti, nell'ordine dei documenti; dentro un documento, per
    fase (prima tipo, versione e schema, poi identificativo, poi gli identificativi dell'insieme,
    poi i collegamenti, poi le parti, poi gli stati, poi la forma del titolo e i titoli
-   dell'insieme, poi le aree, poi il branch, l'intestazione e i collegamenti di un input); dentro
+   dell'insieme, poi le aree, poi i tipi di branch, poi il branch, l'intestazione e i
+   collegamenti di un input); dentro
    una fase, nell'ordine del passaggio dello schema: i membri di un oggetto nell'ordine dei byte
    delle loro chiavi (`/aa` prima di `/zz`), gli elementi di un array per indice, i membri
    assenti dopo quelli presenti, nell'ordine in cui lo schema li elenca come obbligatori. Un
@@ -815,6 +829,7 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 | `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | L'input canonico è rifiutato: supera 64 MiB o è annidato a 128 livelli (`length`, alla radice), non è JSON, ripete una chiave, contiene un numero oltre un double, o viola il suo schema o una regola della sezione Input; oppure `--command-version` richiede una versione che il motore non esegue (`enum`, le versioni note in `expected`) |
 | `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), un file non caricato per un limite di dimensione (`length`, allo stesso modo; un solo errore per tutti i file oltre il limite dell'insieme), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`) e `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) |
 | `area_outside_policy` | `enum` | 1 | L'`area` di un epic o di un task non è un'area della policy, o della policy predefinita senza `policy`; `expected` elenca le aree; vedi Aree di epic e task |
+| `branch_type_outside_policy` | `enum` | 1 | Il `branch_type` di un task non è un tipo della policy, o della policy predefinita senza `policy`; `expected` elenca i tipi; vedi Tipi di branch dei task |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | Un input di passaggio di mano viola il suo schema, per esempio impostando un membro che solo il motore imposta (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | Lo `schema_version` non è una versione del tipo o dell'input; `expected` elenca le versioni note |
 | `identifier_format` | `syntax` | 1 | L'`id` non è nella forma canonica del suo tipo; `fix` dà l'identificativo corretto quando è possibile ricavarlo |

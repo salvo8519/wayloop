@@ -1,0 +1,19 @@
+# Valid task that names the type of its branch. Sent after the valid set, not part of it.
+# Its issue 13 is claimed on a branch that starts with fix/13- (SPEC-0002, Names of a
+# checkout; AC64). A task without branch_type, as TASK-0001, gets feat.
+kind: task
+schema_version: 1
+id: TASK-0003
+title: timesheet record refuses a duration that is not positive
+status: approved
+epic: EPIC-0001
+milestone: M1
+story: STORY-0001
+specification:
+  - spec: SPEC-0001
+    requirements: [R3]
+verification: [property]
+area: core
+depends_on: []
+issue: 13
+branch_type: fix

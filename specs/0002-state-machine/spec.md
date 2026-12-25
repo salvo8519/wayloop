@@ -674,7 +674,13 @@ given by the claim (#48, decided by the maintainer on 2026-12-19). The type is t
 task (SPEC-0001, Task, as amended), and `feat` while the task has none, until that member is built
 (decided by the maintainer on 2026-11-25; the member named `branch_type`, not `type`, because
 `type` already names the artifact type of an item of `plan_observed`: decided by the maintainer
-on 2026-11-25, second counter-review B10). The worktree is named `<project>-<issue>`, where
+on 2026-11-25, second counter-review B10). A task without `branch_type` gets `feat`, and the
+claim reports it as a default applied, never silently (#529, decided by the orchestrator on
+2026-12-25, constitution III and IX). A claim of a task whose `branch_type` is not a type of the
+recorded policy derives no branch: it holds only that issue, with a reason of its own, until the
+task or the policy is corrected, and never falls back to `feat` (#529, decided by the maintainer
+on 2026-12-25); the name of the reason, its row of the table Holds and the inputs that remove it
+are written here before the second part of T13 is built. The worktree is named `<project>-<issue>`, where
 `<project>` is the name of the project (decided by the maintainer on 2026-11-25). The name is the
 key `project.name` of `wayloop.toml`, given to `wayloop init`, which refuses it with
 `project_name_invalid` when it is absent (reason `missing`) or not a slug of SPEC-0001 R11, one

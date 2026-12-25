@@ -129,6 +129,12 @@
           "maxLength": 32,
           "type": "string"
         },
+        "branch_type": {
+          "description": "For a task, the type of the branch of its issue, as the task records it; absent when the task names none, and for the other types (SPEC-0002, Names of a checkout). Named `branch_type` because `type` is the artifact type of the item (B10).",
+          "format": "policy-name",
+          "maxLength": 32,
+          "type": "string"
+        },
         "brief": {
           "description": "For a council report, its brief; absent for the other types.",
           "format": "brief-id",

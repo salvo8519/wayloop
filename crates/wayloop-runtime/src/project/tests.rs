@@ -404,6 +404,13 @@ fn the_examples_of_the_plan_items_load_into_the_documents_of_their_cases() {
             ("task-invalid", "task.invalid.yaml"),
             ("milestone-invalid", "milestone.invalid.yaml"),
             ("epic-invalid", "epic.invalid.yaml"),
+            // SPEC-0002 T13: the task with a branch type, accepted, then refused by a policy
+            // without its type.
+            ("task-branch-type", "task.branch-type.valid.yaml"),
+            (
+                "task-branch-type-outside-the-policy",
+                "task.branch-type.valid.yaml",
+            ),
         ],
         &[
             "story-italian-prose",

@@ -13,6 +13,7 @@ use wayloop_schemas::validate::Status;
 // Members of artifacts.
 pub(super) const ACCEPTANCE_CRITERIA: &str = "acceptance_criteria";
 pub(super) const AREA: &str = "area";
+pub(super) const BRANCH_TYPE: &str = "branch_type";
 pub(super) const BRIEF: &str = "brief";
 pub(super) const CAPABILITY: &str = "capability";
 pub(super) const COMMIT_SCOPE: &str = "commit_scope";
