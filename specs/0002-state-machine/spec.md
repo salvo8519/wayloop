@@ -326,8 +326,10 @@ The engine runs four machines over one state, which is a projection of the ledge
 
 The state also holds the recorded configuration (approvers, limits, budgets, policy), the plan
 as last observed, the sessions and the latest event that extends the lease of each, the project
-dispatches, the recorded `external_id` values, the map from the `input_hash` of each command to
-the `seq` of the first and last event it caused, renewals of a lease left out (SPEC-0003 R52,
+dispatches, the recorded `external_id` values, the map from the `input_hash` of each command and
+its session (none for a command without a session) to
+the `seq` of the first and last event it caused, so that one command sent by two sessions has
+one entry in each (#528, decided by the orchestrator on 2026-12-25), renewals of a lease left out (SPEC-0003 R52,
 second counter-review check N-S4), the map from the hash of each
 event of the current segment to its `seq` (section Revisions), the last event `(seq, hash)`
 (R1), the provider tokens recorded per budget scope, the provider tokens recorded with no budget scope

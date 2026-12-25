@@ -661,13 +661,23 @@ computed on its bytes as stored.
 - The projection is the YAML rendering of the object `{revision, seq, state}`: these three
   members in that fixed order, and the members of `state` in the canonical order of its JSON;
   block style, two-space indentation, every string double-quoted, line feeds, one final line feed
-  (decided by the maintainer on 2026-11-25, counter-review item 67). The projection leaves out
+  (decided by the maintainer on 2026-11-25, counter-review item 67). The `state` is the contract
+  type of the state of `wayloop-schemas`, versioned, which the projection and the snapshots
+  share, reviewed by the contract-auditor (#528, decided by the maintainer on 2026-12-25).
+  Rendering (#528, decided by the orchestrator on 2026-12-25): every scalar, a key, a string, a
+  number or a boolean, is written in double quotes with the escapes of canonical JSON (RFC 8785);
+  `null` is written `null`; an empty sequence `[]` and an empty mapping `{}`; each level is
+  indented by two spaces, a sequence under its key included; the members of every mapping are
+  in the code point order of their keys. A non-empty mapping or sequence that is an element of
+  a sequence starts on the line of its dash (#528, proposed by the implementer on 2026-12-25,
+  awaiting confirmation: question 6 of T10). The projection leaves out
   the map of `input_hash` values (which holds no `lease_renewal_requested`, R52; second
   counter-review check N-S4) and the set of `external_id` values, which grow with the
   ledger, and states their sizes in their place as `input_hashes_count` and
   `external_ids_count`; the state, the snapshots and replay keep them in full, and the slice
   measures the cost of the rewrite (decided by the maintainer on 2026-11-25, Q16, counter-review
-  item 75).
+  item 75). `input_hashes_count` is the number of entries of that map, one per pair of an
+  `input_hash` and a session (#528, decided by the orchestrator on 2026-12-25).
 - A snapshot file is `snapshots/<seq>.json`, named by the `seq` of the last event it includes,
   `{schema_version, fold_version, engine_version, seq, revision, state}` in canonical JSON. Its
   `revision` equals the `prev_hash` of the `snapshot_taken` event that anchors it. The file is
