@@ -555,6 +555,29 @@ fn a_task_of_an_issue_that_an_epic_carries_makes_it_a_task_in_either_order() {
 }
 
 #[test]
+fn a_task_of_an_issue_that_a_gate_issue_carries_makes_it_a_task_in_either_order() {
+    // GATE-0001 is issue 2; a task that carries issue 2 too makes it the issue of a task, whose
+    // pull request closes it, whether the task comes after the gate issue or before it: `Refs`
+    // alone lacks the closing link (SPEC-0001 R10 as amended, Q3 of #515, decided by the
+    // maintainer on 2026-12-24; the precedence of a task, review of #515, 2026-12-25).
+    let gate = linked(Vec::new())
+        .iter()
+        .position(|e| e["document"]["id"] == "GATE-0001")
+        .unwrap();
+    let task = with(task_of_the_epic_issue(), "issue", json!(2));
+    for (index, at) in [(gate, gate + 1), (gate + 1, gate)] {
+        let mut entries = linked(Vec::new());
+        entries.insert(index, crate::artifacts::tests::entry(task.clone()));
+        assert_eq!(entries[at]["document"]["id"], "GATE-0001");
+        entries.push(pull_request_entry(linking("Refs #2\n", "docs/2-x")));
+        assert_eq!(
+            found(&validate(&read(entries)).errors),
+            [coded(codes::PULL_REQUEST_LINK, "/body", Reason::Missing)]
+        );
+    }
+}
+
+#[test]
 fn a_hand_over_gives_its_issue_no_kind() {
     // A hand-over names the issue of its work, not one of its own: an issue that only a
     // hand-over carries is not in the set, so a pull request may link it.

@@ -113,12 +113,17 @@ pub(super) fn issues<'i>(index: &'i [Indexed<'_>]) -> Issues<'i> {
         let Some(issue) = issue else {
             continue;
         };
-        let known = if artifact.kind == ArtifactKind::Task {
-            Known::Task
-        } else if artifact.kind == ArtifactKind::Gate {
-            Known::Gate
-        } else {
-            Known::Other(artifact.id.as_str())
+        let known = match artifact.kind {
+            ArtifactKind::Task => Known::Task,
+            ArtifactKind::Gate => Known::Gate,
+            ArtifactKind::Brief
+            | ArtifactKind::CouncilReport
+            | ArtifactKind::Milestone
+            | ArtifactKind::Epic
+            | ArtifactKind::Story
+            | ArtifactKind::Specification
+            | ArtifactKind::Change
+            | ArtifactKind::Handover => Known::Other(artifact.id.as_str()),
         };
         let slot = issues.entry(issue).or_insert(known);
         if rank(known) > rank(*slot) {

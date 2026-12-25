@@ -885,9 +885,11 @@ pub struct GateWaived {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
     /// The fixed resolution of the waived question, the one of its category (R62, table
-    /// Questions), for `lane_overlap` `rebuild` when its options offer it, else `wait` (Q5 of
-    /// #515, decided by the maintainer on 2026-12-24); `recommendation_taken` only for a
-    /// question with a recommendation; required when `kind` is `question`, absent otherwise.
+    /// Questions), for `lane_overlap` `rebuild` when its options offer it, else `wait` when they
+    /// offer it; a `lane_overlap` that offers neither is not waived and the gate goes to a
+    /// person (Q4 and Q5 of #515, decided by the maintainer on 2026-12-24);
+    /// `recommendation_taken` only for a question with a recommendation; required when `kind`
+    /// is `question`, absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<WaivedResolution>,
     /// The proposal of the validated result that the waiver applies, as stored; required when

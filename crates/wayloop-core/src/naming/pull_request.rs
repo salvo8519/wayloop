@@ -79,22 +79,26 @@ pub(crate) fn waived<'l>(mut labels: impl Iterator<Item = &'l str>) -> bool {
     labels.any(|label| label == NO_ISSUE)
 }
 
+/// Whether the text `head` before a `#` ends with a keyword of [`CLOSING`]: the one test of a
+/// closing link, which [`linked`] and [`closing`] share.
+fn closes(head: &[u8]) -> bool {
+    CLOSING.iter().any(|keyword| ends_with_word(head, keyword))
+}
+
 /// The issues that `body` links, with a keyword of [`CLOSING`] or [`REFERRING`].
 pub(crate) fn linked(body: &str) -> Linked {
     read_links(body, &|head| {
-        CLOSING
-            .iter()
-            .chain(&REFERRING)
-            .any(|keyword| ends_with_word(head, keyword))
+        closes(head)
+            || REFERRING
+                .iter()
+                .any(|keyword| ends_with_word(head, keyword))
     })
 }
 
 /// The issues that `body` closes, with a keyword of [`CLOSING`]: the reading of [`linked`] with
 /// the closing keywords only.
 pub(crate) fn closing(body: &str) -> Linked {
-    read_links(body, &|head| {
-        CLOSING.iter().any(|keyword| ends_with_word(head, keyword))
-    })
+    read_links(body, &closes)
 }
 
 /// The member `closing_issues` of `pull_request_opened`: the issues that `body` closes, sorted
@@ -109,8 +113,15 @@ pub fn closing_issues(body: &str) -> SortedSet<IssueNumber> {
         Linked::One(one) => vec![one],
         Linked::Several(one, other) => vec![one.min(other), one.max(other)],
     };
-    // Sorted and distinct by construction: `Several` holds two distinct issues.
-    SortedSet::new(issues).unwrap_or_default()
+    // Sorted and distinct by construction: `Several` holds two distinct issues. A broken
+    // invariant fails every test build here rather than giving `[]` in silence (review of #515,
+    // 2026-12-25); the engine never panics on input, so a release build keeps the value.
+    let set = SortedSet::new(issues);
+    debug_assert!(
+        set.is_ok(),
+        "the issues a body closes are distinct and sorted by number"
+    );
+    set.unwrap_or_default()
 }
 
 /// The issues that `body` links with a keyword that `keyword` accepts at the end of the text

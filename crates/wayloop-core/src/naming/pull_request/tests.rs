@@ -123,6 +123,8 @@ fn a_referring_keyword_closes_nothing() {
         assert_eq!(closing(&format!("{keyword} #12")), one(12), "{keyword}");
     }
     assert_eq!(closing("Refs #12\nCloses #13"), one(13));
+    // One issue closed twice is one issue (review of #515, 2026-12-25).
+    assert_eq!(closing_issues("Closes #12\nFixes #12").items(), [issue(12)]);
     // Two issues are kept sorted by number, whatever the order of the body.
     let two = closing_issues("Closes #10\nCloses #9\nCloses #8");
     assert_eq!(two.items(), [issue(9), issue(10)]);
