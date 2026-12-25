@@ -12,8 +12,8 @@
 //! and one final line feed (decided by the maintainer on 2026-11-25 and by the orchestrator on
 //! 2026-12-25, #528).
 //!
-//! The projection is written by the engine from its own state, whose depth the contract of the
-//! state bounds, so the writer recurses over the levels of the document.
+//! What is left to write is kept on an explicit stack, as canonical JSON keeps it, so that a
+//! document of any depth is written without exhausting the call stack.
 
 use serde_json::{Map, Value};
 
@@ -25,10 +25,101 @@ pub fn render(document: &Map<String, Value>) -> String {
     let mut out = String::new();
     if document.is_empty() {
         out.push_str("{}\n");
-    } else {
-        mapping(&mut out, document, 0, false);
+        return out;
+    }
+    let mut steps = Vec::new();
+    push_members(&mut steps, document, 0, false);
+    while let Some(Line {
+        entry,
+        indent,
+        first_inline,
+    }) = steps.pop()
+    {
+        if !first_inline {
+            pad(&mut out, indent);
+        }
+        let (value, starts_on_dash) = match entry {
+            Entry::Member(key, value) => {
+                quoted(&mut out, key);
+                out.push(':');
+                (value, false)
+            }
+            Entry::Element(value) => {
+                out.push('-');
+                (value, true)
+            }
+        };
+        if fits_inline(value) {
+            out.push(' ');
+            write_inline(&mut out, value);
+            out.push('\n');
+            continue;
+        }
+        let inner = indent.saturating_add(2);
+        if starts_on_dash {
+            // A collection inside a sequence starts on the line of its dash.
+            out.push(' ');
+        } else {
+            out.push('\n');
+        }
+        match value {
+            Value::Object(members) => push_members(&mut steps, members, inner, starts_on_dash),
+            Value::Array(items) => push_elements(&mut steps, items, inner, starts_on_dash),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
     }
     out
+}
+
+/// One thing to write: a member of a mapping or an element of a sequence.
+enum Entry<'a> {
+    Member(&'a str, &'a Value),
+    Element(&'a Value),
+}
+
+/// An entry with its indentation, and whether it starts on the current line, after the dash of
+/// the element that holds it.
+struct Line<'a> {
+    entry: Entry<'a>,
+    indent: usize,
+    first_inline: bool,
+}
+
+/// Pushes the members of `members`, a non-empty mapping, at `indent` spaces, so that they are
+/// written in the canonical order of their keys; the first on the current line when
+/// `first_inline`.
+fn push_members<'a>(
+    steps: &mut Vec<Line<'a>>,
+    members: &'a Map<String, Value>,
+    indent: usize,
+    first_inline: bool,
+) {
+    let mut sorted: Vec<(&String, &Value)> = members.iter().collect();
+    sorted.sort_unstable_by(|(a, _), (b, _)| key_order(a, b));
+    for (index, (key, value)) in sorted.into_iter().enumerate().rev() {
+        steps.push(Line {
+            entry: Entry::Member(key, value),
+            indent,
+            first_inline: first_inline && index == 0,
+        });
+    }
+}
+
+/// Pushes the elements of `items`, a non-empty sequence, at `indent` spaces, so that they are
+/// written in their order; the first on the current line when `first_inline`.
+fn push_elements<'a>(
+    steps: &mut Vec<Line<'a>>,
+    items: &'a [Value],
+    indent: usize,
+    first_inline: bool,
+) {
+    for (index, item) in items.iter().enumerate().rev() {
+        steps.push(Line {
+            entry: Entry::Element(item),
+            indent,
+            first_inline: first_inline && index == 0,
+        });
+    }
 }
 
 /// Whether `c` is written as `\uxxxx` in the projection beyond the escapes of canonical JSON:
@@ -49,9 +140,17 @@ fn quoted(out: &mut String, text: &str) {
     write_escaped(out, text, escaped_for_yaml);
 }
 
-/// Writes `value` when it fits on one line: a scalar or an empty collection; returns whether it
-/// did.
-fn inline(out: &mut String, value: &Value) -> bool {
+/// Whether `value` is written on one line: a scalar or an empty collection.
+fn fits_inline(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.is_empty(),
+        Value::Object(members) => members.is_empty(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => true,
+    }
+}
+
+/// Writes `value`, which [`fits_inline`].
+fn write_inline(out: &mut String, value: &Value) {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(true) => out.push_str("\"true\""),
@@ -62,58 +161,8 @@ fn inline(out: &mut String, value: &Value) -> bool {
             out.push('"');
         }
         Value::String(text) => quoted(out, text),
-        Value::Array(items) if items.is_empty() => out.push_str("[]"),
-        Value::Object(members) if members.is_empty() => out.push_str("{}"),
-        Value::Array(_) | Value::Object(_) => return false,
-    }
-    true
-}
-
-/// Writes the members of `members`, a non-empty mapping, one per line at `indent` spaces, the
-/// first one on the current line when `first_inline`, in the canonical order of their keys.
-fn mapping(out: &mut String, members: &Map<String, Value>, indent: usize, first_inline: bool) {
-    let mut sorted: Vec<(&String, &Value)> = members.iter().collect();
-    sorted.sort_unstable_by(|(a, _), (b, _)| key_order(a, b));
-    for (index, (key, value)) in sorted.into_iter().enumerate() {
-        if index > 0 || !first_inline {
-            pad(out, indent);
-        }
-        quoted(out, key);
-        out.push(':');
-        out.push(' ');
-        if inline(out, value) {
-            out.push('\n');
-        } else {
-            // The space after the colon is written only before a value on the same line.
-            out.pop();
-            out.push('\n');
-            nested(out, value, indent.saturating_add(2), false);
-        }
-    }
-}
-
-/// Writes the elements of `items`, a non-empty sequence, one per line at `indent` spaces after a
-/// dash, the first one on the current line when `first_inline`.
-fn sequence(out: &mut String, items: &[Value], indent: usize, first_inline: bool) {
-    for (index, item) in items.iter().enumerate() {
-        if index > 0 || !first_inline {
-            pad(out, indent);
-        }
-        out.push_str("- ");
-        if inline(out, item) {
-            out.push('\n');
-        } else {
-            nested(out, item, indent.saturating_add(2), true);
-        }
-    }
-}
-
-/// Writes `value`, a non-empty collection, at `indent` spaces.
-fn nested(out: &mut String, value: &Value, indent: usize, first_inline: bool) {
-    match value {
-        Value::Object(members) => mapping(out, members, indent, first_inline),
-        Value::Array(items) => sequence(out, items, indent, first_inline),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        Value::Array(_) => out.push_str("[]"),
+        Value::Object(_) => out.push_str("{}"),
     }
 }
 

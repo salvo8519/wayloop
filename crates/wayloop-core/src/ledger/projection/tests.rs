@@ -103,3 +103,23 @@ fn numbers_are_written_as_canonical_json_writes_them_in_quotes() {
 fn an_empty_document_is_an_empty_mapping() {
     assert_eq!(render(&Map::new()), "{}\n");
 }
+
+#[test]
+fn a_document_of_any_depth_is_written_without_exhausting_the_stack() {
+    // `render` is public: a document 100,000 sequences deep is written with an explicit stack,
+    // each sequence starting on the dash of the one that holds it.
+    const DEPTH: usize = 100_000;
+    let mut value = json!(1);
+    for _ in 0..DEPTH {
+        value = Value::Array(vec![value]);
+    }
+    let mut document = Map::new();
+    document.insert("a".to_owned(), value);
+    let expected = format!("\"a\":\n  {}\"1\"\n", "- ".repeat(DEPTH));
+    assert_eq!(render(&document), expected);
+    // Dropping a Value this deep recurses in serde_json: take it apart by hand.
+    let mut value = document.remove("a").unwrap_or(Value::Null);
+    while let Value::Array(mut items) = value {
+        value = items.pop().unwrap_or(Value::Null);
+    }
+}

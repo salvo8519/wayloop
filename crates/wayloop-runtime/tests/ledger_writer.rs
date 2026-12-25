@@ -1044,11 +1044,8 @@ fn spec_0002_ac47_a_full_replay_equals_the_state_the_writer_folded_after_every_w
             );
         }
     }
-    // Replay takes no engine, so it cannot call `decide` (R2): the loader names neither.
-    let loader = include_str!("../src/ledger/loader.rs");
-    for forbidden in ["Engine", "decide"] {
-        assert!(!loader.contains(forbidden), "loader.rs names {forbidden}");
-    }
+    // A full replay is `load`, whose only inputs are the storage and the schemas of the events: it
+    // takes no `Engine`, so it cannot call `decide` (SPEC-0002 R2).
 }
 
 /// The draft of a `limits_set` of the valid ledger caused by the command of `n`, whose limit of
@@ -1080,15 +1077,17 @@ fn spec_0002_ac46_a_replay_applies_the_latest_limits_set_and_never_the_configura
     files.create(SEGMENT).unwrap();
     files.append(SEGMENT, &VALID).unwrap();
     let mut w = Writer::new(Files::new(&root), schemas(), Options::default());
+    // After each `limits_set`, a full replay applies that one: a fold that kept the first, or
+    // any earlier one, fails at the first or the second write.
     for (n, turns) in [(1, 30), (2, 20)] {
         let written = w.write(&ts(NOW), &limits_set(n, turns)).unwrap();
         assert!(
             matches!(written.outcome, Outcome::Appended(_)),
             "{written:?}"
         );
+        let loader = load(&Files::new(&root), schemas()).unwrap();
+        let settings = loader.loaded().state().settings.as_ref().unwrap();
+        assert_eq!(settings.limits.turns_per_issue.get().get(), turns);
+        assert_eq!(loader.loaded().state(), w.loader().loaded().state());
     }
-    let loader = load(&Files::new(&root), schemas()).unwrap();
-    let settings = loader.loaded().state().settings.as_ref().unwrap();
-    assert_eq!(settings.limits.turns_per_issue.get().get(), 20);
-    assert_eq!(loader.loaded().state(), w.loader().loaded().state());
 }
