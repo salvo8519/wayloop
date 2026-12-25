@@ -193,6 +193,7 @@ milestones:
           - { issue: 520, title: "The roadmap sync accepts an issue planned on a pushed branch", status: done }
           - { issue: 526, title: "README and site open with the value of Wayloop in plain language", status: done }
           - { issue: 530, title: "Restore the section Why Wayloop in the README", status: done }
+          - { issue: 532, title: "Keep the definition of Wayloop on the home of the site", status: done }
       - title: "State machine"
         issue: 21
         labels: ["area:core"]
