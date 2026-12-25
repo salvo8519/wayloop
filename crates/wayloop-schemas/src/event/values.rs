@@ -5,6 +5,7 @@
 //! [`time`](crate::time), [`tokens`](crate::tokens) or [`state`](crate::state).
 
 use std::borrow::Cow;
+use std::num::NonZeroU64;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -13,7 +14,9 @@ use super::refuse;
 use crate::Reason;
 use crate::hash::Sha256;
 use crate::state::{QuestionCategory, RiskTier};
-use crate::value::{CommonDirPath, CoverageUnit, PathPrefix, ProjectPath, ToolName, TrackerHandle};
+use crate::value::{
+    CommonDirPath, CoverageUnit, IssueNumber, PathPrefix, ProjectPath, ToolName, TrackerHandle,
+};
 
 crate::positive_integer! {
     /// The number of an attempt of an issue, from 1, or a number of attempts (SPEC-0002,
@@ -196,6 +199,16 @@ macro_rules! keyed_by_id {
 }
 
 keyed_by_id!(RiskTier, QuestionCategory);
+
+/// Issue numbers are ordered by their number, `#9` before `#10` (SPEC-0003, Payloads,
+/// `closing_issues` of `pull_request_opened`).
+impl SortKey for IssueNumber {
+    type Key<'a> = NonZeroU64;
+
+    fn sort_key(&self) -> NonZeroU64 {
+        self.get()
+    }
+}
 
 /// Why a list with a repeated key is not read as a [`SortedSet`].
 const REPEATED: &str = "a list sorted by its key holds each key once";

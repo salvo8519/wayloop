@@ -192,7 +192,8 @@ crate::contract_enum! {
 crate::contract_enum! {
     /// The fixed resolution of a waived question, `waived_resolution` (SPEC-0002 R62, table
     /// Resolution of a waived question), recorded in `gate_waived`, the one of the category of
-    /// the question (table Questions). It serialises as its identifier.
+    /// the question (table Questions), taken for `lane_overlap` from the options of the question
+    /// (Q5 of #515, decided by the maintainer on 2026-12-24). It serialises as its identifier.
     pub enum WaivedResolution {
         /// The recommendation of the question reaches the next brief; for `decision`,
         /// `methodology_choice`, `broken_plan` and `outside_worktree`.
@@ -206,8 +207,13 @@ crate::contract_enum! {
         /// `invalid_tracker_block`.
         NoAnswer = "no_answer",
         /// As the answer `rebuild`: the attempt fails with the source `lane_overlap` and the
-        /// issue returns to `build`; for `lane_overlap` (R85; #376).
+        /// issue returns to `build`; for `lane_overlap` when its question offers `rebuild`, at
+        /// `build` or a later state (R85; #376).
         Rebuild = "rebuild",
+        /// As the answer `wait`: no hold, `awaited_lane` set and the issue released under R88;
+        /// for `lane_overlap` when its question offers `wait` and not `rebuild`, before `build`
+        /// and without a pull request (R62; #514, decided by the maintainer on 2026-12-23).
+        Wait = "wait",
     }
 }
 
@@ -247,8 +253,17 @@ impl QuestionCategory {
     /// and `irreversible_action`, which is never waived. For `needs_validation` it is the
     /// resolution of a question raised by a tally (I38); the question of I46 is in the floor,
     /// which the engine, not the category, tells apart.
+    ///
+    /// For `lane_overlap`, whose options depend on the state of the issue (G4, R85), the
+    /// resolution is an option of its question that `offered` accepts: `rebuild` when offered,
+    /// else `wait` when offered, else `None`, and the gate then opens as a person gate (G1), as
+    /// for `recommendation_taken` without a recommendation (Q4 and Q5 of #515, decided by the
+    /// maintainer on 2026-12-24). `offered` decides nothing for another category.
     #[must_use]
-    pub const fn waived_resolution(self) -> Option<WaivedResolution> {
+    pub fn waived_resolution(
+        self,
+        offered: impl Fn(WaivedResolution) -> bool,
+    ) -> Option<WaivedResolution> {
         match self {
             Self::Decision | Self::OutsideWorktree | Self::BrokenPlan | Self::MethodologyChoice => {
                 Some(WaivedResolution::RecommendationTaken)
@@ -256,7 +271,9 @@ impl QuestionCategory {
             Self::RepeatedFailure => Some(WaivedResolution::Stop),
             Self::NeedsValidation => Some(WaivedResolution::Uncovered),
             Self::InvalidTrackerBlock => Some(WaivedResolution::NoAnswer),
-            Self::LaneOverlap => Some(WaivedResolution::Rebuild),
+            Self::LaneOverlap => [WaivedResolution::Rebuild, WaivedResolution::Wait]
+                .into_iter()
+                .find(|resolution| offered(*resolution)),
             Self::IrreversibleAction | Self::SecuritySensitiveAction => None,
         }
     }
@@ -980,17 +997,21 @@ mod tests {
             AutonomyProfile::Supervised < AutonomyProfile::Critical
                 && AutonomyProfile::Critical < AutonomyProfile::Delegated
         );
-        // SPEC-0002 R62, table Resolution of a waived question.
-        assert_eq!(
-            ids(&WaivedResolution::ALL),
-            [
-                "recommendation_taken",
-                "stop",
-                "uncovered",
-                "no_answer",
-                "rebuild"
-            ]
-        );
+    }
+
+    #[test]
+    fn the_waived_resolutions_are_those_of_r62_in_order() {
+        // SPEC-0002 R62, table Resolution of a waived question; `wait` for `lane_overlap` (#514,
+        // decided by the maintainer on 2026-12-23).
+        let expected = [
+            "recommendation_taken",
+            "stop",
+            "uncovered",
+            "no_answer",
+            "rebuild",
+            "wait",
+        ];
+        assert_eq!(ids(&WaivedResolution::ALL), expected);
     }
 
     #[test]
@@ -1039,7 +1060,7 @@ mod tests {
     #[test]
     fn each_category_has_the_waived_resolution_of_r62_and_the_floor_none() {
         // An independent copy of SPEC-0002 R62 and the table Questions, column Under a waiver:
-        // the table of the type must equal it, category by category.
+        // the table of the type must equal it, category by category, every option offered.
         let expected = [
             ("decision", Some("recommendation_taken")),
             ("irreversible_action", None),
@@ -1054,9 +1075,32 @@ mod tests {
         ];
         let table: Vec<(&str, Option<&str>)> = QuestionCategory::ALL
             .into_iter()
-            .map(|c| (c.id(), c.waived_resolution().map(WaivedResolution::id)))
+            .map(|c| {
+                (
+                    c.id(),
+                    c.waived_resolution(|_| true).map(WaivedResolution::id),
+                )
+            })
             .collect();
         assert_eq!(table, expected);
+        // `lane_overlap` takes its resolution from the options of its question: `rebuild` when
+        // offered, else `wait` when offered, else none, and its gate is then a person gate
+        // (Q4 and Q5 of #515, decided by the maintainer on 2026-12-24).
+        let overlap = |offered: &[WaivedResolution]| {
+            QuestionCategory::LaneOverlap
+                .waived_resolution(|r| offered.contains(&r))
+                .map(WaivedResolution::id)
+        };
+        assert_eq!(overlap(&[WaivedResolution::Wait]), Some("wait"));
+        assert_eq!(overlap(&[WaivedResolution::Rebuild]), Some("rebuild"));
+        assert_eq!(overlap(&[]), None);
+        // The options of the other categories decide nothing.
+        assert_eq!(
+            QuestionCategory::RepeatedFailure
+                .waived_resolution(|_| false)
+                .map(WaivedResolution::id),
+            Some("stop")
+        );
     }
 
     #[test]

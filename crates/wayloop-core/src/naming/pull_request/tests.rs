@@ -5,7 +5,10 @@ use core::num::NonZeroU64;
 
 use wayloop_schemas::value::IssueNumber;
 
-use super::{At, CLOSING, Known, Linked, NO_ISSUE, REFERRING, errors, linked, waived};
+use super::{
+    At, CLOSING, Known, Linked, NO_ISSUE, REFERRING, closing, closing_issues, errors, linked,
+    waived,
+};
 use crate::artifacts::codes;
 use crate::naming::branch;
 use crate::{Pointer, Reason};
@@ -73,6 +76,26 @@ fn every_keyword_links_in_any_case_with_an_optional_colon() {
 /// test performs no I/O.
 const LINK_CASES: &str = include_str!("link_cases.json");
 
+/// The issues of the column `column` of a shared case, in the order of the body.
+fn column(case: &serde_json::Value, column: &str) -> Vec<IssueNumber> {
+    case[column]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| issue(n.as_u64().unwrap()))
+        .collect()
+}
+
+/// The reading that a list of at most two issues of the table stands for.
+fn reading(issues: &[IssueNumber]) -> Linked {
+    match issues[..] {
+        [] => Linked::None,
+        [one] => Linked::One(one),
+        [one, other] => Linked::Several(one, other),
+        _ => panic!("at most two issues: {issues:?}"),
+    }
+}
+
 #[test]
 fn each_shared_link_case_gives_the_issues_of_the_table() {
     let cases: serde_json::Value = serde_json::from_str(LINK_CASES).unwrap();
@@ -80,20 +103,31 @@ fn each_shared_link_case_gives_the_issues_of_the_table() {
     assert!(cases.len() > 30, "{}", cases.len());
     for case in cases {
         let body = case["body"].as_str().unwrap();
-        let issues: Vec<IssueNumber> = case["issues"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| issue(n.as_u64().unwrap()))
-            .collect();
-        let expected = match issues[..] {
-            [] => Linked::None,
-            [one] => Linked::One(one),
-            [one, other] => Linked::Several(one, other),
-            _ => panic!("at most two issues: {case}"),
-        };
-        assert_eq!(linked(body), expected, "{body:?}");
+        assert_eq!(linked(body), reading(&column(case, "issues")), "{body:?}");
+        // The closing keywords only (SPEC-0002 I15; Q2 of #515, decided by the orchestrator on
+        // 2026-12-24), and the member `closing_issues` of `pull_request_opened`, sorted by
+        // number (Q1 of #515, decided by the maintainer on 2026-12-24).
+        let mut closes = column(case, "closes");
+        assert_eq!(closing(body), reading(&closes), "{body:?}");
+        closes.sort_unstable();
+        assert_eq!(closing_issues(body).items(), closes, "{body:?}");
     }
+}
+
+#[test]
+fn a_referring_keyword_closes_nothing() {
+    for keyword in REFERRING {
+        assert_eq!(closing(&format!("{keyword} #12")), Linked::None);
+    }
+    for keyword in CLOSING {
+        assert_eq!(closing(&format!("{keyword} #12")), one(12), "{keyword}");
+    }
+    assert_eq!(closing("Refs #12\nCloses #13"), one(13));
+    // One issue closed twice is one issue (review of #515, 2026-12-25).
+    assert_eq!(closing_issues("Closes #12\nFixes #12").items(), [issue(12)]);
+    // Two issues are kept sorted by number, whatever the order of the body.
+    let two = closing_issues("Closes #10\nCloses #9\nCloses #8");
+    assert_eq!(two.items(), [issue(9), issue(10)]);
 }
 
 #[test]
@@ -139,6 +173,21 @@ fn ac23_one_issue_named_by_the_branch_passes_and_no_issue_is_missing() {
         faults("Refs #12", Some("feat/12-record-entry"), unknown),
         []
     );
+    // `Refs` links a gate issue, which the pull request does not complete; the pull request of
+    // a task closes it (SPEC-0001 R10 as amended, Q3 of #515, decided by the maintainer on
+    // 2026-12-24): a task linked only with `Refs` lacks its closing link, `missing` at the body.
+    assert_eq!(
+        faults("Refs #12", Some("feat/12-record-entry"), |_| Known::Gate),
+        []
+    );
+    assert_eq!(
+        faults("Refs #12", Some("feat/12-record-entry"), |_| Known::Task),
+        [("/body".to_owned(), Reason::Missing, vec![])]
+    );
+    assert_eq!(
+        faults("Refs #12\nCloses #12", Some("feat/12-x"), |_| Known::Task),
+        []
+    );
     assert_eq!(
         faults(
             "Text without a link.",
@@ -179,10 +228,9 @@ fn an_issue_the_set_gives_must_be_a_planned_task_or_a_gate_issue() {
         faults("Closes #10", Some("feat/10-x"), epic),
         [("/body".to_owned(), Reason::Enum, vec![])]
     );
-    assert_eq!(
-        faults("Closes #12", Some("feat/12-x"), |_| Known::Planned),
-        []
-    );
+    for planned in [Known::Task, Known::Gate] {
+        assert_eq!(faults("Closes #12", Some("feat/12-x"), |_| planned), []);
+    }
     // Both faults are reported, the body first.
     assert_eq!(faults("Closes #10", Some("feat/11-x"), epic).len(), 2);
 }

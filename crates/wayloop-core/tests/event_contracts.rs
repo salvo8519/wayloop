@@ -11,6 +11,8 @@
 //! - the rules the specifications state for some members: the sorted checks of AC46, the
 //!   reasons of `checkout_released`, `model_turns`, the head of the result of `pull_request`, the
 //!   conditional members, and the shape of `found` of `result_head_mismatch`;
+//! - the issues a pull request closes (`closing_issues` of `pull_request_opened`, (o) of T7a and
+//!   Q1 of #515): sorted by number, each once, at most two;
 //! - the members of the autonomy profiles (ADR 0032; task T2c): the overrides with their tiers
 //!   and categories, the profile, the security-sensitive paths in the format `path-prefix`, the
 //!   members of `gate_waived` by kind, never the kind `configuration`, its resolution from the
@@ -375,6 +377,19 @@ fn payloads() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            "gate_waived",
+            json!({
+                "kind": "question",
+                "question": {
+                    "category": "lane_overlap", "text": "crates/b/x.rs is in lane B.",
+                    "options": ["proceed", "wait"],
+                    "lane": "lane-b", "paths": ["crates/b/x.rs"]
+                },
+                "resolution": "wait", "profile": "delegated", "critical": true,
+                "policy_revision": HASH, "policy_approved_by": "@example-owner"
+            }),
+        ),
+        (
             "gate_withdrawn",
             json!({"gate": GATE, "reason": "review_left"}),
         ),
@@ -477,7 +492,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
         ),
         (
             "pull_request_opened",
-            json!({"number": 31, "branch": "feat/12-record-time-entry", "head_sha": HEAD, "title": "feat(core): record a time entry [SPEC-0001 R1]"}),
+            json!({"number": 31, "branch": "feat/12-record-time-entry", "head_sha": HEAD, "title": "feat(core): record a time entry [SPEC-0001 R1]", "closing_issues": [12]}),
         ),
         (
             "pull_request_reopened",
@@ -1439,7 +1454,40 @@ fn waived_rule_cases() -> Vec<RuleCase> {
     let unrecommended =
         json!({"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A.", "B."]});
     let misrecommended = json!({"category": "decision", "redo_turns": 3, "text": "Which?", "options": ["A."], "recommendation": "B."});
+    let overlap = |options: Value| {
+        json!({"category": "lane_overlap", "text": "crates/b/x.rs is in lane B.", "options": options,
+            "lane": "lane-b", "paths": ["crates/b/x.rs"]})
+    };
+    let all = overlap(json!(["proceed", "rebuild", "wait"]));
+    let proceed = overlap(json!(["proceed"]));
     vec![
+        // A waived `lane_overlap` takes `rebuild` when its question offers it, else `wait` when
+        // it offers that, else it is not waived (Q4 and Q5 of #515, decided by the maintainer
+        // on 2026-12-24).
+        (
+            "gate_waived",
+            waived(
+                "question",
+                json!({"question": all, "resolution": "wait", "critical": true}),
+            ),
+            true,
+        ),
+        (
+            "gate_waived",
+            waived(
+                "question",
+                json!({"question": overlap(json!(["proceed", "wait"])), "resolution": "rebuild", "critical": true}),
+            ),
+            true,
+        ),
+        (
+            "gate_waived",
+            waived(
+                "question",
+                json!({"question": proceed, "resolution": "wait", "critical": true}),
+            ),
+            true,
+        ),
         // The resolution is the one of the category of the question (R62).
         (
             "gate_waived",
@@ -1672,6 +1720,45 @@ fn a_list_of_a_payload_with_a_repeated_key_is_refused_with_duplicate() {
         let refused = read(&checks_event(checks)).unwrap_err();
         assert_eq!(refusal_reason(&refused.to_string()), Some(reason));
     }
+}
+
+fn opened_event(closing: Value) -> Value {
+    let mut payload =
+        json!({"number": 31, "branch": "feat/12-x", "head_sha": HEAD, "title": "feat(core): x"});
+    payload["closing_issues"] = closing;
+    event("pull_request_opened", payload)
+}
+
+#[test]
+fn the_issues_a_pull_request_closes_are_sorted_by_number_and_at_most_two() {
+    // SPEC-0003 Payloads, SPEC-0002 I15 ((o) of T7a, decided by the maintainer on 2026-12-23; its
+    // form, Q1 (a) of #515, decided by the maintainer on 2026-12-24): `closing_issues` is
+    // required, `[]` when the body closes none, sorted by number (`#9` before `#10`), each once,
+    // and holds at most the two that the reading of SPEC-0001 R10 keeps.
+    let contract = contract("pull_request_opened");
+    let read = contract.files[0].registered.reread;
+    for accepted in [json!([]), json!([12]), json!([9, 10])] {
+        let document = opened_event(accepted);
+        assert_eq!(errors(&contract, &document), []);
+        assert!(read(&document).is_ok());
+    }
+    for (closing, reason) in [
+        (json!([12, 12]), Reason::Duplicate),
+        (json!([10, 9]), Reason::Syntax),
+    ] {
+        let document = opened_event(closing);
+        assert_eq!(errors(&contract, &document), []);
+        let refused = read(&document).unwrap_err();
+        assert_eq!(refusal_reason(&refused.to_string()), Some(reason));
+    }
+    assert_eq!(
+        found(&errors(&contract, &opened_event(json!([1, 2, 3])))),
+        [("/payload/closing_issues".to_owned(), Reason::Length)]
+    );
+    assert_eq!(
+        found(&errors(&contract, &opened_event(json!([0])))),
+        [("/payload/closing_issues/0".to_owned(), Reason::Range)]
+    );
 }
 
 #[test]

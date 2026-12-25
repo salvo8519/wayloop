@@ -166,7 +166,7 @@
         },
         "resolution": {
           "$ref": "#/$defs/WaivedResolution",
-          "description": "The fixed resolution of the waived question, the one of its category (R62, table Questions); `recommendation_taken` only for a question with a recommendation; required when `kind` is `question`, absent otherwise."
+          "description": "The fixed resolution of the waived question, the one of its category (R62, table Questions), for `lane_overlap` `rebuild` when its options offer it, else `wait` when they offer it; a `lane_overlap` that offers neither is not waived and the gate goes to a person (Q4 and Q5 of #515, decided by the maintainer on 2026-12-24); `recommendation_taken` only for a question with a recommendation; required when `kind` is `question`, absent otherwise."
         },
         "subject": {
           "description": "The artifact the waived gate decides, as `gate_opened` names it: the brief, the council report, the plan proposal, the reconciliation or the specification, required for a kind that names its subject; absent for `merge`; for a question, the artifact it asks about, absent only when the subject is the issue of the header, which is then given.",
@@ -331,13 +331,14 @@
       "type": "object"
     },
     "WaivedResolution": {
-      "description": "The fixed resolution of a waived question, `waived_resolution` (SPEC-0002 R62, table Resolution of a waived question), recorded in `gate_waived`, the one of the category of the question (table Questions). It serialises as its identifier.\n\n- `recommendation_taken`: The recommendation of the question reaches the next brief; for `decision`, `methodology_choice`, `broken_plan` and `outside_worktree`.\n- `stop`: The issue is held with `stopped_by_policy`; for `repeated_failure`.\n- `uncovered`: The tally is read as `uncovered` and the issue returns to `build`; for `needs_validation` raised by a tally (I38).\n- `no_answer`: No answer: an issue that the block names is held with `awaiting_valid_block`; for `invalid_tracker_block`.\n- `rebuild`: As the answer `rebuild`: the attempt fails with the source `lane_overlap` and the issue returns to `build`; for `lane_overlap` (R85; #376).",
+      "description": "The fixed resolution of a waived question, `waived_resolution` (SPEC-0002 R62, table Resolution of a waived question), recorded in `gate_waived`, the one of the category of the question (table Questions), taken for `lane_overlap` from the options of the question (Q5 of #515, decided by the maintainer on 2026-12-24). It serialises as its identifier.\n\n- `recommendation_taken`: The recommendation of the question reaches the next brief; for `decision`, `methodology_choice`, `broken_plan` and `outside_worktree`.\n- `stop`: The issue is held with `stopped_by_policy`; for `repeated_failure`.\n- `uncovered`: The tally is read as `uncovered` and the issue returns to `build`; for `needs_validation` raised by a tally (I38).\n- `no_answer`: No answer: an issue that the block names is held with `awaiting_valid_block`; for `invalid_tracker_block`.\n- `rebuild`: As the answer `rebuild`: the attempt fails with the source `lane_overlap` and the issue returns to `build`; for `lane_overlap` when its question offers `rebuild`, at `build` or a later state (R85; #376).\n- `wait`: As the answer `wait`: no hold, `awaited_lane` set and the issue released under R88; for `lane_overlap` when its question offers `wait` and not `rebuild`, before `build` and without a pull request (R62; #514, decided by the maintainer on 2026-12-23).",
       "enum": [
         "recommendation_taken",
         "stop",
         "uncovered",
         "no_answer",
-        "rebuild"
+        "rebuild",
+        "wait"
       ],
       "type": "string"
     }

@@ -5,7 +5,7 @@
     "1": {
       "file": "events/pull_request_opened/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "2173218b7fe8a7ca7d1d71d3ec0090a593c1a87d519cb4b568c6b6c19e54b2ec"
+      "sha256": "4ff943114ebcfc9d645800e2d3db1dde06ac4756096c2d58575d792b0c4a3c8b"
     }
   }
 }

@@ -1,5 +1,5 @@
 {
-  "description": "Three pull requests after the valid set: one closes the gate issue 2 of the brief, one refers to the task of issue 12 from the branch feat/12-record-entry, and one links no issue with the label no-issue, which waives the rule. The set is accepted, and data.waivers lists that waiver alone, by label and the name of the label. The waiver event of AC23 is recorded by the ledger writer (SPEC-0003 waiver_used), not checked here.",
+  "description": "Three pull requests after the valid set: one closes the gate issue 2 of the brief, one closes the task of issue 12 from the branch feat/12-record-entry, since the pull request of a task closes it (SPEC-0001 R10 as amended, #515, Q3, decided by the maintainer on 2026-12-24; this case changed as authorised by the maintainer on 2026-12-25), and one links no issue with the label no-issue, which waives the rule. The set is accepted, and data.waivers lists that waiver alone, by label and the name of the label. The waiver event of AC23 is recorded by the ledger writer (SPEC-0003 waiver_used), not checked here.",
   "covers": [
     "SPEC-0001 R10",
     "SPEC-0001 AC23"
@@ -304,7 +304,7 @@
         "document": {
           "schema_version": 1,
           "title": "feat(core): append one entry per record command",
-          "body": "Refs #12\n",
+          "body": "Closes #12\n",
           "branch": "feat/12-record-entry",
           "labels": []
         },
@@ -358,7 +358,7 @@
       "/meta/command_version": 1,
       "/data/documents/8/input_kind": "pull_request",
       "/data/documents/10/input_kind": "pull_request",
-      "/meta/input_hash": "adb913726894a24c177f8f10f0b2b0338efa13221d0747dfe86330f26425cf7a",
+      "/meta/input_hash": "251c4d743884efe785718a9ea79f237e8410160839d59e24b60baed5a334b898",
       "/data/waivers/0": {
         "document": 10,
         "check": "pull_request_link",

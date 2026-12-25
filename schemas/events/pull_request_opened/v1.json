@@ -39,6 +39,16 @@
           "minLength": 1,
           "type": "string"
         },
+        "closing_issues": {
+          "description": "The issues its body closes with a closing keyword, read as SPEC-0001 R10 reads the links of a body: sorted by number, each once, `[]` when it closes none, and, when it closes more than one, the first two distinct in the order of the body, where the reading stops; the body stays on the tracker, at `number`. The row I15 of SPEC-0002 reads it ((o) of T7a, decided by the maintainer on 2026-12-23; its form, Q1 of #515, decided by the maintainer on 2026-12-24).",
+          "items": {
+            "description": "Number of a tracker issue, from 1.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "type": "array"
+        },
         "head_sha": {
           "description": "The commit at its head.",
           "format": "commit-sha",
@@ -61,7 +71,8 @@
         "number",
         "branch",
         "head_sha",
-        "title"
+        "title",
+        "closing_issues"
       ],
       "type": "object"
     }

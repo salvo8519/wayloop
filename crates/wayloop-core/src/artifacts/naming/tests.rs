@@ -400,20 +400,32 @@ fn ac11_a_pull_request_that_links_two_planned_tasks_is_refused_at_its_body() {
 }
 
 #[test]
-fn ac23_a_brief_closing_its_gate_issue_and_a_reference_to_a_task_pass() {
-    // GATE-0001 of the examples is issue 2, TASK-0001 issue 12.
+fn ac23_a_brief_closing_its_gate_issue_and_a_pull_request_closing_its_task_pass() {
+    // GATE-0001 of the examples is issue 2, TASK-0001 issue 12. The pull request of a task
+    // closes it, and `Refs` links only a gate issue (SPEC-0001 R10 as amended, Q3 of #515,
+    // decided by the maintainer on 2026-12-24).
     for (body, branch) in [
         (
             "Adds the brief.\n\nCloses #2\n",
             "docs/2-terminal-time-brief",
         ),
-        ("Refs #12\n", "feat/12-record-entry"),
+        ("Refs #2\n", "docs/2-terminal-time-brief"),
+        ("Closes #12\n", "feat/12-record-entry"),
     ] {
         passed_with(
             &after_the_examples(linking(body, branch)),
             &["pull_request_link"],
         );
     }
+}
+
+#[test]
+fn ac23_a_task_referred_to_with_refs_only_lacks_its_closing_link() {
+    let validation = after_the_examples(linking("Refs #12\n", "feat/12-record-entry"));
+    assert_eq!(
+        found(&validation.errors),
+        [coded(codes::PULL_REQUEST_LINK, "/body", Reason::Missing)]
+    );
 }
 
 #[test]
@@ -448,7 +460,7 @@ fn ac23_the_label_no_issue_waives_the_rule() {
 #[test]
 fn a_pull_request_without_the_label_no_issue_reports_no_waiver() {
     let other = with(
-        linking("Refs #12\n", "feat/12-record-entry"),
+        linking("Closes #12\n", "feat/12-record-entry"),
         "labels",
         json!(["bug", "No-Issue"]),
     );
@@ -470,7 +482,7 @@ fn every_waived_pull_request_is_reported_once_in_the_order_of_the_documents() {
     let first = entries.len();
     entries.push(pull_request_entry(waived("docs/1-typo-fix")));
     entries.push(pull_request_entry(linking(
-        "Refs #12\n",
+        "Closes #12\n",
         "feat/12-record-entry",
     )));
     entries.push(pull_request_entry(waived("docs/2-other-typo")));
@@ -540,6 +552,29 @@ fn a_task_of_an_issue_that_an_epic_carries_makes_it_a_task_in_either_order() {
     assert_eq!(after[epic]["document"]["id"], "EPIC-0001");
     passed_with(&validate(&read(after)), &["pull_request_link"]);
     passed_with(&validate(&read(before)), &["pull_request_link"]);
+}
+
+#[test]
+fn a_task_of_an_issue_that_a_gate_issue_carries_makes_it_a_task_in_either_order() {
+    // GATE-0001 is issue 2; a task that carries issue 2 too makes it the issue of a task, whose
+    // pull request closes it, whether the task comes after the gate issue or before it: `Refs`
+    // alone lacks the closing link (SPEC-0001 R10 as amended, Q3 of #515, decided by the
+    // maintainer on 2026-12-24; the precedence of a task, review of #515, 2026-12-25).
+    let gate = linked(Vec::new())
+        .iter()
+        .position(|e| e["document"]["id"] == "GATE-0001")
+        .unwrap();
+    let task = with(task_of_the_epic_issue(), "issue", json!(2));
+    for (index, at) in [(gate, gate + 1), (gate + 1, gate)] {
+        let mut entries = linked(Vec::new());
+        entries.insert(index, crate::artifacts::tests::entry(task.clone()));
+        assert_eq!(entries[at]["document"]["id"], "GATE-0001");
+        entries.push(pull_request_entry(linking("Refs #2\n", "docs/2-x")));
+        assert_eq!(
+            found(&validate(&read(entries)).errors),
+            [coded(codes::PULL_REQUEST_LINK, "/body", Reason::Missing)]
+        );
+    }
 }
 
 #[test]

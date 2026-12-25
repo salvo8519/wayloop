@@ -64,6 +64,7 @@ use serde_json::Value;
 pub use command::checks::{PERSON_ONLY, READ_ONLY};
 pub use command::{COMMAND_INPUT, CURRENT_COMMAND_VERSION, Command, Context, parse_json};
 pub use envelope::envelope_json;
+pub use naming::pull_request::closing_issues;
 pub use naming::unicode::is_default_ignorable;
 pub use wayloop_schemas::{
     Check, Code, DefaultApplied, DefaultReason, Diagnostics, ENVELOPE_VERSION, ENVIRONMENT,

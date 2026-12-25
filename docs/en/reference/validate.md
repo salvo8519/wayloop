@@ -160,7 +160,7 @@ person, with the path, goes to standard error.
 | `areas` | The `area` of each epic and task is an area of the policy (see Areas of epics and tasks below) |
 | `branch_name` | The `branch` of each pull request follows the grammar of branches, with a type of the policy (see Branches and commit headers below) |
 | `commit_header` | The `header` of each commit and the `title` of each pull request follow the grammar of commit headers, with a type and a scope of the policy, and a commit whose header marks a breaking change has its paragraph |
-| `pull_request_link` | The `body` of each pull request links exactly one issue, a task or a gate issue when the set holds that issue, and the issue its branch names; the label `no-issue` waives the rule (see Issue links of pull requests below) |
+| `pull_request_link` | The `body` of each pull request links exactly one issue, a task or a gate issue when the set holds that issue, a task with a closing keyword, and the issue its branch names; the label `no-issue` waives the rule (see Issue links of pull requests below) |
 | `artifact_locations` | Some folder of a location exists in the project the documents were discovered in; with `locations` only, after the checks above |
 
 Each schema is one check, `schema_<kind>` or `schema_<input_kind>`, listed in
@@ -601,6 +601,7 @@ other errors, and refuses it with the code `pull_request_link`:
 | The body links an issue | `missing` | `/body` |
 | The body links one issue only; the same issue linked twice is one | `conflict` | `/body` |
 | When an epic or a story of the set carries the issue as its `issue`, and no task or gate issue does, the pull request links neither a task nor a gate issue | `enum` | `/body` |
+| When a task of the set carries the issue, the body closes it with a closing keyword: the pull request of a task completes it, and `Refs` links only a gate issue | `missing` | `/body` |
 | The branch, when its `branch` raised no error of the schema and names an issue, names the issue the body links | `conflict` | `/branch`, with `/branch` and `/body` in `pointers` |
 
 An issue that no gate issue, epic, story or task of the set carries is not checked further: the
@@ -791,7 +792,7 @@ of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carr
 | `title_duplicate` | `duplicate` | 1 | Two epic or task titles or more, in any status except `superseded`, are equal after normalisation: each is refused at `/title`, and names one other in `related`, the first the second, each later one the first |
 | `branch_name` | `syntax`, `length`, `enum` | 1 | The `branch` of a pull request breaks the grammar of branches: its form or an issue number beyond its range (`syntax`), a slug of more than five words or a name of more than 100 characters (`length`), or a type outside the policy (`enum`, with the types in `expected`); see Branches and commit headers |
 | `commit_header` | `syntax`, `missing`, `enum`, `length`, `requires` | 1 | The `header` of a commit or the `title` of a pull request breaks the grammar of headers: its form or its subject (`syntax`), no scope (`missing`), a type or a scope outside the policy (`enum`), more than 72 characters (`length`); or a commit marks a breaking change without its paragraph or footer (`requires` at `/body`); a header that git writes is exempt; see Branches and commit headers |
-| `pull_request_link` | `missing`, `conflict`, `enum` | 1 | The `body` of a pull request links no issue (`missing`), more than one (`conflict` at `/body`), or an issue the set gives as an epic or a story (`enum` at `/body`, without `expected`), or its `branch` names another issue (`conflict` at `/branch`); the label `no-issue` waives the rule; see Issue links of pull requests |
+| `pull_request_link` | `missing`, `conflict`, `enum` | 1 | The `body` of a pull request links no issue (`missing`), more than one (`conflict` at `/body`), an issue the set gives as an epic or a story (`enum` at `/body`, without `expected`), or a task with `Refs` only (`missing`), or its `branch` names another issue (`conflict` at `/branch`); the label `no-issue` waives the rule; see Issue links of pull requests |
 | `usage` | `syntax` | 2 | The command line is not understood; `command` is the command named, empty when none |
 | `input_unreadable` | `missing`, `state` | 3 | The input file, a file named or a folder of the project does not exist (`missing`) or cannot be read (`state`), or the reference of `--base` names no commit (`missing`), or git cannot read it or its commit holds more than 10,000 stored artifacts (`state`); the envelope holds no path and no reference |
 | `internal_error` | `internal` | 5 | The engine could not compute the result; the input may be valid |
