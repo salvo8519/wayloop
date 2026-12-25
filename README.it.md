@@ -1,4 +1,4 @@
-<!-- i18n source: README.md source_hash: d2b30efbd4c2 -->
+<!-- i18n source: README.md source_hash: ee3c1864a42d -->
 <div align="center">
 
 <a href="https://salvo8519.github.io/wayloop/it/">
@@ -95,6 +95,24 @@ un task e l'altro, decide il motore.
 Lo stesso motore è il punto in cui molti agenti si coordinano: un agente per issue, corsie di
 lavoro che non si sovrappongono, ruoli separati per costruire e per rivedere, passaggi di mano
 tra sessioni e budget di token. È la direzione del progetto, non una funzione già disponibile.
+
+## Perché Wayloop
+
+Due famiglie di strumenti affrontano ciascuna metà del problema.
+
+- **Gli strumenti spec-driven** fissano l'intento prima del codice, ma si fermano al file del
+  piano.
+- **I loop agentici** tengono un agente al lavoro finché l'obiettivo è raggiunto, ma non
+  conoscono il piano del progetto su cui lavorano.
+
+Wayloop è progettato per unire le due cose alla scala di un intero progetto: un motore
+deterministico guida il loop, il piano vive nel tuo issue tracker e un profilo di autonomia
+decide dove le persone lo fermano. Il loop ha quattro movimenti: scomporre un'idea o un codice
+esistente in milestone, epic, story, specifiche e issue; eseguire ogni issue con lo stesso
+ciclo; riconciliare ogni evento in una proposta di modifica del piano; ripianificare dopo che
+la modifica è approvata, da una persona o secondo la policy registrata. Il
+progetto è descritto in
+[Come funziona il loop](https://salvo8519.github.io/wayloop/it/concepts/the-loop/).
 
 ## Cosa puoi fare oggi
 
