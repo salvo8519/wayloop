@@ -224,24 +224,39 @@ pub trait Cycle {
         Ok(())
     }
 
-    /// The derived items of the phase `review` of `kind` confirmed, defined first while the
-    /// checklist holds none of that kind, checked by the work of `build` (section Checklists,
-    /// Later passes; critic finding 17).
-    fn confirm_review_items(&mut self, kind: EvidenceKind) {
-        let items = self.items();
-        if let Some(item) = items
-            .iter_mut()
-            .find(|i| i.phase == CyclePhase::Review && i.kind == kind)
-        {
-            item.state = ItemState::Confirmed;
+    /// The derived items of the phase `review` of `kind` confirmed, `count` of them defined
+    /// first while the checklist holds none of that kind (section Checklists, Later passes; critic
+    /// finding 17): a `requirement` item checked by the work of `build`, and a `command` item for
+    /// each required check, checked by the engine at the step `pull_request` with no agent (R70,
+    /// I16, I17); an item dropped under R87 is never checked again.
+    fn confirm_review_items(&mut self, kind: EvidenceKind, count: usize) {
+        let checked_at = if kind == EvidenceKind::Command {
+            IssueStep::PullRequest
         } else {
-            items.push(ItemView {
+            IssueStep::Build
+        };
+        let items = self.items();
+        let of_kind = |i: &ItemView| i.phase == CyclePhase::Review && i.kind == kind;
+        if items.iter().any(of_kind) {
+            for item in items
+                .iter_mut()
+                .filter(|i| of_kind(i) && i.state != ItemState::Dropped)
+            {
+                item.state = ItemState::Confirmed;
+                if kind == EvidenceKind::Command {
+                    // Checked again by the engine at the run (R70).
+                    item.checked_by = None;
+                    item.checked_at = Some(checked_at);
+                }
+            }
+        } else {
+            items.extend((0..count).map(|_| ItemView {
                 phase: CyclePhase::Review,
                 kind,
                 state: ItemState::Confirmed,
                 checked_by: None,
-                checked_at: Some(IssueStep::Build),
-            });
+                checked_at: Some(checked_at),
+            }));
         }
     }
 

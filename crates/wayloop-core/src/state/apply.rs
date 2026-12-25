@@ -434,6 +434,7 @@ impl State {
         self.policy = Some(Policy {
             revision: set.policy_revision.clone(),
             rules: set.rules.clone(),
+            approved_by: set.approved_by.clone(),
         });
     }
 
