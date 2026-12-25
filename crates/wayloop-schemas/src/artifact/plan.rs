@@ -260,6 +260,10 @@ pub struct Task {
     /// `status` is `implementing` or `done`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issue: Option<IssueNumber>,
+    /// Type of the branch the engine derives for the issue of the task, a type of the project
+    /// policy, for example `fix`; absent, the type is `feat` (SPEC-0002, Names of a checkout).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch_type: Option<PolicyName>,
 }
 
 /// The rules of a gate the derive does not write: `approved_by` and `issue` when `status` is
@@ -335,6 +339,36 @@ mod tests {
             [Verification::Judge, Verification::EndToEnd]
         );
         assert!(serde_json::from_value::<super::Complexity>(json!(11)).is_err());
+    }
+
+    #[test]
+    fn a_task_names_the_type_of_its_branch_or_leaves_it_out() {
+        // SPEC-0001, Task, as amended on 2026-11-25 (SPEC-0002 Q16, B10): `branch_type` is
+        // optional, a name of the policy, and absent from a task written without it.
+        let task: Task = round_trip(&json!({
+            "kind": "task", "schema_version": 1, "id": "TASK-0003", "title": "Record",
+            "status": "approved", "epic": "EPIC-0001", "milestone": "M1",
+            "verification": ["tdd"], "area": "core", "branch_type": "fix"
+        }));
+        assert_eq!(
+            task.branch_type
+                .as_ref()
+                .map(crate::value::PolicyName::as_str),
+            Some("fix")
+        );
+        let without: Task = round_trip(&json!({
+            "kind": "task", "schema_version": 1, "id": "TASK-0003", "title": "Record",
+            "status": "approved", "epic": "EPIC-0001", "milestone": "M1",
+            "verification": ["tdd"], "area": "core"
+        }));
+        assert_eq!(without.branch_type, None);
+        let schema = schema_for::<Task>(Direction::Input).unwrap();
+        assert_eq!(
+            schema["properties"]["branch_type"]["format"],
+            schema["properties"]["area"]["format"]
+        );
+        let required = schema["required"].as_array().unwrap();
+        assert!(!required.contains(&json!("branch_type")), "{required:?}");
     }
 
     #[test]

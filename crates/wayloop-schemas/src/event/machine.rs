@@ -414,6 +414,11 @@ pub struct PlanItem {
     /// types.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub units: Option<SortedSet<CoverageUnit>>,
+    /// For a task, the type of the branch of its issue, as the task records it; absent when the
+    /// task names none, and for the other types (SPEC-0002, Names of a checkout). Named
+    /// `branch_type` because `type` is the artifact type of the item (B10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch_type: Option<PolicyName>,
 }
 
 /// The rules of a plan item: the title and the lists of a task and the units of a specification
@@ -433,7 +438,7 @@ impl PlanItem {
     /// only, whether it is given, the types it applies to, and the rule it breaks otherwise.
     fn check(&self) -> Result<(), &'static str> {
         use ArtifactKind::{CouncilReport, Epic, Gate, Milestone, Specification, Story, Task};
-        let typed: [(bool, &[ArtifactKind], &'static str); 11] = [
+        let typed: [(bool, &[ArtifactKind], &'static str); 12] = [
             (
                 self.brief.is_some(),
                 &[CouncilReport],
@@ -488,6 +493,11 @@ impl PlanItem {
                 self.units.is_some(),
                 &[Specification],
                 "units is given only for a specification",
+            ),
+            (
+                self.branch_type.is_some(),
+                &[Task],
+                "branch_type is given only for a task",
             ),
         ];
         typed

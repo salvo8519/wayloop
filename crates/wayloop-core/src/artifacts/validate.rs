@@ -4,8 +4,8 @@
 //! [`validate`] is a pure, total function: it never panics, never stops at the first error, and
 //! gives the same [`Validation`] for the same input. It is reached only through the entry point of
 //! the crate (ADR 0028). Errors come in the order of the documents, then of the stages (kind,
-//! version and schema; identifier; links; parts; titles; areas; names and links of inputs), then
-//! within a stage in the order of the schema pass: the members of an object in the byte order of
+//! version and schema; identifier; links; parts; titles; areas; branch types; names and links
+//! of inputs), then within a stage in the order of the schema pass: the members of an object in the byte order of
 //! their keys, absent members after present ones. Each error of a document carries the index of
 //! the document. A check this version does not run is listed in [`Validation::not_done`], never
 //! skipped silently.
@@ -37,8 +37,8 @@ use super::kinds::{self, Checked, Kind, Loaded};
 use super::locations::MAX_PROJECT_BYTES;
 use super::naming::{self, Named, Pointers};
 use super::titles::{self, Titled};
-use super::{areas, links, parts, statuses};
 use super::{checks, codes, markdown};
+use super::{links, parts, policy_names, statuses};
 use crate::command;
 use crate::schema::Scope;
 use crate::schema::closest::closest;
@@ -107,6 +107,7 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         checks::TITLE_FORMAT,
         checks::TITLE_DUPLICATE,
         checks::AREAS,
+        checks::BRANCH_TYPES,
         checks::BRANCH_NAME,
         checks::COMMIT_HEADER,
         checks::PULL_REQUEST_LINK,
@@ -276,7 +277,7 @@ fn schema_errors(
 /// The stages across the set, on the artifacts of `index`, the titles of `titled` and the
 /// inputs of `named`, whose members are at `pointers`: the identifiers (stage 3), the links
 /// (stage 4), the parts (stage 5), the statuses when `base` is given (stage 6), the titles
-/// (stage 7), the areas, the names of pull requests
+/// (stage 7), the areas and the branch types, the names of pull requests
 /// and commits with the links of pull requests, the citations of ADRs when `adrs` is given,
 /// then the locations when `locations` is given, then the roadmap file when `roadmap_unreadable`
 /// reports it; a check whose input is absent is added to `not_done`.
@@ -308,9 +309,16 @@ fn across(
     validation
         .errors
         .extend(titles::errors(titled, &policy.types));
-    validation
-        .errors
-        .extend(areas::errors(index, &policy.areas));
+    validation.errors.extend(policy_names::errors(
+        index,
+        &policy_names::AREA,
+        &policy.areas,
+    ));
+    validation.errors.extend(policy_names::errors(
+        index,
+        &policy_names::BRANCH_TYPE,
+        &policy.types,
+    ));
     validation
         .errors
         .extend(naming::errors(named, &policy, pointers, &issues));

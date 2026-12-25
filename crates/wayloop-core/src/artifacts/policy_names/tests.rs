@@ -1,4 +1,5 @@
-//! Tests of the areas stage (SPEC-0001 T18: R21; AC30 for the default policy).
+//! Tests of the stages of the names of the policy across the set: the areas (SPEC-0001 T18:
+//! R21; AC30 for the default policy) and the branch types of tasks (SPEC-0002 T13, #529).
 
 // The helpers take JSON values by value so that a test reads as the document it builds.
 #![allow(clippy::needless_pass_by_value)]
@@ -120,5 +121,112 @@ fn only_the_schemas_of_epics_and_tasks_give_an_area() {
     assert_eq!(
         found(&validation.errors),
         [(codes::ARTIFACT_SCHEMA, "/area".into(), Reason::UnknownField)]
+    );
+}
+
+/// Validates `documents`, with the targets of their links, against a policy whose types are
+/// `types`.
+fn with_types(documents: Vec<Value>, types: &[&str]) -> Validation {
+    validate(&read_input(json!({
+        "documents": linked(documents),
+        "policy": {"types": types, "scopes": ["core"], "areas": crate::policy::AREAS}
+    })))
+}
+
+/// The example task with the branch type `fix`.
+fn fixing() -> Value {
+    with(task(), "branch_type", json!("fix"))
+}
+
+#[test]
+fn a_branch_type_of_the_policy_is_accepted_and_a_task_without_one_too() {
+    // SPEC-0002 AC64, clause of T13: a task may name `fix`; a task without one is still valid.
+    passed_with(
+        &with_types(vec![entry(epic()), entry(fixing())], &["feat", "fix"]),
+        &["branch_types"],
+    );
+    passed_with(
+        &with_types(vec![entry(epic()), entry(task())], &["docs"]),
+        &["branch_types"],
+    );
+}
+
+#[test]
+fn a_branch_type_outside_the_policy_is_refused_with_its_own_code_and_the_types_of_the_policy() {
+    // #529, decided by the maintainer on 2026-12-25: one code, one meaning, as for the areas.
+    let validation = with_types(vec![entry(epic()), entry(fixing())], &["feat", "docs"]);
+    assert_eq!(
+        found(&validation.errors),
+        [(
+            codes::BRANCH_TYPE_OUTSIDE_POLICY,
+            "/branch_type".into(),
+            Reason::Enum
+        )]
+    );
+    let [error] = &validation.errors[..] else {
+        panic!("{:?}", validation.errors);
+    };
+    assert_eq!(error.document(), Some(1));
+    assert_eq!(
+        error.expected(),
+        Some(&json!(["feat", "docs"]).as_array().unwrap()[..])
+    );
+    assert_eq!(error.fix(), None);
+}
+
+#[test]
+fn the_default_policy_gives_its_types_in_expected_for_a_branch_type() {
+    let refused = with(task(), "branch_type", json!("hotfix"));
+    let validation = validate(&read(linked(vec![entry(refused)])));
+    let [error] = &validation.errors[..] else {
+        panic!("{:?}", validation.errors);
+    };
+    assert_eq!(error.code(), &codes::BRANCH_TYPE_OUTSIDE_POLICY);
+    let expected: Vec<&str> = error
+        .expected()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(expected, crate::policy::TYPES);
+    assert_eq!(validation.defaults_applied[0].pointer().as_str(), "/policy");
+}
+
+#[test]
+fn only_the_schema_of_a_task_gives_a_branch_type() {
+    let artifacts = wayloop_schemas::contract::EMBEDDED
+        .iter()
+        .filter(|e| e.path.starts_with("artifacts/"));
+    let carrying: Vec<&str> = artifacts
+        .filter(|embedded| {
+            let schema: Value = serde_json::from_str(embedded.text).unwrap();
+            schema["properties"].get("branch_type").is_some()
+        })
+        .map(|embedded| embedded.path)
+        .collect();
+    assert_eq!(carrying, ["artifacts/task/v1.json"]);
+    // An epic that gives one is refused by its schema alone, and a branch type out of the form
+    // of a name is an error of the schema of the task, not of the policy.
+    let validation = with_types(
+        vec![
+            entry(with(epic(), "branch_type", json!("fix"))),
+            entry(with(task(), "branch_type", json!("Fix"))),
+        ],
+        &["fix"],
+    );
+    assert_eq!(
+        found(&validation.errors),
+        [
+            (
+                codes::ARTIFACT_SCHEMA,
+                "/branch_type".into(),
+                Reason::UnknownField
+            ),
+            (
+                codes::ARTIFACT_SCHEMA,
+                "/branch_type".into(),
+                Reason::Syntax
+            ),
+        ]
     );
 }

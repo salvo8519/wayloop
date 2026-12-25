@@ -1639,6 +1639,7 @@ fn plan_item_rule_cases() -> impl Iterator<Item = RuleCase> {
         ("area", json!("core")),
         ("units", json!([])),
         ("title", json!("Record a time entry")),
+        ("branch_type", json!("fix")),
     ];
     typed.into_iter().map(|(member, value)| {
         let mut item = json!({"id": "BRIEF-0001", "type": "brief", "status": "draft"});
@@ -1668,6 +1669,37 @@ fn a_task_item_of_the_plan_carries_its_title() {
     let found = errors(&contract, &untitled);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].pointer().as_str(), "/payload/items/0/title");
+}
+
+#[test]
+fn a_task_item_of_the_plan_carries_its_branch_type_beside_its_artifact_type() {
+    // SPEC-0002 T13 (#529): `branch_type` names the type of the branch, so `type` keeps the
+    // artifact type of the item (B10); it is optional, and its absence is the task without one.
+    let item = json!({"id": "TASK-0001", "type": "task", "status": "approved", "issue": 12,
+        "title": "Record a time entry", "specification": [], "depends_on": [],
+        "branch_type": "fix"});
+    let payload = json!({"plan_sha256": HASH, "part": 1, "parts": 1, "items": [item]});
+    let document = event_of_no_issue("plan_observed", payload);
+    let contract = contract("plan_observed");
+    assert_eq!(errors(&contract, &document), [], "{document}");
+    let read = (contract.files[0].registered.reread)(&document);
+    assert!(read.is_ok(), "{read:?}");
+    let read: wayloop_schemas::event::machine::PlanObserved =
+        serde_json::from_value(document["payload"].clone()).unwrap();
+    let task = &read.items[0];
+    assert_eq!(task.kind, wayloop_schemas::artifact::ArtifactKind::Task);
+    assert_eq!(
+        task.branch_type
+            .as_ref()
+            .map(wayloop_schemas::value::PolicyName::as_str),
+        Some("fix")
+    );
+    // A branch type out of the form of a name of the policy is refused by the schema.
+    let mut wrong = document.clone();
+    wrong["payload"]["items"][0]["branch_type"] = json!("Fix");
+    let found = errors(&contract, &wrong);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].pointer().as_str(), "/payload/items/0/branch_type");
 }
 
 #[test]
