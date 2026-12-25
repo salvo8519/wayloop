@@ -324,21 +324,22 @@ The engine runs four machines over one state, which is a projection of the ledge
 | Session | One per session | open or ended, its holder, executor and checkouts | Sessions |
 | Issue cycle | One per planned task issue | `issue_state`, checkout, holds, dispatch, counters | Issue cycle |
 
-The state also holds the recorded configuration (approvers, limits, budgets, policy), the plan
-as last observed, the sessions and the latest event that extends the lease of each, the project
-dispatches, the recorded `external_id` values, the map from the `input_hash` of each command to
-the `seq` of the first and last event it caused, renewals of a lease left out (SPEC-0003 R52,
-second counter-review check N-S4), the map from the hash of each
-event of the current segment to its `seq` (section Revisions), the last event `(seq, hash)`
-(R1), the provider tokens recorded per budget scope, the provider tokens recorded with no budget scope
-(`unassigned_provider_tokens`, section Limits and budgets; always present, 0 when no token is
-unassigned, so that the shape of the state and of `state.yaml` is fixed from the first state
-(decided by the maintainer on 2026-11-25, final check 2; criterion: stability and maintainability)) and the account of the runtime. The set of
-`external_id` values grows without limit with the ledger (decided by the maintainer on
-2026-11-25, counter-review item 63). The state also holds whether the loop is paused (R77), the
-briefs stopped by a person (R76) and the latest `counter_review_recorded` of each subject (R82)
-(#376, decided by the maintainer on 2026-11-29); it holds no map of contexts, since the context of
-a dispatch is its identity (R84; critic finding 4).
+The state also holds the recorded configuration (approvers, limits, budgets, policy), the plan as
+last observed, the sessions and the latest event that extends the lease of each, the project
+dispatches, the recorded `external_id` values, the map from the `input_hash` of each command and its
+session (none for a command without a session) to the `seq` of the first and last event it caused,
+so that one command sent by two sessions has one entry in each (#528, decided by the orchestrator on
+2026-12-25), renewals of a lease left out (SPEC-0003 R52, second counter-review check N-S4), the map
+from the hash of each event of the current segment to its `seq` (section Revisions), the last event
+`(seq, hash)` (R1), the provider tokens recorded per budget scope, the provider tokens recorded with
+no budget scope (`unassigned_provider_tokens`, section Limits and budgets; always present, 0 when no
+token is unassigned, so that the shape of the state and of `state.yaml` is fixed from the first
+state (decided by the maintainer on 2026-11-25, final check 2; criterion: stability and
+maintainability)) and the account of the runtime. The set of `external_id` values grows without
+limit with the ledger (decided by the maintainer on 2026-11-25, counter-review item 63). The state
+also holds whether the loop is paused (R77), the briefs stopped by a person (R76) and the latest
+`counter_review_recorded` of each subject (R82) (#376, decided by the maintainer on 2026-11-29); it
+holds no map of contexts, since the context of a dispatch is its identity (R84; critic finding 4).
 
 The issue-cycle state is not the status of the task artifact (SPEC-0001 R5). A task in status
 `implementing` may be at any non-terminal issue-cycle state, checked out or not, held or not.

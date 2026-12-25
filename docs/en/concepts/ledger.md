@@ -9,13 +9,15 @@ gives the same state.
     [ADR 0003](../project/adr/0003-deterministic-ledger.md). Today the core encodes the events,
     chains their hashes and verifies a ledger line by line; the runtime writes it through one
     locked writer and loads it into the state; [`wayloop init`](../reference/init.md) writes
-    its first events. The projection in YAML, the summaries, the snapshots and the index are
-    not built. What comes next is in the [roadmap](../project/roadmap.md).
+    its first events. The core renders a JSON document in the YAML form of the projection; the
+    JSON form of the state and the writing of `state.yaml` are not built, nor are the
+    summaries, the snapshots and the index. What comes next is in the
+    [roadmap](../project/roadmap.md).
 
 | Element | Format | Rule |
 | --- | --- | --- |
 | Event | JSON Lines, one event per line | Fixed fields: sequence, UTC instant, actor, issue, step, outcome, tokens, hash of the input, hash of the previous event |
-| Current state | YAML | A projection rebuilt from the ledger, never edited by hand |
+| Current state | YAML, every value in double quotes and every key in a fixed order | A projection rebuilt from the ledger, never edited by hand; the same state gives the same bytes, and no reader takes a text for a number or a boolean |
 | Session summary | JSON validated by a schema | Done, rulings, open questions, next steps, files touched, cost; published on the issue as the hand-over comment |
 | Snapshot | JSON | The full state at a point of the ledger, so that months of events are not replayed |
 

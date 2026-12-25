@@ -1,6 +1,6 @@
 ---
 source: concepts/ledger.md
-source_hash: 673ec35cf612
+source_hash: a948d7ded6d6
 ---
 # Ledger
 
@@ -13,13 +13,15 @@ ottiene sempre lo stesso stato.
     nell'[ADR 0003](https://salvo8519.github.io/wayloop/project/adr/0003-deterministic-ledger/). Oggi il core codifica gli
     eventi, concatena i loro hash e verifica un ledger riga per riga; il runtime lo scrive
     attraverso un unico scrittore con lock e lo carica nello stato;
-    [`wayloop init`](../reference/init.md) ne scrive i primi eventi. La proiezione in YAML, i
-    riassunti, gli snapshot e l'indice non sono costruiti. Ciò che viene dopo è nella [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+    [`wayloop init`](../reference/init.md) ne scrive i primi eventi. Il core rende un documento
+    JSON nella forma YAML della proiezione; la forma JSON dello stato e la scrittura di
+    `state.yaml` non sono costruite, né lo sono i riassunti, gli snapshot e l'indice. Ciò che
+    viene dopo è nella [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 | Elemento | Formato | Regola |
 | --- | --- | --- |
 | Evento | JSON Lines, un evento per riga | Campi fissi: sequenza, istante UTC, attore, issue, passo, esito, token, hash dell'input, hash dell'evento precedente |
-| Stato corrente | YAML | Una proiezione ricostruita dal ledger, mai modificata a mano |
+| Stato corrente | YAML, ogni valore tra virgolette doppie e ogni chiave in un ordine fisso | Una proiezione ricostruita dal ledger, mai modificata a mano; lo stesso stato dà gli stessi byte, e nessun lettore scambia un testo per un numero o un booleano |
 | Riassunto di sessione | JSON validato da uno schema | Fatto, decisioni, domande aperte, prossimi passi, file toccati, costo; pubblicato sull'issue come commento di passaggio |
 | Istantanea | JSON | Lo stato completo a un punto del ledger, per non rigiocare mesi di eventi |
 

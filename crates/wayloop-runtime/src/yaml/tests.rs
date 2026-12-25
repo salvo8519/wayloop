@@ -448,3 +448,43 @@ fn messages_quote_user_text_cut_to_80_characters() {
     let (_, message) = refused(&format!("a: {number}\n"));
     assert!(message.len() < 200, "{message}");
 }
+
+/// `value` with every scalar but null written as text, as a YAML reader reads the projection,
+/// whose scalars are all double-quoted (SPEC-0003 section Storage).
+fn as_text(value: &Value) -> Value {
+    match value {
+        Value::Null => Value::Null,
+        Value::Bool(flag) => Value::String(flag.to_string()),
+        Value::Number(number) => Value::String(number.to_string()),
+        Value::String(_) => value.clone(),
+        Value::Array(items) => Value::Array(items.iter().map(as_text).collect()),
+        Value::Object(members) => Value::Object(
+            members
+                .iter()
+                .map(|(key, item)| (key.clone(), as_text(item)))
+                .collect(),
+        ),
+    }
+}
+
+#[test]
+fn the_projection_of_the_core_reads_back_as_its_document() {
+    // SPEC-0003 R25 (T10b-1): what the core renders as `state.yaml`, a YAML reader of the runtime
+    // reads back as the same document, every scalar as text: no escape, indentation or empty
+    // collection is read as something else.
+    let tricky =
+        "q\"b\\n\nt\tc\u{1}d\u{7f}\u{85}\u{a0}\u{2028}\u{2029}\u{feff}\u{fffe}\u{e9} #: - ";
+    let documents = [
+        json!({"revision": "ab", "seq": 24, "state": {"a": {}, "b": [], "c": null, "d": true}}),
+        json!({"f": {"g": [{"j": [], "h": "i"}, ["k", "l"], [], {}, null, [{"m": "n"}]]}}),
+        json!({"s": tricky, tricky: [tricky, {tricky: tricky}], "yes": "no", "n": "null"}),
+        json!({"numbers": [0, -3, 1.5, 12_345_678_901_i64], "flags": [false, true]}),
+    ];
+    for value in documents {
+        let Value::Object(members) = &value else {
+            panic!("not an object");
+        };
+        let text = wayloop_core::ledger::projection::render(members);
+        assert_eq!(document(&text), as_text(&value), "{text}");
+    }
+}

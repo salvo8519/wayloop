@@ -82,7 +82,7 @@ fn write_canonical(value: &Value, skip_null_members: bool) -> String {
                     .iter()
                     .filter(|(_, member)| !(skip_null_members && member.is_null()))
                     .collect();
-                members.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+                members.sort_by(|(a, _), (b, _)| key_order(a, b));
                 for (index, (key, item)) in members.into_iter().enumerate().rev() {
                     steps.push(Step::Value(item));
                     steps.push(Step::Key(key));
@@ -96,8 +96,22 @@ fn write_canonical(value: &Value, skip_null_members: bool) -> String {
     out
 }
 
+/// The order of two keys of an object in canonical JSON: by their UTF-16 code units (RFC 8785,
+/// 3.2.3), the one order of the keys of canonical JSON, of the snapshots and of the projection
+/// of the ledger (SPEC-0003 section Storage).
+pub(crate) fn key_order(a: &str, b: &str) -> core::cmp::Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
 /// Writes `text` as a JSON string, escaped as `JSON.stringify` escapes it (RFC 8785, 3.2.2.2).
 fn write_string(out: &mut String, text: &str) {
+    write_escaped(out, text, |_| false);
+}
+
+/// Writes `text` as [`write_string`] does, and also writes as `\uxxxx` every character for which
+/// `also` holds: the one escaping of a string, which the projection of the ledger extends with
+/// the characters a YAML file cannot hold (SPEC-0003 section Storage).
+pub(crate) fn write_escaped(out: &mut String, text: &str, also: impl Fn(char) -> bool) {
     out.push('"');
     for c in text.chars() {
         match c {
@@ -108,7 +122,7 @@ fn write_string(out: &mut String, text: &str) {
             '\n' => out.push_str("\\n"),
             '\u{c}' => out.push_str("\\f"),
             '\r' => out.push_str("\\r"),
-            '\u{0}'..='\u{1f}' => {
+            _ if c <= '\u{1f}' || also(c) => {
                 // Writing to a String cannot fail.
                 let _ = write!(out, "\\u{:04x}", u32::from(c));
             }
@@ -119,7 +133,7 @@ fn write_string(out: &mut String, text: &str) {
 }
 
 /// Writes `number` as the IEEE 754 double it denotes, in the ECMAScript form.
-fn write_number(out: &mut String, number: &Number) {
+pub(crate) fn write_number(out: &mut String, number: &Number) {
     match number.as_f64() {
         Some(double) => write_double(out, double),
         // Without the `arbitrary_precision` feature of serde_json, which no crate of the

@@ -242,6 +242,7 @@ milestones:
           - { issue: 441, title: "Encode, hash, finish and verify ledger lines in the core", spec: "0003", status: done }
           - { issue: 500, title: "Codes of a broken or unsupported ledger exit with code 3", spec: "0004", status: done }
           - { issue: 507, title: "Test the ledger writer on macOS at release time, not on every pull request", status: done }
+          - { issue: 528, title: "Replay the ledger into the state and check a golden ledger", status: open }
       - title: "Command-line interface"
         issue: 23
         labels: ["area:cli"]

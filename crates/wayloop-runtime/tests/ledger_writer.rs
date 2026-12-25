@@ -1,7 +1,8 @@
 //! The writer of the ledger over the storage interface (SPEC-0002 T9): one test per acceptance
 //! criterion of T9 but AC13, which runs two processes (`tests/two_writers.rs`). The storage in
 //! memory of the test support records every call and injects a failure at any operation and an
-//! interruption at any byte of an append (SPEC-0003 R62).
+//! interruption at any byte of an append (SPEC-0003 R62). The last tests are the replay clauses
+//! of T10a that need no projection: SPEC-0002 AC46 and AC47 (replay clause).
 // A test stops at the line that failed: the restriction lints of the shipped code do not apply.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -11,6 +12,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use wayloop_core::ledger::layout;
+use wayloop_core::ledger::load::Loaded;
 use wayloop_core::state::decide::Decision;
 use wayloop_core::state::model::State;
 use wayloop_core::{ErrorReport, Reason};
@@ -935,4 +937,157 @@ fn a_genesis_the_verifier_refuses_is_a_failure_of_the_engine_and_writes_nothing(
     let envelope = wayloop_core::not_applied(&accepted, report);
     assert_eq!(envelope.exit_code().code(), 5);
     assert_eq!(ledger_files(&memory).len(), 0);
+}
+
+// SPEC-0002 T10, the replay clauses that need no projection (SPEC-0002 AC46 and the replay clause
+// of AC47; SPEC-0003 R3 on the state): a full replay is `load`, the fold of `apply` over the
+// verified events from the genesis event, and takes no engine.
+
+/// One write of the sequences of the replay test: what is done to the ledger before the writer
+/// writes, and what it writes.
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    /// A new command.
+    End,
+    /// A renewal of a lease, never a retry (R52).
+    Renewal,
+    /// The command 1 again: a retry answered from its events, nothing appended (R52).
+    Retry,
+    /// A torn line left at the end of the segment, which the writer repairs first (R20).
+    Torn,
+    /// A second writer, another process, appends a command first (R18).
+    Other,
+}
+
+const STEPS: [Step; 5] = [
+    Step::End,
+    Step::Renewal,
+    Step::Retry,
+    Step::Torn,
+    Step::Other,
+];
+
+/// The state, the last `seq` and the revision of `loaded`.
+fn summary(loaded: &Loaded<'_>) -> (State, Seq, Sha256) {
+    let last = loaded.chain().last().unwrap();
+    (loaded.state().clone(), last.seq, last.hash.clone())
+}
+
+/// The state, the last `seq` and the revision of a full replay of the ledger in `memory`, read by
+/// a reader that starts from the genesis event.
+fn replayed(memory: &Memory) -> (State, Seq, Sha256) {
+    summary(load(memory, schemas()).unwrap().loaded())
+}
+
+/// The state, the last `seq` and the revision the writer `w` folded as it appended.
+fn folded(w: &Writer<'static, Memory>) -> (State, Seq, Sha256) {
+    summary(w.loader().loaded())
+}
+
+#[test]
+fn spec_0002_ac47_a_full_replay_equals_the_state_the_writer_folded_after_every_write() {
+    // Every ordered pair of writes over the five kinds of write, on the valid ledger: after each
+    // write, the state, the last `seq` and the revision of a full replay equal those the writer
+    // folded incrementally (SPEC-0002 R1, R2; SPEC-0003 R3 on the state).
+    const LENGTH: u32 = 2;
+    let count = STEPS.len().pow(LENGTH);
+    for code in 0..count {
+        let memory = valid();
+        let mut w = writer(&memory);
+        let mut other = writer(&memory);
+        // The command 1, which every `Retry` sends again.
+        w.write(&ts(NOW), &end(1, None)).unwrap();
+        let mut next: u8 = 1;
+        let mut rest = code;
+        for position in 0..LENGTH {
+            let step = STEPS[rest % STEPS.len()];
+            rest /= STEPS.len();
+            next += 1;
+            let engine = match step {
+                Step::End => end(next, None),
+                Step::Renewal => renewal(next),
+                Step::Retry => end(1, None),
+                Step::Torn => {
+                    let mut bytes = memory.file(SEGMENT).unwrap();
+                    bytes.extend_from_slice(b"{\"seq\": ");
+                    memory.put(SEGMENT, &bytes);
+                    end(next, None)
+                }
+                Step::Other => {
+                    other.write(&ts(NOW), &end(next, None)).unwrap();
+                    assert_eq!(replayed(&memory), folded(&other), "{code} {position} other");
+                    next += 1;
+                    end(next, None)
+                }
+            };
+            let written = w.write(&ts(NOW), &engine).unwrap();
+            // Each kind of write does what it stands for, so the sequences cover them all.
+            match step {
+                Step::Retry => {
+                    assert!(
+                        matches!(written.outcome, Outcome::Retried(_)),
+                        "{written:?}"
+                    );
+                }
+                Step::Torn => assert_eq!(written.warnings.len(), 1, "{written:?}"),
+                Step::End | Step::Renewal | Step::Other => {
+                    assert!(
+                        matches!(written.outcome, Outcome::Appended(_)),
+                        "{written:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                replayed(&memory),
+                folded(&w),
+                "sequence {code}, write {position}: {step:?}"
+            );
+        }
+    }
+    // A full replay is `load`, whose only inputs are the storage and the schemas of the events: it
+    // takes no `Engine`, so it cannot call `decide` (SPEC-0002 R2).
+}
+
+/// The draft of a `limits_set` of the valid ledger caused by the command of `n`, whose limit of
+/// turns per issue is `turns`.
+fn limits_set(n: u8, turns: u64) -> Fake {
+    let mut draft = object(events(&valid()).remove(1));
+    assert_eq!(draft["kind"], "limits_set");
+    for name in ["seq", "prev_hash", "hash", "recorded_at"] {
+        draft.remove(name);
+    }
+    draft.insert("input_hash".to_owned(), json!(hash(n).as_str()));
+    draft["payload"]["limits"]["turns_per_issue"] = json!(turns);
+    Fake {
+        events: vec![draft],
+        ..Fake::default()
+    }
+}
+
+#[test]
+fn spec_0002_ac46_a_replay_applies_the_latest_limits_set_and_never_the_configuration_file() {
+    // The ledger records 20 turns, then 30, then 20 again; the configuration file of the project
+    // was changed to 30 after the last one. A full replay applies 20 (SPEC-0002 R7).
+    let project = TempProject::new(
+        "replay-limits",
+        &[("wayloop.toml", b"[limits]\nturns_per_issue = 30\n")],
+    );
+    let root = project.root().join(layout::ROOT);
+    let files = Files::new(&root);
+    files.create(SEGMENT).unwrap();
+    files.append(SEGMENT, &VALID).unwrap();
+    let mut w = Writer::new(Files::new(&root), schemas(), Options::default());
+    // After each `limits_set`, a full replay applies that one: a fold that kept the first, or
+    // any earlier one, fails at the first or the second write.
+    for (n, turns) in [(1, 30), (2, 20)] {
+        let written = w.write(&ts(NOW), &limits_set(n, turns)).unwrap();
+        assert!(
+            matches!(written.outcome, Outcome::Appended(_)),
+            "{written:?}"
+        );
+        let loader = load(&Files::new(&root), schemas()).unwrap();
+        let settings = loader.loaded().state().settings.as_ref().unwrap();
+        assert_eq!(settings.limits.turns_per_issue.get().get(), turns);
+        assert_eq!(loader.loaded().state(), w.loader().loaded().state());
+    }
 }
