@@ -2327,11 +2327,13 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // machine slower that day (the search of the explorer, whose states are unchanged, went
         // from 112.8 to 151.6 seconds), on 2026-12-24; with no merge gate at `merge` after a
         // withdrawal, which no approval reaches, and the merge gate cleared by the rejection of
-        // I19 (review of #515; 76 worlds and 926 inputs fewer): 98.3 seconds, on 2026-12-24.
+        // I19 (review of #515; 76 worlds and 926 inputs fewer): 98.3 seconds, on 2026-12-24; with
+        // the merge gate cleared by every move out of `merge` (Q8 (a) of #515; 60 worlds fewer,
+        // the same inputs): 165 seconds alone on a loaded machine of two cores, on 2026-12-25.
         (
             32,
-            181_008,
-            181_008,
+            180_948,
+            180_948,
             1_984_418,
             245_382,
             8_848,

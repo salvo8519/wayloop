@@ -683,6 +683,10 @@ impl Cycle for Issue {
 
     cycle_fields!();
 
+    fn clear_merge_gate(&mut self) {
+        self.merge_gate = MergeGate::None;
+    }
+
     fn recorded_head(&self) -> Option<Head> {
         self.pull_request.as_ref().map(|pr| pr.head)
     }

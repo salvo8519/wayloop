@@ -967,19 +967,7 @@ fn attempt_failed(issue: &mut Issue, failed: &AttemptFailed) {
     }
     let build = IssueState::Step(IssueStep::Build);
     if failed.source != FailureSource::LeaseExpired && issue.state() >= build {
-        merge_gate_cleared(issue);
         move_to(issue, build);
-    }
-}
-
-/// The effect `merge_gate_cleared` of a return from `merge`, by `attempt_failed` (I19 and I20,
-/// to `build`) and by the observed head (I22 to `pull_request`, I39 to `verify`): a gate passed for
-/// one head and one run no longer holds once the issue leaves `merge`. A pending or an approved
-/// gate is also withdrawn by its `gate_withdrawn`; a waived gate has nothing to withdraw, so the
-/// return alone clears it ((p) of T7a, decided by the maintainer on 2026-12-23).
-fn merge_gate_cleared(issue: &mut Issue) {
-    if issue.state() == IssueState::Step(IssueStep::Merge) {
-        issue.merge_gate = MergeGate::None;
     }
 }
 
@@ -1038,8 +1026,7 @@ fn pull_request_opened(issue: &mut Issue, opened: &PullRequestOpened) {
 /// head recorded as the field `seen_checks` says and `head_pending` cleared when it is a new
 /// head; at `review`, `pull_request` or `merge`, a head other than `verified_head` returns the
 /// issue to `verify` (I39, I43); at `merge`, a new head at `verified_head` returns it to
-/// `pull_request` with its merge gate cleared (I22), also under a waived gate, which no
-/// `gate_withdrawn` names ((p) of T7a, decided by the maintainer on 2026-12-23).
+/// `pull_request` (I22); leaving `merge` clears its merge gate (`Cycle::enter`).
 fn moved_head(issue: &mut Issue, sha: &CommitSha) {
     let head = issue.head_of(sha);
     if issue.recorded_head() == Some(head) {
@@ -1050,15 +1037,13 @@ fn moved_head(issue: &mut Issue, sha: &CommitSha) {
         pr.head_pending = false;
     }
     if !returns_to_verify(issue, head) && issue.state() == IssueState::Step(IssueStep::Merge) {
-        merge_gate_cleared(issue);
         move_to(issue, IssueState::Step(IssueStep::PullRequest));
     }
 }
 
 /// The one rule of the return to `verify` (I39, I43, the shared move of I39): the open dispatch
-/// cancelled and kept (R75), `verified_head` cleared, no attempt counted; and from `merge`, the
-/// merge gate cleared ([`merge_gate_cleared`]), since a gate passed for one head no longer holds
-/// for another (decided by the orchestrator on 2026-12-24).
+/// cancelled and kept (R75), `verified_head` cleared, no attempt counted; from `merge`, the
+/// merge gate is cleared by the move (`Cycle::enter`).
 fn back_to_verify(issue: &mut Issue) {
     removal_effects(
         issue,
@@ -1068,7 +1053,6 @@ fn back_to_verify(issue: &mut Issue) {
         },
         None,
     );
-    merge_gate_cleared(issue);
     issue.verified_head = None;
     move_to(issue, IssueState::Step(IssueStep::Verify));
 }

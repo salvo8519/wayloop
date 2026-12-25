@@ -513,10 +513,10 @@ pub enum Effect {
     MergeGateOpened,
     /// The merge gate waived (I17), which no `gate_withdrawn` names ((p) of T7a).
     MergeGateWaived,
-    /// The merge gate cleared by a return from `merge` (I20, I22, I39): a pending or an approved
-    /// gate after its `gate_withdrawn`, a waived gate with no event ((p) of T7a, decided by the
-    /// maintainer on 2026-12-23); and by the close of the pull request (I25), a pending or an
-    /// approved gate only, a waived gate being cleared by the return from `merge` that follows.
+    /// The merge gate cleared at `merge` by the close of the pull request (I25), a pending or an
+    /// approved gate only. Every move out of `merge` clears the merge gate by the one rule of
+    /// `Cycle::enter`, not by an effect of its row (Q8 (a) of #515, decided by the orchestrator on
+    /// 2026-12-24).
     MergeGateCleared,
     /// The pull request recorded.
     PullRequestRecorded,
@@ -1853,7 +1853,7 @@ pub const TRANSITIONS: &[Transition] = &[
         ],
         guards: &[Guard::Check(G::ActorIsApprover)],
         to: &[to(IssueStep::Build)],
-        effects: &[Effect::AttemptPlusOne, Effect::MergeGateCleared],
+        effects: &[Effect::AttemptPlusOne],
         records: &[
             Record::ForInput(
                 InputKind::Input(In::PullRequestReviewSubmitted),
@@ -1884,7 +1884,6 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::HeadPending,
             Effect::FailuresReset,
             Effect::FailuresCounted,
-            Effect::MergeGateCleared,
         ],
         records: &[
             ev!(PullRequestChecksCompleted),
@@ -1914,12 +1913,6 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::Is(Sel::PullRequestRecorded),
         ],
         to: &[to(IssueStep::PullRequest)],
-        // The effects of a new head (`RECORDS_A_NEW_HEAD`), with the return from `merge`.
-        effects: &[
-            Effect::HeadRecorded,
-            Effect::HeadPendingCleared,
-            Effect::MergeGateCleared,
-        ],
         records: &[
             ev!(PullRequestSynchronized),
             Record::If(MERGE_GATE_TO_WITHDRAW, WITHDRAWN),
@@ -2271,7 +2264,6 @@ pub const TRANSITIONS: &[Transition] = &[
             Effect::HeadRecorded,
             Effect::DispatchCancelled,
             Effect::VerifiedHeadCleared,
-            Effect::MergeGateCleared,
             Effect::ForInput(
                 InputKind::Input(In::PullRequestOpened),
                 &[

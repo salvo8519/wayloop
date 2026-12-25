@@ -98,6 +98,8 @@ pub trait Cycle {
     fn no_unit_acknowledged(&mut self) -> &mut bool;
     /// `pull_request_pass_completed`.
     fn pass_completed(&mut self) -> &mut bool;
+    /// Clears the merge gate, opened, approved or waived, in the form the issue holds it.
+    fn clear_merge_gate(&mut self);
     /// Whether the issue holds a hold.
     fn held(&self) -> bool;
     /// The checklist, in the order of the identifiers of its items.
@@ -116,9 +118,16 @@ pub trait Cycle {
     /// `pending_checks`.
     fn pending_checks(&mut self) -> &mut BTreeMap<Head, Self::Checks>;
 
-    /// Moves the issue into `state`; leaving `review` clears `no_unit_acknowledged` (section
-    /// Machines and state, field `no_unit_acknowledged`).
+    /// Moves the issue into `state`; leaving `merge` clears the merge gate, since a gate passed
+    /// for one head and one run no longer holds once the issue leaves `merge`, a waived gate
+    /// included, which no `gate_withdrawn` names (section Machines and state, field `merge_gate`;
+    /// Q8 (a) of #515, decided by the orchestrator on 2026-12-24); leaving `review` clears
+    /// `no_unit_acknowledged` (field `no_unit_acknowledged`).
     fn enter(&mut self, state: IssueState) {
+        let merge = IssueState::Step(IssueStep::Merge);
+        if self.state() == merge && state != merge {
+            self.clear_merge_gate();
+        }
         self.set_state(state);
         if state != IssueState::Step(IssueStep::Review) {
             *self.no_unit_acknowledged() = false;
@@ -269,6 +278,12 @@ impl Cycle for IssueView {
 
     cycle_fields!();
 
+    fn clear_merge_gate(&mut self) {
+        self.merge_gate_opened = false;
+        self.merge_gate_passed = false;
+        self.merge_gate_waived = false;
+    }
+
     fn recorded_head(&self) -> Option<Head> {
         IssueView::recorded_head(self)
     }
@@ -335,5 +350,74 @@ impl IssueView {
                 .as_ref()
                 .is_some_and(|pr| !pr.head_pending)
             && ConditionId::MovedAfterVerify.holds(self, &InputView::new(InputName::PlanObserved))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cycle;
+    use crate::state::model::{Issue, MergeGate};
+    use crate::state::view::IssueView;
+    use wayloop_schemas::IssueStep;
+    use wayloop_schemas::state::IssueState;
+
+    const MERGE: IssueState = IssueState::Step(IssueStep::Merge);
+
+    /// Every state but `merge` that an issue at `merge` can leave for.
+    const OUT_OF_MERGE: [IssueState; 4] = [
+        IssueState::Step(IssueStep::Build),
+        IssueState::Step(IssueStep::Verify),
+        IssueState::Step(IssueStep::PullRequest),
+        IssueState::Done,
+    ];
+
+    #[test]
+    fn leaving_merge_clears_the_merge_gate_of_the_state() {
+        // One rule for every way out of `merge` (Q8 (a) of #515, decided by the orchestrator on
+        // 2026-12-24): a gate passed for one head and one run no longer holds once the issue
+        // leaves `merge`, a waived gate included, which no `gate_withdrawn` names.
+        for to in OUT_OF_MERGE {
+            let mut issue = Issue::default();
+            issue.enter(MERGE);
+            issue.merge_gate = MergeGate::Waived;
+            issue.enter(to);
+            assert_eq!(issue.merge_gate, MergeGate::None, "{to:?}");
+        }
+        // Staying at `merge` keeps it, as I25 keeps a waived gate.
+        let mut issue = Issue::default();
+        issue.enter(MERGE);
+        issue.merge_gate = MergeGate::Waived;
+        issue.enter(MERGE);
+        assert_eq!(issue.merge_gate, MergeGate::Waived);
+    }
+
+    #[test]
+    fn leaving_merge_clears_the_merge_gate_of_the_view() {
+        // The same rule on the view of the model of the explorer, through the same function.
+        for to in OUT_OF_MERGE {
+            let mut view = IssueView {
+                state: MERGE,
+                merge_gate_opened: true,
+                ..IssueView::default()
+            };
+            view.enter(to);
+            assert!(!view.merge_gate_opened, "{to:?}");
+            let mut view = IssueView {
+                state: MERGE,
+                merge_gate_passed: true,
+                merge_gate_waived: true,
+                ..IssueView::default()
+            };
+            view.enter(to);
+            assert!(!view.merge_gate_passed && !view.merge_gate_waived, "{to:?}");
+        }
+        let mut view = IssueView {
+            state: MERGE,
+            merge_gate_passed: true,
+            merge_gate_waived: true,
+            ..IssueView::default()
+        };
+        view.enter(MERGE);
+        assert!(view.merge_gate_passed && view.merge_gate_waived);
     }
 }
