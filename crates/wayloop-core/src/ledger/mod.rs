@@ -14,6 +14,7 @@
 //!   (R24, section Storage).
 //! - [`load`] folds the verified events into the state as the writer reads them, and drafts the
 //!   repair of a torn tail (R18, R20).
+//! - [`projection`] renders the projection `state.yaml` as YAML text (R25, section Storage).
 //! - [`retry`] answers a command already recorded (R52).
 //! - [`clock`] decides the time an event is recorded at from the time given to the writer (R27).
 //!
@@ -41,6 +42,7 @@ pub mod clock;
 pub mod encode;
 pub mod layout;
 pub mod load;
+pub mod projection;
 pub mod retry;
 pub mod verify;
 

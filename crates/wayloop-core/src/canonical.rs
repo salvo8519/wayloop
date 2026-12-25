@@ -98,6 +98,13 @@ fn write_canonical(value: &Value, skip_null_members: bool) -> String {
 
 /// Writes `text` as a JSON string, escaped as `JSON.stringify` escapes it (RFC 8785, 3.2.2.2).
 fn write_string(out: &mut String, text: &str) {
+    write_escaped(out, text, |_| false);
+}
+
+/// Writes `text` as [`write_string`] does, and also writes as `\uxxxx` every character for which
+/// `also` holds: the one escaping of a string, which the projection of the ledger extends with
+/// the characters a YAML file cannot hold (SPEC-0003 section Storage).
+pub(crate) fn write_escaped(out: &mut String, text: &str, also: impl Fn(char) -> bool) {
     out.push('"');
     for c in text.chars() {
         match c {
@@ -108,7 +115,7 @@ fn write_string(out: &mut String, text: &str) {
             '\n' => out.push_str("\\n"),
             '\u{c}' => out.push_str("\\f"),
             '\r' => out.push_str("\\r"),
-            '\u{0}'..='\u{1f}' => {
+            _ if c <= '\u{1f}' || also(c) => {
                 // Writing to a String cannot fail.
                 let _ = write!(out, "\\u{:04x}", u32::from(c));
             }
@@ -119,7 +126,7 @@ fn write_string(out: &mut String, text: &str) {
 }
 
 /// Writes `number` as the IEEE 754 double it denotes, in the ECMAScript form.
-fn write_number(out: &mut String, number: &Number) {
+pub(crate) fn write_number(out: &mut String, number: &Number) {
     match number.as_f64() {
         Some(double) => write_double(out, double),
         // Without the `arbitrary_precision` feature of serde_json, which no crate of the

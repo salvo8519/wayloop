@@ -1,0 +1,105 @@
+//! The cases of the rendering of the projection (SPEC-0003 section Storage; task T10b-1). Each
+//! expected text is written by hand from the rule of section Storage, never produced by the code
+//! under test.
+
+use serde_json::{Map, Value, json};
+
+use super::render;
+
+fn object(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(members) => members,
+        other => panic!("not an object: {other}"),
+    }
+}
+
+#[test]
+fn every_scalar_is_quoted_null_is_null_and_empty_collections_are_flow() {
+    let document = object(json!({
+        "revision": "ab", "seq": 24,
+        "state": {"b": [], "a": {}, "c": null, "d": true, "e": false, "n": -3}
+    }));
+    let expected = "\
+\"revision\": \"ab\"
+\"seq\": \"24\"
+\"state\":
+  \"a\": {}
+  \"b\": []
+  \"c\": null
+  \"d\": \"true\"
+  \"e\": \"false\"
+  \"n\": \"-3\"
+";
+    assert_eq!(render(&document), expected);
+}
+
+#[test]
+fn nested_collections_are_indented_by_two_spaces_and_start_on_the_dash() {
+    let document = object(json!({
+        "f": {"g": [{"j": [], "h": "i"}, ["k", "l"], [], {}, null, [{"m": "n"}]]},
+        "e": [1, "x"]
+    }));
+    let expected = "\
+\"e\":
+  - \"1\"
+  - \"x\"
+\"f\":
+  \"g\":
+    - \"h\": \"i\"
+      \"j\": []
+    - - \"k\"
+      - \"l\"
+    - []
+    - {}
+    - null
+    - - \"m\": \"n\"
+";
+    assert_eq!(render(&document), expected);
+}
+
+#[test]
+fn the_three_members_of_the_projection_come_in_their_fixed_order() {
+    // SPEC-0003 R25 fixes `revision`, `seq`, `state`; it is also the code point order of the
+    // three keys, so the one rule of the order gives it.
+    let document = object(json!({"state": {}, "seq": 0, "revision": "r"}));
+    assert_eq!(
+        render(&document),
+        "\"revision\": \"r\"\n\"seq\": \"0\"\n\"state\": {}\n"
+    );
+}
+
+#[test]
+fn keys_are_in_code_point_order() {
+    // U+FF61 sorts before U+1F600 by UTF-16 code units (0xFF61 against 0xD83D), after it by
+    // code point: the rule decided on 2026-12-25 is code point order (question 7 of T10).
+    let document = object(json!({"\u{1F600}": "1", "\u{FF61}": "2", "Z": "3", "a": "4"}));
+    assert_eq!(
+        render(&document),
+        "\"Z\": \"3\"\n\"a\": \"4\"\n\"\u{FF61}\": \"2\"\n\"\u{1F600}\": \"1\"\n"
+    );
+}
+
+#[test]
+fn strings_use_the_escapes_of_canonical_json_and_escape_what_yaml_cannot_hold() {
+    let text = "q\"b\\n\nt\tc\u{1}d\u{7f}\u{80}\u{85}\u{9f}\u{a0}\u{2028}\u{2029}\u{feff}\u{fffe}\u{ffff}\u{e9}";
+    let document = object(json!({ "s": text, "k\n": "v" }));
+    let expected = "\
+\"k\\n\": \"v\"
+\"s\": \"q\\\"b\\\\n\\nt\\tc\\u0001d\\u007f\\u0080\\u0085\\u009f\u{a0}\\u2028\\u2029\\ufeff\\ufffe\\uffff\u{e9}\"
+";
+    assert_eq!(render(&document), expected);
+}
+
+#[test]
+fn numbers_are_written_as_canonical_json_writes_them_in_quotes() {
+    let document = object(json!({"a": 1.5, "b": 1e21, "c": 0}));
+    assert_eq!(
+        render(&document),
+        "\"a\": \"1.5\"\n\"b\": \"1e+21\"\n\"c\": \"0\"\n"
+    );
+}
+
+#[test]
+fn an_empty_document_is_an_empty_mapping() {
+    assert_eq!(render(&Map::new()), "{}\n");
+}
