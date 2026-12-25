@@ -11,8 +11,9 @@ refused with a precise reason.
     This page describes the artifact model of
     [SPEC-0001](https://github.com/salvo8519/wayloop/blob/main/specs/0001-artifact-model/spec.md).
     Today [`wayloop validate`](../reference/validate.md) checks every type of the model, and
-    this repository runs it in CI on its own artifacts. The engine does not yet allocate
-    identifiers, record approvals or create the folders of a project: authors write identifiers
+    this repository runs it in CI on its own artifacts.
+    [`wayloop init`](../reference/init.md) creates the folders of the artifacts of a project.
+    The engine does not yet allocate identifiers or record approvals: authors write identifiers
     and statuses themselves. What comes next is in the [roadmap](../project/roadmap.md).
 
 ## The kinds of artifacts and how they link

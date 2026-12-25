@@ -5,9 +5,12 @@ gates; at a gate it stops, asks, and waits for a person.
 
 !!! note "Status"
     This page describes the design of the gates. In the core, `merge` is the approval step of
-    the issue cycle. In this repository the gates are applied by hand: agents ask questions with
-    the label `needs-decision`, and the maintainer approves the roadmap, the specifications and
-    the merges of engine changes. What comes next is in the [roadmap](../project/roadmap.md).
+    the issue cycle; the autonomy profiles are one table, from which the engine computes the
+    gates that stay with a person; and a merge approval is withdrawn when a required check
+    fails, new code is pushed or the pull request is closed. No command runs the gates yet. In
+    this repository the gates are applied by hand: agents ask questions with the label
+    `needs-decision`, and the maintainer approves the roadmap, the specifications and the
+    merges of engine changes. What comes next is in the [roadmap](../project/roadmap.md).
 
 ## Approval states
 

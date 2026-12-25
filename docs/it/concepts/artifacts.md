@@ -1,6 +1,6 @@
 ---
 source: concepts/artifacts.md
-source_hash: 1965a2d6508d
+source_hash: 14ea11613241
 ---
 # Artefatti
 
@@ -15,9 +15,10 @@ formattazione, e l'output di un agente viene accettato o rifiutato con un motivo
     Questa pagina descrive il modello degli artefatti della
     [SPEC-0001](https://github.com/salvo8519/wayloop/blob/main/specs/0001-artifact-model/spec.md).
     Oggi [`wayloop validate`](../reference/validate.md) controlla ogni tipo del modello, e
-    questo repository lo esegue in CI sui propri artefatti. Il motore non assegna ancora gli
-    identificativi, non registra le approvazioni e non crea le cartelle di un progetto: gli
-    autori scrivono da sé identificativi e stati. Ciò che viene dopo è nella
+    questo repository lo esegue in CI sui propri artefatti.
+    [`wayloop init`](../reference/init.md) crea le cartelle degli artefatti di un progetto.
+    Il motore non assegna ancora gli identificativi e non registra le approvazioni: gli autori
+    scrivono da sé identificativi e stati. Ciò che viene dopo è nella
     [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 ## I tipi di artefatto e come si collegano

@@ -3,7 +3,7 @@ hide:
 - navigation
 - toc
 source: index.md
-source_hash: ebd2e966175d
+source_hash: 86de4dee5118
 ---
 <div class="wl-hero" markdown>
 
@@ -15,9 +15,10 @@ source_hash: ebd2e966175d
 
 <p class="wl-promise">Dall'idea al codice unito, dentro le tue issue, con l'autonomia che scegli tu.</p>
 
-Wayloop porta avanti un progetto software con gli agenti di programmazione, dalla prima idea
-fino alla pull request unita. Le specifiche fissano l'intento, un loop deterministico fa
-avanzare il lavoro, il piano vive nel tuo issue tracker e le persone decidono ai gate che il progetto mantiene.
+I tuoi agenti scrivono il codice. Wayloop rende il lavoro intorno al codice un processo
+affidabile: un motore decide se il lavoro di un agente è accettato, quale passo viene dopo e
+quando deve decidere una persona, e registra ogni decisione. Il piano vive nel tuo issue
+tracker.
 
 [Come funziona il loop](concepts/the-loop.md){ .md-button .md-button--primary }
 [Architettura](concepts/architecture.md){ .md-button }
@@ -25,22 +26,53 @@ avanzare il lavoro, il piano vive nel tuo issue tracker e le persone decidono ai
 </div>
 
 !!! note "Stato"
-    Pre-alpha. Non c'è ancora una release. Le pagine dei concetti descrivono il progetto e
-    dicono, ciascuna, che cosa ne esiste oggi. Ciò che viene dopo è nella
+    Pre-alpha, nessuna release ancora. Oggi puoi compilare Wayloop dai sorgenti, preparare un
+    progetto con `wayloop init`, controllare brief, specifiche e roadmap con
+    `wayloop validate`, e vedere la configurazione in vigore con `wayloop config show`
+    ([riferimento](reference/index.md)). Le pagine dei concetti descrivono il progetto e
+    dicono, ciascuna, che cosa ne esiste oggi. L'ordine dei lavori è nella
     [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+
+## Un'issue, dall'inizio al merge
+
+1. Il motore assegna l'issue a un solo agente, in una copia isolata del codice.
+2. Quando l'agente dice che il lavoro è finito, decidono i controlli e la checklist
+   dell'issue.
+3. Un fallimento torna all'agente con una nota precisa; se lo stesso fallimento si ripete, si
+   chiede a una persona se riprovare o fermarsi.
+4. Un agente diverso rivede il lavoro; un punto contestato si rifà da solo.
+5. Il codice caricato fuori dal loop rimanda il lavoro alla verifica.
+6. Le modifiche sensibili attendono l'approvazione di una persona, che decade se il codice
+   cambia.
+7. Ogni decisione è registrata in un ledger (registro degli eventi) a cui si può solo
+   aggiungere.
+
+Questo ciclo è il progetto in costruzione. Il motore applica già circa la metà delle sue regole
+nel codice, coperte da test; nessun agente lo percorre ancora. La prima esecuzione completa di
+un'issue è la milestone a cui punta il lavoro adesso.
+
+## Perché non bastano agenti con skill o un loop agentico
+
+Fanno lavorare bene un singolo agente, ma è l'agente stesso a decidere se ha seguito il metodo,
+e le regole scritte come istruzioni possono essere saltate o dimenticate. Wayloop sposta le
+regole in un motore e usa gli agenti e le skill che scegli tu: dentro un task l'agente decide
+come fare il lavoro; tra un task e l'altro decide il motore. Coordinare molti agenti attraverso
+il motore (un agente per issue, corsie, ruoli separati, passaggi di mano, budget) è la
+direzione del progetto, non una funzione già disponibile.
 
 <div class="grid cards wl-features" markdown>
 
--   __Il motore decide__
+-   __Il lavoro si accetta sulle prove__
 
     ---
 
-    Una macchina a stati scritta in Rust sceglie ogni passo e lo verifica con controlli
-    deterministici. Un modello non dichiara mai finito il proprio lavoro.
+    Il "finito" di un agente è verificato da controlli deterministici, mai accettato sulla
+    parola. Una macchina a stati scritta in Rust sceglie ogni passo, così la stessa situazione
+    porta sempre allo stesso passo successivo.
 
     [Architettura](concepts/architecture.md)
 
--   __Il tracker è la base dati__
+-   __Il piano resta nel tuo tracker__
 
     ---
 
@@ -49,26 +81,25 @@ avanzare il lavoro, il piano vive nel tuo issue tracker e le persone decidono ai
 
     [Lo stato nel tracker](concepts/state-in-the-tracker.md)
 
--   __Autonomia configurabile__
+-   __Scegli tu dove decidono le persone__
 
     ---
 
-    Il loop procede da solo dove il profilo di autonomia del progetto lo consente, verificato
-    da controlli e revisioni indipendenti, e si ferma ai gate che il profilo mantiene, con una
-    domanda in formato fisso sull'issue.
+    Un profilo di autonomia stabilisce quali gate restano a una persona e quali il loop supera
+    da solo, con ogni rinuncia registrata. Le domande arrivano sull'issue in un formato fisso.
 
     [Gate](concepts/gates.md)
 
--   __Un ledger deterministico__
+-   __Ogni decisione si può verificare__
 
     ---
 
-    Eventi in sola aggiunta, concatenati da hash. Lo stato è una funzione del ledger, e ogni
-    sessione passa la mano con un riassunto validato.
+    Gli eventi si aggiungono a un ledger concatenato da hash, così una registrazione modificata a
+    posteriori viene rilevata, e lo stato si può ricostruire a partire dal ledger.
 
     [Ledger](concepts/ledger.md)
 
--   __Progetti nuovi ed esistenti__
+-   __Il codice esistente si capisce prima__
 
     ---
 
@@ -77,12 +108,12 @@ avanzare il lavoro, il piano vive nel tuo issue tracker e le persone decidono ai
 
     [Rilievo dei progetti esistenti](concepts/brownfield-survey.md)
 
--   __I token sono un budget__
+-   __Il costo è un budget, non una sorpresa__
 
     ---
 
-    Ogni fase ha un budget e il ledger misura il costo di ogni issue, così il costo del loop è
-    noto, non stimato.
+    Ogni fase ha un budget di token, e il ledger misura il costo di ogni issue, così il costo del
+    loop è noto, non stimato.
 
     [Il loop](concepts/the-loop.md)
 

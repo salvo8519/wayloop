@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: f51ed139be59
+source_hash: 9c28475ca483
 ---
 # Architettura
 
@@ -13,9 +13,9 @@ nell'[ADR 0001](https://salvo8519.github.io/wayloop/project/adr/0001-rust-engine
 | Componente | Percorso | Cosa fa oggi |
 | --- | --- | --- |
 | Schemi | `crates/wayloop-schemas` | Libreria Rust senza I/O, sede dei tipi dei contratti che rispecchiano gli schemi JSON: il report degli errori ([sotto](#gli-errori-sono-valori)), l'envelope con i suoi codici di uscita ([sotto](#lenvelope)), il brief e l'input e i dati di `validate`, l'intestazione degli eventi del ledger con il payload di ogni tipo che il motore registra, e il risultato del passo `pull_request`, con un tipo per ogni forma di valore (identificativi, percorsi del progetto, tag di lingua, numeri da 1, commit). Ognuno deriva il proprio JSON Schema dentro il sottoinsieme del core ([sotto](#schemi-derivati-dai-tipi-dei-contratti)). |
-| Core | `crates/wayloop-core` | Libreria Rust senza I/O. Fissa il vocabolario del ciclo di un'issue: i nove passi in ordine, i loro identificativi stabili e quale passo è uno stato di approvazione. Riesporta l'errore di ogni rifiuto e l'envelope, e calcola l'hash di un input dal suo JSON canonico ([sotto](#lenvelope)). Legge gli schemi JSON dei contratti con un proprio interprete ([sotto](#linterprete-degli-schemi)). Il suo punto di ingresso esegue il comando `validate`, che controlla i brief rispetto al loro schema ([riferimento](../reference/validate.md)). Contiene come dati la tabella delle transizioni del ciclo di un'issue, e riduce gli eventi del ledger nello stato del motore con `apply` ([sotto](#lo-stato-e-apply)). |
-| Runtime | `crates/wayloop-runtime` | Libreria Rust che esegue il lavoro deciso dal core ([sotto](#core-sincrono-runtime-asincrono)). Oggi legge gli artefatti salvati di un progetto nell'input canonico di `validate` ([sotto](#lettura-degli-artefatti-salvati)), legge i file di configurazione, analizzando il TOML con il parser del progetto toml-rs, e le variabili `WAYLOOP_` nei livelli della configurazione ([riferimento](../reference/configuration.md)), e scrive il ledger attraverso un solo scrittore con lock dietro un'interfaccia di storage ([sotto](#lo-scrittore-del-ledger)). |
-| Riga di comando | `crates/wayloop-cli` | Il binario `wayloop`, solo un adattatore: legge gli argomenti, chiama il core e stampa JSON. Comandi: `version` e `steps` ([riferimento](../reference/index.md)), `config show` ([riferimento](../reference/config-show.md)), e `validate`, che legge gli artefatti del progetto con il runtime, oppure un input canonico in JSON, e stampa l'envelope del punto di ingresso ([riferimento](../reference/validate.md)). |
+| Core | `crates/wayloop-core` | Libreria Rust senza I/O. Fissa il vocabolario del ciclo di un'issue: i nove passi in ordine, i loro identificativi stabili e quale passo è uno stato di approvazione. Riesporta l'errore di ogni rifiuto e l'envelope, e calcola l'hash di un input dal suo JSON canonico ([sotto](#lenvelope)). Legge gli schemi JSON dei contratti con un proprio interprete ([sotto](#linterprete-degli-schemi)). Il suo punto di ingresso esegue ogni comando del registro: `validate`, che controlla gli artefatti e gli input di un progetto rispetto ai loro schemi ([riferimento](../reference/validate.md)), `init` ([riferimento](../reference/init.md)), `config show` ([riferimento](../reference/config-show.md)), `version` e `steps`. Controlla la configurazione in un solo passaggio. Contiene come dati la tabella delle transizioni del ciclo di un'issue, e riduce gli eventi del ledger nello stato del motore con `apply` ([sotto](#lo-stato-e-apply)). |
+| Runtime | `crates/wayloop-runtime` | Libreria Rust che esegue il lavoro deciso dal core ([sotto](#core-sincrono-runtime-asincrono)). Oggi legge gli artefatti salvati di un progetto nell'input canonico di `validate` ([sotto](#lettura-degli-artefatti-salvati)), legge i file di configurazione, analizzando il TOML con il parser del progetto toml-rs, e le variabili `WAYLOOP_` nei livelli della configurazione ([riferimento](../reference/configuration.md)), scrive il ledger attraverso un solo scrittore con lock dietro un'interfaccia di storage ([sotto](#lo-scrittore-del-ledger)), e rileva che cosa esiste della struttura di un progetto e del suo ledger e applica il piano di `wayloop init` deciso dal core ([riferimento](../reference/init.md)). |
+| Riga di comando | `crates/wayloop-cli` | Il binario `wayloop`, solo un adattatore: legge gli argomenti, chiama il core e stampa JSON. Comandi: `version` e `steps` ([riferimento](../reference/index.md)), `config show` ([riferimento](../reference/config-show.md)), `init` ([riferimento](../reference/init.md)), e `validate`, che legge gli artefatti del progetto con il runtime, oppure un input canonico in JSON, e stampa l'envelope del punto di ingresso ([riferimento](../reference/validate.md)). |
 | Generatore degli schemi | `crates/wayloop-schemagen` | Uno strumento del repository, non pubblicato: stampa gli snapshot dei contratti, che `uv run just generate` scrive in `schemas/` ([sotto](#snapshot-dei-contratti)). |
 | Contenuti per agenti | `.agents/` | Ruoli e skill nel formato aperto Agent Skills, con mirror generati per Claude Code. Servono a costruire Wayloop stesso. |
 | Processo | `roadmap/`, `specs/`, `sprints/`, `scripts/` | Il piano come codice, sincronizzato con le issue di GitHub; specifiche con requisiti numerati; corsie degli sprint con percorsi disgiunti; i controlli eseguiti dalla CI. |
@@ -199,10 +199,14 @@ Non codifica alcuna transizione propria:
   la issue (R23).
 - **La colonna Recorded, in ordine.** Gli eventi della riga sono costruiti nell'ordine della
   tabella, ciascuno completato a partire dall'ultimo evento e applicato prima di costruire il
-  successivo, così che un evento possa nominare l'hash di quello precedente. Oggi sono decisi i
-  claim, i dispatch (le lenti di `review` seguono il livello di rischio), le osservazioni
-  duplicate, la domanda di un task senza unità di copertura, il risultato di `claim` e i retry di
-  uno step (righe da I0 a I5, I28, I29 e I46); le altre righe seguono.
+  successivo, così che un evento possa nominare l'hash di quello precedente. Oggi `decide`
+  costruisce 30 delle 55 righe del ciclo di un'issue, elencate una sola volta in `BUILT`: tra
+  queste i claim, i dispatch (le lenti di `review` seguono il livello di rischio), le
+  osservazioni duplicate, i risultati degli step e i loro retry con i limiti di R27, la domanda
+  di un task senza unità di copertura, la confutazione di una voce prima della revisione, le
+  osservazioni di una pull request e dei suoi controlli, e il ritiro di un'approvazione di merge
+  non più valida. Un input che seleziona un'altra riga è rifiutato con un errore del motore che
+  nomina la riga, mai deciso per supposizione.
 
 `genesis` è la decisione di `wayloop init`: controlla la configurazione in un solo passaggio
 (gli approvatori, i limiti e i budget rispetto a un'unica tabella di valori predefiniti e

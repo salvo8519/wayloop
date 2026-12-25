@@ -7,7 +7,8 @@ the local machine.
 !!! note "Status"
     This page describes the design recorded in
     [ADR 0002](../project/adr/0002-tracker-as-database.md). The engine has no tracker adapter
-    today. This repository applies the design by hand: the plan is `roadmap/roadmap.yaml`,
+    today; the core already decides what the reports of a tracker about a pull request mean,
+    from inputs given to it. This repository applies the design by hand: the plan is `roadmap/roadmap.yaml`,
     and `scripts/roadmap.py sync` copies the state of every issue from GitHub into it. What
     comes next is in the [roadmap](../project/roadmap.md).
 

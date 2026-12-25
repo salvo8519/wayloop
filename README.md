@@ -39,27 +39,124 @@ from idea to merged code, in your issues, with the autonomy you choose.
 
 ---
 
-> Status: pre-alpha, no release yet. The engine is being built in the open: what already
-> runs is in [What works today](#what-works-today), what comes next in the
+> Status: pre-alpha, no release yet. What a user can do today is in
+> [What you can do today](#what-you-can-do-today); the order of the work is in the
 > [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
-## What works today
+## What Wayloop does
 
-The deterministic engine is about 50,000 lines of Rust with more than 800 tests, built from four
-approved specifications.
+Coding agents now write software quickly. What still goes wrong is the work around the code:
+what was asked, whether it was really done, who approves what, and what happened along the way.
 
-- **`wayloop validate`** reads the briefs, specifications and roadmap of a project and checks
-  them against their versioned schemas. Every error names the file, the line, the accepted
-  values and the correction to write, in JSON that an agent can apply without guessing.
-- **The state machine of the issue cycle**: the full table of about 60 transitions, with their
-  guards, named conditions and autonomy profiles, checked line by line against the
-  specification.
-- **The ledger**: append-only lines, hash-chained, with a verifier that detects a broken or
-  foreign chain.
-- **JSON contracts**: `validate` answers in a versioned envelope with stable error codes and
-  exit codes; the other commands move to the same envelope next.
+Wayloop turns that work into a process you can trust. The agents write the code. Wayloop is the
+engine that decides whether their work is accepted, which step comes next and when a person
+must decide. Every decision is recorded. The plan lives in your issue tracker, and you choose
+how much the loop may do without asking.
 
-A misspelt status in a specification:
+## One issue, from start to merge
+
+1. **Assignment.** The engine assigns the issue to one agent, in an isolated copy of the code,
+   so that its work cannot interfere with any other.
+2. **Done is checked, not declared.** When the agent says the work is done, the engine does not
+   take its word: the automated checks and the checklist of the issue decide.
+3. **Failures go back with a precise note.** A failed check returns the work to the agent with
+   what failed and what passed. When the same failure repeats, the engine asks a person whether
+   to retry or stop.
+4. **Independent review.** A different agent reviews the work. When it disputes a point, only
+   that point is redone, not the whole work.
+5. **Changes made outside the loop are checked again.** If someone pushes code to the branch
+   outside the loop, the work goes back to verification.
+6. **Sensitive changes need a person.** They wait for a person's approval, and the approval
+   lapses when the code changes after it.
+7. **Every decision is recorded** in a ledger that is only ever appended to: any later rewrite
+   of it is detected.
+
+This cycle is the design being built. The engine already holds every rule of the cycle as one
+table and applies about half of them in code, under test, among them the retries, the code
+pushed outside the loop and the approvals that lapse. No agent runs through the cycle yet: the
+first complete run of one issue is the milestone the work is aimed at now
+([roadmap](https://salvo8519.github.io/wayloop/project/roadmap/)).
+
+## Why not just agents with skills, or an agentic loop
+
+Agents with skills, spec kits and agentic loops make one agent work well: they give it a
+method and keep it working until a goal is met. But the agent itself decides whether it
+followed the method, and rules written as instructions can be skipped or forgotten.
+
+Wayloop moves the rules into an engine. The agent does the work; the engine decides whether the
+work is accepted, which step comes next and when a person is needed. Wayloop does not replace
+agents or skills: it uses the ones you choose. Inside a task, the agent decides how to do the
+work. Between tasks, the engine decides.
+
+The same engine is the point where many agents coordinate: one agent per issue, lanes of work
+that do not overlap, separate roles for building and reviewing, hand-overs between sessions,
+and token budgets. This is the direction of the design, not a shipped feature.
+
+## What you can do today
+
+- **Prepare a project.** `wayloop init` writes a guide configuration file; once you fill in
+  the approvers, the budgets and the checks, it creates the folders of the plan, the templates
+  of a specification and the ledger of the project.
+- **Check the plan before agents use it.** `wayloop validate` checks briefs, specifications
+  and the roadmap against their versioned schemas. Every error names the file, the line and
+  the correction to write.
+- **See the configuration in force.** `wayloop config show` lists every setting with where its
+  value comes from.
+
+## How it works
+
+Each concept below has a page with the details.
+
+- **A state machine decides every step.** The same situation always leads to the same next
+  step, so the process can be tested and its result repeated.
+  [The loop](https://salvo8519.github.io/wayloop/concepts/the-loop/)
+- **A ledger records every decision.** You can see what happened, when and why, and a record
+  changed after the fact is detected.
+  [Ledger](https://salvo8519.github.io/wayloop/concepts/ledger/)
+- **JSON contracts.** Agents and tools read results in a fixed, versioned format with stable
+  error codes, so nothing is left to interpretation.
+  [Architecture](https://salvo8519.github.io/wayloop/concepts/architecture/)
+- **Gates.** The points where a person decides are explicit, and agents ask their questions on
+  the issue in a fixed format.
+  [Gates](https://salvo8519.github.io/wayloop/concepts/gates/)
+- **Autonomy profiles.** One setting chooses which gates stay with a person and which the loop
+  passes on its own, with every waiver recorded.
+  [Gates](https://salvo8519.github.io/wayloop/concepts/gates/)
+- **The tracker holds the plan.** The plan and its progress stay readable in your issues, with
+  or without Wayloop.
+  [State in the tracker](https://salvo8519.github.io/wayloop/concepts/state-in-the-tracker/)
+
+## Install
+
+There is no release yet. Build from source with Rust stable:
+
+```text
+git clone https://github.com/salvo8519/wayloop.git
+cd wayloop
+cargo build --release -p wayloop-cli
+```
+
+The binary is `target/release/wayloop`.
+
+## Quickstart
+
+At the root of a git repository, at an interactive terminal:
+
+```text
+wayloop init --run-by @your-handle
+```
+
+The first run writes a guide `wayloop.toml` and lists in `to_fill` the keys to fill: the token
+budgets and the checks of verification. Fill them and run `wayloop init` again: it creates the
+folders of the plan, the templates of a specification and the ledger. Then check the plan:
+
+```text
+wayloop validate
+```
+
+With no path, it reads every brief, specification and roadmap item of the project and prints
+one JSON envelope: the documents found, or the errors with their corrections. A misspelt status
+in a specification:
 
 ```text
 $ wayloop validate specs/0001-demo/spec.md
@@ -79,70 +176,27 @@ $ wayloop validate specs/0001-demo/spec.md
 The output is shortened to the error; the full envelope also carries the command, the
 diagnostics and the versions. The exit code is 1.
 
-**In progress**, towards an end-to-end demonstration: `wayloop init` creates a project, one
-issue runs its whole cycle on local fixtures with every decision recorded in the ledger, and
-`wayloop next` and `wayloop status` show the ready work and the state.
-
-## Why Wayloop
-
-Coding agents now write code quickly. Projects still fail in the work around the code: intent
-that was never written down, plans that drift away from what is actually built, sessions that
-cannot be resumed by the next agent, and costs that nobody measures.
-
-Two families of tools address half of the problem each.
-
-- **Spec-driven tools** capture intent before code is written, but stop at the plan file.
-- **Agentic loops** keep an agent working until a goal is met, but do not know the plan of the
-  project they are working on.
-
-Wayloop is designed to join the two at the scale of a whole project: a deterministic engine
-runs the loop, the plan lives in your issue tracker, and an autonomy profile decides where
-people stop it. The loop has four movements: decompose an idea or an existing codebase into
-milestones, epics, stories, specifications and issues; execute every issue through the same
-cycle; reconcile every event into a proposed change to the plan; re-plan once the change is
-approved, by a person or under the recorded policy. The design is described
-in [How the loop works](https://salvo8519.github.io/wayloop/concepts/the-loop/).
-
-## Install
-
-There is no release yet. Build from source with Rust stable:
-
-```text
-git clone https://github.com/salvo8519/wayloop.git
-cd wayloop
-cargo build --release -p wayloop-cli
-```
-
-The binary is `target/release/wayloop`.
-
-## Quickstart
-
-From the root of a project that keeps its plan in Wayloop's layout (this repository is one):
-
-```text
-wayloop validate
-```
-
-With no path, it reads every brief, specification and roadmap of the project and prints one
-JSON envelope: the documents found, or the errors with their corrections.
-
 ## Use it from an AI agent
 
-An agent runs the binary and reads its JSON: every output has the same envelope, with stable
-error codes, a JSON pointer and the correction to write. An MCP server and installable skills,
-generated from the same command registry, are in the
-[roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+An agent runs the binary and reads its JSON: every command answers in the same envelope, with
+stable error codes and exit codes, a JSON pointer to the faulty value and the correction to
+write, as in the example above. An MCP server and installable skills, generated from the same
+command registry, are in the [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
+| `wayloop init --run-by <handle>` | Writes a guide `wayloop.toml`, then creates the structure of the project and its ledger; run by a person at a terminal |
 | `wayloop validate [<path>...]` | Checks briefs, specifications and the roadmap; reports errors with their corrections |
 | `wayloop validate --input <file>` | Checks a canonical JSON input, for agents and other channels |
+| `wayloop config show` | Every setting of the configuration with its source, and the settings without a value |
 | `wayloop version`, `wayloop steps` | The engine version and the steps of the issue cycle |
 
-The [reference](https://salvo8519.github.io/wayloop/reference/) describes each command; the
-commands of the loop are in the [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+Every command prints one JSON envelope and accepts `--input`, `--command-version`, `--dry-run`
+and `--set`. The [reference](https://salvo8519.github.io/wayloop/reference/) describes each
+command; the commands of the loop are in the
+[roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 ## Architecture
 
@@ -151,10 +205,10 @@ write the state by hand ([ADR 0001](https://salvo8519.github.io/wayloop/project/
 
 | Part | Path | What it does today |
 | --- | --- | --- |
-| Core | [`crates/wayloop-core`](crates/wayloop-core) | Rust library with no I/O and all the decision logic: the artifact model and its validation, the state machine of the issue cycle, the encoding and verification of the ledger. |
+| Core | [`crates/wayloop-core`](crates/wayloop-core) | Rust library with no I/O and all the decision logic: the artifact model and its validation, the configuration and its checks, the state machine of the issue cycle with the autonomy profiles, the encoding and verification of the ledger, and the entry point of every command. |
 | Contracts | [`crates/wayloop-schemas`](crates/wayloop-schemas) | The types of every versioned JSON contract, from which the schemas in [`schemas/`](schemas) are generated. |
-| Runtime | [`crates/wayloop-runtime`](crates/wayloop-runtime) | Reads the files of a project and the ledger for the core. Decides nothing. |
-| Command line | [`crates/wayloop-cli`](crates/wayloop-cli) | The `wayloop` binary, an adapter only: it parses arguments, calls the core and prints JSON. |
+| Runtime | [`crates/wayloop-runtime`](crates/wayloop-runtime) | Reads the stored artifacts of a project and its configuration (files and `WAYLOOP_` variables) for the core, applies the plan of `wayloop init`, and writes the ledger through one locked writer. Decides nothing. |
+| Command line | [`crates/wayloop-cli`](crates/wayloop-cli) | The `wayloop` binary, an adapter only: it parses arguments, calls the core and prints JSON. Commands: `init`, `validate`, `config show`, `version` and `steps`. |
 | Agent content | [`.agents/`](.agents) | Roles and skills in the open Agent Skills format, with generated mirrors for Claude Code. They are used to build Wayloop itself. |
 | Process | [`roadmap/`](roadmap), [`specs/`](specs), [`sprints/`](sprints), [`scripts/`](scripts) | The plan as code, synchronised with the GitHub issues; specifications with numbered requirements; sprint lanes of disjoint paths; the checks run by CI. |
 
@@ -179,7 +233,9 @@ them needs a new ADR and the maintainer's approval.
    Each waiver is recorded with the policy that allows it, never as a person's approval;
    widening the autonomy and security-sensitive actions always pass a person. Agents ask
    questions on the issue, in a fixed format.
-   In the core today, `merge` is the approval step of the issue cycle.
+   In the core today, the autonomy profiles are one table, from which the engine computes
+   the gates that stay with a person; a merge approval is withdrawn when a required check
+   fails, new code is pushed or the pull request is closed.
 4. **Ledger.** The ledger is append-only and hash-chained, and written only by the engine.
    The state is a function of the ledger and is tested by replay. Model output enters the
    state only after schema validation.

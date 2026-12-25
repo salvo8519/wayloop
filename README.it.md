@@ -1,4 +1,4 @@
-<!-- i18n source: README.md source_hash: af043894d167 -->
+<!-- i18n source: README.md source_hash: d2b30efbd4c2 -->
 <div align="center">
 
 <a href="https://salvo8519.github.io/wayloop/it/">
@@ -40,27 +40,129 @@ dall'idea al codice unito, dentro le tue issue, con l'autonomia che scegli.
 
 ---
 
-> Stato: pre-alpha, nessuna release ancora. Il motore si costruisce in pubblico: ciò che
-> funziona già è in [Cosa funziona oggi](#cosa-funziona-oggi), ciò che viene dopo nella
+> Stato: pre-alpha, nessuna release ancora. Ciò che un utente può fare oggi è in
+> [Cosa puoi fare oggi](#cosa-puoi-fare-oggi); l'ordine dei lavori è nella
 > [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
-## Cosa funziona oggi
+## Cosa fa Wayloop
 
-Il motore deterministico conta circa 50.000 righe di Rust e oltre 800 test, costruiti a
-partire da quattro specifiche approvate.
+Oggi gli agenti di programmazione scrivono software in fretta. Ciò che ancora va storto è il
+lavoro intorno al codice: che cosa è stato chiesto, se è stato fatto davvero, chi approva che
+cosa, che cosa è successo lungo il percorso.
 
-- **`wayloop validate`** legge brief, specifiche e roadmap di un progetto e li controlla
-  contro i loro schemi versionati. Ogni errore indica il file, la riga, i valori ammessi e la
-  correzione da scrivere, in JSON che un agente può applicare senza indovinare.
-- **La macchina a stati del ciclo di un'issue**: la tabella completa di circa 60 transizioni,
-  con guardie, condizioni nominate e profili di autonomia, verificata riga per riga contro la
-  specifica.
-- **Il ledger**: righe solo in aggiunta, concatenate con hash, con un verificatore che
-  riconosce una catena rotta o di formato estraneo.
-- **Contratti JSON**: `validate` risponde in un envelope versionato con codici di errore e
-  codici di uscita stabili; gli altri comandi passano allo stesso envelope a seguire.
+Wayloop trasforma questo lavoro in un processo affidabile. Gli agenti scrivono il codice.
+Wayloop è il motore che decide se il loro lavoro è accettato, quale passo viene dopo e quando
+deve decidere una persona. Ogni decisione è registrata. Il piano vive nel tuo issue tracker, e
+sei tu a scegliere quanto il loop può fare senza chiedere.
 
-Uno stato scritto male in una specifica:
+## Un'issue, dall'inizio al merge
+
+1. **Assegnazione.** Il motore assegna l'issue a un solo agente, in una copia isolata del
+   codice, così il suo lavoro non può interferire con nessun altro.
+2. **Il completamento si verifica, non si dichiara.** Quando l'agente dice che il lavoro è
+   finito, il motore non si fida della sua parola: decidono i controlli automatici e la
+   checklist dell'issue.
+3. **I fallimenti tornano indietro con una nota precisa.** Un controllo fallito rimanda il
+   lavoro all'agente con ciò che è fallito e ciò che è passato. Se lo stesso fallimento si
+   ripete, il motore chiede a una persona se riprovare o fermarsi.
+4. **Revisione indipendente.** Un agente diverso rivede il lavoro. Se contesta un punto, si
+   rifà solo quel punto, non tutto il lavoro.
+5. **Le modifiche fatte fuori dal loop si ricontrollano.** Se qualcuno carica codice sul branch
+   fuori dal loop, il lavoro torna alla verifica.
+6. **Le modifiche sensibili richiedono una persona.** Attendono l'approvazione di una persona,
+   e l'approvazione decade se il codice cambia dopo di essa.
+7. **Ogni decisione è registrata** in un ledger (registro degli eventi) a cui si può solo
+   aggiungere: ogni riscrittura successiva viene rilevata.
+
+Questo ciclo è il progetto in costruzione. Il motore contiene già tutte le regole del ciclo in
+un'unica tabella e ne applica circa la metà nel codice, coperte da test: tra queste i nuovi
+tentativi, il codice caricato fuori dal loop e le approvazioni che decadono. Nessun agente
+percorre ancora il ciclo: la prima esecuzione completa di un'issue è la milestone a cui punta
+il lavoro adesso ([roadmap](https://salvo8519.github.io/wayloop/project/roadmap/)).
+
+## Perché non bastano agenti con skill o un loop agentico
+
+Agenti con skill, kit di specifiche e loop agentici fanno lavorare bene un singolo agente: gli
+danno un metodo e lo tengono al lavoro finché raggiunge un obiettivo. Ma è l'agente stesso a
+decidere se ha seguito il metodo, e le regole scritte come istruzioni possono essere saltate o
+dimenticate.
+
+Wayloop sposta le regole in un motore. L'agente fa il lavoro; il motore decide se il lavoro è
+accettato, quale passo viene dopo e quando serve una persona. Wayloop non sostituisce agenti o
+skill: usa quelli che scegli tu. Dentro un task, è l'agente a decidere come fare il lavoro. Tra
+un task e l'altro, decide il motore.
+
+Lo stesso motore è il punto in cui molti agenti si coordinano: un agente per issue, corsie di
+lavoro che non si sovrappongono, ruoli separati per costruire e per rivedere, passaggi di mano
+tra sessioni e budget di token. È la direzione del progetto, non una funzione già disponibile.
+
+## Cosa puoi fare oggi
+
+- **Preparare un progetto.** `wayloop init` scrive un file di configurazione guida; dopo che
+  hai compilato approvatori, budget e controlli, crea le cartelle del piano, i modelli di una
+  specifica e il ledger del progetto.
+- **Controllare il piano prima che lo usino gli agenti.** `wayloop validate` controlla brief,
+  specifiche e roadmap rispetto ai loro schemi versionati. Ogni errore indica il file, la riga
+  e la correzione da scrivere.
+- **Vedere la configurazione in vigore.** `wayloop config show` elenca ogni impostazione con
+  la provenienza del suo valore.
+
+## Come funziona
+
+Ogni concetto qui sotto ha una pagina con i dettagli.
+
+- **Una macchina a stati decide ogni passo.** La stessa situazione porta sempre allo stesso
+  passo successivo, quindi il processo si può verificare con test e il suo risultato si può
+  ripetere.
+  [Il loop](https://salvo8519.github.io/wayloop/it/concepts/the-loop/)
+- **Un ledger registra ogni decisione.** Puoi vedere che cosa è successo, quando e perché, e una
+  registrazione modificata a posteriori viene rilevata.
+  [Ledger](https://salvo8519.github.io/wayloop/it/concepts/ledger/)
+- **Contratti JSON.** Agenti e strumenti leggono i risultati in un formato fisso e versionato,
+  con codici di errore stabili, così nulla resta affidato all'interpretazione.
+  [Architettura](https://salvo8519.github.io/wayloop/it/concepts/architecture/)
+- **Gate.** I punti in cui decide una persona sono espliciti, e gli agenti fanno le loro
+  domande sull'issue in un formato fisso.
+  [Gate](https://salvo8519.github.io/wayloop/it/concepts/gates/)
+- **Profili di autonomia.** Un'unica impostazione sceglie quali gate restano a una persona e
+  quali il loop supera da solo, con ogni rinuncia registrata.
+  [Gate](https://salvo8519.github.io/wayloop/it/concepts/gates/)
+- **Il tracker contiene il piano.** Il piano e il suo avanzamento restano leggibili nelle tue
+  issue, con o senza Wayloop.
+  [Lo stato nel tracker](https://salvo8519.github.io/wayloop/it/concepts/state-in-the-tracker/)
+
+## Installazione
+
+Non c'è ancora una release. Si compila dai sorgenti con Rust stable:
+
+```text
+git clone https://github.com/salvo8519/wayloop.git
+cd wayloop
+cargo build --release -p wayloop-cli
+```
+
+Il binario è `target/release/wayloop`.
+
+## Guida rapida
+
+Alla radice di un repository git, da un terminale interattivo:
+
+```text
+wayloop init --run-by @your-handle
+```
+
+La prima esecuzione scrive un `wayloop.toml` guida ed elenca in `to_fill` le chiavi da
+compilare: i budget di token e i controlli della verifica. Compilale ed esegui di nuovo
+`wayloop init`: crea le cartelle del piano, i modelli di una specifica e il ledger. Poi
+controlla il piano:
+
+```text
+wayloop validate
+```
+
+Senza percorsi legge ogni brief, specifica e voce della roadmap del progetto e stampa un solo
+envelope JSON: i documenti trovati, oppure gli errori con le loro correzioni. Uno stato scritto
+male in una specifica:
 
 ```text
 $ wayloop validate specs/0001-demo/spec.md
@@ -80,74 +182,28 @@ $ wayloop validate specs/0001-demo/spec.md
 L'output è ridotto all'errore; l'envelope completo riporta anche il comando, la diagnostica e le
 versioni. Il codice di uscita è 1.
 
-**In corso**, verso una dimostrazione completa: `wayloop init` crea un progetto, un'issue
-percorre tutto il suo ciclo su fixture locali con ogni decisione registrata nel ledger, e
-`wayloop next` e `wayloop status` mostrano il lavoro pronto e lo stato.
-
-## Perché Wayloop
-
-Gli agenti di programmazione scrivono codice in fretta. I progetti però falliscono ancora nel
-lavoro intorno al codice: intenti mai scritti, piani che si allontanano da ciò che viene
-davvero costruito, sessioni che il prossimo agente non riesce a riprendere, costi che nessuno
-misura.
-
-Due famiglie di strumenti affrontano ciascuna metà del problema.
-
-- **Gli strumenti spec-driven** fissano l'intento prima del codice, ma si fermano al file del
-  piano.
-- **I loop agentici** tengono un agente al lavoro finché l'obiettivo è raggiunto, ma non
-  conoscono il piano del progetto su cui lavorano.
-
-Wayloop è progettato per unire le due cose alla scala di un intero progetto: un motore
-deterministico guida il loop, il piano vive nel tuo issue tracker e un profilo di autonomia
-decide dove le persone lo fermano. Il loop ha quattro movimenti: scomporre un'idea o un codice
-esistente in milestone, epic, story, specifiche e issue; eseguire ogni issue con lo stesso
-ciclo; riconciliare ogni evento in una proposta di modifica del piano; ripianificare dopo che
-la modifica è approvata, da una persona o secondo la policy registrata. Il
-progetto è descritto in
-[Come funziona il loop](https://salvo8519.github.io/wayloop/it/concepts/the-loop/).
-
-## Installazione
-
-Non c'è ancora una release. Si compila dai sorgenti con Rust stable:
-
-```text
-git clone https://github.com/salvo8519/wayloop.git
-cd wayloop
-cargo build --release -p wayloop-cli
-```
-
-Il binario è `target/release/wayloop`.
-
-## Guida rapida
-
-Dalla radice di un progetto che tiene il piano nella struttura di Wayloop (questo repository
-lo fa):
-
-```text
-wayloop validate
-```
-
-Senza percorsi legge ogni brief, specifica e roadmap del progetto e stampa un solo envelope
-JSON: i documenti trovati, oppure gli errori con le loro correzioni.
-
 ## Usarlo da un agente AI
 
-Un agente esegue il binario e legge il suo JSON: ogni output ha lo stesso envelope, con codici
-di errore stabili, un JSON pointer e la correzione da scrivere. Un server MCP e skill
-installabili, generati dallo stesso registro dei comandi, sono nella
+Un agente esegue il binario e legge il suo JSON: ogni comando risponde nello stesso envelope,
+con codici di errore e codici di uscita stabili, un JSON pointer al valore errato e la
+correzione da scrivere, come nell'esempio sopra. Un server MCP e skill installabili, generati
+dallo stesso registro dei comandi, sono nella
 [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 ## Comandi
 
 | Comando | Cosa fa |
 | --- | --- |
+| `wayloop init --run-by <handle>` | Scrive un `wayloop.toml` guida, poi crea la struttura del progetto e il suo ledger; lo esegue una persona da terminale |
 | `wayloop validate [<path>...]` | Controlla brief, specifiche e roadmap; riporta gli errori con le loro correzioni |
 | `wayloop validate --input <file>` | Controlla un input JSON canonico, per agenti e altri canali |
+| `wayloop config show` | Ogni impostazione della configurazione con la sua provenienza, e le impostazioni senza valore |
 | `wayloop version`, `wayloop steps` | La versione del motore e i passi del ciclo di un'issue |
 
-Il [riferimento](https://salvo8519.github.io/wayloop/it/reference/) descrive ogni comando; i
-comandi del loop sono nella [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+Ogni comando stampa un solo envelope JSON e accetta `--input`, `--command-version`,
+`--dry-run` e `--set`. Il [riferimento](https://salvo8519.github.io/wayloop/it/reference/)
+descrive ogni comando; i comandi del loop sono nella
+[roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 ## Architettura
 
@@ -157,10 +213,10 @@ agenti non scrivono mai lo stato a mano
 
 | Parte | Percorso | Cosa fa oggi |
 | --- | --- | --- |
-| Core | [`crates/wayloop-core`](crates/wayloop-core) | Libreria Rust senza I/O con tutta la logica di decisione: il modello degli artefatti e la sua validazione, la macchina a stati del ciclo di un'issue, la codifica e la verifica del ledger. |
+| Core | [`crates/wayloop-core`](crates/wayloop-core) | Libreria Rust senza I/O con tutta la logica di decisione: il modello degli artefatti e la sua validazione, la configurazione e i suoi controlli, la macchina a stati del ciclo di un'issue con i profili di autonomia, la codifica e la verifica del ledger, e il punto di ingresso di ogni comando. |
 | Contratti | [`crates/wayloop-schemas`](crates/wayloop-schemas) | I tipi di ogni contratto JSON versionato, da cui sono generati gli schemi in [`schemas/`](schemas). |
-| Runtime | [`crates/wayloop-runtime`](crates/wayloop-runtime) | Legge i file di un progetto e il ledger per il core. Non decide nulla. |
-| Riga di comando | [`crates/wayloop-cli`](crates/wayloop-cli) | Il binario `wayloop`, solo un adattatore: legge gli argomenti, chiama il core e stampa JSON. |
+| Runtime | [`crates/wayloop-runtime`](crates/wayloop-runtime) | Legge per il core gli artefatti salvati di un progetto e la sua configurazione (file e variabili `WAYLOOP_`), applica il piano di `wayloop init` e scrive il ledger attraverso un unico scrittore con lock. Non decide nulla. |
+| Riga di comando | [`crates/wayloop-cli`](crates/wayloop-cli) | Il binario `wayloop`, solo un adattatore: legge gli argomenti, chiama il core e stampa JSON. Comandi: `init`, `validate`, `config show`, `version` e `steps`. |
 | Contenuti per agenti | [`.agents/`](.agents) | Ruoli e skill nel formato aperto Agent Skills, con mirror generati per Claude Code. Servono a costruire Wayloop stesso. |
 | Processo | [`roadmap/`](roadmap), [`specs/`](specs), [`sprints/`](sprints), [`scripts/`](scripts) | Il piano come codice, sincronizzato con le issue di GitHub; specifiche con requisiti numerati; corsie degli sprint con percorsi disgiunti; i controlli eseguiti dalla CI. |
 
@@ -186,7 +242,10 @@ richiede un nuovo ADR e l'approvazione del maintainer.
    ([ADR 0032](https://salvo8519.github.io/wayloop/project/adr/0032-configurable-autonomy-profiles/)).
    Ogni rinuncia è registrata con la policy che la consente, mai come approvazione di una
    persona; l'ampliamento dell'autonomia e le azioni sensibili per la sicurezza passano sempre
-   da una persona. Gli agenti fanno domande sull'issue, in un formato fisso. Nel core di oggi, `merge` è il passo di approvazione del ciclo di un'issue.
+   da una persona. Gli agenti fanno domande sull'issue, in un formato fisso.
+   Nel core di oggi i profili di autonomia sono un'unica tabella, da cui il motore calcola i
+   gate che restano a una persona; l'approvazione di un merge viene ritirata quando un
+   controllo obbligatorio fallisce, viene caricato nuovo codice o la pull request viene chiusa.
 4. **Ledger.** Il ledger è in sola aggiunta, concatenato da hash e scritto solo dal motore.
    Lo stato è una funzione del ledger e si verifica con il replay. Le uscite dei modelli entrano
    nello stato solo dopo la validazione dello schema.
