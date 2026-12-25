@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 37fba7ec0bbc
+source_hash: b2ad6cbe084b
 ---
 # wayloop validate
 
@@ -543,9 +543,9 @@ non deriva alcun branch, quindi non riporta alcun valore predefinito per un task
 Il `branch_type` di ogni task che ha superato il suo schema è un tipo della policy, in ogni stato.
 Lo schema controlla la forma del nome; il controllo `branch_types` controlla che la policy lo
 contenga. Un tipo fuori dalla policy è rifiutato con `branch_type_outside_policy`, il motivo
-`enum` in `/branch_type` e i tipi della policy in `expected`, senza `fix`: rispetto ai tipi `feat`
-e `docs`, il tipo di branch `fix` è rifiutato. Senza `policy`, i tipi sono quelli della policy
-predefinita.
+`enum` in `/branch_type` e i tipi della policy in `expected`; l'errore non ha il membro `fix`.
+Rispetto ai tipi `feat` e `docs`, il tipo di branch `fix` è rifiutato. Senza `policy`, i tipi
+sono quelli della policy predefinita.
 
 ### Branch e intestazioni dei commit
 

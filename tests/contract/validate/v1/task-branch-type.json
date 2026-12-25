@@ -1,8 +1,7 @@
 {
-  "description": "The valid set of the plan items, then a task that names the branch type fix, without a policy: fix is a type of the default policy, so the set is accepted, the default policy is listed in meta.defaults_applied after the default of the command version, and the task is summarised like the others.",
+  "description": "The valid set of the plan items, then a task that names the branch type fix (SPEC-0001, Task, member branch_type), without a policy: fix is a type of the default policy, so the set is accepted, the default policy is listed in meta.defaults_applied after the default of the command version, and the task is summarised like the others.",
   "covers": [
-    "SPEC-0001 R21",
-    "SPEC-0002 AC64"
+    "SPEC-0001 R21"
   ],
   "input": {
     "documents": [

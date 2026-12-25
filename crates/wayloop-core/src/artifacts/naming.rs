@@ -23,7 +23,7 @@
 
 use serde_json::{Map, Value};
 use wayloop_schemas::contract::rules::TITLE;
-use wayloop_schemas::validate::{DocumentSummary, InputKind, Policy, Waiver, WaiverSource};
+use wayloop_schemas::validate::{DocumentSummary, InputKind, Waiver, WaiverSource};
 use wayloop_schemas::value::ToolName;
 
 use super::checks;
@@ -32,7 +32,7 @@ use super::input::{Body, Entry};
 use super::members::{self, BODY, BRANCH, HEADER, LABELS};
 use crate::naming::commit::{self, HeaderNames};
 use crate::naming::pull_request::{self, At, Known, NO_ISSUE};
-use crate::naming::{Names, branch, titles};
+use crate::naming::{branch, titles};
 use crate::{Error, Pointer};
 
 /// The inputs whose names are checked.
@@ -206,19 +206,15 @@ pub(super) fn waivers(named: &[Named<'_>]) -> Vec<Waiver> {
         .collect()
 }
 
-/// Every error of the names of `named`, against the types and scopes of `policy`, indexed
-/// once, and of the links of its pull requests, whose issues are looked up in `issues`, in the
-/// order of `named`.
+/// Every error of the names of `named`, against the types and scopes of the policy in `lists`,
+/// indexed once by the caller, and of the links of its pull requests, whose issues are looked up
+/// in `issues`, in the order of `named`.
 pub(super) fn errors(
     named: &[Named<'_>],
-    policy: &Policy,
+    lists: &HeaderNames<'_>,
     pointers: &Pointers,
     issues: &Issues<'_>,
 ) -> Vec<Error> {
-    let lists = HeaderNames {
-        types: Names::new(&policy.types),
-        scopes: Names::new(&policy.scopes),
-    };
     let mut errors = Vec::new();
     for input in named {
         let own = match input.texts {
@@ -241,7 +237,7 @@ pub(super) fn errors(
                     own.extend(pull_request::errors(body, branch, known, at));
                 }
                 if let Some(title) = title {
-                    own.extend(commit::check(title, &lists, &pointers.title).errors);
+                    own.extend(commit::check(title, lists, &pointers.title).errors);
                 }
                 // The byte order of the pointers; the stable sort keeps a name before a link.
                 own.sort_by(|a, b| a.pointer().cmp(b.pointer()));
@@ -250,7 +246,7 @@ pub(super) fn errors(
             Texts::Commit { header, body } => header
                 .filter(|header| !commit::is_generated(header))
                 .map_or_else(Vec::new, |header| {
-                    let checked = commit::check(header, &lists, &pointers.header);
+                    let checked = commit::check(header, lists, &pointers.header);
                     let unevidenced = checked.breaking && body.lacks_breaking_change();
                     let mut own = Vec::new();
                     if unevidenced {

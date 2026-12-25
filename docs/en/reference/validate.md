@@ -520,9 +520,9 @@ member is optional: a task without it is valid, and its branch type is `feat`. `
 no branch, so it reports no default for a task without it. The `branch_type` of each task that passed its schema is a type of the policy,
 in every status. The schema checks the form of the name; the check `branch_types` checks that the
 policy holds it. A type outside the policy is refused with `branch_type_outside_policy`, the
-reason `enum` at `/branch_type`, and the types of the policy in `expected`, without `fix`: against
-the types `feat` and `docs`, the branch type `fix` is refused. Without `policy`, the types are
-those of the default policy.
+reason `enum` at `/branch_type`, and the types of the policy in `expected`; the error carries
+no member `fix`. Against the types `feat` and `docs`, the branch type `fix` is refused. Without
+`policy`, the types are those of the default policy.
 
 ### Branches and commit headers
 

@@ -5,9 +5,9 @@
 //! gives the same [`Validation`] for the same input. It is reached only through the entry point of
 //! the crate (ADR 0028). Errors come in the order of the documents, then of the stages (kind,
 //! version and schema; identifier; links; parts; titles; areas; branch types; names and links
-//! of inputs), then within a stage in the order of the schema pass: the members of an object in the byte order of
-//! their keys, absent members after present ones. Each error of a document carries the index of
-//! the document. A check this version does not run is listed in [`Validation::not_done`], never
+//! of inputs), then within a stage in the order of the schema pass: the members of an object
+//! in the byte order of their keys, absent members after present ones. Each error of a document
+//! carries the index of the document. A check this version does not run is listed in [`Validation::not_done`], never
 //! skipped silently.
 //!
 //! A document the interpreter has accepted, migrated to the current version of its type, is
@@ -40,6 +40,8 @@ use super::titles::{self, Titled};
 use super::{checks, codes, markdown};
 use super::{links, parts, policy_names, statuses};
 use crate::command;
+use crate::naming::Names;
+use crate::naming::commit::HeaderNames;
 use crate::schema::Scope;
 use crate::schema::closest::closest;
 use crate::{Check, Error, Pointer, Reason};
@@ -309,19 +311,25 @@ fn across(
     validation
         .errors
         .extend(titles::errors(titled, &policy.types));
+    // Each list of the policy is indexed once and shared by every stage that reads it.
+    let lists = HeaderNames {
+        types: Names::new(&policy.types),
+        scopes: Names::new(&policy.scopes),
+    };
+    let areas = Names::new(&policy.areas);
     validation.errors.extend(policy_names::errors(
         index,
-        &policy_names::AREA,
-        &policy.areas,
+        &policy_names::AREA_RULE,
+        &areas,
     ));
     validation.errors.extend(policy_names::errors(
         index,
-        &policy_names::BRANCH_TYPE,
-        &policy.types,
+        &policy_names::BRANCH_TYPE_RULE,
+        &lists.types,
     ));
     validation
         .errors
-        .extend(naming::errors(named, &policy, pointers, &issues));
+        .extend(naming::errors(named, &lists, pointers, &issues));
     validation.waivers = naming::waivers(named);
     // By document, then by stage: the stable sort keeps the order of the stages within each
     // document (plan of SPEC-0001, Entry point and validation function).

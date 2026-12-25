@@ -17,11 +17,9 @@
 //! schema of the policy, so no error copies a list that grows with the input. Every status is
 //! checked, as for titles (R21).
 
-use wayloop_schemas::value::PolicyName;
-
 use super::codes;
 use super::identifiers::Indexed;
-use super::members::{self, AREA as AREA_MEMBER, BRANCH_TYPE as BRANCH_TYPE_MEMBER};
+use super::members::{self, AREA, BRANCH_TYPE};
 use crate::naming::Names;
 use crate::{Code, Error, Pointer, Reason};
 
@@ -38,29 +36,25 @@ pub(super) struct PolicyMember {
 }
 
 /// The `area` of epics and tasks, against the areas of the policy.
-pub(super) const AREA: PolicyMember = PolicyMember {
-    member: AREA_MEMBER,
+pub(super) const AREA_RULE: PolicyMember = PolicyMember {
+    member: AREA,
     code: codes::AREA_OUTSIDE_POLICY,
     what: "area",
     one: "an area",
 };
 
 /// The `branch_type` of tasks, against the types of the policy.
-pub(super) const BRANCH_TYPE: PolicyMember = PolicyMember {
-    member: BRANCH_TYPE_MEMBER,
+pub(super) const BRANCH_TYPE_RULE: PolicyMember = PolicyMember {
+    member: BRANCH_TYPE,
     code: codes::BRANCH_TYPE_OUTSIDE_POLICY,
     what: "branch type",
     one: "a type",
 };
 
 /// Every error of `rule` in the artifacts of `index` against `names`, the list of the policy
-/// it reads, indexed once, in the order of the index. A document without the member gives none.
-pub(super) fn errors(
-    index: &[Indexed<'_>],
-    rule: &PolicyMember,
-    names: &[PolicyName],
-) -> Vec<Error> {
-    let names = Names::new(names);
+/// it reads, indexed once by the caller, in the order of the index. A document without the
+/// member gives none.
+pub(super) fn errors(index: &[Indexed<'_>], rule: &PolicyMember, names: &Names<'_>) -> Vec<Error> {
     let at = Pointer::root().join(rule.member);
     index
         .iter()

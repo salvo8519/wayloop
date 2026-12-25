@@ -1,5 +1,6 @@
 //! Tests of the stages of the names of the policy across the set: the areas (SPEC-0001 T18:
-//! R21; AC30 for the default policy) and the branch types of tasks (SPEC-0002 T13, #529).
+//! R21; AC30 for the default policy) and the branch types of tasks (SPEC-0001 R21 and Task,
+//! member `branch_type`; built by SPEC-0002 T13, first part, #529).
 
 // The helpers take JSON values by value so that a test reads as the document it builds.
 #![allow(clippy::needless_pass_by_value)]
@@ -42,6 +43,18 @@ fn an_area_outside_the_policy_is_refused_with_its_own_code_and_the_areas_of_the_
         [
             (codes::AREA_OUTSIDE_POLICY, "/area".into(), Reason::Enum),
             (codes::AREA_OUTSIDE_POLICY, "/area".into(), Reason::Enum),
+        ]
+    );
+    let messages: Vec<&str> = validation
+        .errors
+        .iter()
+        .map(crate::Error::message)
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "The area of EPIC-0001 is not an area of the policy.",
+            "The area of TASK-0001 is not an area of the policy.",
         ]
     );
     for (error, document) in validation.errors.iter().zip([0, 1]) {
@@ -140,7 +153,7 @@ fn fixing() -> Value {
 
 #[test]
 fn a_branch_type_of_the_policy_is_accepted_and_a_task_without_one_too() {
-    // SPEC-0002 AC64, clause of T13: a task may name `fix`; a task without one is still valid.
+    // SPEC-0001 R21 and Task: a task may name `fix`; a task without one is still valid.
     passed_with(
         &with_types(vec![entry(epic()), entry(fixing())], &["feat", "fix"]),
         &["branch_types"],
@@ -167,6 +180,10 @@ fn a_branch_type_outside_the_policy_is_refused_with_its_own_code_and_the_types_o
         panic!("{:?}", validation.errors);
     };
     assert_eq!(error.document(), Some(1));
+    assert_eq!(
+        error.message(),
+        "The branch type of TASK-0001 is not a type of the policy."
+    );
     assert_eq!(
         error.expected(),
         Some(&json!(["feat", "docs"]).as_array().unwrap()[..])

@@ -1,6 +1,6 @@
 # Valid task that names the type of its branch. Sent after the valid set, not part of it.
-# Its issue 13 is claimed on a branch that starts with fix/13- (SPEC-0002, Names of a
-# checkout; AC64). A task without branch_type, as TASK-0001, gets feat.
+# Its issue 13 will be claimed on a branch that starts with fix/13- once SPEC-0002 T13, second
+# part, is built (SPEC-0002, Names of a checkout). A task without branch_type gets feat.
 kind: task
 schema_version: 1
 id: TASK-0003
