@@ -7,8 +7,11 @@ at every event, proposes how the plan should change. It never changes the plan o
     This page describes the design of the loop, recorded in the
     [architecture decisions](../project/adr/index.md) and the specifications. The core fixes
     the steps of the issue cycle, which `wayloop steps` prints in order
-    ([reference](../reference/index.md)); the rest of the loop is not built. What comes next
-    is in the [roadmap](../project/roadmap.md).
+    ([reference](../reference/index.md)), and holds the transition table of the issue cycle as
+    data; about half of its rows are decided in code, under test
+    ([Architecture](architecture.md#deciding-an-input-and-the-genesis)). No command runs the
+    loop and no agent is dispatched yet; decomposition, reconciliation and re-planning are not
+    built. What comes next is in the [roadmap](../project/roadmap.md).
 
 ## Four movements
 

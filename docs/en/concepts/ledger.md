@@ -6,8 +6,11 @@ gives the same state.
 
 !!! note "Status"
     This page describes the design of the ledger, recorded in
-    [ADR 0003](../project/adr/0003-deterministic-ledger.md). No code writes or reads a ledger
-    today. What comes next is in the [roadmap](../project/roadmap.md).
+    [ADR 0003](../project/adr/0003-deterministic-ledger.md). Today the core encodes the events,
+    chains their hashes and verifies a ledger line by line; the runtime writes it through one
+    locked writer and loads it into the state; [`wayloop init`](../reference/init.md) writes
+    its first events. The projection in YAML, the summaries, the snapshots and the index are
+    not built. What comes next is in the [roadmap](../project/roadmap.md).
 
 | Element | Format | Rule |
 | --- | --- | --- |
