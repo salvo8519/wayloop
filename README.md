@@ -92,6 +92,22 @@ The same engine is the point where many agents coordinate: one agent per issue, 
 that do not overlap, separate roles for building and reviewing, hand-overs between sessions,
 and token budgets. This is the direction of the design, not a shipped feature.
 
+## Why Wayloop
+
+Two families of tools address half of the problem each.
+
+- **Spec-driven tools** capture intent before code is written, but stop at the plan file.
+- **Agentic loops** keep an agent working until a goal is met, but do not know the plan of the
+  project they are working on.
+
+Wayloop is designed to join the two at the scale of a whole project: a deterministic engine
+runs the loop, the plan lives in your issue tracker, and an autonomy profile decides where
+people stop it. The loop has four movements: decompose an idea or an existing codebase into
+milestones, epics, stories, specifications and issues; execute every issue through the same
+cycle; reconcile every event into a proposed change to the plan; re-plan once the change is
+approved, by a person or under the recorded policy. The design is described
+in [How the loop works](https://salvo8519.github.io/wayloop/concepts/the-loop/).
+
 ## What you can do today
 
 - **Prepare a project.** `wayloop init` writes a guide configuration file; once you fill in
