@@ -665,12 +665,14 @@ computed on its bytes as stored.
   type of the state of `wayloop-schemas`, versioned, which the projection and the snapshots
   share, reviewed by the contract-auditor (#528, decided by the maintainer on 2026-12-25).
   Rendering (#528, decided by the orchestrator on 2026-12-25): every scalar, a key, a string, a
-  number or a boolean, is written in double quotes with the escapes of canonical JSON (RFC 8785);
-  `null` is written `null`; an empty sequence `[]` and an empty mapping `{}`; each level is
-  indented by two spaces, a sequence under its key included; the members of every mapping are
-  in the code point order of their keys. A non-empty mapping or sequence that is an element of
-  a sequence starts on the line of its dash (#528, proposed by the implementer on 2026-12-25,
-  awaiting confirmation: question 6 of T10). The projection leaves out
+  number or a boolean, is written in double quotes with the escapes of canonical JSON (RFC 8785),
+  and also as `\uxxxx` U+007F to U+009F, U+2028, U+2029, U+FEFF, U+FFFE and U+FFFF, which a YAML
+  file cannot hold or a YAML 1.1 reader reads as line breaks; `null` is written `null`; an
+  empty sequence `[]` and an empty mapping `{}`; each level is indented by two spaces, a
+  sequence under its key included; a non-empty mapping or sequence that is an element of a
+  sequence starts on the line of its dash; the members of every mapping are in the canonical
+  order of RFC 8785, by the UTF-16 code units of their keys, the order of canonical JSON and of
+  the snapshots. The projection leaves out
   the map of `input_hash` values (which holds no `lease_renewal_requested`, R52; second
   counter-review check N-S4) and the set of `external_id` values, which grow with the
   ledger, and states their sizes in their place as `input_hashes_count` and

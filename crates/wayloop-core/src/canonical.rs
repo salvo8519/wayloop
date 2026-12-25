@@ -82,7 +82,7 @@ fn write_canonical(value: &Value, skip_null_members: bool) -> String {
                     .iter()
                     .filter(|(_, member)| !(skip_null_members && member.is_null()))
                     .collect();
-                members.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+                members.sort_by(|(a, _), (b, _)| key_order(a, b));
                 for (index, (key, item)) in members.into_iter().enumerate().rev() {
                     steps.push(Step::Value(item));
                     steps.push(Step::Key(key));
@@ -94,6 +94,13 @@ fn write_canonical(value: &Value, skip_null_members: bool) -> String {
         }
     }
     out
+}
+
+/// The order of two keys of an object in canonical JSON: by their UTF-16 code units (RFC 8785,
+/// 3.2.3), the one order of the keys of canonical JSON, of the snapshots and of the projection
+/// of the ledger (SPEC-0003 section Storage).
+pub(crate) fn key_order(a: &str, b: &str) -> core::cmp::Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
 }
 
 /// Writes `text` as a JSON string, escaped as `JSON.stringify` escapes it (RFC 8785, 3.2.2.2).

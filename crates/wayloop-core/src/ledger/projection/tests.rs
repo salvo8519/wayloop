@@ -59,7 +59,7 @@ fn nested_collections_are_indented_by_two_spaces_and_start_on_the_dash() {
 
 #[test]
 fn the_three_members_of_the_projection_come_in_their_fixed_order() {
-    // SPEC-0003 R25 fixes `revision`, `seq`, `state`; it is also the code point order of the
+    // SPEC-0003 R25 fixes `revision`, `seq`, `state`; it is also the canonical order of the
     // three keys, so the one rule of the order gives it.
     let document = object(json!({"state": {}, "seq": 0, "revision": "r"}));
     assert_eq!(
@@ -69,13 +69,13 @@ fn the_three_members_of_the_projection_come_in_their_fixed_order() {
 }
 
 #[test]
-fn keys_are_in_code_point_order() {
-    // U+FF61 sorts before U+1F600 by UTF-16 code units (0xFF61 against 0xD83D), after it by
-    // code point: the rule decided on 2026-12-25 is code point order (question 7 of T10).
-    let document = object(json!({"\u{1F600}": "1", "\u{FF61}": "2", "Z": "3", "a": "4"}));
+fn keys_are_in_the_canonical_order_of_utf_16_code_units() {
+    // U+1F600, above U+FFFF, is written in UTF-16 from 0xD83D, so it sorts before U+FF61 in the
+    // canonical order of RFC 8785, while code point order puts it after (question 7 of T10).
+    let document = object(json!({"\u{FF61}": "2", "\u{1F600}": "1", "Z": "3", "a": "4"}));
     assert_eq!(
         render(&document),
-        "\"Z\": \"3\"\n\"a\": \"4\"\n\"\u{FF61}\": \"2\"\n\"\u{1F600}\": \"1\"\n"
+        "\"Z\": \"3\"\n\"a\": \"4\"\n\"\u{1F600}\": \"1\"\n\"\u{FF61}\": \"2\"\n"
     );
 }
 

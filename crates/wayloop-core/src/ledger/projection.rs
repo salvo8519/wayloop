@@ -3,21 +3,21 @@
 //! every platform.
 //!
 //! The rule of section Storage: block style; every scalar, a key, a string, a number or a boolean,
-//! in double quotes with the escapes of canonical JSON ([`crate::canonical`]); `null` as `null`;
-//! an empty sequence as `[]` and an empty mapping as `{}`; each level indented by two spaces, a
-//! sequence under its key included; the members of a mapping in the code point order of their
-//! keys; line feeds and one final line feed (decided by the maintainer on 2026-11-25 and by the
-//! orchestrator on 2026-12-25, #528). Pending the answers to questions 5 to 7 of T10: the
-//! characters that a YAML file cannot hold or that a YAML 1.1 reader reads as a line break are
-//! written as `\uxxxx`, and an element of a sequence that is a non-empty collection starts on
-//! the line of its dash.
+//! in double quotes with the escapes of canonical JSON ([`crate::canonical`]), and also as
+//! `\uxxxx` the characters that a YAML file cannot hold or that a YAML 1.1 reader reads as a line
+//! break; `null` as `null`; an empty sequence as `[]` and an empty mapping as `{}`; each level
+//! indented by two spaces, a sequence under its key included; an element of a sequence that is a
+//! non-empty collection on the line of its dash; the members of a mapping in the canonical order
+//! of RFC 8785, by the UTF-16 code units of their keys, the order of canonical JSON; line feeds
+//! and one final line feed (decided by the maintainer on 2026-11-25 and by the orchestrator on
+//! 2026-12-25, #528).
 //!
 //! The projection is written by the engine from its own state, whose depth the contract of the
 //! state bounds, so the writer recurses over the levels of the document.
 
 use serde_json::{Map, Value};
 
-use crate::canonical::{write_escaped, write_number};
+use crate::canonical::{key_order, write_escaped, write_number};
 
 /// The YAML text of `document`, under the rule of section Storage.
 #[must_use]
@@ -35,7 +35,7 @@ pub fn render(document: &Map<String, Value>) -> String {
 /// the C1 controls and U+007F, which YAML 1.2 does not allow in a file but for U+0085; U+0085,
 /// U+2028 and U+2029, which a YAML 1.1 reader reads as line breaks; the byte order mark, allowed
 /// only at the start of a file; and U+FFFE and U+FFFF, which are not characters of a file
-/// (question 5 of T10).
+/// (#528, decided by the orchestrator on 2026-12-25).
 fn escaped_for_yaml(c: char) -> bool {
     ('\u{7f}'..='\u{9f}').contains(&c)
         || matches!(
@@ -70,11 +70,10 @@ fn inline(out: &mut String, value: &Value) -> bool {
 }
 
 /// Writes the members of `members`, a non-empty mapping, one per line at `indent` spaces, the
-/// first one on the current line when `first_inline`, in the code point order of their keys.
+/// first one on the current line when `first_inline`, in the canonical order of their keys.
 fn mapping(out: &mut String, members: &Map<String, Value>, indent: usize, first_inline: bool) {
     let mut sorted: Vec<(&String, &Value)> = members.iter().collect();
-    // The order of `str` is the order of its UTF-8 bytes, which is the code point order.
-    sorted.sort_unstable_by_key(|(key, _)| *key);
+    sorted.sort_unstable_by(|(a, _), (b, _)| key_order(a, b));
     for (index, (key, value)) in sorted.into_iter().enumerate() {
         if index > 0 || !first_inline {
             pad(out, indent);
