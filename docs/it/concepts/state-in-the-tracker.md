@@ -1,6 +1,6 @@
 ---
 source: concepts/state-in-the-tracker.md
-source_hash: 6803baf28507
+source_hash: fea1cb72aedf
 ---
 # Lo stato nel tracker
 
@@ -11,7 +11,8 @@ delle sessioni.
 !!! note "Stato"
     Questa pagina descrive il progetto registrato
     nell'[ADR 0002](https://salvo8519.github.io/wayloop/project/adr/0002-tracker-as-database/). Oggi il motore non ha un
-    adattatore per il tracker. Questo repository applica il progetto a mano: il piano è
+    adattatore per il tracker; il core decide già che cosa significano le segnalazioni di un
+    tracker su una pull request, a partire dagli input che riceve. Questo repository applica il progetto a mano: il piano è
     `roadmap/roadmap.yaml`, e `scripts/roadmap.py sync` vi copia da GitHub lo stato di ogni
     issue. Ciò che viene dopo è nella [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 

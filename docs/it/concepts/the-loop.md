@@ -1,6 +1,6 @@
 ---
 source: concepts/the-loop.md
-source_hash: 2926cbe2d3a2
+source_hash: 5ff46007c785
 ---
 # Il loop
 
@@ -11,7 +11,11 @@ evento, propone come dovrebbe cambiare il piano. Non cambia mai il piano da solo
     Questa pagina descrive il progetto del loop, registrato nelle
     [decisioni di architettura](https://salvo8519.github.io/wayloop/project/adr/) e nelle specifiche. Il core fissa i passi
     del ciclo di un'issue, che `wayloop steps` stampa in ordine
-    ([riferimento](../reference/index.md)); il resto del loop non è costruito. Ciò che viene
+    ([riferimento](../reference/index.md)), e contiene come dati la tabella delle transizioni
+    del ciclo di un'issue; circa la metà delle sue righe è decisa nel codice, coperta da test
+    ([Architettura](architecture.md#decidere-un-input-e-la-genesi)). Nessun comando esegue il
+    loop e nessun agente viene ancora attivato; scomposizione, riconciliazione e ripianificazione
+    non sono costruite. Ciò che viene
     dopo è nella [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 ## Quattro movimenti

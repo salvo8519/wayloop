@@ -1,6 +1,6 @@
 ---
 source: concepts/ledger.md
-source_hash: 8fc71c47e375
+source_hash: 673ec35cf612
 ---
 # Ledger
 
@@ -10,8 +10,11 @@ ottiene sempre lo stesso stato.
 
 !!! note "Stato"
     Questa pagina descrive il progetto del ledger, registrato
-    nell'[ADR 0003](https://salvo8519.github.io/wayloop/project/adr/0003-deterministic-ledger/). Oggi nessun codice scrive
-    o legge un ledger. Ciò che viene dopo è nella [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
+    nell'[ADR 0003](https://salvo8519.github.io/wayloop/project/adr/0003-deterministic-ledger/). Oggi il core codifica gli
+    eventi, concatena i loro hash e verifica un ledger riga per riga; il runtime lo scrive
+    attraverso un unico scrittore con lock e lo carica nello stato;
+    [`wayloop init`](../reference/init.md) ne scrive i primi eventi. La proiezione in YAML, i
+    riassunti, gli snapshot e l'indice non sono costruiti. Ciò che viene dopo è nella [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 | Elemento | Formato | Regola |
 | --- | --- | --- |
