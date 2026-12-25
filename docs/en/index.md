@@ -14,9 +14,13 @@ hide:
 
 <p class="wl-promise">From idea to merged code, in your issues, with the autonomy you choose.</p>
 
+Wayloop runs a software project with coding agents, from the first idea to the merged pull
+request. Specifications capture intent, a deterministic loop moves the work forward, the plan
+lives in your issue tracker, and people decide at the gates the project keeps.
+
 Your agents write the code. Wayloop makes the work around the code a process you can trust:
 an engine decides whether the work of an agent is accepted, which step comes next and when a
-person must decide, and records every decision. The plan lives in your issue tracker.
+person must decide, and records every decision.
 
 [How the loop works](concepts/the-loop.md){ .md-button .md-button--primary }
 [Architecture](concepts/architecture.md){ .md-button }
@@ -54,6 +58,22 @@ engine and uses the agents and skills you choose: inside a task the agent decide
 work; between tasks the engine decides. Coordinating many agents through the engine (one agent
 per issue, lanes, separate roles, hand-overs, budgets) is the direction of the design, not a
 shipped feature.
+
+## Why Wayloop
+
+Two families of tools address half of the problem each.
+
+- **Spec-driven tools** capture intent before code is written, but stop at the plan file.
+- **Agentic loops** keep an agent working until a goal is met, but do not know the plan of the
+  project they are working on.
+
+Wayloop is designed to join the two at the scale of a whole project: a deterministic engine
+runs the loop, the plan lives in your issue tracker, and an autonomy profile decides where
+people stop it. The loop has four movements: decompose an idea or an existing codebase into
+milestones, epics, stories, specifications and issues; execute every issue through the same
+cycle; reconcile every event into a proposed change to the plan; re-plan once the change is
+approved, by a person or under the recorded policy. The design is described
+in [How the loop works](concepts/the-loop.md).
 
 <div class="grid cards wl-features" markdown>
 

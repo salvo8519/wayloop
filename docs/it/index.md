@@ -3,7 +3,7 @@ hide:
 - navigation
 - toc
 source: index.md
-source_hash: 86de4dee5118
+source_hash: 5048a985a6bd
 ---
 <div class="wl-hero" markdown>
 
@@ -15,10 +15,13 @@ source_hash: 86de4dee5118
 
 <p class="wl-promise">Dall'idea al codice unito, dentro le tue issue, con l'autonomia che scegli tu.</p>
 
+Wayloop porta avanti un progetto software con gli agenti di programmazione, dalla prima idea
+fino alla pull request unita. Le specifiche fissano l'intento, un loop deterministico fa
+avanzare il lavoro, il piano vive nel tuo issue tracker e le persone decidono ai gate che il progetto mantiene.
+
 I tuoi agenti scrivono il codice. Wayloop rende il lavoro intorno al codice un processo
 affidabile: un motore decide se il lavoro di un agente è accettato, quale passo viene dopo e
-quando deve decidere una persona, e registra ogni decisione. Il piano vive nel tuo issue
-tracker.
+quando deve decidere una persona, e registra ogni decisione.
 
 [Come funziona il loop](concepts/the-loop.md){ .md-button .md-button--primary }
 [Architettura](concepts/architecture.md){ .md-button }
@@ -59,6 +62,24 @@ regole in un motore e usa gli agenti e le skill che scegli tu: dentro un task l'
 come fare il lavoro; tra un task e l'altro decide il motore. Coordinare molti agenti attraverso
 il motore (un agente per issue, corsie, ruoli separati, passaggi di mano, budget) è la
 direzione del progetto, non una funzione già disponibile.
+
+## Perché Wayloop
+
+Due famiglie di strumenti affrontano ciascuna metà del problema.
+
+- **Gli strumenti spec-driven** fissano l'intento prima del codice, ma si fermano al file del
+  piano.
+- **I loop agentici** tengono un agente al lavoro finché l'obiettivo è raggiunto, ma non
+  conoscono il piano del progetto su cui lavorano.
+
+Wayloop è progettato per unire le due cose alla scala di un intero progetto: un motore
+deterministico guida il loop, il piano vive nel tuo issue tracker e un profilo di autonomia
+decide dove le persone lo fermano. Il loop ha quattro movimenti: scomporre un'idea o un codice
+esistente in milestone, epic, story, specifiche e issue; eseguire ogni issue con lo stesso
+ciclo; riconciliare ogni evento in una proposta di modifica del piano; ripianificare dopo che
+la modifica è approvata, da una persona o secondo la policy registrata. Il
+progetto è descritto in
+[Come funziona il loop](concepts/the-loop.md).
 
 <div class="grid cards wl-features" markdown>
 
