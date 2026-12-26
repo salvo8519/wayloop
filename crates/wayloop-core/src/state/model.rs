@@ -133,6 +133,20 @@ impl GateStanding {
             Self::Pending | Self::Withdrawn => None,
         }
     }
+    /// The standing of a gate whose contract gives `gate_state` and `resolution`, the inverse of
+    /// [`GateStanding::gate_state`] and [`GateStanding::resolution`]; none when the pair breaks
+    /// the rule that a resolution is given exactly for a resolved gate.
+    #[must_use]
+    pub const fn from_contract(state: GateState, resolution: Option<Resolution>) -> Option<Self> {
+        match (state, resolution) {
+            (GateState::Pending, None) => Some(Self::Pending),
+            (GateState::Resolved, Some(resolution)) => Some(Self::Resolved(resolution)),
+            (GateState::Withdrawn, None) => Some(Self::Withdrawn),
+            (GateState::Pending | GateState::Withdrawn, Some(_)) | (GateState::Resolved, None) => {
+                None
+            }
+        }
+    }
 }
 
 /// A gate opened by `gate_opened`.

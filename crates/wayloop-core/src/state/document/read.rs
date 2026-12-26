@@ -2,17 +2,18 @@
 //! task T10b-2b): [`read`], the inverse of [`full`](super::full), for the snapshot reader, which
 //! takes the `seq` and the `revision` of the state from the snapshot file.
 //!
-//! The reader keeps the rules of the contract that its schema cannot state: first the shared
-//! predicates of `wayloop-schemas` ([`StateDocument::check`]), which the writer checks too, then
-//! the rules that only the core can check, each refused as a failure of the engine, since a
-//! snapshot is written by the engine (tasks of SPEC-0002, T10b-2b):
-//!
-//! - an issue is named by one task only (SPEC-0002 section Machines and state);
-//! - a checkout only while the issue is open or at a step before `merge`, a dispatch only at
-//!   such a step (invariants 1 and 2);
-//! - a dispatch of `verify` gives both its lists or neither;
-//! - an opened merge gate names a pending or an approved gate;
-//! - an item due names an item of the checklist.
+//! The reader keeps the rules of the contract that its schema cannot state, each refused as a
+//! failure of the engine, since a snapshot is written by the engine. The rules readable from
+//! the document alone are the shared predicates of `wayloop-schemas`
+//! ([`StateDocument::check`]), which the writer checks too: a resolution exactly for a resolved
+//! gate; an opened merge gate naming a pending or approved gate of kind `merge`, a waived one
+//! naming none; a checkout only while the issue is open or at a step before `merge`, a dispatch
+//! only at such a step; the lists of a dispatch (`review` gives its items due, `verify` both
+//! lists or neither, no other step either); every item due an item of the checklist; the
+//! checklist numbered from `C1`; a plan item held under its identifier (#528, decided by the
+//! orchestrator on 2026-12-26, under the principle the maintainer approved for #536). One rule
+//! stays in the core, which alone knows which items map an issue: an issue is named by one task
+//! only (SPEC-0002 section Machines and state).
 //!
 //! The indices of the core are numbered in the sorted order of what they name, agents by
 //! identity and the heads of an issue by commit, never in the order the core first met them:
@@ -25,13 +26,13 @@ use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::Seq;
 use wayloop_schemas::event::checklist::AgentIdentity;
 use wayloop_schemas::event::values::SortedSet;
-use wayloop_schemas::hash::{CommitSha, Revision, Sha256};
+use wayloop_schemas::hash::{CommitSha, GateRef, Revision, Sha256};
 use wayloop_schemas::state::document::{
     ChangedPathsDocument, ChecklistItemDocument, DispatchDocument, Full, GateDocument,
     HoldDocument, InputHash, IssueDocument, MergeGateDocument, MergeGateKind, NamesDocument,
-    PlanDocument, PullRequestDocument, StateDocument,
+    PlanDocument, PullRequestDocument, StateDocument, item_position,
 };
-use wayloop_schemas::state::{GateState, IssueState, Resolution};
+use wayloop_schemas::state::{IssueState, Resolution};
 use wayloop_schemas::value::{IssueNumber, SessionId};
 
 use super::super::apply::task_issue;
@@ -39,8 +40,8 @@ use super::super::model::{
     Caused, ChangedPaths, Checkout, ClosedPullRequest, Dispatch, Gate, GateStanding, Hold, Issue,
     LastEvent, MergeGate, Plan, PullRequest, Stage, State, VerifyLists,
 };
-use super::super::view::{Agent, ItemView};
-use super::{Fault, internal};
+use super::super::view::{Agent, Head, ItemView};
+use super::{Fault, checked, internal};
 
 /// The state of `document`, whose last event is `seq` with the hash of `revision`. The map of
 /// the events of the segment is empty: a snapshot holds none, since `snapshot_taken` empties it
@@ -84,9 +85,7 @@ pub(crate) fn read_numbered(
     revision: &Revision,
     numbering: Numbering,
 ) -> Result<State, Fault> {
-    document
-        .check()
-        .map_err(|rule| internal(format!("The state breaks a rule of its contract: {rule}.")))?;
+    checked(document)?;
     let StateDocument {
         growing: Full {
             input_hashes,
@@ -104,20 +103,35 @@ pub(crate) fn read_numbered(
         project_touched,
         session_touched,
     } = document;
-    let mut state = State {
+    // Agents numbered by identity, before any issue names one.
+    let mut met = State::default();
+    let identities: BTreeSet<&AgentIdentity> = issues.items().iter().flat_map(agents_of).collect();
+    for identity in numbering.order(identities) {
+        met.agent_of(identity);
+    }
+    let gates = gates
+        .0
+        .iter()
+        .map(|(at, gate)| Ok((at.clone(), gate_of(gate)?)))
+        .collect::<Result<BTreeMap<_, _>, Fault>>()?;
+    let issues = issues
+        .items()
+        .iter()
+        .map(|issue| Ok((issue.number, issue_of(issue, &met, &gates, numbering)?)))
+        .collect::<Result<_, Fault>>()?;
+    Ok(State {
         last: Some(LastEvent {
             seq,
             hash: revision.sha256().clone(),
         }),
+        // A snapshot holds no map of the events of the segment: `snapshot_taken` empties it.
+        segment: BTreeMap::new(),
         settings: settings.clone(),
         policy: policy.clone(),
         plan: plan_of(plan)?,
         sessions: sessions.0.clone(),
-        gates: gates
-            .0
-            .iter()
-            .map(|(at, gate)| (at.clone(), gate_of(gate)))
-            .collect(),
+        gates,
+        issues,
         external_ids: external_ids.items().iter().cloned().collect(),
         commands: input_hashes.items().iter().map(command_of).collect(),
         exhausted: exhausted
@@ -126,6 +140,9 @@ pub(crate) fn read_numbered(
             .map(|scope| (scope.kind, scope.id.clone()))
             .collect(),
         unassigned_provider_tokens: *unassigned_provider_tokens,
+        // The agents the issues name, numbered above, and their lookup.
+        agents: met.agents,
+        agent_index: met.agent_index,
         issue_touched: issue_touched
             .items()
             .iter()
@@ -133,18 +150,7 @@ pub(crate) fn read_numbered(
             .collect(),
         project_touched: *project_touched,
         session_touched: session_touched.0.clone(),
-        ..State::default()
-    };
-    // Agents numbered by identity, before any issue names one.
-    let met: BTreeSet<&AgentIdentity> = issues.items().iter().flat_map(agents_of).collect();
-    for agent in numbering.order(met) {
-        state.agent_of(agent);
-    }
-    for document in issues.items() {
-        let issue = issue_of(document, &mut state, numbering)?;
-        state.issues.insert(document.number, issue);
-    }
-    Ok(state)
+    })
 }
 
 /// The plan: the task of each issue derived from the items of kind `task`, one task per issue.
@@ -187,9 +193,8 @@ fn command_of(entry: &InputHash) -> ((Sha256, Option<SessionId>), Caused) {
     )
 }
 
-/// A gate, its standing from its state and its resolution, which [`GateDocument::check`] keeps
-/// together.
-fn gate_of(gate: &GateDocument) -> Gate {
+/// A gate, its standing from its state and its resolution.
+fn gate_of(gate: &GateDocument) -> Result<Gate, Fault> {
     let GateDocument {
         kind,
         issue,
@@ -198,18 +203,16 @@ fn gate_of(gate: &GateDocument) -> Gate {
         resolution,
         overlap,
     } = gate;
-    let standing = match (gate_state, resolution) {
-        (GateState::Resolved, Some(resolution)) => GateStanding::Resolved(*resolution),
-        (GateState::Withdrawn, _) => GateStanding::Withdrawn,
-        (GateState::Pending | GateState::Resolved, _) => GateStanding::Pending,
-    };
-    Gate {
+    let standing = GateStanding::from_contract(*gate_state, *resolution).ok_or_else(|| {
+        internal("A gate gives its resolution exactly when its gate_state is resolved.")
+    })?;
+    Ok(Gate {
         kind: *kind,
         issue: *issue,
         question: *held_question,
         standing,
         overlap: overlap.clone(),
-    }
+    })
 }
 
 /// The agents an issue names by index in the core: its verifiers, those that ran its steps and
@@ -238,43 +241,58 @@ fn commits_of(issue: &IssueDocument) -> BTreeSet<&CommitSha> {
         .collect()
 }
 
-/// The agents of `identities`, met by the state, as a set of indices.
-fn agents(identities: &SortedSet<AgentIdentity>, state: &mut State) -> BTreeSet<Agent> {
-    identities
-        .items()
-        .iter()
-        .map(|identity| state.agent_of(identity))
-        .collect()
+/// The agent of `identity`, numbered before the issues are read.
+fn agent(identity: &AgentIdentity, met: &State) -> Result<Agent, Fault> {
+    met.agent_index
+        .get(identity)
+        .copied()
+        .ok_or_else(|| internal("The reader meets an agent it did not number."))
 }
 
-/// A pull request of the issue `issue`, whose heads it has met.
-fn pull_request_of(document: &PullRequestDocument, issue: &mut Issue) -> PullRequest {
+/// The agents of `identities`, as a set of indices.
+fn agents(identities: &SortedSet<AgentIdentity>, met: &State) -> Result<BTreeSet<Agent>, Fault> {
+    identities.items().iter().map(|i| agent(i, met)).collect()
+}
+
+/// The head of `sha`, numbered in `heads` before the members of the issue are read.
+fn head(sha: &CommitSha, heads: &Issue) -> Result<Head, Fault> {
+    heads
+        .head_index
+        .get(sha)
+        .copied()
+        .ok_or_else(|| internal("The reader meets a commit it did not number."))
+}
+
+/// A pull request, its heads from `heads`.
+fn pull_request_of(document: &PullRequestDocument, heads: &Issue) -> Result<PullRequest, Fault> {
     let PullRequestDocument {
         number,
         head_sha,
-        heads,
+        heads: recorded,
         head_pending,
+        // The conclusions at the recorded head, which the issue holds as `checks`.
         checks: _,
         seen_checks,
     } = document;
-    PullRequest {
+    Ok(PullRequest {
         number: *number,
-        head: issue.head_of(head_sha),
-        heads: heads.iter().map(|sha| issue.head_of(sha)).collect(),
+        head: head(head_sha, heads)?,
+        heads: recorded
+            .iter()
+            .map(|sha| head(sha, heads))
+            .collect::<Result<_, _>>()?,
         head_pending: *head_pending,
         seen_checks: seen_checks
             .0
             .iter()
-            .map(|(sha, checks)| (issue.head_of(sha), checks.0.clone()))
-            .collect(),
-    }
+            .map(|(sha, checks)| Ok((head(sha, heads)?, checks.0.clone())))
+            .collect::<Result<_, Fault>>()?,
+    })
 }
 
-/// The open dispatch, and for `review` the positions of its items due.
-fn dispatch_of(
-    document: &DispatchDocument,
-    items: usize,
-) -> Result<(Dispatch, BTreeSet<usize>), Fault> {
+/// The open dispatch, and for `review` the positions of its items due; the shared predicates
+/// have checked its lists and that each item due is an item of the checklist.
+fn dispatch_of(document: &DispatchDocument, items: usize) -> (Dispatch, BTreeSet<usize>) {
     let DispatchDocument {
         at,
         step,
@@ -284,28 +302,22 @@ fn dispatch_of(
         items_due,
         checks,
     } = document;
-    let verify = match (*step == IssueStep::Verify, checks, items_due) {
-        (true, Some(checks), Some(items_due)) => Some(VerifyLists {
+    let verify = match (checks, items_due) {
+        (Some(checks), Some(items_due)) => Some(VerifyLists {
             checks: checks.clone(),
             items_due: items_due.clone(),
         }),
-        (true, None, None) | (false, _, _) => None,
-        (true, _, _) => {
-            return Err(internal(
-                "A dispatch of verify gives both its lists or neither.",
-            ));
-        }
+        _ => None,
     };
-    let mut due = BTreeSet::new();
-    if *step == IssueStep::Review {
-        for id in items_due.iter().flat_map(SortedSet::items) {
-            let position = usize::try_from(id.number().get() - 1)
-                .ok()
-                .filter(|p| *p < items)
-                .ok_or_else(|| internal("An item due names no item of the checklist."))?;
-            due.insert(position);
-        }
-    }
+    let due = if *step == IssueStep::Review {
+        items_due
+            .iter()
+            .flat_map(SortedSet::items)
+            .filter_map(|id| item_position(*id, items))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let dispatch = Dispatch {
         at: at.clone(),
         step: *step,
@@ -314,65 +326,63 @@ fn dispatch_of(
         agent: agent.clone(),
         verify,
     };
-    Ok((dispatch, due))
+    (dispatch, due)
 }
 
-/// The stage of `state` with its checkout and its dispatch: a checkout only while the issue is
-/// open or at a step before `merge`, a dispatch only at such a step (invariants 1 and 2).
-fn stage_of(
-    state: IssueState,
-    checkout: Option<&Checkout>,
-    dispatch: Option<Dispatch>,
-) -> Result<Stage, Fault> {
+/// The stage of `state` with its checkout and its dispatch, which the shared predicates allow
+/// only while the issue is open or at a step before `merge` (invariants 1 and 2).
+fn stage_of(state: IssueState, checkout: Option<&Checkout>, dispatch: Option<Dispatch>) -> Stage {
     let checkout = checkout.cloned();
     match state {
-        IssueState::Open if dispatch.is_none() => Ok(Stage::Open { checkout }),
-        IssueState::Step(step) if step != IssueStep::Merge => Ok(Stage::Step {
+        IssueState::Open => Stage::Open { checkout },
+        IssueState::Step(IssueStep::Merge) => Stage::Merge,
+        IssueState::Step(step) => Stage::Step {
             step,
             checkout,
             dispatch,
-        }),
-        IssueState::Open => Err(internal("An issue at open holds no dispatch.")),
-        _ if checkout.is_some() => Err(internal(
-            "An issue at merge, done or superseded holds no checkout.",
-        )),
-        _ if dispatch.is_some() => Err(internal(
-            "An issue at merge, done or superseded holds no dispatch.",
-        )),
-        IssueState::Step(_) => Ok(Stage::Merge),
-        IssueState::Done => Ok(Stage::Done),
-        IssueState::Superseded => Ok(Stage::Superseded),
+        },
+        IssueState::Done => Stage::Done,
+        IssueState::Superseded => Stage::Superseded,
     }
 }
 
-/// The merge gate, pending or approved as its gate stands.
-fn merge_gate_of(document: Option<&MergeGateDocument>, state: &State) -> Result<MergeGate, Fault> {
+/// The merge gate, pending or approved as its gate stands; the shared predicates have checked
+/// that an opened merge gate names a pending or an approved gate of kind `merge`.
+fn merge_gate_of(
+    document: Option<&MergeGateDocument>,
+    gates: &BTreeMap<GateRef, Gate>,
+) -> Result<MergeGate, Fault> {
     let Some(MergeGateDocument { kind, gate }) = document else {
         return Ok(MergeGate::None);
     };
-    match (kind, gate) {
-        (MergeGateKind::Waived, _) => Ok(MergeGate::Waived),
-        (MergeGateKind::Opened, Some(at)) => match state.gates.get(at).map(|g| g.standing) {
-            Some(GateStanding::Pending) => Ok(MergeGate::Pending(at.clone())),
-            Some(GateStanding::Resolved(Resolution::Approved)) => {
-                Ok(MergeGate::Approved(at.clone()))
-            }
-            _ => Err(internal(
-                "An opened merge gate names a pending or an approved gate.",
-            )),
-        },
-        (MergeGateKind::Opened, None) => Err(internal("An opened merge gate names its gate.")),
+    let standing = gate
+        .as_ref()
+        .and_then(|at| gates.get(at))
+        .map(|g| g.standing);
+    match (kind, gate, standing) {
+        (MergeGateKind::Waived, None, _) => Ok(MergeGate::Waived),
+        (MergeGateKind::Opened, Some(at), Some(GateStanding::Pending)) => {
+            Ok(MergeGate::Pending(at.clone()))
+        }
+        (MergeGateKind::Opened, Some(at), Some(GateStanding::Resolved(Resolution::Approved))) => {
+            Ok(MergeGate::Approved(at.clone()))
+        }
+        _ => Err(internal(
+            "The merge gate breaks a rule of its contract: an opened merge gate names a pending \
+             or an approved gate of kind merge, a waived one names none.",
+        )),
     }
 }
 
-/// The issue of `document`, its heads numbered by commit.
+/// The issue of `document`, its heads numbered by commit in the order `numbering`.
 #[expect(
     clippy::too_many_lines,
     reason = "one destructuring of every member of an issue, so that none is forgotten"
 )]
 fn issue_of(
     document: &IssueDocument,
-    state: &mut State,
+    met: &State,
+    gates: &BTreeMap<GateRef, Gate>,
     numbering: Numbering,
 ) -> Result<Issue, Fault> {
     let IssueDocument {
@@ -412,64 +422,21 @@ fn issue_of(
         names,
         latest_handover,
     } = document;
-    let mut issue = Issue::default();
-    // Heads numbered by commit, before any member names one.
+    // Heads numbered by commit, before any member names one; only the numbering of this issue
+    // is read from `heads`.
+    let mut heads = Issue::default();
     for sha in numbering.order(commits_of(document)) {
-        issue.head_of(sha);
+        heads.head_of(sha);
     }
     let (dispatch, items_due) = match dispatch {
         Some(d) => {
-            let (dispatch, due) = dispatch_of(d, checklist.len())?;
+            let (dispatch, due) = dispatch_of(d, checklist.len());
             (Some(dispatch), due)
         }
         None => (None, BTreeSet::new()),
     };
-    issue.stage = stage_of(*issue_state, checkout.as_ref(), dispatch)?;
-    issue.items_due = items_due;
-    issue.holds = holds
-        .items()
-        .iter()
-        .map(|HoldDocument { reason, gate, code }| ((*reason, gate.clone()), Hold { code: *code }))
-        .collect();
-    issue.reconciliation = *reconciliation_code;
-    issue.turns = *turns;
-    issue.attempt = *attempt;
-    issue.failures = failures.0.clone();
-    issue.retries = *retries;
-    issue.panel_repeated = *panel_repeated;
-    issue.verifiers = agents(verifiers, state);
-    issue.lenses_completed = usize::try_from(*lenses_completed)
-        .map_err(|_| internal("An issue counts more review lenses than the platform holds."))?;
-    issue.review_dispatches = *review_dispatches;
-    issue.ran = ran
-        .items()
-        .iter()
-        .map(|r| (r.step, agents(&r.agents, state)))
-        .collect();
-    if let Some(pr) = pull_request {
-        issue.checks = pr.checks.0.clone();
-        issue.pull_request = Some(pull_request_of(pr, &mut issue));
-    }
-    if let Some(closed) = closed_pull_request {
-        issue.closed_pull_request = Some(ClosedPullRequest {
-            pull_request: pull_request_of(closed, &mut issue),
-            checks: closed.checks.0.clone(),
-        });
-    }
-    issue.pending_checks = pending_checks
-        .0
-        .iter()
-        .map(|(sha, checks)| (issue.head_of(sha), checks.0.clone()))
-        .collect();
-    issue.changed_paths = changed_paths
-        .as_ref()
-        .map(|ChangedPathsDocument { head_sha, paths }| ChangedPaths {
-            head: issue.head_of(head_sha),
-            paths: paths.items().iter().cloned().collect(),
-        });
-    issue.verified_head = verified_head.as_ref().map(|sha| issue.head_of(sha));
-    issue.pull_request_step_completed = *pull_request_step_completed;
-    issue.pull_request_pass_completed = *pull_request_pass_completed;
+    let mut items = Vec::with_capacity(checklist.len());
+    let mut item_targets = Vec::with_capacity(checklist.len());
     for ChecklistItemDocument {
         id: _,
         target,
@@ -478,38 +445,108 @@ fn issue_of(
         checked_at,
     } in checklist
     {
-        issue.items.push(ItemView {
+        items.push(ItemView {
             phase: target.phase,
             kind: target.kind,
             state: *item_state,
-            checked_by: checked_by.as_ref().map(|agent| state.agent_of(agent)),
+            checked_by: checked_by.as_ref().map(|a| agent(a, met)).transpose()?,
             checked_at: *checked_at,
         });
-        issue.item_targets.push(target.clone());
+        item_targets.push(target.clone());
     }
-    issue.cancelled_dispatches = cancelled_dispatches
-        .items()
-        .iter()
-        .map(|c| (c.dispatch.clone(), c.session.clone()))
-        .collect();
-    issue.lane_yielded = *lane_yielded;
-    issue.accepted_overlaps = accepted_overlaps
-        .items()
-        .iter()
-        .map(|o| (o.lane.clone(), o.path.clone()))
-        .collect();
-    issue.awaited_lane.clone_from(awaited_lane);
-    issue.base_moved = *base_moved;
-    issue.checks_wait.clone_from(checks_wait);
-    issue.agent_questions = *agent_questions;
-    issue.no_unit_acknowledged = *no_unit_acknowledged;
-    issue.merge_gate = merge_gate_of(merge_gate.as_ref(), state)?;
-    issue.provider_tokens = *provider_tokens;
-    issue.names = names
-        .as_ref()
-        .map(|NamesDocument { branch, worktree }| (branch.clone(), worktree.clone()));
-    issue.latest_handover.clone_from(latest_handover);
-    Ok(issue)
+    Ok(Issue {
+        stage: stage_of(*issue_state, checkout.as_ref(), dispatch),
+        holds: holds
+            .items()
+            .iter()
+            .map(|HoldDocument { reason, gate, code }| {
+                ((*reason, gate.clone()), Hold { code: *code })
+            })
+            .collect(),
+        reconciliation: *reconciliation_code,
+        closed_pull_request: closed_pull_request
+            .as_ref()
+            .map(|closed| {
+                Ok::<_, Fault>(ClosedPullRequest {
+                    pull_request: pull_request_of(closed, &heads)?,
+                    checks: closed.checks.0.clone(),
+                })
+            })
+            .transpose()?,
+        turns: *turns,
+        attempt: *attempt,
+        failures: failures.0.clone(),
+        retries: *retries,
+        panel_repeated: *panel_repeated,
+        verifiers: agents(verifiers, met)?,
+        lenses_completed: usize::try_from(*lenses_completed)
+            .map_err(|_| internal("An issue counts more review lenses than the platform holds."))?,
+        review_dispatches: *review_dispatches,
+        pull_request: pull_request
+            .as_ref()
+            .map(|pr| pull_request_of(pr, &heads))
+            .transpose()?,
+        // The conclusions at the recorded head, held in the pull request by the contract.
+        checks: pull_request
+            .as_ref()
+            .map(|pr| pr.checks.0.clone())
+            .unwrap_or_default(),
+        pending_checks: pending_checks
+            .0
+            .iter()
+            .map(|(sha, checks)| Ok((head(sha, &heads)?, checks.0.clone())))
+            .collect::<Result<_, Fault>>()?,
+        changed_paths: changed_paths
+            .as_ref()
+            .map(|ChangedPathsDocument { head_sha, paths }| {
+                Ok::<_, Fault>(ChangedPaths {
+                    head: head(head_sha, &heads)?,
+                    paths: paths.items().iter().cloned().collect(),
+                })
+            })
+            .transpose()?,
+        verified_head: verified_head
+            .as_ref()
+            .map(|sha| head(sha, &heads))
+            .transpose()?,
+        pull_request_step_completed: *pull_request_step_completed,
+        pull_request_pass_completed: *pull_request_pass_completed,
+        items,
+        item_targets,
+        // A fact of one result, empty once a decision is complete (`Issue::refutation_pending`).
+        refuted: BTreeSet::new(),
+        items_due,
+        cancelled_dispatches: cancelled_dispatches
+            .items()
+            .iter()
+            .map(|c| (c.dispatch.clone(), c.session.clone()))
+            .collect(),
+        lane_yielded: *lane_yielded,
+        accepted_overlaps: accepted_overlaps
+            .items()
+            .iter()
+            .map(|o| (o.lane.clone(), o.path.clone()))
+            .collect(),
+        awaited_lane: awaited_lane.clone(),
+        base_moved: *base_moved,
+        checks_wait: checks_wait.clone(),
+        agent_questions: *agent_questions,
+        no_unit_acknowledged: *no_unit_acknowledged,
+        merge_gate: merge_gate_of(merge_gate.as_ref(), gates)?,
+        provider_tokens: *provider_tokens,
+        // The commits the issue names, numbered above, and their lookup.
+        shas: heads.shas,
+        head_index: heads.head_index,
+        ran: ran
+            .items()
+            .iter()
+            .map(|r| Ok((r.step, agents(&r.agents, met)?)))
+            .collect::<Result<_, Fault>>()?,
+        names: names
+            .as_ref()
+            .map(|NamesDocument { branch, worktree }| (branch.clone(), worktree.clone())),
+        latest_handover: latest_handover.clone(),
+    })
 }
 
 #[cfg(test)]

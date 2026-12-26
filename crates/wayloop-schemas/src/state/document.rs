@@ -698,6 +698,27 @@ pub struct NamesDocument {
     pub worktree: ToolName,
 }
 
+/// The identifier `C<k>` of the item at the position `k - 1` of a checklist; none beyond the
+/// numbers an identifier holds. The numbering of the checklist, of which [`item_position`] is
+/// the inverse.
+#[must_use]
+pub fn item_at(position: usize) -> Option<ItemId> {
+    u32::try_from(position)
+        .ok()
+        .and_then(|p| p.checked_add(1))
+        .and_then(ItemId::from_number)
+}
+
+/// The position, from 0, of the item `id` in a checklist of `items` items, `C<k>` at `k - 1`;
+/// none for an item the checklist does not hold. The inverse of the numbering of the checklist.
+#[must_use]
+pub fn item_position(id: ItemId, items: usize) -> Option<usize> {
+    usize::try_from(id.number().get())
+        .ok()
+        .and_then(|k| k.checked_sub(1))
+        .filter(|position| *position < items)
+}
+
 /// A rule of the contract of the state that its schema cannot state, broken by a document: the
 /// writer of the core refuses to write it and the reader of a snapshot refuses to read it, one
 /// predicate for both (#528, review of pull request 536).
@@ -719,19 +740,27 @@ impl GateDocument {
 }
 
 impl MergeGateDocument {
-    /// An opened merge gate names a gate of kind `merge` of `gates`; a waived one names none.
+    /// An opened merge gate names a gate of kind `merge` of `gates`, pending or approved, since
+    /// a merge gate rejected or withdrawn is no longer the merge gate of its issue; a waived one
+    /// names none.
     ///
     /// # Errors
     ///
     /// The rule broken.
     pub fn check(&self, gates: &KeyedMap<GateRef, GateDocument>) -> Result<(), Broken> {
         match (self.kind, &self.gate) {
-            (MergeGateKind::Opened, Some(at))
-                if gates.0.get(at).is_some_and(|g| g.kind == GateKind::Merge) =>
-            {
-                Ok(())
-            }
-            (MergeGateKind::Opened, _) => {
+            (MergeGateKind::Opened, Some(at)) => match gates.0.get(at) {
+                Some(gate) if gate.kind == GateKind::Merge => {
+                    let approved = gate.resolution == Some(Resolution::Approved);
+                    if gate.gate_state == GateState::Pending || approved {
+                        Ok(())
+                    } else {
+                        Err("an opened merge gate names a pending or an approved gate")
+                    }
+                }
+                _ => Err("an opened merge gate names a recorded gate of kind merge"),
+            },
+            (MergeGateKind::Opened, None) => {
                 Err("an opened merge gate names a recorded gate of kind merge")
             }
             (MergeGateKind::Waived, None) => Ok(()),
@@ -741,27 +770,47 @@ impl MergeGateDocument {
 }
 
 impl DispatchDocument {
-    /// A dispatch gives `items_due` only for `review` and `verify`, and `checks` only for
-    /// `verify`.
+    /// A dispatch of `review` gives its items due; one of `verify` gives both its lists or
+    /// neither; no other step gives either list; and every item due is an item of a checklist of
+    /// `items` items.
     ///
     /// # Errors
     ///
     /// The rule broken.
-    pub fn check(&self) -> Result<(), Broken> {
-        let verify = self.step == IssueStep::Verify;
-        if self.items_due.is_some() && !(verify || self.step == IssueStep::Review) {
-            return Err("a dispatch gives items_due only for review and verify");
+    pub fn check(&self, items: usize) -> Result<(), Broken> {
+        match self.step {
+            IssueStep::Review if self.items_due.is_none() => {
+                return Err("a dispatch of review gives its items due");
+            }
+            IssueStep::Verify if self.items_due.is_some() != self.checks.is_some() => {
+                return Err("a dispatch of verify gives both its lists or neither");
+            }
+            IssueStep::Review | IssueStep::Verify => {}
+            _ if self.items_due.is_some() => {
+                return Err("a dispatch gives items_due only for review and verify");
+            }
+            _ => {}
         }
-        if self.checks.is_some() && !verify {
+        if self.checks.is_some() && self.step != IssueStep::Verify {
             return Err("a dispatch gives checks only for verify");
         }
-        Ok(())
+        let due = self.items_due.iter().flat_map(SortedSet::items);
+        if due
+            .into_iter()
+            .all(|id| item_position(*id, items).is_some())
+        {
+            Ok(())
+        } else {
+            Err("an item due names an item of the checklist")
+        }
     }
 }
 
 impl IssueDocument {
-    /// The item at the position `k` of the checklist is `C<k>`, its dispatch keeps the rules of
-    /// a dispatch, and its merge gate those of a merge gate.
+    /// The item at the position `k` of the checklist is `C<k>`; a checkout only while the issue
+    /// is open or at a step before `merge`, and a dispatch only at such a step (invariants 1 and
+    /// 2 of SPEC-0002); its dispatch keeps the rules of a dispatch, and its merge gate those of
+    /// a merge gate.
     ///
     /// # Errors
     ///
@@ -775,8 +824,16 @@ impl IssueDocument {
         if !numbered {
             return Err("the item at the position k of a checklist is C<k>");
         }
+        let before_merge =
+            matches!(self.issue_state, IssueState::Step(step) if step != IssueStep::Merge);
+        if self.checkout.is_some() && !(before_merge || self.issue_state == IssueState::Open) {
+            return Err("a checkout only while the issue is open or at a step before merge");
+        }
         if let Some(dispatch) = &self.dispatch {
-            dispatch.check()?;
+            if !before_merge {
+                return Err("a dispatch only at a step before merge");
+            }
+            dispatch.check(self.checklist.len())?;
         }
         if let Some(merge_gate) = &self.merge_gate {
             merge_gate.check(gates)?;

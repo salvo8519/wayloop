@@ -1,7 +1,7 @@
 //! The reader of the contract of the state (task T10b-2b, Tests first): a state written and read
 //! again gives the same document; `decide` does not depend on the order in which the core met
-//! commits and agents (decision A, SPEC-0003 section Replay and snapshots); and the reader keeps
-//! the rules of the contract that its schema cannot state.
+//! commits and agents (decision A, SPEC-0003 section Replay and snapshots); and the reader
+//! refuses each rule of the contract that its schema cannot state with its own message.
 
 use serde_json::{Value, json};
 use wayloop_schemas::IssueStep;
@@ -14,9 +14,7 @@ use super::super::super::decide::tests::pull_request::{
     checks_at, closed_at, pull_request_dispatched, synchronized,
 };
 use super::super::super::decide::tests::refutations::review_with_c1;
-use super::super::super::decide::tests::{
-    ISSUE, Ledger, SESSION_A, at, claim, number, ready, step,
-};
+use super::super::super::decide::tests::{ISSUE, Ledger, SESSION_A, at, claim, ready, step};
 use super::super::super::decide::{Input, decide};
 use super::super::super::model::State;
 use super::super::full;
@@ -40,28 +38,27 @@ fn round_trip(state: &State) -> State {
     read
 }
 
-/// The states of the tests: before a claim, at `pull_request` with two heads and a checklist
+/// The ledgers of the tests: before a claim, at `pull_request` with two heads, and a checklist
 /// checked by an agent at `review`.
-fn states() -> Vec<State> {
-    vec![
-        ready().state,
-        pull_request_dispatched(&['a', 'b'], 'b').state,
-        review_with_c1().state,
+fn ledgers() -> [Ledger; 3] {
+    [
+        ready(),
+        pull_request_dispatched(&['a', 'b'], 'b'),
+        review_with_c1(),
     ]
 }
 
 #[test]
 fn a_state_written_and_read_again_gives_the_same_document() {
     // Decision A, first clause: state, document, state and document again are identical.
-    for state in states() {
-        let document = full(&state).unwrap();
-        let (seq, revision) = last_of(&state);
+    for ledger in ledgers() {
+        let document = full(&ledger.state).unwrap();
+        let (seq, revision) = last_of(&ledger.state);
         let again = read(&document, seq, &revision).unwrap();
         assert_eq!(full(&again).unwrap(), document);
-        assert_eq!(again.last, state.last);
-        assert_eq!(
-            again.segment.len(),
-            0,
+        assert_eq!(again.last, ledger.state.last);
+        assert!(
+            again.segment.is_empty(),
             "a snapshot holds no map of the segment"
         );
     }
@@ -90,39 +87,45 @@ fn inputs(ledger: &mut Ledger, n: u64) -> Vec<Input> {
     out
 }
 
+/// Whether `read_again` numbers its agents or the heads of an issue otherwise than `state`.
+fn renumbered(state: &State, read_again: &State) -> bool {
+    read_again.agents != state.agents
+        || read_again.issues.iter().any(|(number, issue)| {
+            state
+                .issues
+                .get(number)
+                .is_some_and(|original| original.shas != issue.shas)
+        })
+}
+
 #[test]
 fn decide_gives_the_same_decision_on_a_state_read_again_whatever_the_order_of_its_indices() {
     // Decision A, second clause: the state is read again with its commits and agents numbered
     // in descending order, not in the order the core met them, so a decision that depended on
-    // that order would differ here. Seeded walks of random inputs from each state of the tests; every accepted input is
-    // applied, and the decisions on the state and on the state read again are compared at each
-    // step.
-    let (mut accepted, mut renumbered) = (0, 0);
+    // that order would differ here. Seeded walks of random inputs from each ledger of the
+    // tests; every accepted input is applied, and at each step the documents and the decisions
+    // of the state and of the state read again are compared.
+    let (mut accepted, mut renumbered_states) = (0, 0);
     for seed in 0..8_u64 {
-        for start in [
-            ready(),
-            pull_request_dispatched(&['a', 'b'], 'b'),
-            review_with_c1(),
-        ] {
-            let mut ledger = start;
+        for mut ledger in ledgers() {
             let mut random = SplitMix64(seed);
-            for n in 0..12 {
-                let pool = inputs(&mut ledger, n);
-                let input = &pool[random.below(pool.len() as u64)];
+            for walked in 0..12 {
+                let pool = inputs(&mut ledger, walked);
+                let input = &pool[random.below(u64::try_from(pool.len()).unwrap())];
                 let read_again = round_trip(&ledger.state);
-                if read_again.agents != ledger.state.agents
-                    || read_again
-                        .issues
-                        .iter()
-                        .any(|(n, i)| ledger.state.issues.get(n).is_some_and(|o| o.shas != i.shas))
-                {
-                    renumbered += 1;
+                assert_eq!(
+                    full(&read_again).unwrap(),
+                    full(&ledger.state).unwrap(),
+                    "seed {seed}, step {walked}"
+                );
+                if renumbered(&ledger.state, &read_again) {
+                    renumbered_states += 1;
                 }
                 let decision = decide(&ledger.state, input, &at());
                 assert_eq!(
                     decide(&read_again, input, &at()),
                     decision,
-                    "seed {seed}, step {n}: {:?}",
+                    "seed {seed}, step {walked}: {:?}",
                     input.name
                 );
                 if decision.refusal.is_none() {
@@ -138,10 +141,13 @@ fn decide_gives_the_same_decision_on_a_state_read_again_whatever_the_order_of_it
     // The walks accept inputs and meet states whose indices the reader numbers otherwise, so
     // that the comparison is not vacuous.
     assert!(accepted > 10, "{accepted} inputs accepted");
-    assert!(renumbered > 10, "{renumbered} states renumbered");
+    assert!(
+        renumbered_states > 10,
+        "{renumbered_states} states renumbered"
+    );
 }
 
-/// The document of `state` as JSON, changed by `change`, read again.
+/// The message of the refusal of the document of `state` changed by `change`.
 fn read_changed(state: &State, change: impl FnOnce(&mut Value)) -> String {
     let mut value = serde_json::to_value(full(state).unwrap()).unwrap();
     change(&mut value);
@@ -151,53 +157,142 @@ fn read_changed(state: &State, change: impl FnOnce(&mut Value)) -> String {
     report.first().message().to_owned()
 }
 
-/// The index of the issue of the tests in the list `issues` of a document.
-fn issue_index(document: &Value) -> usize {
+/// The issue of the tests in the document `document`.
+fn issue_of(document: &mut Value) -> &mut Value {
     document["issues"]
-        .as_array()
+        .as_array_mut()
         .unwrap()
-        .iter()
-        .position(|i| i["number"] == json!(ISSUE))
+        .iter_mut()
+        .find(|i| i["number"] == json!(ISSUE))
         .unwrap()
 }
 
+/// A gate of kind `merge` added to `document` under the reference `at`, with `gate`.
+fn merge_gate(document: &mut Value, at: &str, gate: Value) {
+    document["gates"][at] = gate;
+    issue_of(document)["merge_gate"] = json!({"kind": "opened", "gate": at});
+}
+
+/// A change of a document of the tests.
+type Change = fn(&mut Value);
+
+/// One change of the document at `pull_request` per rule of the contract, with the message
+/// of its refusal (tasks.md, T10b-2b; review of pull request 541, B1).
+fn rule_cases() -> [(&'static str, Change); 16] {
+    [
+        ("resolution exactly when its gate_state is resolved", |d| {
+            d["gates"]["9".repeat(64)] = json!({"kind": "merge", "gate_state": "resolved"});
+        }),
+        (
+            "an opened merge gate names a recorded gate of kind merge",
+            |d| {
+                issue_of(d)["merge_gate"] = json!({"kind": "opened", "gate": "9".repeat(64)});
+            },
+        ),
+        (
+            "an opened merge gate names a pending or an approved gate",
+            |d| {
+                let withdrawn = json!({"kind": "merge", "gate_state": "withdrawn"});
+                merge_gate(d, &"9".repeat(64), withdrawn);
+            },
+        ),
+        (
+            "an opened merge gate names a pending or an approved gate",
+            |d| {
+                let rejected =
+                    json!({"kind": "merge", "gate_state": "resolved", "resolution": "rejected"});
+                merge_gate(d, &"9".repeat(64), rejected);
+            },
+        ),
+        ("a waived merge gate names no gate", |d| {
+            issue_of(d)["merge_gate"] = json!({"kind": "waived", "gate": "9".repeat(64)});
+        }),
+        ("a dispatch gives checks only for verify", |d| {
+            issue_of(d)["dispatch"]["checks"] = json!(["rust"]);
+        }),
+        (
+            "a dispatch gives items_due only for review and verify",
+            |d| {
+                issue_of(d)["dispatch"]["items_due"] = json!([]);
+            },
+        ),
+        ("a dispatch of review gives its items due", |d| {
+            issue_of(d)["dispatch"]["step"] = json!("review");
+        }),
+        (
+            "a dispatch of verify gives both its lists or neither",
+            |d| {
+                let dispatch = &mut issue_of(d)["dispatch"];
+                dispatch["step"] = json!("verify");
+                dispatch["checks"] = json!(["rust"]);
+            },
+        ),
+        ("an item due names an item of the checklist", |d| {
+            let dispatch = &mut issue_of(d)["dispatch"];
+            dispatch["step"] = json!("review");
+            dispatch["items_due"] = json!(["C9"]);
+        }),
+        ("an item due names an item of the checklist", |d| {
+            let dispatch = &mut issue_of(d)["dispatch"];
+            dispatch["step"] = json!("verify");
+            dispatch["checks"] = json!(["rust"]);
+            dispatch["items_due"] = json!(["C9"]);
+        }),
+        ("a dispatch only at a step before merge", |d| {
+            issue_of(d)["issue_state"] = json!("open");
+        }),
+        (
+            "a checkout only while the issue is open or at a step before merge",
+            |d| {
+                issue_of(d)["issue_state"] = json!("done");
+            },
+        ),
+        ("a dispatch only at a step before merge", |d| {
+            let issue = issue_of(d);
+            issue["issue_state"] = json!("merge");
+            issue.as_object_mut().unwrap().remove("checkout");
+        }),
+        (
+            "an item of the plan is held under its own identifier",
+            |d| {
+                let items = d["plan"]["items"].as_object_mut().unwrap();
+                let task = items.remove("TASK-0001").unwrap();
+                items.insert("TASK-0009".to_owned(), task);
+            },
+        ),
+        ("named by two tasks", |d| {
+            let items = d["plan"]["items"].as_object_mut().unwrap();
+            let mut other = items["TASK-0001"].clone();
+            other["id"] = json!("TASK-0002");
+            items.insert("TASK-0002".to_owned(), other);
+        }),
+    ]
+}
+
 #[test]
-fn the_reader_refuses_a_document_that_breaks_a_rule_of_its_contract() {
-    // tasks.md, T10b-2b: each rule the schema cannot state, refused with its own message.
+fn the_reader_refuses_each_rule_of_the_contract_with_its_message() {
+    // tasks.md, T10b-2b, and the review of pull request 541, B1: one case per rule.
     let at_pull_request = pull_request_dispatched(&['a', 'b'], 'b').state;
-    let message = read_changed(&at_pull_request, |d| {
-        let i = issue_index(d);
-        d["issues"][i]["dispatch"]["items_due"] = json!(["C1"]);
-    });
-    assert!(
-        message.contains("items_due only for review and verify"),
-        "{message}"
-    );
-    let message = read_changed(&at_pull_request, |d| {
-        let i = issue_index(d);
-        d["issues"][i]["issue_state"] = json!("done");
-    });
-    assert!(message.contains("holds no checkout"), "{message}");
-    let message = read_changed(&at_pull_request, |d| {
-        let i = issue_index(d);
-        d["issues"][i]["merge_gate"] = json!({"kind": "waived", "gate": format!("{:064x}", 9)});
-    });
-    assert!(
-        message.contains("a waived merge gate names no gate"),
-        "{message}"
-    );
-    let message = read_changed(&at_pull_request, |d| {
-        let items = d["plan"]["items"].as_object_mut().unwrap();
-        let task = items["TASK-0001"].clone();
-        let mut other = task.clone();
-        other["id"] = json!("TASK-0002");
-        items.insert("TASK-0002".to_owned(), other);
-    });
-    assert!(message.contains("named by two tasks"), "{message}");
+    for (expected, change) in rule_cases() {
+        let message = read_changed(&at_pull_request, change);
+        assert!(message.contains(expected), "{expected}: {message}");
+    }
     let message = read_changed(&review_with_c1().state, |d| {
-        let i = issue_index(d);
-        d["issues"][i]["checklist"][0]["id"] = json!("C2");
+        issue_of(d)["checklist"][0]["id"] = json!("C2");
     });
-    assert!(message.contains("is C<k>"), "{message}");
-    let _ = number(ISSUE);
+    assert!(
+        message.contains("the item at the position k of a checklist is C<k>"),
+        "{message}"
+    );
+    for state in ["superseded", "done"] {
+        let message = read_changed(&at_pull_request, |d| {
+            let issue = issue_of(d);
+            issue["issue_state"] = json!(state);
+            issue.as_object_mut().unwrap().remove("checkout");
+        });
+        assert!(
+            message.contains("a dispatch only at a step before merge"),
+            "{state}: {message}"
+        );
+    }
 }

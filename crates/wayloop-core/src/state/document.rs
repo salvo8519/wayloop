@@ -22,7 +22,7 @@ use wayloop_schemas::state::document::{
     AcceptedOverlap, CancelledDispatch, ChangedPathsDocument, ChecklistItemDocument,
     Checks as ChecksDocument, Counted, DispatchDocument, Full, GateDocument, HoldDocument,
     InputHash, IssueDocument, IssueTouched, KeyedMap, MergeGateDocument, MergeGateKind,
-    NamesDocument, PlanDocument, Projection, PullRequestDocument, RanStep, StateDocument,
+    NamesDocument, PlanDocument, Projection, PullRequestDocument, RanStep, StateDocument, item_at,
 };
 use wayloop_schemas::value::{ArtifactId, ExternalId, IssueNumber, SessionId};
 
@@ -163,10 +163,16 @@ fn document<'a, G>(
         session_touched: KeyedMap(session_touched.clone()),
     };
     // The rules the schema cannot state, one predicate with the reader of a snapshot.
+    checked(&document)?;
+    Ok(document)
+}
+
+/// The rules of the contract that its schema cannot state, checked on `document`
+/// ([`StateDocument::check`]): the one check of the writer and of the reader.
+fn checked<G>(document: &StateDocument<G>) -> Result<(), Fault> {
     document
         .check()
-        .map_err(|rule| internal(format!("The state breaks a rule of its contract: {rule}.")))?;
-    Ok(document)
+        .map_err(|rule| internal(format!("The state breaks a rule of its contract: {rule}.")))
 }
 
 /// `items` sorted by their key into the set of the member `member`; a failure of the engine when
@@ -302,13 +308,9 @@ fn pull_request_document(
     })
 }
 
-/// The identifier `C<k>` of the item at `position`.
+/// The identifier `C<k>` of the item at `position`, numbered as the contract numbers it.
 fn item_id(position: usize) -> Result<ItemId, Fault> {
-    u32::try_from(position)
-        .ok()
-        .and_then(|p| p.checked_add(1))
-        .and_then(ItemId::from_number)
-        .ok_or_else(|| internal("The checklist of an issue has too many items."))
+    item_at(position).ok_or_else(|| internal("The checklist of an issue has too many items."))
 }
 
 /// The open dispatch, with the items due of `review` from the issue and those of `verify` from
