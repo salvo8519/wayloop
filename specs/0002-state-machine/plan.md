@@ -540,10 +540,10 @@ task applies them, and the review checks them.
       searches and 143 for every row on every model state) and 211 for the conformance (of
       which 161 for the explored worlds); on 2026-12-26, with I16, I17 and I54, the machine no
       longer shared, 427 seconds for the searches and 161 for the conformance (of which 157 and
-      122 for the longest test of each). The first run of the two jobs on CI is the one of the
-      pull request of #515 that splits them: its times are written here with that pull request,
-      and a job above 5 minutes is reported there with its reduction. The split gives the conformance, which grows with each
-      row that `decide` builds, a runner of its own. They run on every push to `main`, and on a
+      122 for the longest test of each). On their first run on CI, the pull request #535 of #515
+      on 2026-12-26, the searches job took 4 minutes 22 seconds and the conformance job 2 minutes
+      54 seconds, build included, both within the budget of 5 minutes. The split gives the
+      conformance, which grows with each row that `decide` builds, a runner of its own. They run on every push to `main`, and on a
       pull request only when the change touches `crates/wayloop-core/src/state/` or how the core
       builds (#510, decided by the maintainer on 2026-12-22). T16 measures the time and the number
       of model states and reports both in its pull request; when the measure exceeds the budget,
