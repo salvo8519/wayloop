@@ -12,8 +12,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use wayloop_schemas::value::{IssueNumber, SessionId};
-
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::Seq;
 use wayloop_schemas::event::checklist::{AgentIdentity, ItemId, ItemTarget};
@@ -26,7 +24,7 @@ use wayloop_schemas::state::document::{
     InputHash, IssueDocument, IssueTouched, KeyedMap, MergeGateDocument, MergeGateKind,
     NamesDocument, PlanDocument, Projection, PullRequestDocument, RanStep, StateDocument,
 };
-use wayloop_schemas::value::ExternalId;
+use wayloop_schemas::value::{ArtifactId, ExternalId, IssueNumber, SessionId};
 
 use super::model::{
     Caused, ChangedPaths, Checks, ClosedPullRequest, Commands, Dispatch, Gate, Issue, MergeGate,
@@ -131,7 +129,7 @@ fn document<'a, G>(
         growing: growing(commands, external_ids, segment)?,
         settings: settings.clone(),
         policy: policy.clone(),
-        plan: plan_document(plan)?,
+        plan: plan_document(plan),
         sessions: KeyedMap(sessions.clone()),
         gates: KeyedMap(
             gates
@@ -195,28 +193,25 @@ fn input_hash(
 }
 
 /// The plan: the task of each issue is read from the items, so `tasks` is left out.
-fn plan_document(plan: &Plan) -> Result<PlanDocument, Fault> {
+fn plan_document(plan: &Plan) -> PlanDocument {
     let Plan {
         items,
         tasks: _,
         sprint,
         units,
     } = plan;
-    let mut keyed = BTreeMap::new();
-    for (key, item) in items {
-        if key != item.id.as_str() {
-            return Err(internal(format!(
-                "The plan holds the item {} under the key {key}.",
-                item.id.as_str()
-            )));
-        }
-        keyed.insert(item.id.clone(), item.clone());
-    }
-    Ok(PlanDocument {
+    // The key of each item is written as the core holds it, so that the rule of the plan
+    // (`PlanDocument::check`, a key equal to the identifier of its item) is checked once, with
+    // the other rules of the contract.
+    let keyed = items
+        .iter()
+        .map(|(key, item)| (ArtifactId::new(key.as_str()), item.clone()))
+        .collect();
+    PlanDocument {
         items: KeyedMap(keyed),
         sprint: sprint.clone(),
         units: KeyedMap(units.clone()),
-    })
+    }
 }
 
 /// A gate: its state and its resolution from its standing.

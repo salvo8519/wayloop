@@ -354,7 +354,13 @@ issue that no task holds, the issue is held with `issue_of_several_tasks` until 
 target, so the issue stays where it is and the one task that names it takes it (#528, decided by the
 maintainer on 2026-12-26). The plan of an observation, once its last part has arrived, replaces the
 plan held: an item the plan no longer holds leaves the plan, and a task that left the plan leaves
-its issue (#528, decided by the maintainer on 2026-12-26).
+its issue (#528, decided by the maintainer on 2026-12-26). The issue of a task that left the plan is
+held with `task_left_plan`, waiting for a person, who may remove the hold, or for the task to return
+to the plan, whose `plan_observed` removes it; no cycle is closed and no work is lost (#528, decided
+by the maintainer on 2026-12-26). The two holds of this paragraph, their rows of the table Holds and
+the replacement of the plan are built with task T10b-2c of the tasks of this specification; until
+then `apply` applies each part of a plan as it arrives, and the first of two tasks of one
+observation that name a free issue takes it.
 
 The issue-cycle state is not the status of the task artifact (SPEC-0001 R5). A task in status
 `implementing` may be at any non-terminal issue-cycle state, checked out or not, held or not.

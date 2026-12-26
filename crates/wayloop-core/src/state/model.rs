@@ -45,9 +45,9 @@ use super::view::{Agent, Head, HeldQuestion, ItemView};
 pub type Commands = BTreeMap<(Sha256, Option<SessionId>), Caused>;
 
 /// The recorded policy, a session, the lane and the overlapping paths of a question
-/// `lane_overlap`, the checkout of an issue and its wait for checks: the types of the contract of the state, which
-/// the core holds as they are written, one type for each (#528, decided by the maintainer on
-/// 2026-12-26).
+/// `lane_overlap`, the checkout of an issue and its wait for checks: the types of the contract of
+/// the state, which the core holds as they are written, one type for each (#528, decided by the
+/// maintainer on 2026-12-26).
 pub use wayloop_schemas::state::document::{
     CheckoutDocument as Checkout, ChecksWaitDocument as ChecksWait, OverlapDocument as Overlap,
     PolicyDocument as Policy, SessionDocument as Session,

@@ -58,10 +58,11 @@ fn the_rules_the_schema_cannot_state_are_one_predicate_each() {
         "kind": "merge", "gate_state": "pending", "resolution": "approved"
     }))
     .unwrap();
-    assert!(gate.check().is_err());
+    let exactly = Err("a gate gives its resolution exactly when its gate_state is resolved");
+    assert_eq!(gate.check(), exactly);
     let resolved: super::GateDocument =
         serde_json::from_value(json!({"kind": "merge", "gate_state": "resolved"})).unwrap();
-    assert!(resolved.check().is_err());
+    assert_eq!(resolved.check(), exactly);
 
     let gates = super::KeyedMap::default();
     let waived: super::MergeGateDocument =
@@ -72,18 +73,60 @@ fn the_rules_the_schema_cannot_state_are_one_predicate_each() {
     );
     let opened: super::MergeGateDocument =
         serde_json::from_value(json!({"kind": "opened", "gate": format!("{:064x}", 1)})).unwrap();
-    assert!(opened.check(&gates).is_err());
+    assert_eq!(
+        opened.check(&gates),
+        Err("an opened merge gate names a recorded gate of kind merge")
+    );
 
     let at = format!("{:064x}", 2);
     let build: super::DispatchDocument =
         serde_json::from_value(json!({"at": at, "step": "build", "items_due": ["C1"]})).unwrap();
-    assert!(build.check().is_err());
+    assert_eq!(
+        build.check(),
+        Err("a dispatch gives items_due only for review and verify")
+    );
     let review: super::DispatchDocument =
         serde_json::from_value(json!({"at": at, "step": "review", "checks": ["rust"]})).unwrap();
-    assert!(review.check().is_err());
+    assert_eq!(
+        review.check(),
+        Err("a dispatch gives checks only for verify")
+    );
     let verify: super::DispatchDocument = serde_json::from_value(
         json!({"at": at, "step": "verify", "items_due": ["C1"], "checks": ["rust"]}),
     )
     .unwrap();
     assert_eq!(verify.check(), Ok(()));
+}
+
+#[test]
+fn a_checklist_starts_at_c1_and_a_plan_item_is_held_under_its_identifier() {
+    let mut issue = json!({
+        "number": 12, "issue_state": "open", "holds": [], "turns": 0, "attempt": 1,
+        "failures": {}, "retries": 0, "panel_repeated": false, "verifiers": [],
+        "lenses_completed": 0, "review_dispatches": 0, "ran": [], "pending_checks": {},
+        "pull_request_step_completed": false, "pull_request_pass_completed": false,
+        "checklist": [{"id": "C2", "state": "open",
+            "target": {"phase": "development", "kind": "file", "path": "src/a.rs"}}],
+        "cancelled_dispatches": [], "lane_yielded": false, "accepted_overlaps": [],
+        "base_moved": false, "agent_questions": 0, "no_unit_acknowledged": false,
+        "provider_tokens": 0
+    });
+    let gates = super::KeyedMap::default();
+    let misnumbered: super::IssueDocument = serde_json::from_value(issue.clone()).unwrap();
+    assert_eq!(
+        misnumbered.check(&gates),
+        Err("the item at the position k of a checklist is C<k>")
+    );
+    issue["checklist"][0]["id"] = json!("C1");
+    let numbered: super::IssueDocument = serde_json::from_value(issue).unwrap();
+    assert_eq!(numbered.check(&gates), Ok(()));
+
+    let elsewhere: super::PlanDocument = serde_json::from_value(json!({
+        "items": {"M2": {"id": "M1", "status": "approved", "type": "milestone"}}, "units": {}
+    }))
+    .unwrap();
+    assert_eq!(
+        elsewhere.check(),
+        Err("an item of the plan is held under its own identifier")
+    );
 }

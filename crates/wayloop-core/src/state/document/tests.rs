@@ -125,7 +125,7 @@ fn a_fact_the_contract_cannot_hold_is_a_failure_of_the_engine_that_names_it() {
         ("an agent it never met", |s| {
             issue_mut(s).verifiers.insert(Agent(99));
         }),
-        ("under the key", |s| {
+        ("held under its own identifier", |s| {
             let item = s.plan.items.values().next().unwrap().clone();
             s.plan.items.insert("TASK-9999".to_owned(), item);
         }),
