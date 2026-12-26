@@ -121,8 +121,9 @@ pub const VERIFIED_STEPS: [IssueStep; 2] = [IssueStep::CounterReview, IssueStep:
 /// The branch type of a task that has no `branch_type` (section Names of a checkout; Q16, B10).
 pub const DEFAULT_BRANCH_TYPE: &str = "feat";
 
-/// What a command asks of an issue: the step requested, its verifier and its lens, and for a
-/// claim the `branch_type` of the task, which the plan does not carry until T13.
+/// What a command asks of an issue: the step requested, its verifier and its lens. The type of
+/// the branch of a claim is not asked: it is the `branch_type` of the task in the plan (section
+/// Names of a checkout; #529).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Request {
     /// The step a `step_requested` asks for.
@@ -131,8 +132,6 @@ pub struct Request {
     pub verifier: Option<AgentIdentity>,
     /// The lens of a dispatch of `review` (R49).
     pub lens: Option<Lens>,
-    /// The `branch_type` of the task; `feat` while the task has none (T13 adds the member).
-    pub branch_type: Option<PolicyName>,
 }
 
 /// An input of the engine, as the entry point gives it to `decide` (section Input classes): its
@@ -1952,17 +1951,24 @@ fn checkout_acquired(context: &Context<'_>) -> Result<CheckoutAcquired, Box<Erro
 }
 
 /// The branch and the worktree of the first claim (section Names of a checkout): the producer of
-/// SPEC-0001 R11 for the `branch_type` and the title of the task, `feat` while it has no type, and
-/// `<project>-<issue>` from the `project_name` of the recorded policy.
+/// SPEC-0001 R11 for the `branch_type` and the title of the task as the plan carries them, `feat`
+/// when the task has no type, and `<project>-<issue>` from the `project_name` of the recorded
+/// policy.
 fn derived_names(context: &Context<'_>) -> Result<(ToolName, ToolName), Box<ErrorReport>> {
-    let request = &context.input.request;
-    let kind = request
+    let Some(task) = task_of(context) else {
+        return Err(internal(
+            "A claim selected for an issue with no task in the plan.",
+        ));
+    };
+    // The type as the plan carries it, its one source (#529, decided by the maintainer on
+    // 2026-11-25, SPEC-0002 Q16).
+    let kind = task
         .branch_type
         .clone()
         .unwrap_or_else(|| PolicyName::new(DEFAULT_BRANCH_TYPE));
     // The title as the plan carries it, required for a task (#48, decided by the maintainer on
     // 2026-12-19, and by the orchestrator on 2026-12-20).
-    let Some(title) = task_of(context).and_then(|t| t.title.as_ref()) else {
+    let Some(title) = task.title.as_ref() else {
         return Err(internal(
             "A claim selected for a task the plan gives no title.",
         ));

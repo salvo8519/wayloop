@@ -420,6 +420,20 @@ fn ac64_the_claim_derives_the_branch_and_the_worktree() {
 }
 
 #[test]
+fn ac64_the_branch_type_of_the_task_in_the_plan_names_the_branch() {
+    // SPEC-0002 AC64, clause of T13 (#529): the type comes from the task as the plan carries
+    // it, the one source of the branch; a task without one keeps `feat` (the test above).
+    let mut items = items();
+    items[5]["branch_type"] = json!("fix");
+    let mut ledger = ready_with(&items, &[]);
+    let input = claim(&mut ledger, SESSION_A);
+    let events = accepted(&mut ledger, &input);
+    let acquired = payload(&events[0]);
+    assert_eq!(acquired["branch"], "fix/12-record-a-time-entry");
+    assert_eq!(acquired["worktree"], "wayloop-12");
+}
+
+#[test]
 fn ac58_the_events_are_finished_from_the_last_event_of_the_state() {
     let mut ledger = ready();
     let last = ledger.state.last.clone().unwrap();
@@ -995,7 +1009,6 @@ fn at_review_without_paths(lens: wayloop_schemas::event::values::Lens) -> (Ledge
             holder: ActorId::new("agent-7"),
         }),
         lens: Some(lens),
-        ..Request::default()
     };
     let input = command(&mut ledger, InputName::StepRequested, SESSION_A, request);
     (ledger, input)

@@ -907,7 +907,6 @@ pub(crate) fn review_dispatched(ledger: &mut Ledger) -> Event<EventPayload> {
             holder: wayloop_schemas::value::ActorId::new("agent-7"),
         }),
         lens: Some(wayloop_schemas::event::values::Lens::Proof),
-        ..super::super::Request::default()
     };
     let input = super::command(ledger, InputName::StepRequested, SESSION_A, request);
     accepted(ledger, &input).remove(0)

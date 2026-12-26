@@ -304,7 +304,6 @@ fn realise_one(ledger: &mut Ledger, session: &str, action: &Action) -> Option<In
                 step: view.step,
                 verifier,
                 lens,
-                ..Request::default()
             };
             Some(command(ledger, *name, session, request))
         }

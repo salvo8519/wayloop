@@ -59,7 +59,6 @@ fn review(ledger: &mut Ledger, lens: Lens, holder: &str) -> Input {
             holder: ActorId::new(holder),
         }),
         lens: Some(lens),
-        ..Request::default()
     };
     command(ledger, InputName::StepRequested, SESSION_A, request)
 }
