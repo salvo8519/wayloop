@@ -126,6 +126,8 @@ wayloop_schemas::closed_enum! {
         AgentQuestions = "agent_questions",
         /// No coverage unit.
         Coverage = "coverage",
+        /// The `branch_type` of the task is not a type of the recorded policy (I56; #529).
+        BranchType = "branch_type",
         /// The effective set of person gates and the tier at the recorded head.
         MergeClass = "merge_class",
         /// The facts of R66 and R25 on the merge: a security-sensitive path, a rule waiver, and
@@ -253,6 +255,7 @@ impl Dim {
             | Self::Retries
             | Self::AgentQuestions
             | Self::Coverage
+            | Self::BranchType
             | Self::Step
             | Self::ExternalId
             | Self::Inconsistent
@@ -321,6 +324,7 @@ impl Dim {
             Self::Retries => issue.counters.retries_at_limit = on,
             Self::AgentQuestions => issue.counters.agent_questions_at_limit = on,
             Self::Coverage => issue.no_coverage_unit = on,
+            Self::BranchType => issue.branch_type_outside_policy = on,
             Self::MergeClass => {
                 issue.person_gates.clone_from(&PERSON_GATES[v / 2]);
                 issue.tier = if v.is_multiple_of(2) {
@@ -515,6 +519,7 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         SelectorId::ReopensClosedPullRequest => &[Dim::Reopens],
         SelectorId::TurnLimitReached => &[Dim::Step, Dim::Turns, Dim::Reserve],
         SelectorId::NoCoverageUnit => &[Dim::Coverage],
+        SelectorId::BranchTypeOutsidePolicy => &[Dim::BranchType],
         SelectorId::VerificationPassed => &[Dim::VerificationPassed],
         SelectorId::AttemptLimitsReached => &[Dim::Attempts],
         SelectorId::RetriesExhausted => &[Dim::Retries],

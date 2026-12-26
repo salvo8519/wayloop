@@ -949,6 +949,10 @@ fn a_review_that_no_row_takes_is_ignored_with_no_effect() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one line per field of the views, each with its owner"
+)]
 fn every_field_of_the_views_has_an_owner_in_the_model() {
     // The rule of the model, checked when it compiles: a field of the views that a selector or a
     // named condition reads is set by a fact (`Dim`), so that the enumeration varies it, or by
@@ -983,6 +987,7 @@ fn every_field_of_the_views_has_an_owner_in_the_model() {
         merge_gate_waived: _,           // Dim::MergeGate
         merge_gate_opened: _,           // Dim::MergeGate
         no_coverage_unit: _,            // Dim::Coverage
+        branch_type_outside_policy: _,  // Dim::BranchType
         pending_checks: _,              // the model step (I47)
         closed_pull_request: _,         // the model step (I25), from Dim::Holds
         questions: _,                   // the model step, from Dim::Holds; Extra

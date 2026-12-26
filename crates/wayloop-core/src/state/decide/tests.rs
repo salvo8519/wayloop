@@ -434,6 +434,58 @@ fn ac64_the_branch_type_of_the_task_in_the_plan_names_the_branch() {
 }
 
 #[test]
+fn ac64_a_branch_type_outside_the_policy_holds_the_issue_at_its_first_claim() {
+    // SPEC-0002 AC64 and section Names of a checkout (#529, decided by the maintainer on
+    // 2026-12-26): no branch is derived and the claim never falls back to `feat`; the issue is
+    // held with `branch_type_outside_policy` at `open`, no artifact moves, and it is not ready.
+    let mut items = items();
+    items[5]["branch_type"] = json!("wip");
+    let mut ledger = ready_with(&items, &[]);
+    let input = claim(&mut ledger, SESSION_A);
+    let events = accepted(&mut ledger, &input);
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind.id()).collect();
+    assert_eq!(kinds, ["issue_blocked"]);
+    assert_eq!(
+        payload(&events[0]),
+        json!({"reason": "branch_type_outside_policy"})
+    );
+    assert_eq!(issue_state(&ledger), IssueState::Open);
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert!(issue.stage.checkout().is_none());
+    assert!(
+        issue
+            .holds
+            .keys()
+            .any(|(r, _)| *r == HoldReason::BranchTypeOutsidePolicy)
+    );
+    let again = claim(&mut ledger, SESSION_A);
+    let codes: Vec<String> = refused(&ledger, &again)
+        .into_iter()
+        .map(|(c, _)| c)
+        .collect();
+    assert!(codes.contains(&"issue_on_hold".to_owned()), "{codes:?}");
+}
+
+#[test]
+fn ac64_a_branch_type_of_the_recorded_types_is_checked_out() {
+    // The types the policy records decide, not those of the default policy: a project that
+    // records `wip` claims a task of that type.
+    let mut c = configuration(&[]);
+    if let Some(policy) = c.policy.as_mut() {
+        policy.types = Some(vec![
+            wayloop_schemas::value::PolicyName::new("feat"),
+            wayloop_schemas::value::PolicyName::new("wip"),
+        ]);
+    }
+    let mut items = items();
+    items[5]["branch_type"] = json!("wip");
+    let mut ledger = ledger_of(&c, &items);
+    let input = claim(&mut ledger, SESSION_A);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(payload(&events[0])["branch"], "wip/12-record-a-time-entry");
+}
+
+#[test]
 fn ac58_the_events_are_finished_from_the_last_event_of_the_state() {
     let mut ledger = ready();
     let last = ledger.state.last.clone().unwrap();

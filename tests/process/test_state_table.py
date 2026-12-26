@@ -1151,6 +1151,10 @@ GUARD_SELECTORS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"retries at least `limits.executor_retries`", ("retries_exhausted",)),
     (r"at `review`, the head equals `verified_head`", ("review_at_verified_head",)),
     (r"the task has no coverage unit", ("no_coverage_unit",)),
+    (
+        r"the task names a `branch_type` that the `types` of the recorded policy do not hold",
+        ("branch_type_outside_policy",),
+    ),
     (r"the tier computed with these paths is `small`", ("tier_small",)),
     (r"the result refutes an item", ("refutes_item",)),
     (r"R79 or R85 holds", ("status_or_lane_conflict",)),

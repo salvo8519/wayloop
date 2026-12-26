@@ -314,6 +314,9 @@ pub struct IssueView {
     pub merge_gate_waived: bool,
     /// The task has no coverage unit (I46).
     pub no_coverage_unit: bool,
+    /// The task names a `branch_type` that the `types` of the recorded policy do not hold, so
+    /// that its first claim derives no branch (I56; section Names of a checkout; #529).
+    pub branch_type_outside_policy: bool,
     /// The questions that hold the issue, each once: the hold `question` is held exactly while
     /// one remains.
     pub questions: BTreeSet<HeldQuestion>,
@@ -368,6 +371,7 @@ impl Default for IssueView {
             merge_gate_opened: false,
             merge_gate_waived: false,
             no_coverage_unit: false,
+            branch_type_outside_policy: false,
             questions: BTreeSet::new(),
             no_unit_acknowledged: false,
             status_change_hold: false,
@@ -1019,6 +1023,7 @@ mod projection {
             merge_gate_opened: issue.merge_gate.opened().is_some(),
             merge_gate_waived: issue.merge_gate == MergeGate::Waived,
             no_coverage_unit: task.is_some_and(|t| !has_coverage_unit(state, t)),
+            branch_type_outside_policy: branch_type_outside_policy(rules, task),
             questions,
             no_unit_acknowledged: issue.no_unit_acknowledged,
             status_change_hold: issue
@@ -1129,6 +1134,21 @@ mod projection {
                     .iter()
                     .any(|prefix| path.as_str().starts_with(prefix.as_str()))
             })
+    }
+
+    /// I56: the task names a `branch_type` that the `types` of the recorded policy do not hold
+    /// (section Names of a checkout; #529, decided by the maintainer on 2026-12-26). A task
+    /// without one takes `feat`, and an issue with no recorded policy is refused at its claim,
+    /// so neither is outside. The types are sorted, so the lookup is a binary search.
+    fn branch_type_outside_policy(rules: Option<&PolicyRules>, task: Option<&PlanItem>) -> bool {
+        let (Some(rules), Some(kind)) = (rules, task.and_then(|t| t.branch_type.as_ref())) else {
+            return false;
+        };
+        rules
+            .types
+            .items()
+            .binary_search_by(|t| t.as_str().cmp(kind.as_str()))
+            .is_err()
     }
 
     /// Whether a coverage unit of a requirement the task cites is planned (I46, R73).

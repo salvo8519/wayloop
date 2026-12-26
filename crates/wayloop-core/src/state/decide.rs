@@ -103,6 +103,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I51,
     TransitionId::I52,
     TransitionId::I54,
+    TransitionId::I56,
 ];
 
 /// Whether `decide` builds the row `id` for an input whose failing row, for I12, is `failing`:

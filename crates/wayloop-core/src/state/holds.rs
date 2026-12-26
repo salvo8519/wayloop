@@ -110,6 +110,13 @@ pub const HOLDS: &[HoldRow] = &[
         person_may_remove: true,
         removal: NONE,
     },
+    // Removed by a `plan_observed` or a `policy_set` that corrects the task or the policy, never
+    // by a person (#529, decided by the maintainer on 2026-12-26).
+    HoldRow {
+        reason: HoldReason::BranchTypeOutsidePolicy,
+        person_may_remove: false,
+        removal: NONE,
+    },
 ];
 
 /// The answer to a question: the question it resolves, the option it chooses (none for any

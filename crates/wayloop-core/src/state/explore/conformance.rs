@@ -191,6 +191,12 @@ fn seeds() -> Vec<Seed> {
             ledger: ledger_of(&configuration(&[(LimitKey::ExecutorRetries, 0)]), &items()),
             session: SESSION_A,
         },
+        // A task whose `branch_type` the recorded policy does not hold, so that its first claim
+        // is held at `open` (I56; #529, decided by the maintainer on 2026-12-26).
+        Seed {
+            ledger: ledger_of(&configuration(&[]), &outside_the_policy()),
+            session: SESSION_A,
+        },
     ]
     .into_iter()
     .chain(pull_request_seeds())
@@ -1358,7 +1364,9 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // (I25, with R16 and R36): 149 states, 1,816 inputs and 298 refusals more, the commands
     // refused while the hold `pull_request_closed` holds; on 2026-12-25, the rows of the merge
     // gate (I16, I54; T7a, third part, #515), whose `command` items of `review` and merge gate
-    // the projection now compares: 3 states, 101 inputs and 6 refusals more.
+    // the projection now compares: 3 states, 101 inputs and 6 refusals more; on 2026-12-26,
+    // the seed of a task whose `branch_type` the policy does not hold (I56, #529): 2 states,
+    // 10 inputs and 1 refusal more, the claim refused while the issue is held.
     assert_eq!(
         (
             report.states,
@@ -1366,8 +1374,47 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored
         ),
-        (827, 19_974, 1_230, 598)
+        (829, 19_984, 1_231, 598)
     );
+}
+
+/// The plan of [`items`] with the `branch_type` `wip` on the task of the issue, a type that the
+/// default policy recorded by `genesis` does not hold.
+fn outside_the_policy() -> serde_json::Value {
+    let mut plan = items();
+    if let Some(task) = plan
+        .as_array_mut()
+        .and_then(|all| all.iter_mut().find(|i| i["issue"] == ISSUE))
+    {
+        task["branch_type"] = serde_json::json!("wip");
+    }
+    plan
+}
+
+/// `decide` with a planted defect: the claim reads no `branch_type` from the plan, so that a
+/// task outside the policy falls back to `feat` and is checked out.
+fn ignores_the_branch_type(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut state = state.clone();
+    for item in state.plan.items.values_mut() {
+        item.branch_type = None;
+    }
+    decide(&state, input, at)
+}
+
+#[test]
+fn the_conformance_of_the_claim_outside_the_policy_fails_on_a_planted_defect() {
+    // I56 (#529): a claim that falls back to `feat` records `checkout_acquired` where the model
+    // holds the issue with `branch_type_outside_policy`.
+    let found: BTreeSet<String> = conform(ignores_the_branch_type, DEPTH)
+        .failures
+        .iter()
+        .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
+        .collect();
+    assert!(found.contains("I56"), "{found:?}");
 }
 
 /// `decide` with a planted defect: the last event of a claim is not recorded.
