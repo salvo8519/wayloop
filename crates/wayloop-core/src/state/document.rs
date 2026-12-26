@@ -12,26 +12,27 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use wayloop_schemas::value::{IssueNumber, SessionId};
+
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::Seq;
 use wayloop_schemas::event::checklist::{AgentIdentity, ItemId, ItemTarget};
-use wayloop_schemas::event::machine::{BudgetKind, BudgetScope};
+use wayloop_schemas::event::machine::BudgetScope;
 use wayloop_schemas::event::values::{SortKey, SortedSet};
 use wayloop_schemas::hash::{CommitSha, Revision, Sha256};
 use wayloop_schemas::state::document::{
     AcceptedOverlap, CancelledDispatch, ChangedPathsDocument, ChecklistItemDocument,
-    CheckoutDocument, Checks as ChecksDocument, ChecksWaitDocument, Counted, Deadlines,
-    DispatchDocument, Full, GateDocument, HoldDocument, InputHash, IssueDocument, IssueTouched,
-    KeyedMap, MergeGateDocument, MergeGateKind, NamesDocument, OverlapDocument, PlanDocument,
-    PolicyDocument, Projection, PullRequestDocument, RanStep, SessionDocument, StateDocument,
+    Checks as ChecksDocument, Counted, DispatchDocument, Full, GateDocument, HoldDocument,
+    InputHash, IssueDocument, IssueTouched, KeyedMap, MergeGateDocument, MergeGateKind,
+    NamesDocument, PlanDocument, Projection, PullRequestDocument, RanStep, StateDocument,
 };
-use wayloop_schemas::value::{CoverageUnit, ExternalId, ScopeId};
+use wayloop_schemas::value::ExternalId;
 
 use super::model::{
-    Caused, ChangedPaths, Checkout, Checks, ChecksWait, ClosedPullRequest, Dispatch, Gate, Issue,
-    MergeGate, Plan, Policy, PullRequest, Session, State,
+    Caused, ChangedPaths, Checks, ClosedPullRequest, Commands, Dispatch, Gate, Issue, MergeGate,
+    Plan, PullRequest, State,
 };
-use super::view::{Agent, Head};
+use super::view::{Agent, Head, ItemView};
 use crate::{Error, ErrorReport};
 
 /// A failure of the engine: the state holds a fact the contract cannot hold.
@@ -85,7 +86,8 @@ pub fn projection(state: &State) -> Result<Option<Projection>, Fault> {
     }))
 }
 
-/// A length as a count of the contract.
+/// A length as a count of the contract. A `usize` of every platform Rust supports has at most
+/// 64 bits, so the conversion never fails; the fallback is not reachable.
 fn count(length: usize) -> u64 {
     u64::try_from(length).unwrap_or(u64::MAX)
 }
@@ -94,7 +96,7 @@ fn count(length: usize) -> u64 {
 fn document<'a, G>(
     state: &'a State,
     growing: impl FnOnce(
-        &'a BTreeMap<(Sha256, Option<wayloop_schemas::value::SessionId>), Caused>,
+        &'a Commands,
         &'a BTreeSet<ExternalId>,
         &'a BTreeMap<Sha256, Seq>,
     ) -> Result<G, Fault>,
@@ -125,17 +127,12 @@ fn document<'a, G>(
         .iter()
         .map(|(number, issue)| issue_document(*number, issue, agents))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(StateDocument {
+    let document = StateDocument {
         growing: growing(commands, external_ids, segment)?,
         settings: settings.clone(),
-        policy: policy.as_ref().map(policy_document),
+        policy: policy.clone(),
         plan: plan_document(plan)?,
-        sessions: KeyedMap(
-            sessions
-                .iter()
-                .map(|(id, session)| (id.clone(), session_document(session)))
-                .collect(),
-        ),
+        sessions: KeyedMap(sessions.clone()),
         gates: KeyedMap(
             gates
                 .iter()
@@ -146,8 +143,11 @@ fn document<'a, G>(
         exhausted: sorted(
             exhausted
                 .iter()
-                .map(|(kind, id)| budget_scope(kind, id))
-                .collect::<Result<Vec<_>, _>>()?,
+                .map(|(kind, id)| BudgetScope {
+                    kind: *kind,
+                    id: id.clone(),
+                })
+                .collect(),
             "exhausted",
         )?,
         unassigned_provider_tokens: *unassigned_provider_tokens,
@@ -163,7 +163,12 @@ fn document<'a, G>(
         )?,
         project_touched: *project_touched,
         session_touched: KeyedMap(session_touched.clone()),
-    })
+    };
+    // The rules the schema cannot state, one predicate with the reader of a snapshot.
+    document
+        .check()
+        .map_err(|rule| internal(format!("The state breaks a rule of its contract: {rule}.")))?;
+    Ok(document)
 }
 
 /// `items` sorted by their key into the set of the member `member`; a failure of the engine when
@@ -179,40 +184,13 @@ fn sorted<T: SortKey>(mut items: Vec<T>, member: &str) -> Result<SortedSet<T>, F
 
 /// An entry of `input_hashes`.
 fn input_hash(
-    ((input_hash, session), caused): (
-        &(Sha256, Option<wayloop_schemas::value::SessionId>),
-        &Caused,
-    ),
+    ((input_hash, session), caused): (&(Sha256, Option<SessionId>), &Caused),
 ) -> InputHash {
     InputHash {
         input_hash: input_hash.clone(),
         session: session.clone(),
         first: caused.first,
         last: caused.last,
-    }
-}
-
-/// A scope of `exhausted`, held by the core as the spelling of its kind and its identifier.
-fn budget_scope(kind: &str, id: &str) -> Result<BudgetScope, Fault> {
-    let kind = BudgetKind::from_id(kind)
-        .ok_or_else(|| internal(format!("The state holds the unknown budget kind {kind}.")))?;
-    Ok(BudgetScope {
-        kind,
-        id: ScopeId::new(id),
-    })
-}
-
-/// The recorded policy.
-fn policy_document(policy: &Policy) -> PolicyDocument {
-    let Policy {
-        revision,
-        rules,
-        approved_by,
-    } = policy;
-    PolicyDocument {
-        revision: revision.clone(),
-        rules: rules.clone(),
-        approved_by: approved_by.clone(),
     }
 }
 
@@ -234,39 +212,11 @@ fn plan_document(plan: &Plan) -> Result<PlanDocument, Fault> {
         }
         keyed.insert(item.id.clone(), item.clone());
     }
-    // The units come from `coverage_planned`, whose format the loader checked against the
-    // schema of the event; the plan keeps them as text.
-    let units = units
-        .iter()
-        .map(|(spec, units)| {
-            let units = units
-                .iter()
-                .map(|unit| CoverageUnit::new(unit.as_str()))
-                .collect();
-            Ok((spec.clone(), sorted(units, "units")?))
-        })
-        .collect::<Result<BTreeMap<_, _>, Fault>>()?;
     Ok(PlanDocument {
         items: KeyedMap(keyed),
         sprint: sprint.clone(),
-        units: KeyedMap(units),
+        units: KeyedMap(units.clone()),
     })
-}
-
-/// A session.
-fn session_document(session: &Session) -> SessionDocument {
-    let Session {
-        holder,
-        executor,
-        open,
-        lease_from,
-    } = session;
-    SessionDocument {
-        holder: holder.clone(),
-        executor: executor.clone(),
-        open: *open,
-        lease_from: lease_from.clone(),
-    }
 }
 
 /// A gate: its state and its resolution from its standing.
@@ -284,10 +234,7 @@ fn gate_document(gate: &Gate) -> GateDocument {
         held_question: *question,
         gate_state: standing.gate_state(),
         resolution: standing.resolution(),
-        overlap: overlap.as_ref().map(|o| OverlapDocument {
-            lane: o.lane.clone(),
-            paths: o.paths.clone(),
-        }),
+        overlap: overlap.clone(),
     }
 }
 
@@ -407,7 +354,7 @@ fn dispatch_document(
 
 /// The checklist: each item with its target, whose phase and kind are those of its view.
 fn checklist(
-    items: &[super::view::ItemView],
+    items: &[ItemView],
     targets: &[ItemTarget],
     agents: &[AgentIdentity],
 ) -> Result<Vec<ChecklistItemDocument>, Fault> {
@@ -452,31 +399,13 @@ fn merge_gate_document(merge_gate: &MergeGate) -> Option<MergeGateDocument> {
     }
 }
 
-/// The checkout of an issue.
-fn checkout_document(checkout: &Checkout) -> CheckoutDocument {
-    let Checkout {
-        holder,
-        session,
-        executor,
-        branch,
-        worktree,
-    } = checkout;
-    CheckoutDocument {
-        holder: holder.clone(),
-        session: session.clone(),
-        executor: executor.clone(),
-        branch: branch.clone(),
-        worktree: worktree.clone(),
-    }
-}
-
 /// The issue `number`.
 #[expect(
     clippy::too_many_lines,
     reason = "one destructuring of every field of an issue, so that none is forgotten"
 )]
 fn issue_document(
-    number: wayloop_schemas::value::IssueNumber,
+    number: IssueNumber,
     issue: &Issue,
     agents: &[AgentIdentity],
 ) -> Result<IssueDocument, Fault> {
@@ -502,7 +431,8 @@ fn issue_document(
         pull_request_pass_completed,
         items,
         item_targets,
-        refuted,
+        // A fact of one result, read through its one predicate, `Issue::refutation_pending`.
+        refuted: _,
         items_due,
         cancelled_dispatches,
         lane_yielded,
@@ -522,9 +452,10 @@ fn issue_document(
         names,
         latest_handover,
     } = issue;
-    if !refuted.is_empty() {
+    if issue.refutation_pending() {
         return Err(internal(
-            "An item stays refuted after a complete decision (invariant no_refutation_pending).",
+            "An item stays refuted after a complete decision: refuted holds the items of a \
+             result until its step_completed.",
         ));
     }
     let dispatch = stage
@@ -570,7 +501,7 @@ fn issue_document(
     Ok(IssueDocument {
         number,
         issue_state: stage.state(),
-        checkout: stage.checkout().map(checkout_document),
+        checkout: stage.checkout().cloned(),
         dispatch,
         holds: sorted(
             holds
@@ -632,17 +563,7 @@ fn issue_document(
         )?,
         awaited_lane: awaited_lane.clone(),
         base_moved: *base_moved,
-        checks_wait: checks_wait
-            .as_ref()
-            .map(|ChecksWait { since, deadlines }| {
-                Deadlines::new(*deadlines)
-                    .map(|deadlines| ChecksWaitDocument {
-                        since: since.clone(),
-                        deadlines,
-                    })
-                    .ok_or_else(|| internal("A wait for checks raised more than two deadlines."))
-            })
-            .transpose()?,
+        checks_wait: checks_wait.clone(),
         agent_questions: *agent_questions,
         no_unit_acknowledged: *no_unit_acknowledged,
         merge_gate: merge_gate_document(merge_gate),

@@ -68,11 +68,7 @@ impl<K: Ord + JsonSchema, V: JsonSchema> JsonSchema for KeyedMap<K, V> {
     }
 
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        schemars::json_schema!({
-            "type": "object",
-            "propertyNames": generator.subschema_for::<K>(),
-            "additionalProperties": generator.subschema_for::<V>(),
-        })
+        rules::map_without_description::<K, V>(generator)
     }
 }
 
@@ -179,15 +175,6 @@ impl SortKey for InputHash {
             self.input_hash.as_str(),
             self.session.as_ref().map(SessionId::as_str),
         )
-    }
-}
-
-/// Recorded `external_id` values are ordered by their text.
-impl SortKey for ExternalId {
-    type Key<'a> = &'a str;
-
-    fn sort_key(&self) -> &str {
-        self.as_str()
     }
 }
 
@@ -611,6 +598,19 @@ impl Deadlines {
     /// The most deadlines a wait raises.
     pub const MAX: u8 = 2;
 
+    /// No deadline raised yet.
+    pub const ZERO: Self = Self(0);
+
+    /// One more deadline raised, never above [`Deadlines::MAX`].
+    #[must_use]
+    pub const fn raised(self) -> Self {
+        if self.0 < Self::MAX {
+            Self(self.0 + 1)
+        } else {
+            self
+        }
+    }
+
     /// `count` deadlines; `None` above [`Deadlines::MAX`].
     #[must_use]
     pub const fn new(count: u8) -> Option<Self> {
@@ -696,6 +696,127 @@ pub struct NamesDocument {
     pub branch: ToolName,
     /// The worktree.
     pub worktree: ToolName,
+}
+
+/// A rule of the contract of the state that its schema cannot state, broken by a document: the
+/// writer of the core refuses to write it and the reader of a snapshot refuses to read it, one
+/// predicate for both (#528, review of pull request 536).
+pub type Broken = &'static str;
+
+impl GateDocument {
+    /// A gate gives its resolution exactly when it is resolved.
+    ///
+    /// # Errors
+    ///
+    /// The rule broken.
+    pub fn check(&self) -> Result<(), Broken> {
+        if self.resolution.is_some() == (self.gate_state == GateState::Resolved) {
+            Ok(())
+        } else {
+            Err("a gate gives its resolution exactly when its gate_state is resolved")
+        }
+    }
+}
+
+impl MergeGateDocument {
+    /// An opened merge gate names a gate of kind `merge` of `gates`; a waived one names none.
+    ///
+    /// # Errors
+    ///
+    /// The rule broken.
+    pub fn check(&self, gates: &KeyedMap<GateRef, GateDocument>) -> Result<(), Broken> {
+        match (self.kind, &self.gate) {
+            (MergeGateKind::Opened, Some(at))
+                if gates.0.get(at).is_some_and(|g| g.kind == GateKind::Merge) =>
+            {
+                Ok(())
+            }
+            (MergeGateKind::Opened, _) => {
+                Err("an opened merge gate names a recorded gate of kind merge")
+            }
+            (MergeGateKind::Waived, None) => Ok(()),
+            (MergeGateKind::Waived, Some(_)) => Err("a waived merge gate names no gate"),
+        }
+    }
+}
+
+impl DispatchDocument {
+    /// A dispatch gives `items_due` only for `review` and `verify`, and `checks` only for
+    /// `verify`.
+    ///
+    /// # Errors
+    ///
+    /// The rule broken.
+    pub fn check(&self) -> Result<(), Broken> {
+        let verify = self.step == IssueStep::Verify;
+        if self.items_due.is_some() && !(verify || self.step == IssueStep::Review) {
+            return Err("a dispatch gives items_due only for review and verify");
+        }
+        if self.checks.is_some() && !verify {
+            return Err("a dispatch gives checks only for verify");
+        }
+        Ok(())
+    }
+}
+
+impl IssueDocument {
+    /// The item at the position `k` of the checklist is `C<k>`, its dispatch keeps the rules of
+    /// a dispatch, and its merge gate those of a merge gate.
+    ///
+    /// # Errors
+    ///
+    /// The rule broken.
+    pub fn check(&self, gates: &KeyedMap<GateRef, GateDocument>) -> Result<(), Broken> {
+        let numbered = self
+            .checklist
+            .iter()
+            .zip(1_u32..)
+            .all(|(item, k)| ItemId::from_number(k) == Some(item.id));
+        if !numbered {
+            return Err("the item at the position k of a checklist is C<k>");
+        }
+        if let Some(dispatch) = &self.dispatch {
+            dispatch.check()?;
+        }
+        if let Some(merge_gate) = &self.merge_gate {
+            merge_gate.check(gates)?;
+        }
+        Ok(())
+    }
+}
+
+impl PlanDocument {
+    /// Each item of the plan is held under its own identifier.
+    ///
+    /// # Errors
+    ///
+    /// The rule broken.
+    pub fn check(&self) -> Result<(), Broken> {
+        if self.items.0.iter().all(|(key, item)| *key == item.id) {
+            Ok(())
+        } else {
+            Err("an item of the plan is held under its own identifier")
+        }
+    }
+}
+
+impl<G> StateDocument<G> {
+    /// Every rule of the contract of the state that its schema cannot state: those of the
+    /// plan, of each gate and of each issue.
+    ///
+    /// # Errors
+    ///
+    /// The first rule broken.
+    pub fn check(&self) -> Result<(), Broken> {
+        self.plan.check()?;
+        for gate in self.gates.0.values() {
+            gate.check()?;
+        }
+        for issue in self.issues.items() {
+            issue.check(&self.gates)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

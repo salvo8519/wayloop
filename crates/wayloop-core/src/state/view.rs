@@ -931,10 +931,11 @@ mod projection {
     use std::collections::{BTreeMap, BTreeSet};
 
     use wayloop_schemas::IssueStep;
-    use wayloop_schemas::event::machine::{PlanItem, PolicyRules};
+    use wayloop_schemas::event::machine::{BudgetKind, PlanItem, PolicyRules};
+    use wayloop_schemas::event::values::SortedSet;
     use wayloop_schemas::state::{HoldReason, IssueState, ReconciliationCode, RiskTier};
     use wayloop_schemas::validate::Status;
-    use wayloop_schemas::value::{IssueNumber, ToolName};
+    use wayloop_schemas::value::{IssueNumber, ScopeId, ToolName};
 
     use super::super::model::{Checks, Issue, MergeGate, PullRequest, State};
     use super::super::profiles::effective_set;
@@ -1151,10 +1152,11 @@ mod projection {
                 .map(|r| format!("{spec}/{}", r.as_str()))
                 .collect();
             let planned = state.plan.units.get(&cited.spec);
-            for unit in planned.into_iter().flatten() {
-                let requirement = unit.rsplit_once('/').map_or(unit.as_str(), |(r, _)| r);
+            for unit in planned.into_iter().flat_map(SortedSet::items) {
+                let unit = unit.as_str();
+                let requirement = unit.rsplit_once('/').map_or(unit, |(r, _)| r);
                 if explicit.is_empty() || explicit.contains(requirement) {
-                    out.units.insert(unit.clone());
+                    out.units.insert(unit.to_owned());
                     out.requirements.insert(requirement.to_owned());
                     out.with_units.insert(requirement.to_owned());
                 }
@@ -1199,16 +1201,16 @@ mod projection {
     /// R74).
     fn budget_available(state: &State, task: Option<&PlanItem>) -> bool {
         let exhausted =
-            |kind: &str, id: &str| state.exhausted.contains(&(kind.to_owned(), id.to_owned()));
-        let own = task.is_some_and(|t| exhausted("issue", t.id.as_str()));
+            |kind: BudgetKind, id: &str| state.exhausted.contains(&(kind, ScopeId::new(id)));
+        let own = task.is_some_and(|t| exhausted(BudgetKind::Issue, t.id.as_str()));
         let sprint = state
             .plan
             .sprint
             .as_ref()
-            .is_some_and(|s| exhausted("sprint", s.id.as_str()));
+            .is_some_and(|s| exhausted(BudgetKind::Sprint, s.id.as_str()));
         let milestone = task
             .and_then(|t| t.milestone.as_ref())
-            .is_some_and(|m| exhausted("milestone", m.as_str()));
+            .is_some_and(|m| exhausted(BudgetKind::Milestone, m.as_str()));
         !(own || sprint || milestone)
     }
 

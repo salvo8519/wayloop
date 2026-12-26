@@ -38,6 +38,7 @@ use wayloop_schemas::event::machine::{
 use wayloop_schemas::event::values::Lens;
 use wayloop_schemas::event::{Cause, Event, EventPayload};
 use wayloop_schemas::hash::{CommitSha, DispatchRef, GateRef};
+use wayloop_schemas::state::document::Deadlines;
 use wayloop_schemas::state::{
     GateKind, HoldReason, IssueState, QuestionCategory, ReconciliationCode, Resolution, Step,
 };
@@ -93,15 +94,9 @@ impl State {
                 }
             }
             EventPayload::CoveragePlanned(planned) => {
-                self.plan.units.insert(
-                    planned.specification.clone(),
-                    planned
-                        .units
-                        .items()
-                        .iter()
-                        .map(|u| u.as_str().to_owned())
-                        .collect(),
-                );
+                self.plan
+                    .units
+                    .insert(planned.specification.clone(), planned.units.clone());
             }
             EventPayload::SessionStarted(started) => {
                 if let Some(id) = &event.session {
@@ -160,13 +155,11 @@ impl State {
             }
             EventPayload::BudgetExhausted(exhausted) => {
                 let scope = &exhausted.count.scope;
-                self.exhausted
-                    .insert((scope.kind.id().to_owned(), scope.id.as_str().to_owned()));
+                self.exhausted.insert((scope.kind, scope.id.clone()));
             }
             EventPayload::BudgetRestored(restored) => {
                 let scope = &restored.count.scope;
-                self.exhausted
-                    .remove(&(scope.kind.id().to_owned(), scope.id.as_str().to_owned()));
+                self.exhausted.remove(&(scope.kind, scope.id.clone()));
             }
             EventPayload::ArtifactStatusChanged(changed) => {
                 if let Some(item) = self.plan.items.get_mut(changed.artifact.as_str()) {
@@ -265,7 +258,7 @@ impl State {
                         ReconciliationCode::LaneOccupied => i.lane_yielded = true,
                         ReconciliationCode::PullRequestChecksOverdue => {
                             if let Some(wait) = i.checks_wait.as_mut() {
-                                wait.deadlines = wait.deadlines.saturating_add(1).min(2);
+                                wait.deadlines = wait.deadlines.raised();
                             }
                         }
                         ReconciliationCode::IssueClosedWithoutMerge
@@ -644,21 +637,20 @@ impl State {
     /// passes so that the order of the plan does not decide (SPEC-0002 section Machines and
     /// state). First, a task that no longer names the issue it held leaves it. Then each task that
     /// names an issue opens its cycle and takes the issue when no other task holds it: an issue
-    /// keeps the task that named it first until that task leaves it (#528, proposed by the
-    /// orchestrator on 2026-12-26). Only an item of kind `task` maps an issue or opens an issue
-    /// cycle (#528, decided by the maintainer on 2026-12-26).
+    /// keeps the task that named it first until that task leaves it. Only an item of kind
+    /// `task` maps an issue or opens an issue cycle (SPEC-0002 section Machines and state; #528,
+    /// decided by the maintainer on 2026-12-26). The hold of an issue that two tasks of one
+    /// observation name, and the plan that replaces the plan held, are T10b-2c; until then the
+    /// first of those tasks in the plan takes the issue.
     fn plan_items_observed(&mut self, items: &[PlanItem]) {
         for item in items {
             let id = item.id.as_str();
-            let task_issue = (item.kind == ArtifactKind::Task)
-                .then_some(item.issue)
-                .flatten();
             if let Some(former) = self
                 .plan
                 .items
                 .get(id)
-                .and_then(|held| held.issue)
-                .filter(|former| Some(*former) != task_issue)
+                .and_then(task_issue)
+                .filter(|former| Some(*former) != task_issue(item))
                 .filter(|former| self.plan.tasks.get(former).is_some_and(|task| task == id))
             {
                 self.plan.tasks.remove(&former);
@@ -666,7 +658,7 @@ impl State {
         }
         for item in items {
             let id = item.id.as_str();
-            if let Some(number) = item.issue.filter(|_| item.kind == ArtifactKind::Task) {
+            if let Some(number) = task_issue(item) {
                 self.plan
                     .tasks
                     .entry(number)
@@ -798,7 +790,7 @@ impl State {
             } else if issue.checks_wait.is_none() || head_changed {
                 issue.checks_wait = Some(ChecksWait {
                     since: event.recorded_at.clone(),
-                    deadlines: 0,
+                    deadlines: Deadlines::ZERO,
                 });
             }
         }
@@ -1203,6 +1195,13 @@ fn item_refuted(issue: &mut Issue, refuted: &ChecklistItemRefuted) {
     if let Some(at) = position(refuted.item).filter(|at| *at < issue.items.len()) {
         issue.refuted.insert(at);
     }
+}
+
+/// The issue `item` maps to its task: the issue it names when it is an item of kind `task`;
+/// none for any other kind (SPEC-0002 section Machines and state; #528, decided by the
+/// maintainer on 2026-12-26).
+fn task_issue(item: &PlanItem) -> Option<IssueNumber> {
+    item.issue.filter(|_| item.kind == ArtifactKind::Task)
 }
 
 #[cfg(test)]

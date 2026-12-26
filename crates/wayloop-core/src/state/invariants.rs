@@ -54,10 +54,6 @@ wayloop_schemas::closed_enum! {
         /// The hold `question` is held exactly while a question holds the issue (section
         /// Machines and state, field `holds`).
         QuestionHeld = "question_held",
-        /// No item stays refuted after a complete decision: `refuted` holds the items of the
-        /// result being applied until its `step_completed` returns the issue (I52), so the
-        /// contract of the state leaves it out (#528, contract audit of 2026-12-26).
-        NoRefutationPending = "no_refutation_pending",
     }
 }
 
@@ -77,7 +73,7 @@ impl Invariant {
             Self::RecordedHeadLast => Some(10),
             Self::ItemsConfirmedAtMerge => Some(11),
             Self::ItemCheckedBeforeConfirmed => Some(12),
-            Self::QuestionHeld | Self::NoRefutationPending => None,
+            Self::QuestionHeld => None,
         }
     }
 }
@@ -165,9 +161,6 @@ impl State {
             }
             if issue.attempt < 1 {
                 broken.push(one(Invariant::AttemptFromOne));
-            }
-            if !issue.refuted.is_empty() {
-                broken.push(one(Invariant::NoRefutationPending));
             }
             if issue
                 .pull_request

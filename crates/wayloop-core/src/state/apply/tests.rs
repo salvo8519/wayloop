@@ -1378,20 +1378,32 @@ fn r27_a_failed_verification_keeps_the_count_of_a_check_it_omits() {
     assert_eq!(issue(&state).state(), IssueState::Step(IssueStep::Build));
 }
 
-/// A `plan_observed` of the task of the tests with its issue `task_issue`, and the milestone `M1`
-/// with the issue 30.
-fn plan_with(task_issue: Option<u64>) -> Value {
-    let mut task = json!({"area": "core", "depends_on": [], "epic": "EPIC-0001", "id": "TASK-0001",
+/// A task of the plan, `id`, naming the issue `issue` when one is given.
+fn task_item(id: &str, issue: Option<u64>) -> Value {
+    let mut task = json!({"area": "core", "depends_on": [], "epic": "EPIC-0001", "id": id,
         "milestone": "M1", "title": "Record a time entry",
         "specification": [{"requirements": ["R1"], "spec": "SPEC-0001"}],
         "status": "approved", "type": "task"});
-    if let Some(n) = task_issue {
+    if let Some(n) = issue {
         task["issue"] = json!(n);
     }
-    json!({"items": [{"id": "M1", "issue": 30, "status": "approved", "type": "milestone"},
-        {"area": "core", "id": "EPIC-0001", "milestone": "M1", "status": "approved", "type": "epic"},
-        task],
-        "part": 1, "parts": 1, "plan_sha256": hash(66)})
+    task
+}
+
+/// A `plan_observed` of `items`, one part.
+fn plan_of(items: Vec<Value>) -> Value {
+    json!({"items": Value::Array(items), "part": 1, "parts": 1, "plan_sha256": hash(66)})
+}
+
+/// A `plan_observed` of the task of the tests with its issue `task_issue`, and the milestone `M1`
+/// with the issue 30.
+fn plan_with(task_issue: Option<u64>) -> Value {
+    plan_of(vec![
+        json!({"id": "M1", "issue": 30, "status": "approved", "type": "milestone"}),
+        json!({"area": "core", "id": "EPIC-0001", "milestone": "M1", "status": "approved",
+            "type": "epic"}),
+        task_item("TASK-0001", task_issue),
+    ])
 }
 
 /// The map from issue to task of the plan in `state`, as pairs.
@@ -1453,25 +1465,6 @@ fn d_a_resolved_gate_keeps_the_resolution_its_event_records() {
 }
 
 #[test]
-fn check_invariants_refuses_a_refutation_left_after_a_complete_decision() {
-    // #528, contract audit of 2026-12-26, finding 5: `refuted` holds the items of the result
-    // being applied, until its `step_completed` returns the issue; after a complete decision it
-    // is empty, and the contract of the state leaves it out.
-    let mut state = folded(&numbered(&claimed()));
-    state
-        .issues
-        .get_mut(&issue_number())
-        .unwrap()
-        .refuted
-        .insert(0);
-    let broken = state.check_invariants().unwrap_err();
-    assert!(broken.contains(&Broken {
-        invariant: Invariant::NoRefutationPending,
-        issue: Some(issue_number()),
-    }));
-}
-
-#[test]
 fn only_a_task_item_opens_an_issue_cycle() {
     // SPEC-0002 section Machines and state (#528, decided by the maintainer on 2026-12-26): the
     // milestone with the issue 30 opens no issue cycle; the task with the issue of the tests does.
@@ -1486,24 +1479,16 @@ fn only_a_task_item_opens_an_issue_cycle() {
 
 /// A `plan_observed` of the tasks `tasks`, each its identifier and the issue it names.
 fn tasks_plan(tasks: &[(&str, Option<u64>)]) -> Value {
-    let items: Vec<Value> = tasks
-        .iter()
-        .map(|(id, issue)| {
-            let mut task = json!({"area": "core", "depends_on": [], "epic": "EPIC-0001",
-                "id": id, "milestone": "M1", "title": "Record a time entry",
-                "specification": [{"requirements": ["R1"], "spec": "SPEC-0001"}],
-                "status": "approved", "type": "task"});
-            if let Some(n) = issue {
-                task["issue"] = json!(n);
-            }
-            task
-        })
-        .collect();
-    json!({"items": items, "part": 1, "parts": 1, "plan_sha256": hash(66)})
+    plan_of(
+        tasks
+            .iter()
+            .map(|(id, issue)| task_item(id, *issue))
+            .collect(),
+    )
 }
 
 #[test]
-fn s3_an_issue_keeps_the_task_that_named_it_first_until_that_task_leaves_it() {
+fn an_issue_keeps_the_task_that_named_it_first_until_that_task_leaves_it() {
     // SPEC-0002 section Machines and state (#528, proposed by the orchestrator on 2026-12-26): a
     // second task that names a held issue does not take it, whatever its place in the plan; it
     // takes it at the observation where the first task no longer names the issue.
@@ -1546,4 +1531,21 @@ fn s3_an_issue_keeps_the_task_that_named_it_first_until_that_task_leaves_it() {
         ),
     ]));
     assert_eq!(tasks_of(&moved), [(ISSUE, "TASK-0002".to_owned())]);
+}
+
+#[test]
+fn a_task_that_becomes_another_kind_leaves_its_issue() {
+    // SPEC-0002 section Machines and state (#528, review of pull request 536, R7): only a task
+    // maps an issue; the same item observed as an epic with the same issue leaves it.
+    let epic = json!({"area": "core", "id": "TASK-0001", "issue": ISSUE, "milestone": "M1",
+        "status": "approved", "type": "epic"});
+    let state = folded(&numbered(&[
+        (
+            "plan_observed",
+            observed(1),
+            tasks_plan(&[("TASK-0001", Some(ISSUE))]),
+        ),
+        ("plan_observed", observed(2), plan_of(vec![epic])),
+    ]));
+    assert_eq!(tasks_of(&state).len(), 0);
 }

@@ -24,22 +24,34 @@ use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::Seq;
 use wayloop_schemas::event::checklist::{AgentIdentity, ItemId, ItemTarget};
 use wayloop_schemas::event::kinds::CheckConclusion;
-use wayloop_schemas::event::machine::{PlanItem, PolicyRules, Settings, Sprint};
+use wayloop_schemas::event::machine::{BudgetKind, PlanItem, Settings, Sprint};
 use wayloop_schemas::event::values::{Lens, SortedSet};
 use wayloop_schemas::hash::{CommitSha, DispatchRef, GateRef, Sha256};
 use wayloop_schemas::state::{
     GateKind, GateState, HoldReason, IssueState, QuestionCategory, ReconciliationCode, Resolution,
 };
-use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::tokens::ProviderTokens;
 use wayloop_schemas::value::{
-    ActorId, ExecutorName, ExternalId, HandoverId, IssueNumber, ProjectPath, PullRequestNumber,
-    SessionId, SpecId, ToolName, TrackerHandle,
+    CoverageUnit, ExternalId, HandoverId, IssueNumber, ProjectPath, PullRequestNumber, ScopeId,
+    SessionId, SpecId, ToolName,
 };
 
 use super::conditions::replaces;
 use super::rules::{Cycle, Runs, cycle_fields};
 use super::view::{Agent, Head, HeldQuestion, ItemView};
+
+/// The events each command caused, by the `input_hash` of the command and the session of its
+/// events, none for a command without a session (SPEC-0003 R52).
+pub type Commands = BTreeMap<(Sha256, Option<SessionId>), Caused>;
+
+/// The recorded policy, a session, the lane and the overlapping paths of a question
+/// `lane_overlap`, the checkout of an issue and its wait for checks: the types of the contract of the state, which
+/// the core holds as they are written, one type for each (#528, decided by the maintainer on
+/// 2026-12-26).
+pub use wayloop_schemas::state::document::{
+    CheckoutDocument as Checkout, ChecksWaitDocument as ChecksWait, OverlapDocument as Overlap,
+    PolicyDocument as Policy, SessionDocument as Session,
+};
 
 /// The conclusions of the checks at one head, by check name, each the latest after every run is
 /// applied (field `checks` of `pull_request`; R38).
@@ -75,17 +87,6 @@ pub struct Caused {
     pub last: Seq,
 }
 
-/// The recorded policy: its revision and its rules (`policy_set`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Policy {
-    /// The SHA-256 of the canonical policy.
-    pub revision: Sha256,
-    /// Its rules.
-    pub rules: PolicyRules,
-    /// The tracker handle of the approver of the policy, which a `gate_waived` names (G7).
-    pub approved_by: TrackerHandle,
-}
-
 /// The plan as last observed (`plan_observed`): its items by identifier and the active sprint.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Plan {
@@ -96,21 +97,8 @@ pub struct Plan {
     pub tasks: BTreeMap<IssueNumber, String>,
     /// The active sprint, when one is observed.
     pub sprint: Option<Sprint>,
-    /// The coverage units planned for each specification (`coverage_planned`), as their text.
-    pub units: BTreeMap<SpecId, BTreeSet<String>>,
-}
-
-/// A session (section Sessions).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Session {
-    /// Its holder.
-    pub holder: ActorId,
-    /// Its executor.
-    pub executor: ExecutorName,
-    /// Whether it is open: started and not ended.
-    pub open: bool,
-    /// The time of the latest event that extends its lease: its start or a renewal.
-    pub lease_from: Timestamp,
+    /// The coverage units planned for each specification (`coverage_planned`).
+    pub units: BTreeMap<SpecId, SortedSet<CoverageUnit>>,
 }
 
 /// The state of a gate and, once resolved, its resolution (section Gates and approval states):
@@ -161,31 +149,6 @@ pub struct Gate {
     pub standing: GateStanding,
     /// The lane and the paths of a question `lane_overlap` (R85).
     pub overlap: Option<Overlap>,
-}
-
-/// The lane and the overlapping paths that a question `lane_overlap` names (R85; #48, decided by
-/// the maintainer on 2026-12-19).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Overlap {
-    /// The lane whose active work the changed paths overlap.
-    pub lane: ToolName,
-    /// The overlapping paths.
-    pub paths: Vec<ProjectPath>,
-}
-
-/// The checkout of an issue (`checkout_acquired`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Checkout {
-    /// The holder of its session.
-    pub holder: ActorId,
-    /// Its session.
-    pub session: Option<SessionId>,
-    /// The executor of its session.
-    pub executor: ExecutorName,
-    /// Its branch.
-    pub branch: ToolName,
-    /// Its worktree.
-    pub worktree: ToolName,
 }
 
 /// The open dispatch of an issue: its `step_started` event.
@@ -464,15 +427,6 @@ impl MergeGate {
     }
 }
 
-/// The wait for the required checks of R38 (field `checks_wait`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChecksWait {
-    /// When the wait started.
-    pub since: Timestamp,
-    /// The deadlines raised, 0 to 2.
-    pub deadlines: u8,
-}
-
 /// The state of one issue (section Machines and state, the table of the fields of an issue).
 #[expect(
     clippy::struct_excessive_bools,
@@ -674,6 +628,16 @@ impl Issue {
         self.shas.get(usize::try_from(head.0).ok()?)
     }
 
+    /// Whether an item stays refuted: `refuted` holds the items of the result being applied
+    /// until its `step_completed` returns the issue (I52), so it is empty once a decision is
+    /// complete, and the contract of the state leaves it out. The one predicate of that rule,
+    /// which the conversion to the contract checks (#528, review of pull request 536). It is not
+    /// an invariant of R56, which holds after every event, between those two included.
+    #[must_use]
+    pub fn refutation_pending(&self) -> bool {
+        !self.refuted.is_empty()
+    }
+
     /// Whether the issue holds a hold of `reason`.
     #[must_use]
     pub fn holds_reason(&self, reason: HoldReason) -> bool {
@@ -756,9 +720,9 @@ pub struct State {
     /// The events each command caused, by the `input_hash` of the command and the session of
     /// its events, none for a command without a session (SPEC-0003 R52): one command sent by two
     /// sessions has one entry in each.
-    pub commands: BTreeMap<(Sha256, Option<SessionId>), Caused>,
+    pub commands: Commands,
     /// The budget scopes exhausted, as the pair of their kind and their identifier.
-    pub exhausted: BTreeSet<(String, String)>,
+    pub exhausted: BTreeSet<(BudgetKind, ScopeId)>,
     /// `unassigned_provider_tokens`: the provider tokens recorded with no budget scope; always
     /// present, 0 when none is unassigned (final check 2).
     pub unassigned_provider_tokens: ProviderTokens,

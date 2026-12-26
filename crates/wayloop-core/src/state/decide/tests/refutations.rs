@@ -446,3 +446,31 @@ fn r6_two_guards_of_one_code_give_its_errors_once() {
         ]
     );
 }
+
+#[test]
+fn r56_the_invariants_hold_after_every_event_of_a_refutation() {
+    // R56, AC56 (#528, review of pull request 536, R1): the invariants hold after every event
+    // `apply` folds, also between `checklist_item_refuted` and the `step_completed` that returns
+    // the issue, while `refuted` names the item.
+    let (mut ledger, started) = counter_review_with_c1();
+    let refutes = result(
+        &started,
+        ResultOutcome::Completed,
+        &refuting("C1"),
+        Some(json!([])),
+    );
+    let mut state = ledger.state.clone();
+    let events = accepted(&mut ledger, &refutes);
+    assert_eq!(
+        kinds(&events),
+        [
+            "executor_call_recorded",
+            "checklist_item_refuted",
+            "step_completed"
+        ]
+    );
+    for event in &events {
+        state = super::super::super::apply::apply(state, event);
+        assert_eq!(state.check_invariants(), Ok(()), "{}", event.kind.id());
+    }
+}

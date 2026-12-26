@@ -50,3 +50,40 @@ fn issues_are_ordered_by_number_not_by_text() {
     assert!(serde_json::from_value::<SortedSet<IssueTouched>>(json!([nine, ten])).is_ok());
     assert!(serde_json::from_value::<SortedSet<IssueTouched>>(json!([ten, nine])).is_err());
 }
+
+#[test]
+fn the_rules_the_schema_cannot_state_are_one_predicate_each() {
+    // #528, review of pull request 536, R4: the writer and the reader share these checks.
+    let gate: super::GateDocument = serde_json::from_value(json!({
+        "kind": "merge", "gate_state": "pending", "resolution": "approved"
+    }))
+    .unwrap();
+    assert!(gate.check().is_err());
+    let resolved: super::GateDocument =
+        serde_json::from_value(json!({"kind": "merge", "gate_state": "resolved"})).unwrap();
+    assert!(resolved.check().is_err());
+
+    let gates = super::KeyedMap::default();
+    let waived: super::MergeGateDocument =
+        serde_json::from_value(json!({"kind": "waived", "gate": format!("{:064x}", 1)})).unwrap();
+    assert_eq!(
+        waived.check(&gates),
+        Err("a waived merge gate names no gate")
+    );
+    let opened: super::MergeGateDocument =
+        serde_json::from_value(json!({"kind": "opened", "gate": format!("{:064x}", 1)})).unwrap();
+    assert!(opened.check(&gates).is_err());
+
+    let at = format!("{:064x}", 2);
+    let build: super::DispatchDocument =
+        serde_json::from_value(json!({"at": at, "step": "build", "items_due": ["C1"]})).unwrap();
+    assert!(build.check().is_err());
+    let review: super::DispatchDocument =
+        serde_json::from_value(json!({"at": at, "step": "review", "checks": ["rust"]})).unwrap();
+    assert!(review.check().is_err());
+    let verify: super::DispatchDocument = serde_json::from_value(
+        json!({"at": at, "step": "verify", "items_due": ["C1"], "checks": ["rust"]}),
+    )
+    .unwrap();
+    assert_eq!(verify.check(), Ok(()));
+}

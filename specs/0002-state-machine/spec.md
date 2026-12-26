@@ -340,16 +340,21 @@ limit with the ledger (decided by the maintainer on 2026-11-25, counter-review i
 also holds whether the loop is paused (R77), the briefs stopped by a person (R76) and the latest
 `counter_review_recorded` of each subject (R82) (#376, decided by the maintainer on 2026-11-29); it
 holds no map of contexts, since the context of a dispatch is its identity (R84; critic finding 4).
-The plan maps each planned task issue to its task: only an item of kind `task` that names an
-issue enters the map, and when a task observed again names another issue or none, the entry of its
-former issue is removed (#528, decided by the maintainer on 2026-12-26). Only an item of kind
-`task` that names an issue opens an issue cycle; a milestone, an epic or a gate issue with an
-issue number opens none (#528, decided by the maintainer on 2026-12-26). An issue belongs to one
-task: while a task names an issue, a second task that names the same issue does not take it,
-whatever their order in the plan; it takes the issue when it is observed naming it after the
-task that held the issue left it, and within one observation the tasks that leave an issue are
-applied before those that take one (#528, proposed
-by the orchestrator on 2026-12-26, submitted to the maintainer with the merge).
+The plan maps each planned task issue to its task: only an item of kind `task` that names an issue
+enters the map, and when a task observed again names another issue or none, the entry of its former
+issue is removed (#528, decided by the maintainer on 2026-12-26). Only an item of kind `task` that
+names an issue opens an issue cycle; a milestone, an epic or a gate issue with an issue number opens
+none (#528, decided by the maintainer on 2026-12-26). An issue belongs to one task: while a task
+holds an issue, a second task that names the same issue does not take it, whatever their order in
+the plan; it takes the issue when it is observed naming it after the task that held the issue left
+it, and within one observation the tasks that leave an issue are applied before those that take one
+(#528, decided by the maintainer on 2026-12-26). When, in one observation, two or more tasks name an
+issue that no task holds, the issue is held with `issue_of_several_tasks` until a later
+`plan_observed` names it from one task only; no person may remove that hold, and its removal has no
+target, so the issue stays where it is and the one task that names it takes it (#528, decided by the
+maintainer on 2026-12-26). The plan of an observation, once its last part has arrived, replaces the
+plan held: an item the plan no longer holds leaves the plan, and a task that left the plan leaves
+its issue (#528, decided by the maintainer on 2026-12-26).
 
 The issue-cycle state is not the status of the task artifact (SPEC-0001 R5). A task in status
 `implementing` may be at any non-terminal issue-cycle state, checked out or not, held or not.
