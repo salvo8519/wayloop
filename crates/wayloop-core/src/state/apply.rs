@@ -1200,7 +1200,7 @@ fn item_refuted(issue: &mut Issue, refuted: &ChecklistItemRefuted) {
 /// The issue `item` maps to its task: the issue it names when it is an item of kind `task`;
 /// none for any other kind (SPEC-0002 section Machines and state; #528, decided by the
 /// maintainer on 2026-12-26).
-fn task_issue(item: &PlanItem) -> Option<IssueNumber> {
+pub(crate) fn task_issue(item: &PlanItem) -> Option<IssueNumber> {
     item.issue.filter(|_| item.kind == ArtifactKind::Task)
 }
 

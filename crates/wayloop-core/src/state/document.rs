@@ -571,5 +571,8 @@ fn issue_document(
     })
 }
 
+mod read;
+pub use read::read;
+
 #[cfg(test)]
 mod tests;
