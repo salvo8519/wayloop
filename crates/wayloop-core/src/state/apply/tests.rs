@@ -161,12 +161,12 @@ fn every_kind() -> Vec<(&'static str, Value, Value)> {
         (
             "coverage_planned",
             none.clone(),
-            json!({"specification": "SPEC-0001", "units": ["SPEC-0001/R1/AC1"]}),
+            json!({"specification": "SPEC-0001", "units": ["0001/R1/AC1"]}),
         ),
         (
             "coverage_verdict",
             result(),
-            json!({"unit": "SPEC-0001/R1/AC1", "lens": "proof", "verdict": "covered", "commit": A, "dirty": false, "citations": [{"role": "test", "file": "tests/a.rs", "line": 1, "end_line": 2}]}),
+            json!({"unit": "0001/R1/AC1", "lens": "proof", "verdict": "covered", "commit": A, "dirty": false, "citations": [{"role": "test", "file": "tests/a.rs", "line": 1, "end_line": 2}]}),
         ),
         (
             "executor_call_recorded",
@@ -391,7 +391,7 @@ fn claimed() -> Vec<(&'static str, Value, Value)> {
         (
             "coverage_planned",
             Value::Null,
-            json!({"specification": "SPEC-0001", "units": ["SPEC-0001/R1/AC1"]}),
+            json!({"specification": "SPEC-0001", "units": ["0001/R1/AC1"]}),
         ),
         ("plan_observed", observed(100), plan()),
         (

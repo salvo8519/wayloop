@@ -179,10 +179,7 @@ pub(crate) fn items() -> Value {
     ])
 }
 
-const UNITS: &[(&str, &str)] = &[
-    ("SPEC-0001", "SPEC-0001/R2/AC1"),
-    ("SPEC-0003", "SPEC-0003/R1/AC1"),
-];
+const UNITS: &[(&str, &str)] = &[("SPEC-0001", "0001/R2/AC1"), ("SPEC-0003", "0003/R1/AC1")];
 
 /// The configuration with the areas of the plan, `limits` given.
 pub(crate) fn configuration(limits: &[(LimitKey, u64)]) -> Configuration {

@@ -169,7 +169,7 @@ fn ac78_a_review_of_a_task_without_a_coverage_unit_asks_the_question_of_i46() {
     assert_eq!(opened["question"]["category"], "needs_validation");
     assert_eq!(opened["question"]["options"], json!([]));
     let text = opened["question"]["text"].as_str().unwrap();
-    assert!(text.contains("SPEC-0003/R1") && text.contains("SPEC-0001/R2"));
+    assert!(text.contains("0003/R1") && text.contains("0001/R2"));
     let blocked = payload(&events[1]);
     assert_eq!(blocked["reason"], "question");
     assert_eq!(blocked["gate"], json!(events[0].hash));

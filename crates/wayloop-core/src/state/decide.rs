@@ -1918,7 +1918,7 @@ fn no_coverage_unit(context: &Context<'_>) -> Question {
             } else {
                 c.requirements
                     .iter()
-                    .map(|r| format!("{spec}/{}", r.as_str()))
+                    .map(|r| crate::schema::format::requirement_ref(spec, r.as_str()))
                     .collect()
             }
         })

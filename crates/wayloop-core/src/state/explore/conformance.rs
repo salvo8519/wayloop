@@ -733,7 +733,7 @@ fn target_of(
     serde_json::from_value(target.clone()).unwrap_or_else(|_| {
         let mut without = target;
         if let Some(t) = without.as_object_mut() {
-            t.insert("covers".to_owned(), serde_json::json!(["SPEC-0003/R1/AC1"]));
+            t.insert("covers".to_owned(), serde_json::json!(["0003/R1/AC1"]));
         }
         serde_json::from_value(without).unwrap_or_else(|e| panic!("{e}"))
     })

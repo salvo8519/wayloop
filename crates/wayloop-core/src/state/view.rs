@@ -1172,7 +1172,7 @@ mod projection {
             let explicit: BTreeSet<String> = cited
                 .requirements
                 .iter()
-                .map(|r| format!("{spec}/{}", r.as_str()))
+                .map(|r| crate::schema::format::requirement_ref(spec, r.as_str()))
                 .collect();
             let planned = state.plan.units.get(&cited.spec);
             for unit in planned.into_iter().flat_map(SortedSet::items) {
