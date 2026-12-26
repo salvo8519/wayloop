@@ -17,7 +17,7 @@
 use serde_json::{Map, Value};
 
 use super::transform::{is_object, meaning_line, value_text};
-use super::{ContractError, Direction, MAX_OBJECT_LEVELS, Problem};
+use super::{ContractError, Direction, Problem};
 use crate::Pointer;
 use crate::validate::FreeDocument;
 
@@ -67,8 +67,19 @@ fn is_closed(root: &Value, schema: &Map<String, Value>) -> bool {
 /// loader of the core; this bound only stops the walk.
 const MAX_HOPS: usize = 64;
 
-/// The first place of `schema` that leaves the rules of the contracts.
+/// [`check_within`] the four levels of C4, for the tests.
+#[cfg(test)]
 pub(super) fn check(schema: &Value, direction: Direction) -> Result<(), ContractError> {
+    check_within(schema, direction, super::MAX_OBJECT_LEVELS)
+}
+
+/// The first place of `schema` that leaves the rules of the contracts, its objects nested at
+/// most `max_levels` deep.
+pub(super) fn check_within(
+    schema: &Value,
+    direction: Direction,
+    max_levels: usize,
+) -> Result<(), ContractError> {
     walk(
         schema,
         schema,
@@ -76,7 +87,11 @@ pub(super) fn check(schema: &Value, direction: Direction) -> Result<(), Contract
         Need::Description,
         direction,
     )?;
-    levels(schema, schema, &Pointer::root(), 0, 0, false)
+    let depth = Depth {
+        root: schema,
+        max: max_levels,
+    };
+    levels(&depth, schema, &Pointer::root(), 0, 0, false)
 }
 
 fn refuse(pointer: &Pointer, problem: Problem) -> ContractError {
@@ -358,14 +373,23 @@ fn has_type(kind: &str, value: &Value) -> bool {
     }
 }
 
-/// Refuses objects nested deeper than [`MAX_OBJECT_LEVELS`] below `node`, which is inside
-/// `level` objects, following references into the definitions of `root`. `counted` tells that
+/// The schema whose depth is checked, and the deepest nesting of objects it may have.
+struct Depth<'a> {
+    /// The whole schema, whose definitions references name.
+    root: &'a Value,
+    /// [`MAX_OBJECT_LEVELS`](super::MAX_OBJECT_LEVELS), or
+    /// [`MAX_RECORDED_LEVELS`](super::MAX_RECORDED_LEVELS) for a document as recorded.
+    max: usize,
+}
+
+/// Refuses objects nested deeper than `depth.max` below `node`, which is inside `level` objects,
+/// following references into the definitions of `depth.root`. `counted` tells that
 /// `node` applies to a value already counted as an object, as an entry of `allOf`, `anyOf` or
 /// `oneOf` applies to the object that holds it: its `properties` are then no new level (#393).
 /// A reference out of `#/$defs/`, to a missing definition or reaching itself is left to the
 /// loader of the core.
 fn levels(
-    root: &Value,
+    depth: &Depth<'_>,
     node: &Value,
     pointer: &Pointer,
     level: usize,
@@ -377,11 +401,11 @@ fn levels(
     };
     if let Some(target) = schema.get("$ref").and_then(Value::as_str) {
         let name = target.strip_prefix("#/$defs/").unwrap_or_default();
-        return match definition(root, node) {
+        return match definition(depth.root, node) {
             Some(definition) if hops < MAX_HOPS => {
                 let at = Pointer::root().join("$defs").join(name);
                 levels(
-                    root,
+                    depth,
                     definition,
                     &at,
                     level,
@@ -401,19 +425,19 @@ fn levels(
     } else {
         level
     };
-    if level > MAX_OBJECT_LEVELS {
-        return Err(refuse(pointer, Problem::TooDeep));
+    if level > depth.max {
+        return Err(refuse(pointer, Problem::TooDeep(depth.max)));
     }
     if let Some(Value::Object(members)) = schema.get("properties") {
         let at = pointer.join("properties");
         for (name, member) in members {
-            levels(root, member, &at.join(name), level, hops, false)?;
+            levels(depth, member, &at.join(name), level, hops, false)?;
         }
     }
     // The values of a map nest like a member: an object there is one level deeper (#307).
     for keyword in ["items", "additionalProperties"] {
         if let Some(sub) = schema.get(keyword) {
-            levels(root, sub, &pointer.join(keyword), level, hops, false)?;
+            levels(depth, sub, &pointer.join(keyword), level, hops, false)?;
         }
     }
     // An entry of a list of subschemas checks the same value as `schema`.
@@ -422,7 +446,7 @@ fn levels(
             let at = pointer.join(keyword);
             for (i, entry) in entries.iter().enumerate() {
                 levels(
-                    root,
+                    depth,
                     entry,
                     &at.join_index(i),
                     level,

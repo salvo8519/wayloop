@@ -14,8 +14,8 @@ use super::rules::{
 };
 use super::transform::{ANY_VALUE, only_reachable_definitions, unwrapped};
 use super::{
-    BRIEF, ContractError, Direction, MAX_OBJECT_LEVELS, PUBLISHED_AT, Problem, TYPES, schema_for,
-    snapshot,
+    BRIEF, ContractError, Direction, MAX_OBJECT_LEVELS, MAX_RECORDED_LEVELS, PUBLISHED_AT, Problem,
+    TYPES, schema_as_recorded, schema_for, snapshot,
 };
 use crate::fixtures::{Counted, at};
 use crate::{Format, Pointer};
@@ -471,7 +471,7 @@ fn the_values_of_a_map_count_in_the_levels_of_objects() {
             refused::<MapOfLevel1>(direction),
             ContractError {
                 pointer: at("/$defs/Level3"),
-                problem: Problem::TooDeep
+                problem: Problem::TooDeep(MAX_OBJECT_LEVELS)
             }
         );
     }
@@ -525,7 +525,7 @@ fn a_schema_of_members_without_a_type_counts_as_an_object() {
             refused::<UntypedLevel0>(direction),
             ContractError {
                 pointer: at("/$defs/UntypedLevel3/properties/a"),
-                problem: Problem::TooDeep
+                problem: Problem::TooDeep(MAX_OBJECT_LEVELS)
             }
         );
     }
@@ -580,7 +580,7 @@ fn objects_nest_at_most_four_levels() {
             refused::<Level0>(direction),
             ContractError {
                 pointer: at("/$defs/Level4"),
-                problem: Problem::TooDeep
+                problem: Problem::TooDeep(MAX_OBJECT_LEVELS)
             }
         );
     }
@@ -644,7 +644,7 @@ fn each_problem_is_told_in_words_with_its_place() {
         ),
         (
             at("/$defs/A"),
-            Problem::TooDeep,
+            Problem::TooDeep(MAX_OBJECT_LEVELS),
             "at /$defs/A: objects nested deeper than 4 levels",
         ),
     ];
@@ -1119,7 +1119,7 @@ fn the_walk_of_references_stops_after_its_bound_and_leaves_the_rest_to_the_loade
     let problem = |length| super::check::check(&chain(length), Direction::Output);
     let deep = ContractError {
         pointer: at("/$defs/Deep/properties/a/properties/a/properties/a/properties/a"),
-        problem: Problem::TooDeep,
+        problem: Problem::TooDeep(MAX_OBJECT_LEVELS),
     };
     assert_eq!(problem(1), Err(deep.clone()));
     // 63 lists then Deep: reached within 64 references.
@@ -1392,6 +1392,41 @@ fn a_schema_with_members_is_an_object_without_its_type() {
         assert!(
             condition["then"].get("additionalProperties").is_none(),
             "{condition}"
+        );
+    }
+}
+
+/// Eight levels of objects: three maps over the five levels of [`Level0`].
+#[derive(JsonSchema)]
+struct EightLevels {
+    /// Maps of maps of the five levels.
+    a: BTreeMap<String, BTreeMap<String, Level0>>,
+}
+
+/// Nine levels of objects: one more map over [`EightLevels`].
+#[derive(JsonSchema)]
+struct NineLevels {
+    /// A map of eight levels.
+    a: BTreeMap<String, EightLevels>,
+}
+
+#[test]
+fn a_document_as_recorded_may_nest_eight_levels_and_no_more() {
+    // ADR 0009, amendment of 2026-12-06: a document returned as recorded, the state, keeps its
+    // own depth, bounded at eight levels by its registration (#528, decided by the maintainer on
+    // 2026-12-26). The same type is refused under the four levels of C4.
+    assert_eq!(MAX_RECORDED_LEVELS, 8);
+    for direction in [Direction::Input, Direction::Output] {
+        assert!(schema_as_recorded::<EightLevels>(direction).is_ok());
+        assert_eq!(
+            schema_for::<EightLevels>(direction).unwrap_err().problem,
+            Problem::TooDeep(MAX_OBJECT_LEVELS)
+        );
+        assert_eq!(
+            schema_as_recorded::<NineLevels>(direction)
+                .unwrap_err()
+                .problem,
+            Problem::TooDeep(MAX_RECORDED_LEVELS)
         );
     }
 }
