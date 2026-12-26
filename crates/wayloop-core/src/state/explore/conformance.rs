@@ -1917,6 +1917,19 @@ fn base(configuration: &super::search::Configuration) -> Ledger {
     ledger_of(&c, &items())
 }
 
+/// The fact of I56 in `state`: when `outside`, the task of the issue names `wip`, a type that the
+/// default policy recorded by the seeds does not hold (#529).
+fn realise_branch_type(state: &mut State, outside: bool) {
+    if !outside {
+        return;
+    }
+    for item in state.plan.items.values_mut() {
+        if item.issue == Some(number(ISSUE)) {
+            item.branch_type = Some(wayloop_schemas::value::PolicyName::new("wip"));
+        }
+    }
+}
+
 /// The state of `base` with the issue in the facts of `world` that the built rows read, set
 /// field by field; the plan, the policy and the sessions of `base` unchanged.
 fn realise_world(base: &Ledger, world: &World) -> Ledger {
@@ -1928,6 +1941,7 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
         commands: base.commands,
         events: Vec::new(),
     };
+    realise_branch_type(&mut ledger.state, v.branch_type_outside_policy);
     let required = ledger.state.required_checks();
     let checks = |conclusions: &[Option<wayloop_schemas::event::kinds::CheckConclusion>]| {
         required
@@ -2155,6 +2169,12 @@ fn breadth(depth: u32, later_depth: u32) -> Breadth {
                 .chain(merge_world(configuration))
                 .map(|w| (w, PULL_REQUEST_DEPTH)),
         );
+        // The initial world of a task whose type of branch the policy does not hold, so that its
+        // first claim takes I56 (#529, decided by the maintainer on 2026-12-26); the claim and
+        // the refusals of the held issue are within depth 2.
+        let mut outside = configuration.initial();
+        outside.model.branch_type_outside_policy = true;
+        seeds.push((outside, OUTSIDE_THE_POLICY_DEPTH));
         for (seed, depth) in seeds {
             if seen.insert(seed.clone()) {
                 search_from(decide, &base, seed, depth, &mut seen, &mut out);
@@ -2405,6 +2425,10 @@ const PULL_REQUEST_DEPTH: u32 = 2;
 /// The depth of the search from each of the later seeds.
 const LATER_DEPTH: u32 = 4;
 
+/// The depth of the search from the world of a task whose type of branch the policy does not
+/// hold: the claim of I56, then the inputs refused while the issue is held.
+const OUTSIDE_THE_POLICY_DEPTH: u32 = 2;
+
 #[test]
 #[ignore = "the search of every configuration runs in a release build: uv run just explore"]
 fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
@@ -2457,15 +2481,17 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // the same inputs): 165 seconds alone on a loaded machine of two cores, on 2026-12-25;
         // with I16, I17 and I54 (T7a, third part, #515) and every item confirmed in the worlds at
         // `pull_request`, as R70 leaves them (976 worlds and 10,288 inputs fewer): 122 seconds, on
-        // 2026-12-26.
+        // 2026-12-26; with the world of a task whose type of branch the policy does not hold, at
+        // depth 2 (I56, #529; 384 worlds, 1,584 inputs and 160 refusals more): 146 seconds for
+        // the conformance tests together on a shared machine, on 2026-12-26.
         (
             32,
-            179_972,
-            179_972,
-            1_974_130,
-            244_230,
+            180_356,
+            180_356,
+            1_975_714,
+            244_390,
             8_576,
-            85_882,
+            86_058,
             "{}".to_owned()
         ),
     );
