@@ -25,7 +25,6 @@ use wayloop_schemas::IssueStep;
 use wayloop_schemas::artifact::ArtifactKind;
 use wayloop_schemas::event::checklist::{
     ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemRefuted, ChecklistItemsDefined,
-    ItemId,
 };
 use wayloop_schemas::event::kinds::{
     CheckoutAcquired, CheckoutReleased, PullRequestChecksCompleted, PullRequestOpened,
@@ -38,7 +37,7 @@ use wayloop_schemas::event::machine::{
 use wayloop_schemas::event::values::Lens;
 use wayloop_schemas::event::{Cause, Event, EventPayload};
 use wayloop_schemas::hash::{CommitSha, DispatchRef, GateRef};
-use wayloop_schemas::state::document::Deadlines;
+use wayloop_schemas::state::document::{Deadlines, item_index, item_position};
 use wayloop_schemas::state::{
     GateKind, HoldReason, IssueState, QuestionCategory, ReconciliationCode, Resolution, Step,
 };
@@ -629,7 +628,7 @@ impl State {
             .items_due
             .as_ref()
             .filter(|_| step == IssueStep::Review)
-            .map(|due| due.items().iter().filter_map(|id| position(*id)).collect())
+            .map(|due| due.items().iter().map(|id| item_index(*id)).collect())
             .unwrap_or_default();
     }
 
@@ -757,7 +756,7 @@ impl State {
         let by = checked.by.as_ref().map(|a| self.agent_of(a));
         let Some(item) = self
             .issue_mut(number)
-            .and_then(|i| position(checked.item).and_then(|at| i.items.get_mut(at)))
+            .and_then(|i| i.items.get_mut(item_index(checked.item)))
         else {
             return;
         };
@@ -872,11 +871,6 @@ fn move_to(issue: &mut Issue, to: IssueState) {
     let before = issue.state();
     issue.enter(to);
     let _gap = issue.later_pass(before, to);
-}
-
-/// The position of the item `id` in the checklist: `C<k>` at `k - 1`.
-fn position(id: ItemId) -> Option<usize> {
-    usize::try_from(id.number().get()).ok()?.checked_sub(1)
 }
 
 /// The effects of the removal of a hold or of the answer to a question (table Holds) that change
@@ -1166,7 +1160,7 @@ fn branch_changes_observed(issue: &mut Issue, observed: &BranchChangesObserved) 
 /// R64).
 fn items_defined(issue: &mut Issue, defined: &ChecklistItemsDefined) {
     for item in &defined.items {
-        if position(item.id) != Some(issue.items.len()) {
+        if item_index(item.id) != issue.items.len() {
             continue;
         }
         issue.items.push(ItemView {
@@ -1182,7 +1176,7 @@ fn items_defined(issue: &mut Issue, defined: &ChecklistItemsDefined) {
 
 /// `checklist_item_confirmed`: the item confirmed.
 fn item_confirmed(issue: &mut Issue, confirmed: &ChecklistItemConfirmed) {
-    if let Some(item) = position(confirmed.item).and_then(|at| issue.items.get_mut(at))
+    if let Some(item) = issue.items.get_mut(item_index(confirmed.item))
         && item.state != ItemState::Dropped
     {
         item.state = ItemState::Confirmed;
@@ -1192,7 +1186,7 @@ fn item_confirmed(issue: &mut Issue, confirmed: &ChecklistItemConfirmed) {
 /// `checklist_item_refuted`: the item noted as refuted by the result being applied, which its
 /// `step_completed` reads (I52).
 fn item_refuted(issue: &mut Issue, refuted: &ChecklistItemRefuted) {
-    if let Some(at) = position(refuted.item).filter(|at| *at < issue.items.len()) {
+    if let Some(at) = item_position(refuted.item, issue.items.len()) {
         issue.refuted.insert(at);
     }
 }
@@ -1200,7 +1194,7 @@ fn item_refuted(issue: &mut Issue, refuted: &ChecklistItemRefuted) {
 /// The issue `item` maps to its task: the issue it names when it is an item of kind `task`;
 /// none for any other kind (SPEC-0002 section Machines and state; #528, decided by the
 /// maintainer on 2026-12-26).
-fn task_issue(item: &PlanItem) -> Option<IssueNumber> {
+pub(crate) fn task_issue(item: &PlanItem) -> Option<IssueNumber> {
     item.issue.filter(|_| item.kind == ArtifactKind::Task)
 }
 

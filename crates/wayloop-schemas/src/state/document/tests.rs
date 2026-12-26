@@ -82,20 +82,57 @@ fn the_rules_the_schema_cannot_state_are_one_predicate_each() {
     let build: super::DispatchDocument =
         serde_json::from_value(json!({"at": at, "step": "build", "items_due": ["C1"]})).unwrap();
     assert_eq!(
-        build.check(),
+        build.check(1),
         Err("a dispatch gives items_due only for review and verify")
     );
-    let review: super::DispatchDocument =
-        serde_json::from_value(json!({"at": at, "step": "review", "checks": ["rust"]})).unwrap();
+    let review: super::DispatchDocument = serde_json::from_value(
+        json!({"at": at, "step": "review", "items_due": [], "checks": ["rust"]}),
+    )
+    .unwrap();
     assert_eq!(
-        review.check(),
+        review.check(1),
         Err("a dispatch gives checks only for verify")
     );
     let verify: super::DispatchDocument = serde_json::from_value(
         json!({"at": at, "step": "verify", "items_due": ["C1"], "checks": ["rust"]}),
     )
     .unwrap();
-    assert_eq!(verify.check(), Ok(()));
+    assert_eq!(verify.check(1), Ok(()));
+}
+
+#[test]
+fn a_dispatch_of_review_or_verify_gives_its_lists_and_names_items_of_the_checklist() {
+    // #528, review of pull request 541, B2 and S4: a dispatch of review always gives its items
+    // due; one of verify gives both lists or neither; every item due, of review or of verify,
+    // is an item of the checklist.
+    let at = format!("{:064x}", 2);
+    let dispatch = |value: serde_json::Value| -> super::DispatchDocument {
+        serde_json::from_value(value).unwrap()
+    };
+    let review = dispatch(json!({"at": at, "step": "review"}));
+    assert_eq!(
+        review.check(1),
+        Err("a dispatch of review gives its items due")
+    );
+    let verify = dispatch(json!({"at": at, "step": "verify", "checks": ["rust"]}));
+    assert_eq!(
+        verify.check(1),
+        Err("a dispatch of verify gives both its lists or neither")
+    );
+    let neither = dispatch(json!({"at": at, "step": "verify"}));
+    assert_eq!(neither.check(1), Ok(()));
+    for beyond in [
+        dispatch(json!({"at": at, "step": "review", "items_due": ["C2"]})),
+        dispatch(json!({"at": at, "step": "verify", "items_due": ["C2"], "checks": ["rust"]})),
+    ] {
+        assert_eq!(
+            beyond.check(1),
+            Err("an item due names an item of the checklist"),
+            "{:?}",
+            beyond.step
+        );
+        assert_eq!(beyond.check(2), Ok(()), "{:?}", beyond.step);
+    }
 }
 
 #[test]

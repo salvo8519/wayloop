@@ -2174,12 +2174,8 @@ fn checked_items(
         .iter()
         .enumerate()
         .filter(|(_, item)| kind(item.kind) && item.state == ItemState::Checked)
-        .filter_map(|(i, _)| {
-            u32::try_from(i.saturating_add(1))
-                .ok()
-                .and_then(wayloop_schemas::event::checklist::ItemId::from_number)
-        })
-        .collect();
+        .map(|(i, _)| super::report::id_of(i))
+        .collect::<Result<_, _>>()?;
     SortedSet::new(due).map_err(|_| internal("The items due are not in order."))
 }
 

@@ -73,7 +73,7 @@ of each version and their SHA-256, is in `schemas/index.json` at the same addres
 | Envelope of every command result ([ADR 0009](../project/adr/0009-contract-guidelines.md), C1) | `schemas/envelope/result/index.json` |
 | Event of the ledger, one contract per kind ([Ledger](../concepts/ledger.md)) | `schemas/events/<kind>/index.json` |
 | Projection `state.yaml` of the ledger: the revision, the `seq` and the state of the engine by value, with the sizes of the members that grow with the ledger ([Ledger](../concepts/ledger.md)) | `schemas/ledger/projection/index.json` |
-| State of the engine as a snapshot holds it: the same state with those members in full, and no map of the events of the segment ([Ledger](../concepts/ledger.md)) | `schemas/ledger/state/index.json` |
+| State of the engine as a snapshot holds it: the same state with those members in full, and no map of the events of the segment. The engine checks the rules its schema cannot state when it writes the state and when it reads it back: a dispatch of `review` gives its items due, one of `verify` both its lists or neither, and every item due is an item of the checklist ([Ledger](../concepts/ledger.md)) | `schemas/ledger/state/index.json` |
 | Result of the step `pull_request`: the pull request and the head of its branch after the step, required | `schemas/results/pull_request/index.json` |
 | Result of the steps `reanalysis`, `checklist`, `build` and `review`: the context, the rulings, the items declared and the marks on items already defined, and a question of an agent | `schemas/results/<step>/index.json` |
 | Result of the step `counter_review`: the same members and the objections, each with the ruling that settles it | `schemas/results/counter_review/index.json` |

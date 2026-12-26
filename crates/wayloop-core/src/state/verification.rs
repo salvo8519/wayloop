@@ -20,7 +20,9 @@ use wayloop_schemas::{
 };
 
 use super::model::{Issue, State, VerifyLists};
-use super::report::{id_of, position};
+use wayloop_schemas::state::document::item_index;
+
+use super::report::id_of;
 use super::view::{Answer, InputView, ItemState};
 use crate::{Code, Error, Pointer, Reason};
 
@@ -133,7 +135,7 @@ pub fn read(issue: &Issue, verify: &VerifyLists, result: &VerifyResult) -> Verdi
     let due = verify.items_due.items();
     let entries = result.items.items();
     for (at, entry) in entries.iter().enumerate() {
-        let item = issue.items.get(position(entry.item));
+        let item = issue.items.get(item_index(entry.item));
         match item {
             Some(item)
                 if due
@@ -143,7 +145,7 @@ pub fn read(issue: &Issue, verify: &VerifyLists, result: &VerifyResult) -> Verdi
                 if entry.kind != item.kind {
                     out.invalid.push((at, EntryDefect::Kind(item.kind)));
                 } else if confirms(entry) {
-                    out.confirmed.push(position(entry.item));
+                    out.confirmed.push(item_index(entry.item));
                 } else {
                     out.failing_items.push(entry.item);
                 }
