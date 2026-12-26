@@ -314,8 +314,9 @@ pub struct IssueView {
     pub merge_gate_waived: bool,
     /// The task has no coverage unit (I46).
     pub no_coverage_unit: bool,
-    /// The task names a `branch_type` that the `types` of the recorded policy do not hold, so
-    /// that its first claim derives no branch (I56; section Names of a checkout; #529).
+    /// The type of the branch of the task, its `branch_type` or `feat`, is not a type of the
+    /// recorded policy, so that its first claim derives no branch (I56; section Names of a
+    /// checkout; #529).
     pub branch_type_outside_policy: bool,
     /// The questions that hold the issue, each once: the hold `question` is held exactly while
     /// one remains.
@@ -1136,18 +1137,23 @@ mod projection {
             })
     }
 
-    /// I56: the task names a `branch_type` that the `types` of the recorded policy do not hold
-    /// (section Names of a checkout; #529, decided by the maintainer on 2026-12-26). A task
-    /// without one takes `feat`, and an issue with no recorded policy is refused at its claim,
-    /// so neither is outside. The types are sorted, so the lookup is a binary search.
+    /// I56: the type of the branch of the task, its `branch_type` or `feat` when it names none,
+    /// is not a type of the recorded policy (section Names of a checkout; #529, decided by the
+    /// maintainer on 2026-12-25 and 2026-12-26). An issue with no task or no recorded policy is
+    /// refused at its claim, so it is not outside. The types are sorted, so the lookup is a
+    /// binary search.
     fn branch_type_outside_policy(rules: Option<&PolicyRules>, task: Option<&PlanItem>) -> bool {
-        let (Some(rules), Some(kind)) = (rules, task.and_then(|t| t.branch_type.as_ref())) else {
+        let (Some(rules), Some(task)) = (rules, task) else {
             return false;
         };
+        let kind = task
+            .branch_type
+            .as_ref()
+            .map_or(super::super::decide::DEFAULT_BRANCH_TYPE, |b| b.as_str());
         rules
             .types
             .items()
-            .binary_search_by(|t| t.as_str().cmp(kind.as_str()))
+            .binary_search_by(|t| t.as_str().cmp(kind))
             .is_err()
     }
 

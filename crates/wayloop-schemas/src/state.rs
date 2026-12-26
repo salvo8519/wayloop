@@ -172,11 +172,12 @@ crate::contract_enum! {
         /// resolution `no_answer` (G7, R62); removed by a later valid `plan_observed` of the
         /// item or by an approver.
         AwaitingValidBlock = "awaiting_valid_block",
-        /// The first claim of the issue found a `branch_type` of its task that is not a type of
-        /// the recorded policy, so no branch was derived (SPEC-0002, Names of a checkout);
-        /// removed by a later `plan_observed` in which the type of the task is a type of the
-        /// policy or absent, or by a `policy_set` whose types hold it, never by a person (#529,
-        /// decided by the maintainer on 2026-12-26).
+        /// At the first claim of the issue, the type of the branch of its task, its
+        /// `branch_type` or `feat` when it names none, was not a type of the recorded policy, so
+        /// no branch was derived (SPEC-0002, Names of a checkout); removed by a later
+        /// `plan_observed` in which that type is a type of the policy, or by a `policy_set`
+        /// whose types hold it, never by a person (#529, decided by the maintainer on
+        /// 2026-12-26).
         BranchTypeOutsidePolicy = "branch_type_outside_policy",
     }
 }

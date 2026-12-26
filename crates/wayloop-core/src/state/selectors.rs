@@ -55,8 +55,9 @@ wayloop_schemas::closed_enum! {
         TurnLimitReached = "turn_limit_reached",
         /// The task has no coverage unit (I46).
         NoCoverageUnit = "no_coverage_unit",
-        /// The task names a `branch_type` that the `types` of the recorded policy do not hold
-        /// (I56; section Names of a checkout; #529, decided by the maintainer on 2026-12-26).
+        /// The type of the branch of the task, its `branch_type` or `feat` when it names none,
+        /// is not a type of the recorded policy (I56; section Names of a checkout; #529, decided
+        /// by the maintainer on 2026-12-26).
         BranchTypeOutsidePolicy = "branch_type_outside_policy",
         /// Every check of the `verification_result` and every item that `verify` confirms passed
         /// (I10, I11; R70).

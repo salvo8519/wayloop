@@ -433,6 +433,20 @@ fn ac64_the_branch_type_of_the_task_in_the_plan_names_the_branch() {
     assert_eq!(acquired["worktree"], "wayloop-12");
 }
 
+/// The first claim of the issue of `ledger`, accepted: it records only `issue_blocked` with
+/// `branch_type_outside_policy` and leaves the issue at `open` (I56).
+fn held_outside_the_policy(ledger: &mut Ledger) {
+    let input = claim(ledger, SESSION_A);
+    let events = accepted(ledger, &input);
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind.id()).collect();
+    assert_eq!(kinds, ["issue_blocked"]);
+    assert_eq!(
+        payload(&events[0]),
+        json!({"reason": "branch_type_outside_policy"})
+    );
+    assert_eq!(issue_state(ledger), IssueState::Open);
+}
+
 #[test]
 fn ac64_a_branch_type_outside_the_policy_holds_the_issue_at_its_first_claim() {
     // SPEC-0002 AC64 and section Names of a checkout (#529, decided by the maintainer on
@@ -441,15 +455,7 @@ fn ac64_a_branch_type_outside_the_policy_holds_the_issue_at_its_first_claim() {
     let mut items = items();
     items[5]["branch_type"] = json!("wip");
     let mut ledger = ready_with(&items, &[]);
-    let input = claim(&mut ledger, SESSION_A);
-    let events = accepted(&mut ledger, &input);
-    let kinds: Vec<&str> = events.iter().map(|e| e.kind.id()).collect();
-    assert_eq!(kinds, ["issue_blocked"]);
-    assert_eq!(
-        payload(&events[0]),
-        json!({"reason": "branch_type_outside_policy"})
-    );
-    assert_eq!(issue_state(&ledger), IssueState::Open);
+    held_outside_the_policy(&mut ledger);
     let issue = &ledger.state.issues[&number(ISSUE)];
     assert!(issue.stage.checkout().is_none());
     assert!(
@@ -464,6 +470,21 @@ fn ac64_a_branch_type_outside_the_policy_holds_the_issue_at_its_first_claim() {
         .map(|(c, _)| c)
         .collect();
     assert!(codes.contains(&"issue_on_hold".to_owned()), "{codes:?}");
+}
+
+#[test]
+fn ac64_a_task_without_branch_type_is_held_when_the_recorded_types_lack_feat() {
+    // #529, decided by the maintainer on 2026-12-26: the default `feat` is checked against the
+    // recorded types as a given type is; without `feat` among them, no branch is derived and
+    // the issue is held with `branch_type_outside_policy`, with no default reported.
+    let mut c = configuration(&[]);
+    if let Some(policy) = c.policy.as_mut() {
+        policy.types = Some(vec![wayloop_schemas::value::PolicyName::new("fix")]);
+    }
+    let mut ledger = ledger_of(&c, &items());
+    let input = claim(&mut ledger, SESSION_A);
+    assert_eq!(defaults_of(&ledger, &input), Vec::<Value>::new());
+    held_outside_the_policy(&mut ledger);
 }
 
 #[test]

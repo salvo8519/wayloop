@@ -5,7 +5,7 @@
     "1": {
       "file": "events/policy_set/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "7405cb23da7824f230f8bb716fd06983cc5ed6825a26ad80dcd1c785279307b1"
+      "sha256": "71f244629c8b67e1643017d4ccc44e71b7cf57e997745f3b4492cff5b331eee7"
     }
   }
 }
