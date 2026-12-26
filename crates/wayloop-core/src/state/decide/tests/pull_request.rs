@@ -112,7 +112,7 @@ pub(crate) fn merge_gate_at(state: &mut super::super::super::model::State, gate:
                 kind: wayloop_schemas::state::GateKind::Merge,
                 issue: Some(number(ISSUE)),
                 question: None,
-                status: gate_state,
+                standing: gate_state,
                 overlap: None,
             },
         );

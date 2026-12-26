@@ -5,8 +5,12 @@
 //!
 //! - [`Projection`], the file `state.yaml`: `{revision, seq, state}`, the state with the sizes of
 //!   the growing members ([`Counted`]);
-//! - [`StateDocument<Full>`], the state as a snapshot will hold it: the growing members in full,
-//!   but the map of the events of the segment, which `snapshot_taken` empties ([`Full`]).
+//! - [`StateDocument<Full>`], the state as a snapshot holds it: the growing members in full,
+//!   but the map of the events of the segment, which `snapshot_taken` empties ([`Full`]). It is
+//!   the member `state` of the snapshot file of SPEC-0003 R31, section Storage,
+//!   `{schema_version, fold_version, engine_version, seq, revision, state}`: a reader of a
+//!   snapshot takes the `seq` and the `revision` of the last event it includes from that file,
+//!   as a reader of `state.yaml` takes them from [`Projection`].
 //!
 //! Facts are written by value, never by an index of the core: a head as its commit, an agent as
 //! its identity `{executor, holder}`, a checklist item as its identifier `C<k>`. Lookups built
@@ -80,10 +84,11 @@ pub type Checks = KeyedMap<ToolName, CheckConclusion>;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Full {
     /// The events each command caused, one entry per pair of its `input_hash` and its session
-    /// (SPEC-0003 R52). It grows with every command of the ledger.
+    /// (SPEC-0003 R52), sorted by `input_hash` and then by session, an entry without a session
+    /// first, each pair once. It grows with every command of the ledger.
     pub input_hashes: SortedSet<InputHash>,
-    /// The recorded `external_id` values. It grows with every observation of the ledger
-    /// (SPEC-0002, counter-review item 63).
+    /// The recorded `external_id` values, sorted by code point, each once. It grows with every
+    /// observation of the ledger (SPEC-0002, counter-review item 63).
     pub external_ids: SortedSet<ExternalId>,
 }
 
@@ -100,8 +105,9 @@ pub struct Counted {
     pub segment_count: u64,
 }
 
-/// The state of the engine by value, with the members that grow with the ledger in the form
-/// `G`: [`Full`] or [`Counted`] (SPEC-0002 section Machines and state).
+/// The state of the engine by value (SPEC-0002 section Machines and state): the members that grow
+/// with the ledger are given in full in the state of a snapshot, and as their sizes in the
+/// projection `state.yaml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StateDocument<G> {
     /// The members that grow with the ledger, in full or as their sizes.
@@ -119,14 +125,16 @@ pub struct StateDocument<G> {
     pub sessions: KeyedMap<SessionId, SessionDocument>,
     /// The gates, by the hash of their `gate_opened`. It grows with every gate.
     pub gates: KeyedMap<GateRef, GateDocument>,
-    /// The issues of the plan, by number. It grows with the plan.
+    /// The issues of the plan, sorted by issue number as a number, 9 before 10, each once. It
+    /// grows with the plan.
     pub issues: SortedSet<IssueDocument>,
-    /// The budget scopes exhausted.
+    /// The budget scopes exhausted, sorted by kind and then by identifier, by code point, each
+    /// once.
     pub exhausted: SortedSet<BudgetScope>,
     /// The provider tokens recorded with no budget scope; 0 when none is unassigned.
     pub unassigned_provider_tokens: ProviderTokens,
-    /// The `seq` of the last event whose header names each issue (SPEC-0002, Revisions). It
-    /// grows with every issue an event names.
+    /// The `seq` of the last event whose header names each issue (SPEC-0002, Revisions), sorted
+    /// by issue number as a number, each issue once. It grows with every issue an event names.
     pub issue_touched: SortedSet<IssueTouched>,
     /// The `seq` of the last event that touched the project (SPEC-0002, Revisions).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -216,12 +224,13 @@ pub struct PolicyDocument {
 /// read from `items`, the items of kind `task` that name it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlanDocument {
-    /// The items, by identifier, each the latest observed.
+    /// The items, by identifier, each the latest observed. It grows with the plan.
     pub items: KeyedMap<ArtifactId, PlanItem>,
     /// The active sprint, when one is observed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sprint: Option<Sprint>,
-    /// The coverage units planned for each specification (`coverage_planned`).
+    /// The coverage units planned for each specification (`coverage_planned`), each list sorted
+    /// by code point, each unit once.
     pub units: KeyedMap<SpecId, SortedSet<CoverageUnit>>,
 }
 
@@ -307,7 +316,7 @@ impl SortKey for IssueTouched {
 pub struct IssueDocument {
     /// The number of the issue.
     pub number: IssueNumber,
-    /// `issue_state`.
+    /// Where the issue is in its cycle: `open`, a step, `done` or `superseded`.
     pub issue_state: IssueState,
     /// The checkout, while the issue is checked out.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -315,70 +324,84 @@ pub struct IssueDocument {
     /// The open dispatch, at most one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dispatch: Option<DispatchDocument>,
-    /// `holds`.
+    /// What keeps the issue from progressing, each a reason and, for a question, its gate;
+    /// sorted by the spelling of the reason and then by gate, a hold without a gate first, each
+    /// pair once. The issue is blocked while the list is not empty.
     pub holds: SortedSet<HoldDocument>,
     /// The code of the latest `reconciliation_required` of the issue, which its next
     /// `issue_blocked` of that reason holds; absent when none is pending.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reconciliation_code: Option<ReconciliationCode>,
-    /// `turns`.
+    /// Executor steps started for the issue, a count.
     pub turns: u64,
-    /// `attempt`, from 1.
+    /// The number of the current attempt, from 1.
     pub attempt: u64,
     /// `failures`: for each check name, the consecutive attempts on which it failed.
     pub failures: KeyedMap<ToolName, u64>,
-    /// `retries`.
+    /// Failures of the open step, executor failures and rejected results, a count; reset at
+    /// every `step_completed` (R23).
     pub retries: u64,
-    /// `panel_repeated`.
+    /// Whether the one repetition of the panel of the current review step is used (R8).
     pub panel_repeated: bool,
-    /// `verifiers`: the agents of the lenses dispatched in the current review step, and those
-    /// of `build` and `counter_review`.
+    /// The agents of the lenses dispatched in the current review step, and those of `build` and
+    /// `counter_review`, sorted by executor and then by holder, by code point, each once.
     pub verifiers: SortedSet<AgentIdentity>,
     /// The lenses of the current review step whose result completed (R8, R11, R49).
     pub lenses_completed: u64,
     /// The dispatches of `review` of the current pass, which the verification reserve bounds.
     pub review_dispatches: u64,
     /// The agents that ran a dispatch of each executor step of the issue, in every pass (R49,
-    /// R81), by step. It grows with the steps run.
+    /// R81), sorted by the spelling of the step, each step once. It grows with the steps run.
     pub ran: SortedSet<RanStep>,
-    /// `pull_request`, with `checks` at its recorded head.
+    /// The open pull request of the issue, with the conclusions of the checks at its recorded
+    /// head.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<PullRequestDocument>,
-    /// `closed_pull_request`: the pull request that I25 cleared, kept so that I26 restores it.
+    /// The pull request that a closing cleared (I25), kept so that a reopening restores it (I26).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closed_pull_request: Option<PullRequestDocument>,
-    /// `pending_checks`: the conclusions of check runs at heads not yet recorded, by commit.
+    /// For each head of the pull request not yet recorded, by commit, the conclusions of the
+    /// check runs recorded at it (I47).
     pub pending_checks: KeyedMap<CommitSha, Checks>,
-    /// `changed_paths`.
+    /// The paths of the latest `branch_changes_observed` and the head they were observed at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changed_paths: Option<ChangedPathsDocument>,
-    /// `verified_head`.
+    /// The head named by the latest passing `verification_result` (I10); absent before one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verified_head: Option<CommitSha>,
-    /// `pull_request_step_completed`.
+    /// Whether a `step_completed` of the step `pull_request` is recorded for the issue; never
+    /// cleared (I44).
     pub pull_request_step_completed: bool,
-    /// `pull_request_pass_completed`.
+    /// Whether the `pull_request` step of the current pass has completed (I44).
     pub pull_request_pass_completed: bool,
-    /// `checklist`: the items in the order of their identifiers, `C1` first.
+    /// The checklist of the issue, the items in the order of their identifiers, `C1` first, the
+    /// item `C<k>` at the position `k`.
     pub checklist: Vec<ChecklistItemDocument>,
-    /// `cancelled_dispatches`, each with its session (R75). It grows with every cancellation.
+    /// The dispatches cancelled by `cancel`, each with its session (R75), sorted by dispatch,
+    /// each once. It grows with every cancellation.
     pub cancelled_dispatches: SortedSet<CancelledDispatch>,
-    /// `lane_yielded` (R89).
+    /// Whether the issue yields its lane to another issue that occupied it first; while it is
+    /// set the issue occupies no lane (R89).
     pub lane_yielded: bool,
-    /// `accepted_overlaps`: the pairs of a lane and a path accepted by the answer `proceed`.
+    /// The pairs of a lane and a path accepted by the answer `proceed` (R85), sorted by lane and
+    /// then by path, by code point, each pair once.
     pub accepted_overlaps: SortedSet<AcceptedOverlap>,
     /// `awaited_lane`: the lane of a question `lane_overlap` answered `wait`, until the next
     /// checkout of the issue (R85).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub awaited_lane: Option<ToolName>,
-    /// `base_moved` (R91).
+    /// Whether a merge or a push to the default branch touched the paths of the lane of the issue
+    /// since its release without a pull request (R91).
     pub base_moved: bool,
-    /// `checks_wait` (R38).
+    /// The wait for the required checks (R38); present while the issue awaits them and has no
+    /// hold.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checks_wait: Option<ChecksWaitDocument>,
-    /// `agent_questions` (R83).
+    /// The questions of the categories `decision` and `methodology_choice` recorded for the
+    /// issue, a count compared with `limits.questions_per_issue` (R83).
     pub agent_questions: u64,
-    /// `no_unit_acknowledged` (R49).
+    /// Whether an approver answered the question of I46, that the task has no coverage unit;
+    /// cleared when the issue leaves `review` (R49).
     pub no_unit_acknowledged: bool,
     /// The merge gate of the issue; absent when none is opened or waived.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -407,7 +430,7 @@ impl SortKey for IssueDocument {
 pub struct RanStep {
     /// The step.
     pub step: IssueStep,
-    /// The agents, each once.
+    /// The agents, sorted by executor and then by holder, by code point, each once.
     pub agents: SortedSet<AgentIdentity>,
 }
 
@@ -455,11 +478,12 @@ pub struct DispatchDocument {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentIdentity>,
     /// The items due: for `review`, those to confirm (R70); for `verify`, those its result
-    /// reports (R96); absent for another step.
+    /// reports (R96); sorted by the number of their identifier, `C2` before `C10`, each once;
+    /// absent for another step.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_due: Option<SortedSet<ItemId>>,
-    /// For `verify`, the checks of `verify_checks` when the dispatch started (R96); absent
-    /// otherwise.
+    /// For `verify`, the checks of `verify_checks` when the dispatch started (R96), sorted by
+    /// code point, each once; absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checks: Option<SortedSet<ToolName>>,
 }
@@ -497,7 +521,7 @@ pub struct PullRequestDocument {
     /// Every head a row recorded as the recorded head, in order, a head recorded again appended
     /// again; the last is `head_sha`. It grows with every push.
     pub heads: Vec<CommitSha>,
-    /// `head_pending`.
+    /// Whether a failed required check asks for a new head that is not yet observed (I20).
     pub head_pending: bool,
     /// The conclusions of the checks at the recorded head.
     pub checks: Checks,
@@ -511,7 +535,7 @@ pub struct PullRequestDocument {
 pub struct ChangedPathsDocument {
     /// The head they were observed at.
     pub head_sha: CommitSha,
-    /// The paths, every part so far.
+    /// The paths, every part so far, sorted by code point, each once.
     pub paths: SortedSet<ProjectPath>,
 }
 

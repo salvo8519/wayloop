@@ -341,7 +341,9 @@ macro_rules! recorded {
 pub const PROJECTION: Contract = recorded!("projection", PROJECTION_TYPE);
 
 /// The state with the members that grow with the ledger in full, as a snapshot holds it
-/// (SPEC-0003 R31, section Storage; #528, decided by the maintainer on 2026-12-26).
+/// (SPEC-0003 R31, section Storage; #528, decided by the maintainer on 2026-12-26): the member
+/// `state` of the snapshot file `{schema_version, fold_version, engine_version, seq, revision,
+/// state}`, whose `seq` and `revision` name the last event the state includes.
 pub const STATE: Contract = recorded!("state", STATE_TYPE);
 
 /// The project file `wayloop.toml` (SPEC-0004, section Configuration; R34): every section and

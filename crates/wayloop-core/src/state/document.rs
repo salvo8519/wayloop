@@ -275,15 +275,15 @@ fn gate_document(gate: &Gate) -> GateDocument {
         kind,
         issue,
         question,
-        status,
+        standing,
         overlap,
     } = gate;
     GateDocument {
         kind: *kind,
         issue: *issue,
         held_question: *question,
-        gate_state: status.gate_state(),
-        resolution: status.resolution(),
+        gate_state: standing.gate_state(),
+        resolution: standing.resolution(),
         overlap: overlap.as_ref().map(|o| OverlapDocument {
             lane: o.lane.clone(),
             paths: o.paths.clone(),

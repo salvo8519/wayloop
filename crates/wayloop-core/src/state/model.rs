@@ -158,7 +158,7 @@ pub struct Gate {
     /// `no_unit_acknowledged`).
     pub question: Option<HeldQuestion>,
     /// Its state and resolution.
-    pub status: GateStanding,
+    pub standing: GateStanding,
     /// The lane and the paths of a question `lane_overlap` (R85).
     pub overlap: Option<Overlap>,
 }
@@ -810,7 +810,7 @@ impl State {
     pub fn gate_pending(&self, issue: IssueNumber) -> bool {
         self.gates
             .values()
-            .any(|g| g.issue == Some(issue) && g.status == GateStanding::Pending)
+            .any(|g| g.issue == Some(issue) && g.standing == GateStanding::Pending)
     }
 
     /// The category of a held question, when it has one.

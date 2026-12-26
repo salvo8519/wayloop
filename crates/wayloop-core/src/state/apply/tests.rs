@@ -1446,9 +1446,9 @@ fn d_a_resolved_gate_keeps_the_resolution_its_event_records() {
             ),
         ]));
         let gate = state.gates.values().next().unwrap();
-        assert_eq!(gate.status, GateStanding::Resolved(resolution));
-        assert_eq!(gate.status.gate_state(), GateState::Resolved);
-        assert_eq!(gate.status.resolution(), Some(resolution));
+        assert_eq!(gate.standing, GateStanding::Resolved(resolution));
+        assert_eq!(gate.standing.gate_state(), GateState::Resolved);
+        assert_eq!(gate.standing.resolution(), Some(resolution));
     }
 }
 
@@ -1469,4 +1469,81 @@ fn check_invariants_refuses_a_refutation_left_after_a_complete_decision() {
         invariant: Invariant::NoRefutationPending,
         issue: Some(issue_number()),
     }));
+}
+
+#[test]
+fn only_a_task_item_opens_an_issue_cycle() {
+    // SPEC-0002 section Machines and state (#528, decided by the maintainer on 2026-12-26): the
+    // milestone with the issue 30 opens no issue cycle; the task with the issue of the tests does.
+    let state = folded(&numbered(&[(
+        "plan_observed",
+        observed(1),
+        plan_with(Some(ISSUE)),
+    )]));
+    let numbers: Vec<u64> = state.issues.keys().map(|n| n.get().get()).collect();
+    assert_eq!(numbers, [ISSUE]);
+}
+
+/// A `plan_observed` of the tasks `tasks`, each its identifier and the issue it names.
+fn tasks_plan(tasks: &[(&str, Option<u64>)]) -> Value {
+    let items: Vec<Value> = tasks
+        .iter()
+        .map(|(id, issue)| {
+            let mut task = json!({"area": "core", "depends_on": [], "epic": "EPIC-0001",
+                "id": id, "milestone": "M1", "title": "Record a time entry",
+                "specification": [{"requirements": ["R1"], "spec": "SPEC-0001"}],
+                "status": "approved", "type": "task"});
+            if let Some(n) = issue {
+                task["issue"] = json!(n);
+            }
+            task
+        })
+        .collect();
+    json!({"items": items, "part": 1, "parts": 1, "plan_sha256": hash(66)})
+}
+
+#[test]
+fn s3_an_issue_keeps_the_task_that_named_it_first_until_that_task_leaves_it() {
+    // SPEC-0002 section Machines and state (#528, proposed by the orchestrator on 2026-12-26): a
+    // second task that names a held issue does not take it, whatever its place in the plan; it
+    // takes it at the observation where the first task no longer names the issue.
+    let held = folded(&numbered(&[
+        (
+            "plan_observed",
+            observed(1),
+            tasks_plan(&[("TASK-0001", Some(ISSUE))]),
+        ),
+        (
+            "plan_observed",
+            observed(2),
+            tasks_plan(&[("TASK-0002", Some(ISSUE)), ("TASK-0001", Some(ISSUE))]),
+        ),
+    ]));
+    assert_eq!(tasks_of(&held), [(ISSUE, "TASK-0001".to_owned())]);
+    let held_after = folded(&numbered(&[
+        (
+            "plan_observed",
+            observed(1),
+            tasks_plan(&[("TASK-0001", Some(ISSUE))]),
+        ),
+        (
+            "plan_observed",
+            observed(2),
+            tasks_plan(&[("TASK-0001", Some(ISSUE)), ("TASK-0002", Some(ISSUE))]),
+        ),
+    ]));
+    assert_eq!(tasks_of(&held_after), [(ISSUE, "TASK-0001".to_owned())]);
+    let moved = folded(&numbered(&[
+        (
+            "plan_observed",
+            observed(1),
+            tasks_plan(&[("TASK-0001", Some(ISSUE))]),
+        ),
+        (
+            "plan_observed",
+            observed(2),
+            tasks_plan(&[("TASK-0002", Some(ISSUE)), ("TASK-0001", None)]),
+        ),
+    ]));
+    assert_eq!(tasks_of(&moved), [(ISSUE, "TASK-0002".to_owned())]);
 }

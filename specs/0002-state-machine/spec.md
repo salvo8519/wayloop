@@ -342,7 +342,14 @@ also holds whether the loop is paused (R77), the briefs stopped by a person (R76
 holds no map of contexts, since the context of a dispatch is its identity (R84; critic finding 4).
 The plan maps each planned task issue to its task: only an item of kind `task` that names an
 issue enters the map, and when a task observed again names another issue or none, the entry of its
-former issue is removed (#528, decided by the maintainer on 2026-12-26).
+former issue is removed (#528, decided by the maintainer on 2026-12-26). Only an item of kind
+`task` that names an issue opens an issue cycle; a milestone, an epic or a gate issue with an
+issue number opens none (#528, decided by the maintainer on 2026-12-26). An issue belongs to one
+task: while a task names an issue, a second task that names the same issue does not take it,
+whatever their order in the plan; it takes the issue when it is observed naming it after the
+task that held the issue left it, and within one observation the tasks that leave an issue are
+applied before those that take one (#528, proposed
+by the orchestrator on 2026-12-26, submitted to the maintainer with the merge).
 
 The issue-cycle state is not the status of the task artifact (SPEC-0001 R5). A task in status
 `implementing` may be at any non-terminal issue-cycle state, checked out or not, held or not.

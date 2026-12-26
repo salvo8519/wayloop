@@ -171,7 +171,7 @@
           "type": "string"
         },
         "paths": {
-          "description": "The paths, every part so far.",
+          "description": "The paths, every part so far, sorted by code point, each once.",
           "items": {
             "description": "Path of a repository file relative to the root of the project, in one spelling: segments joined by `/`, none empty, `.` or `..`; no leading `/`, no `\\` and no drive letter, so that it never leaves the project.",
             "format": "project-path",
@@ -315,7 +315,7 @@
           "type": "string"
         },
         "checks": {
-          "description": "For `verify`, the checks of `verify_checks` when the dispatch started (R96); absent otherwise.",
+          "description": "For `verify`, the checks of `verify_checks` when the dispatch started (R96), sorted by code point, each once; absent otherwise.",
           "items": {
             "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
             "minLength": 1,
@@ -324,7 +324,7 @@
           "type": "array"
         },
         "items_due": {
-          "description": "The items due: for `review`, those to confirm (R70); for `verify`, those its result reports (R96); absent for another step.",
+          "description": "The items due: for `review`, those to confirm (R70); for `verify`, those its result reports (R96); sorted by the number of their identifier, `C2` before `C10`, each once; absent for another step.",
           "items": {
             "description": "The identifier of an item of the checklist of an issue, `C` and a number from 1 to 4294967295 without a leading zero, for example `C3`, assigned by the engine in the order the items are declared (SPEC-0002 Q39).",
             "format": "item-id",
@@ -599,19 +599,19 @@
       "description": "The state of one issue (SPEC-0002, Machines and state, the fields of an issue).",
       "properties": {
         "accepted_overlaps": {
-          "description": "`accepted_overlaps`: the pairs of a lane and a path accepted by the answer `proceed`.",
+          "description": "The pairs of a lane and a path accepted by the answer `proceed` (R85), sorted by lane and then by path, by code point, each pair once.",
           "items": {
             "$ref": "#/$defs/AcceptedOverlap"
           },
           "type": "array"
         },
         "agent_questions": {
-          "description": "`agent_questions` (R83).",
+          "description": "The questions of the categories `decision` and `methodology_choice` recorded for the issue, a count compared with `limits.questions_per_issue` (R83).",
           "minimum": 0,
           "type": "integer"
         },
         "attempt": {
-          "description": "`attempt`, from 1.",
+          "description": "The number of the current attempt, from 1.",
           "minimum": 0,
           "type": "integer"
         },
@@ -621,11 +621,11 @@
           "type": "string"
         },
         "base_moved": {
-          "description": "`base_moved` (R91).",
+          "description": "Whether a merge or a push to the default branch touched the paths of the lane of the issue since its release without a pull request (R91).",
           "type": "boolean"
         },
         "cancelled_dispatches": {
-          "description": "`cancelled_dispatches`, each with its session (R75). It grows with every cancellation.",
+          "description": "The dispatches cancelled by `cancel`, each with its session (R75), sorted by dispatch, each once. It grows with every cancellation.",
           "items": {
             "$ref": "#/$defs/CancelledDispatch"
           },
@@ -633,10 +633,10 @@
         },
         "changed_paths": {
           "$ref": "#/$defs/ChangedPathsDocument",
-          "description": "`changed_paths`."
+          "description": "The paths of the latest `branch_changes_observed` and the head they were observed at."
         },
         "checklist": {
-          "description": "`checklist`: the items in the order of their identifiers, `C1` first.",
+          "description": "The checklist of the issue, the items in the order of their identifiers, `C1` first, the item `C<k>` at the position `k`.",
           "items": {
             "$ref": "#/$defs/ChecklistItemDocument"
           },
@@ -648,11 +648,11 @@
         },
         "checks_wait": {
           "$ref": "#/$defs/ChecksWaitDocument",
-          "description": "`checks_wait` (R38)."
+          "description": "The wait for the required checks (R38); present while the issue awaits them and has no hold."
         },
         "closed_pull_request": {
           "$ref": "#/$defs/PullRequestDocument",
-          "description": "`closed_pull_request`: the pull request that I25 cleared, kept so that I26 restores it."
+          "description": "The pull request that a closing cleared (I25), kept so that a reopening restores it (I26)."
         },
         "dispatch": {
           "$ref": "#/$defs/DispatchDocument",
@@ -672,7 +672,7 @@
           "type": "object"
         },
         "holds": {
-          "description": "`holds`.",
+          "description": "What keeps the issue from progressing, each a reason and, for a question, its gate; sorted by the spelling of the reason and then by gate, a hold without a gate first, each pair once. The issue is blocked while the list is not empty.",
           "items": {
             "$ref": "#/$defs/HoldDocument"
           },
@@ -680,10 +680,10 @@
         },
         "issue_state": {
           "$ref": "#/$defs/IssueState",
-          "description": "`issue_state`."
+          "description": "Where the issue is in its cycle: `open`, a step, `done` or `superseded`."
         },
         "lane_yielded": {
-          "description": "`lane_yielded` (R89).",
+          "description": "Whether the issue yields its lane to another issue that occupied it first; while it is set the issue occupies no lane (R89).",
           "type": "boolean"
         },
         "latest_handover": {
@@ -705,7 +705,7 @@
           "description": "The branch and the worktree derived at the first claim, which later claims reuse (R20)."
         },
         "no_unit_acknowledged": {
-          "description": "`no_unit_acknowledged` (R49).",
+          "description": "Whether an approver answered the question of I46, that the task has no coverage unit; cleared when the issue leaves `review` (R49).",
           "type": "boolean"
         },
         "number": {
@@ -714,7 +714,7 @@
           "type": "integer"
         },
         "panel_repeated": {
-          "description": "`panel_repeated`.",
+          "description": "Whether the one repetition of the panel of the current review step is used (R8).",
           "type": "boolean"
         },
         "pending_checks": {
@@ -729,7 +729,7 @@
             },
             "type": "object"
           },
-          "description": "`pending_checks`: the conclusions of check runs at heads not yet recorded, by commit.",
+          "description": "For each head of the pull request not yet recorded, by commit, the conclusions of the check runs recorded at it (I47).",
           "propertyNames": {
             "description": "The full name of a git commit: 40 lower-case hexadecimal digits, or 64 in a repository whose objects are named by SHA-256.",
             "format": "commit-sha",
@@ -746,18 +746,18 @@
         },
         "pull_request": {
           "$ref": "#/$defs/PullRequestDocument",
-          "description": "`pull_request`, with `checks` at its recorded head."
+          "description": "The open pull request of the issue, with the conclusions of the checks at its recorded head."
         },
         "pull_request_pass_completed": {
-          "description": "`pull_request_pass_completed`.",
+          "description": "Whether the `pull_request` step of the current pass has completed (I44).",
           "type": "boolean"
         },
         "pull_request_step_completed": {
-          "description": "`pull_request_step_completed`.",
+          "description": "Whether a `step_completed` of the step `pull_request` is recorded for the issue; never cleared (I44).",
           "type": "boolean"
         },
         "ran": {
-          "description": "The agents that ran a dispatch of each executor step of the issue, in every pass (R49, R81), by step. It grows with the steps run.",
+          "description": "The agents that ran a dispatch of each executor step of the issue, in every pass (R49, R81), sorted by the spelling of the step, each step once. It grows with the steps run.",
           "items": {
             "$ref": "#/$defs/RanStep"
           },
@@ -768,7 +768,7 @@
           "description": "The code of the latest `reconciliation_required` of the issue, which its next `issue_blocked` of that reason holds; absent when none is pending."
         },
         "retries": {
-          "description": "`retries`.",
+          "description": "Failures of the open step, executor failures and rejected results, a count; reset at every `step_completed` (R23).",
           "minimum": 0,
           "type": "integer"
         },
@@ -778,19 +778,19 @@
           "type": "integer"
         },
         "turns": {
-          "description": "`turns`.",
+          "description": "Executor steps started for the issue, a count.",
           "minimum": 0,
           "type": "integer"
         },
         "verified_head": {
-          "description": "`verified_head`.",
+          "description": "The head named by the latest passing `verification_result` (I10); absent before one.",
           "format": "commit-sha",
           "maxLength": 64,
           "minLength": 40,
           "type": "string"
         },
         "verifiers": {
-          "description": "`verifiers`: the agents of the lenses dispatched in the current review step, and those of `build` and `counter_review`.",
+          "description": "The agents of the lenses dispatched in the current review step, and those of `build` and `counter_review`, sorted by executor and then by holder, by code point, each once.",
           "items": {
             "$ref": "#/$defs/AgentIdentity"
           },
@@ -1198,7 +1198,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/PlanItem"
           },
-          "description": "The items, by identifier, each the latest observed.",
+          "description": "The items, by identifier, each the latest observed. It grows with the plan.",
           "propertyNames": {
             "description": "The identifier of an artifact, in the form of its type (SPEC-0001, Identifiers): `BRIEF-`, `COUNCIL-`, `GATE-`, `EPIC-`, `STORY-`, `SPEC-`, `CHANGE-` or `TASK-` and a sequence, `M` and a number, or `HANDOVER-<issue>-<k>`, for example `TASK-0001`, `SPEC-0003` or `M1`.",
             "format": "artifact-id",
@@ -1219,7 +1219,7 @@
             },
             "type": "array"
           },
-          "description": "The coverage units planned for each specification (`coverage_planned`).",
+          "description": "The coverage units planned for each specification (`coverage_planned`), each list sorted by code point, each unit once.",
           "propertyNames": {
             "description": "Identifier of a living specification: `SPEC-` and four digits, or five or more without a leading zero, for example `SPEC-0003`.",
             "format": "spec-id",
@@ -1535,7 +1535,7 @@
           "type": "object"
         },
         "head_pending": {
-          "description": "`head_pending`.",
+          "description": "Whether a failed required check asks for a new head that is not yet observed (I20).",
           "type": "boolean"
         },
         "head_sha": {
@@ -1615,7 +1615,7 @@
       "description": "The agents that ran a dispatch of one executor step of an issue.",
       "properties": {
         "agents": {
-          "description": "The agents, each once.",
+          "description": "The agents, sorted by executor and then by holder, by code point, each once.",
           "items": {
             "$ref": "#/$defs/AgentIdentity"
           },
@@ -1842,17 +1842,17 @@
   "$id": "https://salvo8519.github.io/wayloop/schemas/ledger/state/v1.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "The state of the engine by value, with the members that grow with the ledger in the form `G`: [`Full`] or [`Counted`] (SPEC-0002 section Machines and state).",
+  "description": "The state of the engine by value (SPEC-0002 section Machines and state): the members that grow with the ledger are given in full in the state of a snapshot, and as their sizes in the projection `state.yaml`.",
   "properties": {
     "exhausted": {
-      "description": "The budget scopes exhausted.",
+      "description": "The budget scopes exhausted, sorted by kind and then by identifier, by code point, each once.",
       "items": {
         "$ref": "#/$defs/BudgetScope"
       },
       "type": "array"
     },
     "external_ids": {
-      "description": "The recorded `external_id` values. It grows with every observation of the ledger (SPEC-0002, counter-review item 63).",
+      "description": "The recorded `external_id` values, sorted by code point, each once. It grows with every observation of the ledger (SPEC-0002, counter-review item 63).",
       "items": {
         "description": "The identity of an observed fact, 1 to 200 characters, built by the adapter that observes it so that a repeated delivery of one fact gives the same value and two facts never share one, for example `pull_request:12:opened` (SPEC-0003, Common fields).",
         "maxLength": 200,
@@ -1876,21 +1876,21 @@
       "type": "object"
     },
     "input_hashes": {
-      "description": "The events each command caused, one entry per pair of its `input_hash` and its session (SPEC-0003 R52). It grows with every command of the ledger.",
+      "description": "The events each command caused, one entry per pair of its `input_hash` and its session (SPEC-0003 R52), sorted by `input_hash` and then by session, an entry without a session first, each pair once. It grows with every command of the ledger.",
       "items": {
         "$ref": "#/$defs/InputHash"
       },
       "type": "array"
     },
     "issue_touched": {
-      "description": "The `seq` of the last event whose header names each issue (SPEC-0002, Revisions). It grows with every issue an event names.",
+      "description": "The `seq` of the last event whose header names each issue (SPEC-0002, Revisions), sorted by issue number as a number, each issue once. It grows with every issue an event names.",
       "items": {
         "$ref": "#/$defs/IssueTouched"
       },
       "type": "array"
     },
     "issues": {
-      "description": "The issues of the plan, by number. It grows with the plan.",
+      "description": "The issues of the plan, sorted by issue number as a number, 9 before 10, each once. It grows with the plan.",
       "items": {
         "$ref": "#/$defs/IssueDocument"
       },

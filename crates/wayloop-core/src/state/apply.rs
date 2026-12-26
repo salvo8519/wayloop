@@ -87,9 +87,7 @@ impl State {
             }
             EventPayload::PolicySet(set) => self.policy_set(set),
             EventPayload::PlanObserved(plan) => {
-                for item in &plan.items {
-                    self.plan_item_observed(item);
-                }
+                self.plan_items_observed(&plan.items);
                 if plan.sprint.is_some() {
                     self.plan.sprint.clone_from(&plan.sprint);
                 }
@@ -454,7 +452,7 @@ impl State {
                 kind: opened.kind,
                 issue: event.issue,
                 question,
-                status: GateStanding::Pending,
+                standing: GateStanding::Pending,
                 overlap: opened.question.as_ref().and_then(|q| {
                     Some(Overlap {
                         lane: q.lane.clone()?,
@@ -486,7 +484,7 @@ impl State {
         let Some(gate) = self.gates.get_mut(at) else {
             return;
         };
-        gate.status = to;
+        gate.standing = to;
         let (kind, number) = (gate.kind, gate.issue);
         let Some(issue) = self.issue_mut(number) else {
             return;
@@ -642,28 +640,41 @@ impl State {
             .unwrap_or_default();
     }
 
-    /// An item of a `plan_observed`, which replaces the item held under its identifier. Only an
-    /// item of kind `task` maps its issue to it in `plan.tasks`; when an item observed again names
-    /// another issue or none, the entry of its former issue that names it is removed (SPEC-0002
-    /// section Machines and state; #528, decided by the maintainer on 2026-12-26).
-    fn plan_item_observed(&mut self, item: &PlanItem) {
-        let id = item.id.as_str();
-        if let Some(former) = self
-            .plan
-            .items
-            .get(id)
-            .and_then(|held| held.issue)
-            .filter(|former| self.plan.tasks.get(former).is_some_and(|task| task == id))
-        {
-            self.plan.tasks.remove(&former);
-        }
-        if let Some(number) = item.issue {
-            if item.kind == ArtifactKind::Task {
-                self.plan.tasks.insert(number, id.to_owned());
+    /// The items of a `plan_observed`, each replacing the item held under its identifier, in two
+    /// passes so that the order of the plan does not decide (SPEC-0002 section Machines and
+    /// state). First, a task that no longer names the issue it held leaves it. Then each task that
+    /// names an issue opens its cycle and takes the issue when no other task holds it: an issue
+    /// keeps the task that named it first until that task leaves it (#528, proposed by the
+    /// orchestrator on 2026-12-26). Only an item of kind `task` maps an issue or opens an issue
+    /// cycle (#528, decided by the maintainer on 2026-12-26).
+    fn plan_items_observed(&mut self, items: &[PlanItem]) {
+        for item in items {
+            let id = item.id.as_str();
+            let task_issue = (item.kind == ArtifactKind::Task)
+                .then_some(item.issue)
+                .flatten();
+            if let Some(former) = self
+                .plan
+                .items
+                .get(id)
+                .and_then(|held| held.issue)
+                .filter(|former| Some(*former) != task_issue)
+                .filter(|former| self.plan.tasks.get(former).is_some_and(|task| task == id))
+            {
+                self.plan.tasks.remove(&former);
             }
-            self.issues.entry(number).or_default();
         }
-        self.plan.items.insert(id.to_owned(), item.clone());
+        for item in items {
+            let id = item.id.as_str();
+            if let Some(number) = item.issue.filter(|_| item.kind == ArtifactKind::Task) {
+                self.plan
+                    .tasks
+                    .entry(number)
+                    .or_insert_with(|| id.to_owned());
+                self.issues.entry(number).or_default();
+            }
+            self.plan.items.insert(id.to_owned(), item.clone());
+        }
     }
 
     /// `step_completed`: the dispatch closed, `retries` reset (R23), and the move its step and
