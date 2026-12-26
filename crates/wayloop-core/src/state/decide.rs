@@ -40,11 +40,11 @@ use wayloop_schemas::validate::Status;
 use wayloop_schemas::value::{
     ArtifactId, ErrorCount, ExternalId, IssueNumber, PolicyName, SessionId, ToolName,
 };
-use wayloop_schemas::{CheckoutHolder, IssueStep, RESULT_HEAD_MISMATCH};
+use wayloop_schemas::{CheckoutHolder, DefaultApplied, IssueStep, RESULT_HEAD_MISMATCH};
 
 use super::apply::apply;
 use super::codes;
-use super::config::{engine_actor, finished, header, internal};
+use super::config::{ENGINE_DEFAULT, engine_actor, finished, header, internal};
 use super::failure;
 use super::guards::{GuardId, LEVEL_ONE};
 use super::model::{Issue, State, VerifyLists};
@@ -284,15 +284,21 @@ pub struct Decision<E> {
     pub events: Vec<E>,
     /// The refusal of the input; none when it is accepted.
     pub refusal: Option<Box<ErrorReport>>,
+    /// The defaults applied on the user's behalf, in order, empty when none: the branch type
+    /// `feat` of a first claim of a task without `branch_type` (section Names of a checkout).
+    /// The entry point of the command reports them in `meta.defaults_applied`; no event carries
+    /// them (#529, decided by the maintainer on 2026-12-26).
+    pub defaults_applied: Vec<DefaultApplied>,
 }
 
 impl<E> Decision<E> {
-    /// An accepted input and its events.
+    /// An accepted input and its events, with no default applied.
     #[must_use]
     pub const fn accepted(events: Vec<E>) -> Self {
         Self {
             events,
             refusal: None,
+            defaults_applied: Vec::new(),
         }
     }
 
@@ -302,6 +308,7 @@ impl<E> Decision<E> {
         Self {
             events: Vec::new(),
             refusal: Some(refusal),
+            defaults_applied: Vec::new(),
         }
     }
 }
@@ -376,7 +383,7 @@ fn decided(
     match found {
         Outcome::Row(id) if is_built(id, context.failing) => {
             let taken = at_the_limits(&mut context, row_of(id)?)?;
-            build(&context, taken, context.on, &[], at).map(Decision::accepted)
+            taken_row(&context, taken, at)
         }
         Outcome::Rejected { row: id, codes } if BUILT.contains(&id) => {
             let refused = InputKind::Refused(ResultInput::of(input.name));
@@ -386,7 +393,7 @@ fn decided(
             let refusal = Box::new(ErrorReport::single(stale_result(&context, &codes)?));
             Ok(Decision {
                 events: cost(&context, at)?,
-                refusal: Some(refusal),
+                ..Decision::refused(refusal)
             })
         }
         Outcome::Refused(codes) => {
@@ -1949,6 +1956,44 @@ fn checkout_acquired(context: &Context<'_>) -> Result<CheckoutAcquired, Box<Erro
         worktree,
         resumed_from: context.issue.latest_handover.clone(),
     })
+}
+
+/// The decision of the row `taken` for the input of `context`: its events, and the defaults it
+/// applied.
+fn taken_row(
+    context: &Context<'_>,
+    taken: &'static Transition,
+    at: &Timestamp,
+) -> Result<Decision<Event<EventPayload>>, Box<ErrorReport>> {
+    let events = build(context, taken, context.on, &[], at)?;
+    Ok(Decision {
+        defaults_applied: defaults_applied(context, taken),
+        ..Decision::accepted(events)
+    })
+}
+
+/// The defaults that the row `taken` applies (section Names of a checkout): `feat` for a row
+/// that derives the names of a first claim from a task without `branch_type`, at the member
+/// `/branch_type` of the task, with the reason `engine_default`; none otherwise.
+fn defaults_applied(context: &Context<'_>, taken: &Transition) -> Vec<DefaultApplied> {
+    let derives = context.issue.names.is_none()
+        && taken
+            .records
+            .contains(&Record::Event(CheckoutAcquired::KIND));
+    let Some(task) = task_of(context).filter(|t| derives && t.branch_type.is_none()) else {
+        return Vec::new();
+    };
+    let pointer = Pointer::root().join("branch_type");
+    DefaultApplied::new(pointer, DEFAULT_BRANCH_TYPE, ENGINE_DEFAULT)
+        .map(|d| {
+            d.with_message(format!(
+                "The task {} names no branch_type: the branch of its issue takes the type {}.",
+                task.id.as_str(),
+                DEFAULT_BRANCH_TYPE
+            ))
+        })
+        .into_iter()
+        .collect()
 }
 
 /// The branch and the worktree of the first claim (section Names of a checkout): the producer of

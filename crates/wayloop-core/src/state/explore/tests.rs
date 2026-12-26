@@ -790,10 +790,10 @@ fn each_guard_of_each_row_has_a_positive_and_a_negative_case_that_gives_its_code
         "rows without a positive case: {no_positive:?}"
     );
     // The guards that cannot fail in a row that names them, each for its reason:
-    // - `not_terminal` in I1 and I2, which take no terminal state: its code,
+    // - `not_terminal` in I1, I2 and I56, which take no terminal state: its code,
     //   `transition_not_allowed`, is given to a claim of a terminal issue by the absent pair
     //   (R18, R19), checked below;
-    // - `not_awaiting_external` in I1, which takes `open` only;
+    // - `not_awaiting_external` in I1 and I56, which take `open` only;
     // - `items_due_answered` in I6 to I9, which take the results of steps other than `review`,
     //   whose dispatches have no item due (R70);
     // - `counter_reviewer_independent` in I46, which takes a request of `review` only.
@@ -801,6 +801,8 @@ fn each_guard_of_each_row_has_a_positive_and_a_negative_case_that_gives_its_code
         "I1 not_terminal",
         "I2 not_terminal",
         "I1 not_awaiting_external",
+        "I56 not_terminal",
+        "I56 not_awaiting_external",
         "I6 items_due_answered",
         "I7 items_due_answered",
         "I8 items_due_answered",

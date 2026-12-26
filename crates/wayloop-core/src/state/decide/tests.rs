@@ -485,6 +485,41 @@ fn ac64_a_branch_type_of_the_recorded_types_is_checked_out() {
     assert_eq!(payload(&events[0])["branch"], "wip/12-record-a-time-entry");
 }
 
+/// The defaults that `decide` applied for `input`, as JSON, in order.
+fn defaults_of(ledger: &Ledger, input: &Input) -> Vec<Value> {
+    decide(&ledger.state, input, &at())
+        .defaults_applied
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .collect()
+}
+
+#[test]
+fn ac64_the_default_branch_type_is_reported_as_applied_and_only_when_applied() {
+    // SPEC-0002 AC64 and section Names of a checkout (#529, decided by the maintainer on
+    // 2026-12-25 and 2026-12-26): `feat` for a task without `branch_type` is listed in
+    // `defaults_applied` of the decision at `/branch_type`, never silently; a type given, a held
+    // claim and a later claim that reuses the names apply no default.
+    let mut ledger = ready();
+    let input = claim(&mut ledger, SESSION_A);
+    let listed = defaults_of(&ledger, &input);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["pointer"], "/branch_type");
+    assert_eq!(listed[0]["value"], "feat");
+    assert_eq!(listed[0]["reason"], "engine_default");
+    let _first = accepted(&mut ledger, &input);
+    release(&mut ledger);
+    let again = claim(&mut ledger, SESSION_A);
+    assert_eq!(defaults_of(&ledger, &again), Vec::<Value>::new());
+    for kind in ["fix", "wip"] {
+        let mut items = items();
+        items[5]["branch_type"] = json!(kind);
+        let mut ledger = ready_with(&items, &[]);
+        let input = claim(&mut ledger, SESSION_A);
+        assert_eq!(defaults_of(&ledger, &input), Vec::<Value>::new(), "{kind}");
+    }
+}
+
 #[test]
 fn ac58_the_events_are_finished_from_the_last_event_of_the_state() {
     let mut ledger = ready();
