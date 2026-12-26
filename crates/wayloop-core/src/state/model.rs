@@ -28,7 +28,7 @@ use wayloop_schemas::event::machine::{PlanItem, PolicyRules, Settings, Sprint};
 use wayloop_schemas::event::values::{Lens, SortedSet};
 use wayloop_schemas::hash::{CommitSha, DispatchRef, GateRef, Sha256};
 use wayloop_schemas::state::{
-    GateKind, HoldReason, IssueState, QuestionCategory, ReconciliationCode,
+    GateKind, GateState, HoldReason, IssueState, QuestionCategory, ReconciliationCode, Resolution,
 };
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::tokens::ProviderTokens;
@@ -113,15 +113,38 @@ pub struct Session {
     pub lease_from: Timestamp,
 }
 
-/// The state of a gate (section Gates and approval states).
+/// The state of a gate and, once resolved, its resolution (section Gates and approval states):
+/// the `gate_state` and `resolution` of the contract, held as one value so that a resolution
+/// exists exactly for a resolved gate (#528, decided by the maintainer on 2026-12-26).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GateState {
+pub enum GateStatus {
     /// Opened and not yet resolved or withdrawn.
     Pending,
-    /// Resolved by a person: `true` when approved, `false` when rejected or answered.
-    Resolved(bool),
+    /// Resolved by a person, with the resolution its `gate_resolved` records.
+    Resolved(Resolution),
     /// Withdrawn by the engine.
     Withdrawn,
+}
+
+impl GateStatus {
+    /// `gate_state`.
+    #[must_use]
+    pub const fn gate_state(self) -> GateState {
+        match self {
+            Self::Pending => GateState::Pending,
+            Self::Resolved(_) => GateState::Resolved,
+            Self::Withdrawn => GateState::Withdrawn,
+        }
+    }
+
+    /// `resolution`, for a resolved gate only.
+    #[must_use]
+    pub const fn resolution(self) -> Option<Resolution> {
+        match self {
+            Self::Resolved(resolution) => Some(resolution),
+            Self::Pending | Self::Withdrawn => None,
+        }
+    }
 }
 
 /// A gate opened by `gate_opened`.
@@ -134,8 +157,8 @@ pub struct Gate {
     /// The question it asks, for a gate of kind `question`: the question of I46 apart (field
     /// `no_unit_acknowledged`).
     pub question: Option<HeldQuestion>,
-    /// Its state.
-    pub state: GateState,
+    /// Its state and resolution.
+    pub status: GateStatus,
     /// The lane and the paths of a question `lane_overlap` (R85).
     pub overlap: Option<Overlap>,
 }
@@ -787,7 +810,7 @@ impl State {
     pub fn gate_pending(&self, issue: IssueNumber) -> bool {
         self.gates
             .values()
-            .any(|g| g.issue == Some(issue) && g.state == GateState::Pending)
+            .any(|g| g.issue == Some(issue) && g.status == GateStatus::Pending)
     }
 
     /// The category of a held question, when it has one.

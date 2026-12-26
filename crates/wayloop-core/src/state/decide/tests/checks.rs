@@ -15,7 +15,7 @@ use wayloop_schemas::state::{HoldReason, IssueState};
 use wayloop_schemas::value::ToolName;
 
 use super::super::super::config::LimitKey;
-use super::super::super::model::{GateState, MergeGate, State};
+use super::super::super::model::{GateStatus, MergeGate, State};
 use super::super::super::transitions::{TransitionId, row};
 use super::super::is_built;
 use super::pull_request::{
@@ -226,8 +226,8 @@ fn ac65_a_failed_check_at_merge_withdraws_a_pending_or_an_approved_merge_gate() 
         assert_eq!(issue.state(), IssueState::Step(IssueStep::Build));
         assert_eq!(issue.merge_gate, MergeGate::None);
         assert_eq!(
-            ledger.state.gates[&merge_gate_ref()].state,
-            GateState::Withdrawn
+            ledger.state.gates[&merge_gate_ref()].status,
+            GateStatus::Withdrawn
         );
     }
 }

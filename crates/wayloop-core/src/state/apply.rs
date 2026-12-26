@@ -48,8 +48,8 @@ use super::checklist::refuted_step;
 use super::conditions::ConditionId;
 use super::holds::{self, Removal};
 use super::model::{
-    Caused, ChangedPaths, Checkout, ChecksWait, ClosedPullRequest, Dispatch, Gate, GateState, Hold,
-    Issue, LastEvent, MergeGate, Overlap, Policy, PullRequest, Session, State, VerifyLists,
+    Caused, ChangedPaths, Checkout, ChecksWait, ClosedPullRequest, Dispatch, Gate, GateStatus,
+    Hold, Issue, LastEvent, MergeGate, Overlap, Policy, PullRequest, Session, State, VerifyLists,
 };
 use super::rules::Cycle;
 use super::selectors::SelectorId;
@@ -178,11 +178,10 @@ impl State {
             EventPayload::GateOpened(opened) => self.gate_opened(event, opened),
             EventPayload::GateResolved(resolved) => {
                 let gate = resolved.gate.clone();
-                let approved = resolved.resolution == Resolution::Approved;
-                self.close_gate(&gate, GateState::Resolved(approved));
+                self.close_gate(&gate, GateStatus::Resolved(resolved.resolution));
             }
             EventPayload::GateWithdrawn(withdrawn) => {
-                self.close_gate(&withdrawn.gate, GateState::Withdrawn);
+                self.close_gate(&withdrawn.gate, GateStatus::Withdrawn);
             }
             EventPayload::GateWaived(waived) => {
                 if waived.kind == GateKind::Merge
@@ -455,7 +454,7 @@ impl State {
                 kind: opened.kind,
                 issue: event.issue,
                 question,
-                state: GateState::Pending,
+                status: GateStatus::Pending,
                 overlap: opened.question.as_ref().and_then(|q| {
                     Some(Overlap {
                         lane: q.lane.clone()?,
@@ -483,17 +482,17 @@ impl State {
     /// with its reference when approved, none otherwise. The rows that withdraw a merge gate move
     /// the issue by their other events: the observed head of I22 and I39, which precedes the
     /// withdrawal, `attempt_failed` of I20; I25 keeps the state.
-    fn close_gate(&mut self, at: &GateRef, to: GateState) {
+    fn close_gate(&mut self, at: &GateRef, to: GateStatus) {
         let Some(gate) = self.gates.get_mut(at) else {
             return;
         };
-        gate.state = to;
+        gate.status = to;
         let (kind, number) = (gate.kind, gate.issue);
         let Some(issue) = self.issue_mut(number) else {
             return;
         };
         if kind == GateKind::Merge {
-            issue.merge_gate = if to == GateState::Resolved(true) {
+            issue.merge_gate = if to == GateStatus::Resolved(Resolution::Approved) {
                 MergeGate::Approved(at.clone())
             } else {
                 MergeGate::None

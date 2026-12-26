@@ -1429,3 +1429,25 @@ fn h_a_task_observed_again_with_another_issue_or_none_drops_its_former_entry() {
     ]));
     assert_eq!(tasks_of(&dropped).len(), 0);
 }
+
+#[test]
+fn d_a_resolved_gate_keeps_the_resolution_its_event_records() {
+    // SPEC-0002 section Gates and approval states (#528, decided by the maintainer on 2026-12-26):
+    // a rejected gate and an answered question stay distinct in the state.
+    use super::super::model::GateStatus;
+    use wayloop_schemas::state::{GateState, Resolution};
+    for resolution in Resolution::ALL {
+        let state = folded(&numbered(&[
+            ("gate_opened", Value::Null, json!({"kind": "merge"})),
+            (
+                "gate_resolved",
+                observed(1),
+                json!({"gate": hash(1), "resolution": resolution.id(), "by": "@salvo8519"}),
+            ),
+        ]));
+        let gate = state.gates.values().next().unwrap();
+        assert_eq!(gate.status, GateStatus::Resolved(resolution));
+        assert_eq!(gate.status.gate_state(), GateState::Resolved);
+        assert_eq!(gate.status.resolution(), Some(resolution));
+    }
+}
