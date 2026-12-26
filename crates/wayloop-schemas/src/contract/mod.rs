@@ -69,9 +69,11 @@ use crate::config::{
 use crate::event::{Actor, ActorKind, EventKind};
 use crate::input::{Commit, PullRequest};
 use crate::result::{CounterReviewResult, PullRequestResult, StepResult, VerifyResult};
+use crate::state::document::{Full, MergeGateKind, Projection, StateDocument};
 use crate::state::{
-    ActionKind, GateKind, GateState, HoldReason, Integrity, IssueState, Phase, ProjectStep,
-    QuestionCategory, ReconciliationCode, Resolution, RiskTier, Step, StopReason,
+    ActionKind, GateKind, GateState, HeldQuestion, HoldReason, Integrity, IssueState, ItemState,
+    Phase, ProjectStep, QuestionCategory, ReconciliationCode, Resolution, RiskTier, Step,
+    StopReason,
 };
 use crate::validate::{
     BaseStatus, DocumentEntry, DocumentSummary, EntryFormat, InputKind, Origin, ParseError, Policy,
@@ -85,6 +87,12 @@ use crate::{
 
 /// Deepest nesting of objects in a contract, the root object included (ADR 0009 C4).
 pub const MAX_OBJECT_LEVELS: usize = 4;
+
+/// Deepest nesting of objects in a contract registered as a document returned as recorded, the
+/// root object included: the state, which keeps the form of the ledger and of its projection,
+/// is exempt from the four levels of C4 (ADR 0009, amendment of 2026-12-06), and this bound
+/// still limits it (#528, decided by the maintainer on 2026-12-26).
+pub const MAX_RECORDED_LEVELS: usize = 8;
 
 crate::closed_enum! {
     /// Whether a schema describes what the engine reads or what it writes.
@@ -115,8 +123,9 @@ pub enum Problem {
     /// `deny_unknown_fields`, or a map flattened beside declared members): an output is open
     /// (ADR 0009 C5). A pure map, which declares no member, keeps the schema of its values.
     ClosedOutput,
-    /// Objects nested deeper than [`MAX_OBJECT_LEVELS`].
-    TooDeep,
+    /// Objects nested deeper than the levels the registration allows: [`MAX_OBJECT_LEVELS`], or
+    /// [`MAX_RECORDED_LEVELS`] for a document as recorded.
+    TooDeep(usize),
     /// An object of an input with neither `additionalProperties: false` nor a schema of its
     /// members that is not a free object of the input: an input is closed (ADR 0009 C5, ADR
     /// 0030 G2).
@@ -167,10 +176,9 @@ impl fmt::Display for ContractError {
                 f,
                 "at {place}: an object of an input that is open and not a declared free object"
             ),
-            Problem::TooDeep => write!(
-                f,
-                "at {place}: objects nested deeper than {MAX_OBJECT_LEVELS} levels"
-            ),
+            Problem::TooDeep(levels) => {
+                write!(f, "at {place}: objects nested deeper than {levels} levels")
+            }
         }
     }
 }
@@ -188,6 +196,25 @@ impl std::error::Error for ContractError {}
 /// A [`ContractError`] naming the first place found where the schema leaves the rules of this
 /// module.
 pub fn schema_for<T: JsonSchema>(direction: Direction) -> Result<Value, ContractError> {
+    schema_within::<T>(direction, MAX_OBJECT_LEVELS)
+}
+
+/// [`schema_for`] a document returned as recorded, whose objects may nest up to
+/// [`MAX_RECORDED_LEVELS`] (ADR 0009, amendment of 2026-12-06): the one exemption from the four
+/// levels of C4, chosen by the registration of the contract (`registered!(as_recorded ...)`).
+///
+/// # Errors
+///
+/// As [`schema_for`].
+pub fn schema_as_recorded<T: JsonSchema>(direction: Direction) -> Result<Value, ContractError> {
+    schema_within::<T>(direction, MAX_RECORDED_LEVELS)
+}
+
+/// The schema of `T` for `direction`, its objects nested at most `levels` deep.
+fn schema_within<T: JsonSchema>(
+    direction: Direction,
+    levels: usize,
+) -> Result<Value, ContractError> {
     let settings = SchemaSettings::draft2020_12();
     let settings = match direction {
         Direction::Input => settings.for_deserialize(),
@@ -198,7 +225,7 @@ pub fn schema_for<T: JsonSchema>(direction: Direction) -> Result<Value, Contract
         .into_generator()
         .into_root_schema_for::<T>()
         .to_value();
-    check::check(&schema, direction)?;
+    check::check_within(&schema, direction, levels)?;
     Ok(schema)
 }
 
@@ -266,6 +293,13 @@ macro_rules! registered {
             reread: reread::<$t>,
         }
     };
+    (as_recorded $t:ty as $name:expr) => {
+        Registered {
+            name: $name,
+            schema: schema_as_recorded::<$t>,
+            reread: reread::<$t>,
+        }
+    };
     (result $t:ty) => {
         Registered {
             name: stringify!($t),
@@ -274,6 +308,13 @@ macro_rules! registered {
         }
     };
 }
+
+/// The projection `state.yaml`, a document as recorded (SPEC-0003 R25; #528).
+const PROJECTION_TYPE: Registered = registered!(as_recorded Projection as "Projection");
+
+/// The state in full, as a snapshot holds it, a document as recorded (SPEC-0003 R31; #528).
+const STATE_TYPE: Registered =
+    registered!(as_recorded StateDocument<Full> as "StateDocument<Full>");
 
 /// The result of `reanalysis`, `checklist`, `build` and `review`, one type for the four
 /// contracts, read with its rules (SPEC-0002 R92 to R95).
@@ -327,9 +368,9 @@ pub use registry::{
     Area, BRIEF, BUILD_RESULT, CHANGE, CHECKLIST_RESULT, COMMANDS, COMMIT, CONFIG_PROJECT,
     CONFIG_SHOW, CONFIG_SHOW_ENTRY, CONFIG_USER, CONTRACTS, COUNCIL_REPORT, COUNTER_REVIEW_RESULT,
     Changed, CommandEntry, CommandStatus, Contract, ContractFile, EPIC, EXAMPLE_CASES, Embedded,
-    GATE, HANDOVER, INIT, INIT_ENTRY, MILESTONE, PULL_REQUEST, PULL_REQUEST_RESULT, Part,
-    REANALYSIS_RESULT, REVIEW_RESULT, SPECIFICATION, STEPS, STEPS_ENTRY, STORY, TASK, VALIDATE,
-    VALIDATE_ENTRY, VERIFY_RESULT, VERSION, VERSION_ENTRY, case_path,
+    GATE, HANDOVER, INIT, INIT_ENTRY, MILESTONE, PROJECTION, PULL_REQUEST, PULL_REQUEST_RESULT,
+    Part, REANALYSIS_RESULT, REVIEW_RESULT, SPECIFICATION, STATE, STEPS, STEPS_ENTRY, STORY, TASK,
+    VALIDATE, VALIDATE_ENTRY, VERIFY_RESULT, VERSION, VERSION_ENTRY, case_path,
 };
 
 /// `parts` joined in their order into one array of `N` elements, for the lists of the registry
@@ -421,7 +462,7 @@ const TYPES_BEFORE_EVENTS: [Registered; 47] = [
 ];
 
 /// The types of [`TYPES`] whose names sort after the headers of the events.
-const TYPES_AFTER_EVENTS: [Registered; 72] = [
+const TYPES_AFTER_EVENTS: [Registered; 77] = [
     registered!(ExtraSection),
     registered!(Flag),
     registered!(ForeignValue),
@@ -433,6 +474,7 @@ const TYPES_AFTER_EVENTS: [Registered; 72] = [
     registered!(Handover),
     registered!(HandoverInput),
     registered!(HandoverReport),
+    registered!(HeldQuestion),
     registered!(HoldReason),
     registered!(InitData),
     registered!(InitInput),
@@ -440,8 +482,10 @@ const TYPES_AFTER_EVENTS: [Registered; 72] = [
     registered!(Integrity),
     registered!(IssueState),
     registered!(IssueStep),
+    registered!(ItemState),
     registered!(Layers),
     registered!(LedgerFound),
+    registered!(MergeGateKind),
     registered!(Meta),
     registered!(Milestone),
     registered!(MinimumEngineVersion),
@@ -459,6 +503,7 @@ const TYPES_AFTER_EVENTS: [Registered; 72] = [
     registered!(PolicySection),
     registered!(ProjectSection),
     registered!(ProjectStep),
+    PROJECTION_TYPE,
     registered!(PullRequest),
     registered!(PullRequestResult),
     registered!(QuestionCategory),
@@ -477,6 +522,7 @@ const TYPES_AFTER_EVENTS: [Registered; 72] = [
     registered!(SpecReference),
     registered!(Specification),
     registered!(SpecificationStatus),
+    STATE_TYPE,
     registered!(Status),
     registered!(Step),
     STEP_RESULT_TYPE,

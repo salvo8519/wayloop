@@ -52,6 +52,7 @@ pub mod codes;
 pub mod conditions;
 pub mod config;
 pub mod decide;
+pub mod document;
 #[cfg(test)]
 mod explore;
 pub mod failure;

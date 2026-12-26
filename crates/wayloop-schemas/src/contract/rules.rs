@@ -264,8 +264,17 @@ pub fn map<K: JsonSchema, V: JsonSchema>(
     generator: &mut SchemaGenerator,
     description: &str,
 ) -> Schema {
+    let mut schema = map_without_description::<K, V>(generator);
+    schema.insert("description".to_owned(), description.into());
+    schema
+}
+
+/// [`map`] without a description, for a map type inlined in a member that describes it.
+#[must_use]
+pub fn map_without_description<K: JsonSchema, V: JsonSchema>(
+    generator: &mut SchemaGenerator,
+) -> Schema {
     schemars::json_schema!({
-        "description": description,
         "type": "object",
         "propertyNames": generator.subschema_for::<K>(),
         "additionalProperties": generator.subschema_for::<V>(),

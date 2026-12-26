@@ -13,6 +13,8 @@
 
 use crate::IssueStep;
 
+pub mod document;
+
 /// The rest of a closed enum built from other enums, from its `ALL`, `id()` and `meaning()`
 /// written by hand and the doc macro `$doc` of its schema: `IDS`, the spellings in the order of
 /// `ALL`; what every closed enum has ([`__ident_common!`](crate::__ident_common!)); and, as for a
@@ -353,6 +355,21 @@ crate::contract_enum! {
         /// citations, confirmed by a verifier of `review`, or for the phase `review` by the
         /// engine at the tally.
         Requirement = "requirement",
+    }
+}
+
+crate::contract_enum! {
+    /// The state of an item of a checklist, `item_state` (SPEC-0002, Checklists, R87). It
+    /// serialises as its identifier.
+    pub enum ItemState {
+        /// Declared and not checked, or reopened (R71).
+        Open = "open",
+        /// Checked by the step that did its work (R69).
+        Checked = "checked",
+        /// Confirmed (R70).
+        Confirmed = "confirmed",
+        /// Dropped with the check that was its target (R87); counts as confirmed.
+        Dropped = "dropped",
     }
 }
 
@@ -720,6 +737,76 @@ impl StopReason {
 
 composed_enum!(StopReason, STOP_REASON_COUNT, stop_reason_doc!());
 
+/// The number of values of [`HeldQuestion`].
+const HELD_QUESTION_COUNT: usize = QuestionCategory::ALL.len() + 1;
+
+/// The spelling of [`HeldQuestion::NoCoverageUnit`].
+const NO_COVERAGE_UNIT: &str = "no_coverage_unit";
+
+/// The doc comment of [`HeldQuestion`], the description of its schema.
+macro_rules! held_question_doc {
+    () => {
+        "The question a gate of kind `question` asks while it holds an issue, `held_question` \
+         (SPEC-0002, Machines and state, field `holds`): each value of `question_category`, and \
+         `no_coverage_unit`, the question of I46, which `gate_opened` records with the category \
+         `needs_validation` and the state holds apart, since a move out of `review` withdraws it \
+         and its answer sets `no_unit_acknowledged` (R49)."
+    };
+}
+
+#[doc = held_question_doc!()]
+///
+/// Ordered as the values of [`QuestionCategory`] in their order, then `no_coverage_unit`. It
+/// serialises as its identifier, that of the category for a category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum HeldQuestion {
+    /// A question of the category, raised by an agent (I27) or opened by the engine (I12, I37,
+    /// I38, I53).
+    Of(QuestionCategory),
+    /// The question of I46, that the task has no coverage unit.
+    NoCoverageUnit,
+}
+
+impl HeldQuestion {
+    /// Every value, in the order of the type.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "evaluated when compiled: an index out of bounds does not compile"
+    )]
+    pub const ALL: [Self; HELD_QUESTION_COUNT] = {
+        let mut all = [Self::NoCoverageUnit; HELD_QUESTION_COUNT];
+        let mut i = 0;
+        while i < QuestionCategory::ALL.len() {
+            all[i] = Self::Of(QuestionCategory::ALL[i]);
+            i += 1;
+        }
+        all
+    };
+
+    /// The spelling of the value: that of the category for a category.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Of(category) => category.id(),
+            Self::NoCoverageUnit => NO_COVERAGE_UNIT,
+        }
+    }
+
+    /// The meaning of the value: that of the category for a category.
+    #[must_use]
+    pub const fn meaning(self) -> &'static str {
+        match self {
+            Self::Of(category) => category.meaning(),
+            Self::NoCoverageUnit => {
+                "The question of I46: the task has no coverage unit planned; recorded by \
+                 `gate_opened` with the category `needs_validation`."
+            }
+        }
+    }
+}
+
+composed_enum!(HeldQuestion, HELD_QUESTION_COUNT, held_question_doc!());
+
 crate::contract_enum! {
     /// A step of the project, outside the cycle of an issue, `project_step` (SPEC-0002, input
     /// `project_step_requested`): it runs on a brief, a council report or a reconciliation. It
@@ -803,9 +890,10 @@ composed_enum!(Step, STEP_COUNT, step_doc!());
 #[cfg(test)]
 mod tests {
     use super::{
-        ActionKind, AutonomyProfile, CyclePhase, EvidenceKind, GateKind, GateState, HeldStop,
-        HoldReason, Integrity, IssueState, OwnStopReason, Phase, ProjectStep, QuestionCategory,
-        ReconciliationCode, Resolution, RiskTier, Step, StopReason, WaivedResolution,
+        ActionKind, AutonomyProfile, CyclePhase, EvidenceKind, GateKind, GateState, HeldQuestion,
+        HeldStop, HoldReason, Integrity, IssueState, ItemState, OwnStopReason, Phase, ProjectStep,
+        QuestionCategory, ReconciliationCode, Resolution, RiskTier, Step, StopReason,
+        WaivedResolution,
     };
     use crate::IssueStep;
     use schemars::JsonSchema;
@@ -1219,6 +1307,40 @@ mod tests {
             .collect();
         let expected: Vec<&str> = StopReason::ALL.iter().map(|s| s.id()).collect();
         assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn held_question_holds_every_category_then_no_coverage_unit_disjoint_from_them() {
+        // #528, contract audit of 2026-12-26, finding 15: the question of I46 is held as
+        // `no_coverage_unit`, which is not the spelling of a category.
+        let expected: Vec<HeldQuestion> = QuestionCategory::ALL
+            .into_iter()
+            .map(HeldQuestion::Of)
+            .chain([HeldQuestion::NoCoverageUnit])
+            .collect();
+        assert_eq!(HeldQuestion::ALL.to_vec(), expected);
+        assert!(HeldQuestion::ALL.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(QuestionCategory::from_id("no_coverage_unit"), None);
+        let spellings: std::collections::BTreeSet<&str> =
+            HeldQuestion::ALL.iter().map(|q| q.id()).collect();
+        assert_eq!(spellings.len(), HeldQuestion::ALL.len());
+        for held in HeldQuestion::ALL {
+            let written = serde_json::to_value(held).unwrap();
+            assert_eq!(written, json!(held.id()));
+            assert_eq!(
+                serde_json::from_value::<HeldQuestion>(written).unwrap(),
+                held
+            );
+            assert_ne!(held.meaning().trim(), "", "{}", held.id());
+        }
+    }
+
+    #[test]
+    fn item_state_has_the_values_of_section_checklists_in_order() {
+        assert_eq!(
+            ids(&ItemState::ALL),
+            ["open", "checked", "confirmed", "dropped"]
+        );
     }
 
     #[test]

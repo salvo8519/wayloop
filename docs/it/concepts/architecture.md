@@ -1,6 +1,6 @@
 ---
 source: concepts/architecture.md
-source_hash: 9c28475ca483
+source_hash: 596dfff5571e
 ---
 # Architettura
 
@@ -552,7 +552,9 @@ del suo membro, e nessuna condizione che non possa mai valere (`contains` su un 
 una lista, un `type` che il suo membro non dichiara); ogni valore testuale di enum in
 `snake_case`; nessun `additionalProperties`
 che chiuda un output (una mappa pura mantiene lo schema dei suoi valori); e al massimo quattro
-livelli di oggetti, compresi i valori di una mappa (ADR 0009 C4).
+livelli di oggetti, compresi i valori di una mappa (ADR 0009 C4), oppure otto per un contratto
+registrato come documento restituito come registrato, che mantiene la forma del ledger
+(`schema_as_recorded`; ADR 0009, emendamento del 2026-12-06).
 Il sottoinsieme ha una sola definizione, il caricatore dell'interprete (ADR 0030 G3):
 `wayloop_core::schema::contract_schema` esegue i controlli del generatore e poi
 `Schema::load` su un tipo registrato, e fallisce con `ContractFault::Rule` o

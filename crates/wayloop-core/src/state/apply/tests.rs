@@ -1377,3 +1377,175 @@ fn r27_a_failed_verification_keeps_the_count_of_a_check_it_omits() {
     assert_eq!(failures.get(&ToolName::new("unit")), None);
     assert_eq!(issue(&state).state(), IssueState::Step(IssueStep::Build));
 }
+
+/// A task of the plan, `id`, naming the issue `issue` when one is given.
+fn task_item(id: &str, issue: Option<u64>) -> Value {
+    let mut task = json!({"area": "core", "depends_on": [], "epic": "EPIC-0001", "id": id,
+        "milestone": "M1", "title": "Record a time entry",
+        "specification": [{"requirements": ["R1"], "spec": "SPEC-0001"}],
+        "status": "approved", "type": "task"});
+    if let Some(n) = issue {
+        task["issue"] = json!(n);
+    }
+    task
+}
+
+/// A `plan_observed` of `items`, one part.
+fn plan_of(items: Vec<Value>) -> Value {
+    json!({"items": Value::Array(items), "part": 1, "parts": 1, "plan_sha256": hash(66)})
+}
+
+/// A `plan_observed` of the task of the tests with its issue `task_issue`, and the milestone `M1`
+/// with the issue 30.
+fn plan_with(task_issue: Option<u64>) -> Value {
+    plan_of(vec![
+        json!({"id": "M1", "issue": 30, "status": "approved", "type": "milestone"}),
+        json!({"area": "core", "id": "EPIC-0001", "milestone": "M1", "status": "approved",
+            "type": "epic"}),
+        task_item("TASK-0001", task_issue),
+    ])
+}
+
+/// The map from issue to task of the plan in `state`, as pairs.
+fn tasks_of(state: &State) -> Vec<(u64, String)> {
+    state
+        .plan
+        .tasks
+        .iter()
+        .map(|(n, id)| (n.get().get(), id.clone()))
+        .collect()
+}
+
+#[test]
+fn h_the_plan_maps_only_task_items_to_their_issue() {
+    // SPEC-0002 section Machines and state (#528, decided by the maintainer on 2026-12-26): the
+    // milestone with an issue is not a task of that issue.
+    let state = folded(&numbered(&[(
+        "plan_observed",
+        observed(1),
+        plan_with(Some(ISSUE)),
+    )]));
+    assert_eq!(tasks_of(&state), [(ISSUE, "TASK-0001".to_owned())]);
+}
+
+#[test]
+fn h_a_task_observed_again_with_another_issue_or_none_drops_its_former_entry() {
+    let moved = folded(&numbered(&[
+        ("plan_observed", observed(1), plan_with(Some(ISSUE))),
+        ("plan_observed", observed(2), plan_with(Some(13))),
+    ]));
+    assert_eq!(tasks_of(&moved), [(13, "TASK-0001".to_owned())]);
+    let dropped = folded(&numbered(&[
+        ("plan_observed", observed(1), plan_with(Some(ISSUE))),
+        ("plan_observed", observed(2), plan_with(None)),
+    ]));
+    assert_eq!(tasks_of(&dropped).len(), 0);
+}
+
+#[test]
+fn d_a_resolved_gate_keeps_the_resolution_its_event_records() {
+    // SPEC-0002 section Gates and approval states (#528, decided by the maintainer on 2026-12-26):
+    // a rejected gate and an answered question stay distinct in the state.
+    use super::super::model::GateStanding;
+    use wayloop_schemas::state::{GateState, Resolution};
+    for resolution in Resolution::ALL {
+        let state = folded(&numbered(&[
+            ("gate_opened", Value::Null, json!({"kind": "merge"})),
+            (
+                "gate_resolved",
+                observed(1),
+                json!({"gate": hash(1), "resolution": resolution.id(), "by": "@salvo8519"}),
+            ),
+        ]));
+        let gate = state.gates.values().next().unwrap();
+        assert_eq!(gate.standing, GateStanding::Resolved(resolution));
+        assert_eq!(gate.standing.gate_state(), GateState::Resolved);
+        assert_eq!(gate.standing.resolution(), Some(resolution));
+    }
+}
+
+#[test]
+fn only_a_task_item_opens_an_issue_cycle() {
+    // SPEC-0002 section Machines and state (#528, decided by the maintainer on 2026-12-26): the
+    // milestone with the issue 30 opens no issue cycle; the task with the issue of the tests does.
+    let state = folded(&numbered(&[(
+        "plan_observed",
+        observed(1),
+        plan_with(Some(ISSUE)),
+    )]));
+    let numbers: Vec<u64> = state.issues.keys().map(|n| n.get().get()).collect();
+    assert_eq!(numbers, [ISSUE]);
+}
+
+/// A `plan_observed` of the tasks `tasks`, each its identifier and the issue it names.
+fn tasks_plan(tasks: &[(&str, Option<u64>)]) -> Value {
+    plan_of(
+        tasks
+            .iter()
+            .map(|(id, issue)| task_item(id, *issue))
+            .collect(),
+    )
+}
+
+#[test]
+fn an_issue_keeps_the_task_that_named_it_first_until_that_task_leaves_it() {
+    // SPEC-0002 section Machines and state (#528, proposed by the orchestrator on 2026-12-26): a
+    // second task that names a held issue does not take it, whatever its place in the plan; it
+    // takes it at the observation where the first task no longer names the issue.
+    let held = folded(&numbered(&[
+        (
+            "plan_observed",
+            observed(1),
+            tasks_plan(&[("TASK-0001", Some(ISSUE))]),
+        ),
+        (
+            "plan_observed",
+            observed(2),
+            tasks_plan(&[("TASK-0002", Some(ISSUE)), ("TASK-0001", Some(ISSUE))]),
+        ),
+    ]));
+    assert_eq!(tasks_of(&held), [(ISSUE, "TASK-0001".to_owned())]);
+    let held_after = folded(&numbered(&[
+        (
+            "plan_observed",
+            observed(1),
+            tasks_plan(&[("TASK-0001", Some(ISSUE))]),
+        ),
+        (
+            "plan_observed",
+            observed(2),
+            tasks_plan(&[("TASK-0001", Some(ISSUE)), ("TASK-0002", Some(ISSUE))]),
+        ),
+    ]));
+    assert_eq!(tasks_of(&held_after), [(ISSUE, "TASK-0001".to_owned())]);
+    let moved = folded(&numbered(&[
+        (
+            "plan_observed",
+            observed(1),
+            tasks_plan(&[("TASK-0001", Some(ISSUE))]),
+        ),
+        (
+            "plan_observed",
+            observed(2),
+            tasks_plan(&[("TASK-0002", Some(ISSUE)), ("TASK-0001", None)]),
+        ),
+    ]));
+    assert_eq!(tasks_of(&moved), [(ISSUE, "TASK-0002".to_owned())]);
+}
+
+#[test]
+fn a_task_that_becomes_another_kind_leaves_its_issue() {
+    // SPEC-0002 section Machines and state (#528, review of pull request 536, R7): only a task
+    // maps an issue; the same item observed as an epic with the same issue leaves it.
+    let epic = json!({"area": "core", "id": "TASK-0001", "issue": ISSUE, "milestone": "M1",
+        "status": "approved", "type": "epic"});
+    let state = folded(&numbered(&[
+        (
+            "plan_observed",
+            observed(1),
+            tasks_plan(&[("TASK-0001", Some(ISSUE))]),
+        ),
+        ("plan_observed", observed(2), plan_of(vec![epic])),
+    ]));
+    assert_eq!(tasks_of(&state).len(), 0);
+}

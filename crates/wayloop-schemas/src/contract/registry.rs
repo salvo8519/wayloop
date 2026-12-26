@@ -18,6 +18,7 @@ use super::{
 };
 use super::{COUNTER_REVIEW_RESULT_TYPE, STEP_RESULT_TYPE, VERIFY_RESULT_TYPE};
 use super::{Direction, ENVELOPE, Registered, VALIDATE_OUTPUT, joined, reread, schema_for};
+use super::{PROJECTION_TYPE, STATE_TYPE};
 use crate::ENVELOPE_VERSION;
 use crate::artifact::{
     ArtifactKind, Brief, Change, CouncilReport, Epic, Gate, Handover, HandoverInput, Milestone,
@@ -232,13 +233,15 @@ pub const PULL_REQUEST_RESULT: Contract = Contract {
     }],
 };
 
-/// The contract of the result of an executor step named `$name`, an input of the area
-/// `results` at version 1, read into `$registered` with its rules (SPEC-0002, the frame of a
-/// result; #426, decided by the maintainer on 2026-12-21, Q73).
-macro_rules! step_result {
-    ($name:literal, $registered:expr) => {
+/// The contract named `$name` of the area `$area` at version 1, whose one file, the schema, is
+/// a document the engine reads, `$registered`: the result of an executor step, read with its
+/// rules (SPEC-0002, the frame of a result; #426, decided by the maintainer on 2026-12-21, Q73),
+/// or a document of the ledger written by the engine and read back as recorded (SPEC-0003,
+/// Contracts of the ledger; ADR 0009, amendment of 2026-12-06).
+macro_rules! read_document {
+    ($area:ident, $name:literal, $registered:expr) => {
         Contract {
-            area: Area::Results,
+            area: Area::$area,
             name: $name,
             version: NonZeroU32::MIN,
             files: &[ContractFile {
@@ -247,6 +250,13 @@ macro_rules! step_result {
                 registered: $registered,
             }],
         }
+    };
+}
+
+/// The contract of the result of an executor step named `$name`, in the area `results`.
+macro_rules! step_result {
+    ($name:literal, $registered:expr) => {
+        read_document!(Results, $name, $registered)
     };
 }
 
@@ -315,6 +325,17 @@ pub const VERSION: Contract = command!("version", NonZeroU32::MIN, EmptyInput, V
 /// The command `steps` (SPEC-0004, section version and steps): the empty object and the
 /// envelope with the steps of the issue cycle.
 pub const STEPS: Contract = command!("steps", NonZeroU32::MIN, EmptyInput, STEPS_OUTPUT);
+
+/// The projection `state.yaml`: the revision, the `seq` and the state with the sizes of the
+/// members that grow with the ledger (SPEC-0003 R25, section Storage; #528, decided by the
+/// maintainer on 2026-12-26).
+pub const PROJECTION: Contract = read_document!(Ledger, "projection", PROJECTION_TYPE);
+
+/// The state with the members that grow with the ledger in full, as a snapshot holds it
+/// (SPEC-0003 R31, section Storage; #528, decided by the maintainer on 2026-12-26): the member
+/// `state` of the snapshot file `{schema_version, fold_version, engine_version, seq, revision,
+/// state}`, whose `seq` and `revision` name the last event the state includes.
+pub const STATE: Contract = read_document!(Ledger, "state", STATE_TYPE);
 
 /// The project file `wayloop.toml` (SPEC-0004, section Configuration; R34): every section and
 /// the root key `approvers`. It follows rule (B) of ADR 0030, as the area `inputs`.
@@ -400,9 +421,11 @@ const fn contracts_of<const N: usize>(entries: &[CommandEntry], fill: Contract) 
 const CONFIGURATION: [Contract; 2] = [CONFIG_PROJECT, CONFIG_USER];
 
 /// The contracts of [`CONTRACTS`] whose folders sort after `events/`.
-const AFTER_EVENTS: [Contract; 9] = [
+const AFTER_EVENTS: [Contract; 11] = [
     COMMIT,
     PULL_REQUEST,
+    PROJECTION,
+    STATE,
     BUILD_RESULT,
     CHECKLIST_RESULT,
     COUNTER_REVIEW_RESULT,

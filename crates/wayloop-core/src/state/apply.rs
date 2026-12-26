@@ -22,6 +22,7 @@
 //! predicates of the views.
 
 use wayloop_schemas::IssueStep;
+use wayloop_schemas::artifact::ArtifactKind;
 use wayloop_schemas::event::checklist::{
     ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemRefuted, ChecklistItemsDefined,
     ItemId,
@@ -32,11 +33,12 @@ use wayloop_schemas::event::kinds::{
 };
 use wayloop_schemas::event::machine::{
     AttemptFailed, BranchChangesObserved, FailureSource, GateOpened, HoldRemoved, InputName,
-    IssueBlocked, PolicySet, QuestionAnswered, StepCompleted, StepOutcome, StepStarted,
+    IssueBlocked, PlanItem, PolicySet, QuestionAnswered, StepCompleted, StepOutcome, StepStarted,
 };
 use wayloop_schemas::event::values::Lens;
 use wayloop_schemas::event::{Cause, Event, EventPayload};
 use wayloop_schemas::hash::{CommitSha, DispatchRef, GateRef};
+use wayloop_schemas::state::document::Deadlines;
 use wayloop_schemas::state::{
     GateKind, HoldReason, IssueState, QuestionCategory, ReconciliationCode, Resolution, Step,
 };
@@ -47,8 +49,8 @@ use super::checklist::refuted_step;
 use super::conditions::ConditionId;
 use super::holds::{self, Removal};
 use super::model::{
-    Caused, ChangedPaths, Checkout, ChecksWait, ClosedPullRequest, Dispatch, Gate, GateState, Hold,
-    Issue, LastEvent, MergeGate, Overlap, Policy, PullRequest, Session, State, VerifyLists,
+    Caused, ChangedPaths, Checkout, ChecksWait, ClosedPullRequest, Dispatch, Gate, GateStanding,
+    Hold, Issue, LastEvent, MergeGate, Overlap, Policy, PullRequest, Session, State, VerifyLists,
 };
 use super::rules::Cycle;
 use super::selectors::SelectorId;
@@ -86,29 +88,15 @@ impl State {
             }
             EventPayload::PolicySet(set) => self.policy_set(set),
             EventPayload::PlanObserved(plan) => {
-                for item in &plan.items {
-                    if let Some(number) = item.issue {
-                        self.plan.tasks.insert(number, item.id.as_str().to_owned());
-                        self.issues.entry(number).or_default();
-                    }
-                    self.plan
-                        .items
-                        .insert(item.id.as_str().to_owned(), item.clone());
-                }
+                self.plan_items_observed(&plan.items);
                 if plan.sprint.is_some() {
                     self.plan.sprint.clone_from(&plan.sprint);
                 }
             }
             EventPayload::CoveragePlanned(planned) => {
-                self.plan.units.insert(
-                    planned.specification.clone(),
-                    planned
-                        .units
-                        .items()
-                        .iter()
-                        .map(|u| u.as_str().to_owned())
-                        .collect(),
-                );
+                self.plan
+                    .units
+                    .insert(planned.specification.clone(), planned.units.clone());
             }
             EventPayload::SessionStarted(started) => {
                 if let Some(id) = &event.session {
@@ -167,13 +155,11 @@ impl State {
             }
             EventPayload::BudgetExhausted(exhausted) => {
                 let scope = &exhausted.count.scope;
-                self.exhausted
-                    .insert((scope.kind.id().to_owned(), scope.id.as_str().to_owned()));
+                self.exhausted.insert((scope.kind, scope.id.clone()));
             }
             EventPayload::BudgetRestored(restored) => {
                 let scope = &restored.count.scope;
-                self.exhausted
-                    .remove(&(scope.kind.id().to_owned(), scope.id.as_str().to_owned()));
+                self.exhausted.remove(&(scope.kind, scope.id.clone()));
             }
             EventPayload::ArtifactStatusChanged(changed) => {
                 if let Some(item) = self.plan.items.get_mut(changed.artifact.as_str()) {
@@ -183,11 +169,10 @@ impl State {
             EventPayload::GateOpened(opened) => self.gate_opened(event, opened),
             EventPayload::GateResolved(resolved) => {
                 let gate = resolved.gate.clone();
-                let approved = resolved.resolution == Resolution::Approved;
-                self.close_gate(&gate, GateState::Resolved(approved));
+                self.close_gate(&gate, GateStanding::Resolved(resolved.resolution));
             }
             EventPayload::GateWithdrawn(withdrawn) => {
-                self.close_gate(&withdrawn.gate, GateState::Withdrawn);
+                self.close_gate(&withdrawn.gate, GateStanding::Withdrawn);
             }
             EventPayload::GateWaived(waived) => {
                 if waived.kind == GateKind::Merge
@@ -273,7 +258,7 @@ impl State {
                         ReconciliationCode::LaneOccupied => i.lane_yielded = true,
                         ReconciliationCode::PullRequestChecksOverdue => {
                             if let Some(wait) = i.checks_wait.as_mut() {
-                                wait.deadlines = wait.deadlines.saturating_add(1).min(2);
+                                wait.deadlines = wait.deadlines.raised();
                             }
                         }
                         ReconciliationCode::IssueClosedWithoutMerge
@@ -460,7 +445,7 @@ impl State {
                 kind: opened.kind,
                 issue: event.issue,
                 question,
-                state: GateState::Pending,
+                standing: GateStanding::Pending,
                 overlap: opened.question.as_ref().and_then(|q| {
                     Some(Overlap {
                         lane: q.lane.clone()?,
@@ -488,17 +473,17 @@ impl State {
     /// with its reference when approved, none otherwise. The rows that withdraw a merge gate move
     /// the issue by their other events: the observed head of I22 and I39, which precedes the
     /// withdrawal, `attempt_failed` of I20; I25 keeps the state.
-    fn close_gate(&mut self, at: &GateRef, to: GateState) {
+    fn close_gate(&mut self, at: &GateRef, to: GateStanding) {
         let Some(gate) = self.gates.get_mut(at) else {
             return;
         };
-        gate.state = to;
+        gate.standing = to;
         let (kind, number) = (gate.kind, gate.issue);
         let Some(issue) = self.issue_mut(number) else {
             return;
         };
         if kind == GateKind::Merge {
-            issue.merge_gate = if to == GateState::Resolved(true) {
+            issue.merge_gate = if to == GateStanding::Resolved(Resolution::Approved) {
                 MergeGate::Approved(at.clone())
             } else {
                 MergeGate::None
@@ -648,6 +633,42 @@ impl State {
             .unwrap_or_default();
     }
 
+    /// The items of a `plan_observed`, each replacing the item held under its identifier, in two
+    /// passes so that the order of the plan does not decide (SPEC-0002 section Machines and
+    /// state). First, a task that no longer names the issue it held leaves it. Then each task that
+    /// names an issue opens its cycle and takes the issue when no other task holds it: an issue
+    /// keeps the task that named it first until that task leaves it. Only an item of kind
+    /// `task` maps an issue or opens an issue cycle (SPEC-0002 section Machines and state; #528,
+    /// decided by the maintainer on 2026-12-26). The hold of an issue that two tasks of one
+    /// observation name, and the plan that replaces the plan held, are T10b-2c; until then the
+    /// first of those tasks in the plan takes the issue.
+    fn plan_items_observed(&mut self, items: &[PlanItem]) {
+        for item in items {
+            let id = item.id.as_str();
+            if let Some(former) = self
+                .plan
+                .items
+                .get(id)
+                .and_then(task_issue)
+                .filter(|former| Some(*former) != task_issue(item))
+                .filter(|former| self.plan.tasks.get(former).is_some_and(|task| task == id))
+            {
+                self.plan.tasks.remove(&former);
+            }
+        }
+        for item in items {
+            let id = item.id.as_str();
+            if let Some(number) = task_issue(item) {
+                self.plan
+                    .tasks
+                    .entry(number)
+                    .or_insert_with(|| id.to_owned());
+                self.issues.entry(number).or_default();
+            }
+            self.plan.items.insert(id.to_owned(), item.clone());
+        }
+    }
+
     /// `step_completed`: the dispatch closed, `retries` reset (R23), and the move its step and
     /// outcome write in the rows that record it.
     fn step_completed(&mut self, number: Option<IssueNumber>, completed: &StepCompleted) {
@@ -769,7 +790,7 @@ impl State {
             } else if issue.checks_wait.is_none() || head_changed {
                 issue.checks_wait = Some(ChecksWait {
                     since: event.recorded_at.clone(),
-                    deadlines: 0,
+                    deadlines: Deadlines::ZERO,
                 });
             }
         }
@@ -1174,6 +1195,13 @@ fn item_refuted(issue: &mut Issue, refuted: &ChecklistItemRefuted) {
     if let Some(at) = position(refuted.item).filter(|at| *at < issue.items.len()) {
         issue.refuted.insert(at);
     }
+}
+
+/// The issue `item` maps to its task: the issue it names when it is an item of kind `task`;
+/// none for any other kind (SPEC-0002 section Machines and state; #528, decided by the
+/// maintainer on 2026-12-26).
+fn task_issue(item: &PlanItem) -> Option<IssueNumber> {
+    item.issue.filter(|_| item.kind == ArtifactKind::Task)
 }
 
 #[cfg(test)]

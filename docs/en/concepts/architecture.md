@@ -515,7 +515,9 @@ value a condition names, accepted by the declared schema of its member, and no c
 can never hold (`contains` on a member that is not a list, a `type` its member does not
 declare); every text enum value in `snake_case`; no `additionalProperties` that closes an
 output (a pure map keeps the schema of its values); and at most four levels of objects, the
-values of a map included (ADR 0009 C4). The subset itself has one definition, the loader of the
+values of a map included (ADR 0009 C4), or eight for a contract registered as a document
+returned as recorded, which keeps the form of the ledger (`schema_as_recorded`; ADR 0009,
+amendment of 2026-12-06). The subset itself has one definition, the loader of the
 interpreter (ADR 0030 G3): `wayloop_core::schema::contract_schema` runs the checks of the
 generator and then `Schema::load` on a registered type, and fails with
 `ContractFault::Rule` or `ContractFault::Subset`. A `null` type, the keywords `pattern`,

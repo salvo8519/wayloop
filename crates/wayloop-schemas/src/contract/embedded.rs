@@ -314,6 +314,14 @@ pub const EMBEDDED: &[Embedded] = &[
         text: include_str!("../../snapshots/inputs/pull_request/v1.json"),
     },
     Embedded {
+        path: "ledger/projection/v1.json",
+        text: include_str!("../../snapshots/ledger/projection/v1.json"),
+    },
+    Embedded {
+        path: "ledger/state/v1.json",
+        text: include_str!("../../snapshots/ledger/state/v1.json"),
+    },
+    Embedded {
         path: "results/build/v1.json",
         text: include_str!("../../snapshots/results/build/v1.json"),
     },

@@ -1,0 +1,1955 @@
+{
+  "$defs": {
+    "AcceptedOverlap": {
+      "additionalProperties": false,
+      "description": "A pair of a lane and a path accepted by the answer `proceed` (R85).",
+      "properties": {
+        "lane": {
+          "description": "The lane.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "path": {
+          "description": "The path.",
+          "format": "project-path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lane",
+        "path"
+      ],
+      "type": "object"
+    },
+    "AgentIdentity": {
+      "additionalProperties": false,
+      "description": "The agent of an executor step, its executor and its holder (SPEC-0002 R49, R71, R81): the verifier of a dispatch, or the agent that checked, confirmed or refuted an item.",
+      "properties": {
+        "executor": {
+          "description": "The executor of the agent.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "holder": {
+          "description": "The holder of the agent.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "executor",
+        "holder"
+      ],
+      "type": "object"
+    },
+    "ArtifactKind": {
+      "description": "Type of an artifact (SPEC-0001, Common rules): the value of `kind`, which selects the schema of the document.\n\n- `brief`: A short statement of an idea or a scope of work, input of the council.\n- `council_report`: The report of the council on a brief.\n- `gate`: The tracker issue on which a person approves a brief or a council report.\n- `milestone`: A milestone of the roadmap.\n- `epic`: An epic of a milestone.\n- `story`: A user story of an epic.\n- `specification`: A living specification of one capability.\n- `change`: A change delta of a living specification.\n- `task`: A task of an epic, closed by one pull request.\n- `handover`: The hand-over record of a session.",
+      "enum": [
+        "brief",
+        "council_report",
+        "gate",
+        "milestone",
+        "epic",
+        "story",
+        "specification",
+        "change",
+        "task",
+        "handover"
+      ],
+      "type": "string"
+    },
+    "AutonomyProfile": {
+      "description": "The autonomy profile of the recorded policy, `autonomy_profile` (SPEC-0002, Autonomy profiles, R60; ADR 0032 D1), from the narrowest to the widest: a move to a later value loosens the policy, a move to an earlier one tightens it. It serialises as its identifier.\n\n- `supervised`: Every gate class is a person gate, unless an override waives it.\n- `critical`: A person gate where the loop needs a decision it cannot take from evidence: the questions, and the merge of the tier `contract`; the other gate classes are waived.\n- `delegated`: Every gate class outside the floor (R61) is waived.",
+      "enum": [
+        "supervised",
+        "critical",
+        "delegated"
+      ],
+      "type": "string"
+    },
+    "BudgetKind": {
+      "description": "The kind of the scope of a token budget, one per budget of `limits_set` (SPEC-0002, Limits and budgets). It serialises as its identifier.\n\n- `council`: The `council` steps of one brief.\n- `planning`: The `plan` steps of one brief.\n- `sprint`: One sprint.\n- `milestone`: One milestone.\n- `issue`: One issue, named by the identifier of its task (R74; #376).",
+      "enum": [
+        "council",
+        "planning",
+        "sprint",
+        "milestone",
+        "issue"
+      ],
+      "type": "string"
+    },
+    "BudgetScope": {
+      "additionalProperties": false,
+      "description": "The scope of a token budget.",
+      "properties": {
+        "id": {
+          "description": "The brief, the sprint, the milestone, or for `issue` the task of the scope.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/BudgetKind",
+          "description": "The kind of the scope."
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Budgets": {
+      "additionalProperties": false,
+      "description": "The token budgets of the steps, in provider tokens, each per scope (SPEC-0002, Limits and budgets).",
+      "properties": {
+        "council": {
+          "description": "The budget of the `council` steps of one brief, in provider tokens.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issue": {
+          "description": "The budget of one issue, in provider tokens: the executor calls of the issue (R74; #376).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "milestone": {
+          "description": "The budget of one milestone, in provider tokens.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "planning": {
+          "description": "The budget of the `plan` steps of one brief, in provider tokens.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sprint": {
+          "description": "The budget of one sprint, in provider tokens.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "council",
+        "planning",
+        "sprint",
+        "milestone",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "CancelledDispatch": {
+      "additionalProperties": false,
+      "description": "A dispatch cancelled by `cancel` (R75).",
+      "properties": {
+        "dispatch": {
+          "description": "The dispatch.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
+        "session": {
+          "description": "Its session; absent for a dispatch of no session.",
+          "format": "session-id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dispatch"
+      ],
+      "type": "object"
+    },
+    "ChangedPathsDocument": {
+      "additionalProperties": false,
+      "description": "The changed paths of the latest `branch_changes_observed` of the branch of an issue.",
+      "properties": {
+        "head_sha": {
+          "description": "The head they were observed at.",
+          "format": "commit-sha",
+          "maxLength": 64,
+          "minLength": 40,
+          "type": "string"
+        },
+        "paths": {
+          "description": "The paths, every part so far, sorted by code point, each once.",
+          "items": {
+            "description": "Path of a repository file relative to the root of the project, in one spelling: segments joined by `/`, none empty, `.` or `..`; no leading `/`, no `\\` and no drive letter, so that it never leaves the project.",
+            "format": "project-path",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "head_sha",
+        "paths"
+      ],
+      "type": "object"
+    },
+    "CheckConclusion": {
+      "description": "How a check of one run ended, `conclusion` (SPEC-0003, Payloads). It serialises as its identifier.\n\n- `success`: The check passed.\n- `failure`: The check failed.\n- `cancelled`: The check was cancelled before it ended.\n- `timed_out`: The check ran out of time.",
+      "enum": [
+        "success",
+        "failure",
+        "cancelled",
+        "timed_out"
+      ],
+      "type": "string"
+    },
+    "ChecklistItemDocument": {
+      "additionalProperties": false,
+      "description": "An item of the checklist of an issue (SPEC-0002, Checklists).",
+      "properties": {
+        "checked_at": {
+          "$ref": "#/$defs/IssueStep",
+          "description": "The step whose result last checked it; absent for an item never checked."
+        },
+        "checked_by": {
+          "$ref": "#/$defs/AgentIdentity",
+          "description": "The agent that checked it, while it is checked or confirmed; absent for an item that the engine checked."
+        },
+        "id": {
+          "description": "Its identifier, `C<k>` at the position `k` of the checklist.",
+          "format": "item-id",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/ItemState",
+          "description": "Its state."
+        },
+        "target": {
+          "$ref": "#/$defs/ItemTarget",
+          "description": "What it is about: its phase, its kind and its target, as its event defined it."
+        }
+      },
+      "required": [
+        "id",
+        "target",
+        "state"
+      ],
+      "type": "object"
+    },
+    "CheckoutDocument": {
+      "additionalProperties": false,
+      "description": "The checkout of an issue (`checkout_acquired`).",
+      "properties": {
+        "branch": {
+          "description": "Its branch.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "executor": {
+          "description": "The executor of its session.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "holder": {
+          "description": "The holder of its session.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "session": {
+          "description": "Its session; absent for a checkout of no session.",
+          "format": "session-id",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "Its worktree.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "holder",
+        "executor",
+        "branch",
+        "worktree"
+      ],
+      "type": "object"
+    },
+    "ChecksWaitDocument": {
+      "additionalProperties": false,
+      "description": "The wait for the required checks of R38.",
+      "properties": {
+        "deadlines": {
+          "description": "The deadlines raised.",
+          "maximum": 2,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "since": {
+          "description": "When the wait started.",
+          "format": "timestamp",
+          "type": "string"
+        }
+      },
+      "required": [
+        "since",
+        "deadlines"
+      ],
+      "type": "object"
+    },
+    "CyclePhase": {
+      "description": "A phase of the issue cycle that holds the items of a checklist, `cycle_phase` (SPEC-0002, Checklists, R68; #376): a view of the issue states, not a state, in the order of the cycle. It is not the `phase` of the project. It serialises as its identifier.\n\n- `exploration`: The state `reanalysis`; its items are checked by the result of `reanalysis`.\n- `analysis_and_planning`: The states `counter_review` and `checklist`; their items are checked by the results of those steps.\n- `development`: The states `build` and `verify`; their items are checked by the result of `build`.\n- `review`: The states `review`, `pull_request` and `merge`; their items are derived by the engine.",
+      "enum": [
+        "exploration",
+        "analysis_and_planning",
+        "development",
+        "review"
+      ],
+      "type": "string"
+    },
+    "DispatchDocument": {
+      "additionalProperties": false,
+      "description": "The open dispatch of an issue: its `step_started` event.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentIdentity",
+          "description": "Its agent, which the checklist events of its result name as `by` (R92); absent when it has none."
+        },
+        "at": {
+          "description": "The hash of its `step_started` event.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
+        "checks": {
+          "description": "For `verify`, the checks of `verify_checks` when the dispatch started (R96), sorted by code point, each once; absent otherwise.",
+          "items": {
+            "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items_due": {
+          "description": "The items due: for `review`, those to confirm (R70); for `verify`, those its result reports (R96); sorted by the number of their identifier, `C2` before `C10`, each once; absent for another step.",
+          "items": {
+            "description": "The identifier of an item of the checklist of an issue, `C` and a number from 1 to 4294967295 without a leading zero, for example `C3`, assigned by the engine in the order the items are declared (SPEC-0002 Q39).",
+            "format": "item-id",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lens": {
+          "$ref": "#/$defs/Lens",
+          "description": "Its lens, for `review`; absent otherwise."
+        },
+        "session": {
+          "description": "Its session; absent for a dispatch of no session.",
+          "format": "session-id",
+          "type": "string"
+        },
+        "step": {
+          "$ref": "#/$defs/IssueStep",
+          "description": "Its step."
+        }
+      },
+      "required": [
+        "at",
+        "step"
+      ],
+      "type": "object"
+    },
+    "EvidenceKind": {
+      "description": "The kind of the evidence an item of a checklist requires, `evidence_kind` (SPEC-0002, Checklists, table Evidence kinds; #376). It serialises as its identifier.\n\n- `command`: A check of `verify_checks` passes, or for the phase `review` a check of `required_checks`; checked with the head it was checked at, confirmed by the engine.\n- `file`: A path of the project is present; checked with the head it was checked at, confirmed by the engine. It proves the presence of the path only, never its content.\n- `test`: A test, by its file and its name, was written first: checked with `red_commit`, a commit of the branch at which it exists and fails, confirmed by the engine.\n- `requirement`: A requirement `<spec>/R<k>` or a coverage unit cited by the task is met: checked with citations, confirmed by a verifier of `review`, or for the phase `review` by the engine at the tally.",
+      "enum": [
+        "command",
+        "file",
+        "test",
+        "requirement"
+      ],
+      "type": "string"
+    },
+    "GateDocument": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "gate_state": {
+                "const": "resolved"
+              }
+            },
+            "required": [
+              "gate_state"
+            ]
+          },
+          "then": {
+            "required": [
+              "resolution"
+            ]
+          }
+        }
+      ],
+      "description": "A gate opened by `gate_opened` (SPEC-0002, Gates and approval states).",
+      "properties": {
+        "gate_state": {
+          "$ref": "#/$defs/GateState",
+          "description": "Its state."
+        },
+        "held_question": {
+          "$ref": "#/$defs/HeldQuestion",
+          "description": "The question it holds an issue with, for a gate of kind `question`; absent otherwise."
+        },
+        "issue": {
+          "description": "The issue the header of its event names; absent when it names none.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/GateKind",
+          "description": "Its kind."
+        },
+        "overlap": {
+          "$ref": "#/$defs/OverlapDocument",
+          "description": "The lane and the paths of a question `lane_overlap` (R85); absent otherwise."
+        },
+        "resolution": {
+          "$ref": "#/$defs/Resolution",
+          "description": "The resolution its `gate_resolved` records; given exactly when `gate_state` is `resolved`."
+        }
+      },
+      "required": [
+        "kind",
+        "gate_state"
+      ],
+      "type": "object"
+    },
+    "GateKind": {
+      "description": "The kind of a gate, a pending decision of a person, `gate_kind` (SPEC-0002, Gates and approval states). It serialises as its identifier.\n\n- `brief`: A submitted brief awaits approval (P1).\n- `council_report`: A council report awaits approval (P4).\n- `roadmap`: A plan proposal awaits approval (P6).\n- `roadmap_change`: A reconciliation proposal awaits approval (P12).\n- `specification`: A specification awaits approval, by the merge that sets it to `Approved`.\n- `merge`: An issue at `merge` awaits the approval of its merge (I16).\n- `configuration`: A run started with a wider configuration (R45).\n- `question`: A question awaits its answer.",
+      "enum": [
+        "brief",
+        "council_report",
+        "roadmap",
+        "roadmap_change",
+        "specification",
+        "merge",
+        "configuration",
+        "question"
+      ],
+      "type": "string"
+    },
+    "GateOverride": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "merge"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "tiers"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "question"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "categories"
+            ]
+          }
+        }
+      ],
+      "description": "An override of the autonomy profile of the policy, for the gate classes of one kind: an entry of `waived_gates`, which removes them from the person gates, or of `kept_gates`, which adds them (SPEC-0002 R17, R52, R60; ADR 0032 D1). A gate class is a gate kind, refined by tier for `merge` and by category for `question`. The policy is flat, so that the profile and its overrides sit at its root within the four levels of objects of ADR 0009 C4 (#356 and #372, decided by the maintainer on 2026-11-28). While the constant `ENABLED_AUTONOMY_PROFILES` of `wayloop-core` enables only `supervised` (R65), the only entry of `waived_gates` accepted is `merge` of the tier `small`; the engine refuses any other with `policy_waiver_not_allowed`, and an entry that names a gate class of the floor (R61) with `policy_floor_not_waivable` (R52).",
+      "properties": {
+        "categories": {
+          "description": "The categories of the questions the entry names, sorted by code point, each once; required when `kind` is `question`, absent otherwise.",
+          "items": {
+            "$ref": "#/$defs/QuestionCategory"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/GateKind",
+          "description": "The gate kind of the gate classes the entry names; refined by `tiers` for `merge` and by `categories` for `question`."
+        },
+        "tiers": {
+          "description": "The risk tiers of the merge gates the entry names, sorted by code point, each once; required when `kind` is `merge`, absent otherwise.",
+          "items": {
+            "$ref": "#/$defs/RiskTier"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "GateState": {
+      "description": "The state of a gate, `gate_state` (SPEC-0002, Gates and approval states). It serialises as its identifier.\n\n- `pending`: Opened and not yet decided.\n- `resolved`: Decided by a recorded approver, with its resolution.\n- `withdrawn`: Withdrawn by the engine on its trigger (G5).",
+      "enum": [
+        "pending",
+        "resolved",
+        "withdrawn"
+      ],
+      "type": "string"
+    },
+    "HeldQuestion": {
+      "description": "The question a gate of kind `question` asks while it holds an issue, `held_question` (SPEC-0002, Machines and state, field `holds`): each value of `question_category`, and `no_coverage_unit`, the question of I46, which `gate_opened` records with the category `needs_validation` and the state holds apart, since a move out of `review` withdraws it and its answer sets `no_unit_acknowledged` (R49).\n\n- `decision`: A decision the agent cannot take alone; the answer reaches the next brief.\n- `irreversible_action`: An action that cannot be undone.\n- `security_sensitive_action`: An action that touches security.\n- `outside_worktree`: Work outside the worktree of the issue.\n- `broken_plan`: The plan cannot be followed as written.\n- `methodology_choice`: A choice of methodology.\n- `repeated_failure`: The engine saw the same failure repeat (R27); answered `retry` or `stop`.\n- `needs_validation`: The engine needs a fact validated by a person (R49, I38, I46).\n- `invalid_tracker_block`: A structured block of the tracker does not validate (SPEC-0005 R3).\n- `lane_overlap`: The engine saw changed paths of the issue overlap another active lane at paths not accepted for the issue (R85; #376); answered `proceed`, `rebuild` or, while the issue has no pull request, `wait`.\n- `no_coverage_unit`: The question of I46: the task has no coverage unit planned; recorded by `gate_opened` with the category `needs_validation`.",
+      "enum": [
+        "decision",
+        "irreversible_action",
+        "security_sensitive_action",
+        "outside_worktree",
+        "broken_plan",
+        "methodology_choice",
+        "repeated_failure",
+        "needs_validation",
+        "invalid_tracker_block",
+        "lane_overlap",
+        "no_coverage_unit"
+      ],
+      "type": "string"
+    },
+    "HoldDocument": {
+      "additionalProperties": false,
+      "description": "A hold of an issue.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ReconciliationCode",
+          "description": "The code of a hold `reconciliation_required`; absent otherwise."
+        },
+        "gate": {
+          "description": "The gate of a hold `question`; absent otherwise.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/HoldReason",
+          "description": "Its reason."
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "HoldReason": {
+      "description": "Why an issue is held, `hold_reason` (SPEC-0002, Holds): an issue is blocked while its set of holds is not empty, and keeps its state. It serialises as its identifier.\n\n- `question`: A question gate of the issue is pending; removed by its answer (G4) or by the withdrawal of its gate.\n- `turn_limit`: The issue used every turn of `limits.turns_per_issue` (R28).\n- `executor_failure`: The executor failed beyond its retries (I29).\n- `pull_request_closed`: The pull request of the issue was closed without a merge (I25).\n- `reconciliation_required`: An observation is not consistent with the state of the issue (R32).\n- `stopped_by_person`: A person stopped the issue (I33, or the answer `stop`).\n- `stopped_by_policy`: A question `repeated_failure` was waived with the resolution `stop` (G7, R62); removed by an approver, with the effect of the answer `retry`.\n- `awaiting_valid_block`: A question `invalid_tracker_block` that names the issue was waived with the resolution `no_answer` (G7, R62); removed by a later valid `plan_observed` of the item or by an approver.",
+      "enum": [
+        "question",
+        "turn_limit",
+        "executor_failure",
+        "pull_request_closed",
+        "reconciliation_required",
+        "stopped_by_person",
+        "stopped_by_policy",
+        "awaiting_valid_block"
+      ],
+      "type": "string"
+    },
+    "IssueDocument": {
+      "additionalProperties": false,
+      "description": "The state of one issue (SPEC-0002, Machines and state, the fields of an issue).",
+      "properties": {
+        "accepted_overlaps": {
+          "description": "The pairs of a lane and a path accepted by the answer `proceed` (R85), sorted by lane and then by path, by code point, each pair once.",
+          "items": {
+            "$ref": "#/$defs/AcceptedOverlap"
+          },
+          "type": "array"
+        },
+        "agent_questions": {
+          "description": "The questions of the categories `decision` and `methodology_choice` recorded for the issue, a count compared with `limits.questions_per_issue` (R83).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "attempt": {
+          "description": "The number of the current attempt, from 1.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "awaited_lane": {
+          "description": "`awaited_lane`: the lane of a question `lane_overlap` answered `wait`, until the next checkout of the issue (R85).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "base_moved": {
+          "description": "Whether a merge or a push to the default branch touched the paths of the lane of the issue since its release without a pull request (R91).",
+          "type": "boolean"
+        },
+        "cancelled_dispatches": {
+          "description": "The dispatches cancelled by `cancel`, each with its session (R75), sorted by dispatch, each once. It grows with every cancellation.",
+          "items": {
+            "$ref": "#/$defs/CancelledDispatch"
+          },
+          "type": "array"
+        },
+        "changed_paths": {
+          "$ref": "#/$defs/ChangedPathsDocument",
+          "description": "The paths of the latest `branch_changes_observed` and the head they were observed at."
+        },
+        "checklist": {
+          "description": "The checklist of the issue, the items in the order of their identifiers, `C1` first, the item `C<k>` at the position `k`.",
+          "items": {
+            "$ref": "#/$defs/ChecklistItemDocument"
+          },
+          "type": "array"
+        },
+        "checkout": {
+          "$ref": "#/$defs/CheckoutDocument",
+          "description": "The checkout, while the issue is checked out."
+        },
+        "checks_wait": {
+          "$ref": "#/$defs/ChecksWaitDocument",
+          "description": "The wait for the required checks (R38); present while the issue awaits them and has no hold."
+        },
+        "closed_pull_request": {
+          "$ref": "#/$defs/PullRequestDocument",
+          "description": "The pull request that a closing cleared (I25), kept so that a reopening restores it (I26)."
+        },
+        "dispatch": {
+          "$ref": "#/$defs/DispatchDocument",
+          "description": "The open dispatch, at most one."
+        },
+        "failures": {
+          "additionalProperties": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "`failures`: for each check name, the consecutive attempts on which it failed.",
+          "propertyNames": {
+            "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "holds": {
+          "description": "What keeps the issue from progressing, each a reason and, for a question, its gate; sorted by the spelling of the reason and then by gate, a hold without a gate first, each pair once. The issue is blocked while the list is not empty.",
+          "items": {
+            "$ref": "#/$defs/HoldDocument"
+          },
+          "type": "array"
+        },
+        "issue_state": {
+          "$ref": "#/$defs/IssueState",
+          "description": "Where the issue is in its cycle: `open`, a step, `done` or `superseded`."
+        },
+        "lane_yielded": {
+          "description": "Whether the issue yields its lane to another issue that occupied it first; while it is set the issue occupies no lane (R89).",
+          "type": "boolean"
+        },
+        "latest_handover": {
+          "description": "The latest hand-over recorded for the issue, which its next claim names (I2).",
+          "format": "handover-id",
+          "type": "string"
+        },
+        "lenses_completed": {
+          "description": "The lenses of the current review step whose result completed (R8, R11, R49).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "merge_gate": {
+          "$ref": "#/$defs/MergeGateDocument",
+          "description": "The merge gate of the issue; absent when none is opened or waived."
+        },
+        "names": {
+          "$ref": "#/$defs/NamesDocument",
+          "description": "The branch and the worktree derived at the first claim, which later claims reuse (R20)."
+        },
+        "no_unit_acknowledged": {
+          "description": "Whether an approver answered the question of I46, that the task has no coverage unit; cleared when the issue leaves `review` (R49).",
+          "type": "boolean"
+        },
+        "number": {
+          "description": "The number of the issue.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "panel_repeated": {
+          "description": "Whether the one repetition of the panel of the current review step is used (R8).",
+          "type": "boolean"
+        },
+        "pending_checks": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "$ref": "#/$defs/CheckConclusion"
+            },
+            "propertyNames": {
+              "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "description": "For each head of the pull request not yet recorded, by commit, the conclusions of the check runs recorded at it (I47).",
+          "propertyNames": {
+            "description": "The full name of a git commit: 40 lower-case hexadecimal digits, or 64 in a repository whose objects are named by SHA-256.",
+            "format": "commit-sha",
+            "maxLength": 64,
+            "minLength": 40,
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "provider_tokens": {
+          "description": "The provider tokens of the executor calls of the issue (R74).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pull_request": {
+          "$ref": "#/$defs/PullRequestDocument",
+          "description": "The open pull request of the issue, with the conclusions of the checks at its recorded head."
+        },
+        "pull_request_pass_completed": {
+          "description": "Whether the `pull_request` step of the current pass has completed (I44).",
+          "type": "boolean"
+        },
+        "pull_request_step_completed": {
+          "description": "Whether a `step_completed` of the step `pull_request` is recorded for the issue; never cleared (I44).",
+          "type": "boolean"
+        },
+        "ran": {
+          "description": "The agents that ran a dispatch of each executor step of the issue, in every pass (R49, R81), sorted by the spelling of the step, each step once. It grows with the steps run.",
+          "items": {
+            "$ref": "#/$defs/RanStep"
+          },
+          "type": "array"
+        },
+        "reconciliation_code": {
+          "$ref": "#/$defs/ReconciliationCode",
+          "description": "The code of the latest `reconciliation_required` of the issue, which its next `issue_blocked` of that reason holds; absent when none is pending."
+        },
+        "retries": {
+          "description": "Failures of the open step, executor failures and rejected results, a count; reset at every `step_completed` (R23).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "review_dispatches": {
+          "description": "The dispatches of `review` of the current pass, which the verification reserve bounds.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns": {
+          "description": "Executor steps started for the issue, a count.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verified_head": {
+          "description": "The head named by the latest passing `verification_result` (I10); absent before one.",
+          "format": "commit-sha",
+          "maxLength": 64,
+          "minLength": 40,
+          "type": "string"
+        },
+        "verifiers": {
+          "description": "The agents of the lenses dispatched in the current review step, and those of `build` and `counter_review`, sorted by executor and then by holder, by code point, each once.",
+          "items": {
+            "$ref": "#/$defs/AgentIdentity"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "number",
+        "issue_state",
+        "holds",
+        "turns",
+        "attempt",
+        "failures",
+        "retries",
+        "panel_repeated",
+        "verifiers",
+        "lenses_completed",
+        "review_dispatches",
+        "ran",
+        "pending_checks",
+        "pull_request_step_completed",
+        "pull_request_pass_completed",
+        "checklist",
+        "cancelled_dispatches",
+        "lane_yielded",
+        "accepted_overlaps",
+        "base_moved",
+        "agent_questions",
+        "no_unit_acknowledged",
+        "provider_tokens"
+      ],
+      "type": "object"
+    },
+    "IssueState": {
+      "description": "The state of the issue cycle of one issue, `issue_state` (SPEC-0002, Issue cycle): `open`, then each step of the cycle in order, from `claim` to `merge`, then the terminal `done` or `superseded`. It is not the status of the task artifact; `blocked` is not a value, since an issue is blocked while its set of holds is not empty.\n\n- `open`: Planned, never claimed.\n- `claim`: First checkout in progress: branch and worktree being prepared.\n- `reanalysis`: The issue, story, specification and code are read again.\n- `counter_review`: A second agent looks for gaps; every objection ends in a ruling or a question.\n- `checklist`: The checklist is generated from the specification and published.\n- `build`: Tests where they pay, then the code.\n- `verify`: Deterministic checks decide.\n- `review`: Verifiers by risk tier, one dispatch per lens, none of them the implementer or the counter-reviewer (R8, R11, R49).\n- `pull_request`: The pull request is opened or updated, then its required checks run.\n- `merge`: Approval state: the merge gate is pending, approved or waived; the merge is awaited.\n- `done`: Closing pull request merged; terminal.\n- `superseded`: Task superseded; terminal.",
+      "enum": [
+        "open",
+        "claim",
+        "reanalysis",
+        "counter_review",
+        "checklist",
+        "build",
+        "verify",
+        "review",
+        "pull_request",
+        "merge",
+        "done",
+        "superseded"
+      ],
+      "type": "string"
+    },
+    "IssueStep": {
+      "description": "Step of the issue cycle, in order. The identifier of a step is its spelling in the contract: in the ledger, in hand-overs and in the JSON output of every channel, a `snake_case` value as every enum value of the contract (ADR 0009 C4, SPEC-0001), with one spelling everywhere. Other spellings, such as the kebab-case labels of a tracker, are produced by the adapters from it; the core never spells them.\n\n- `claim`: First checkout in progress: branch and worktree being prepared.\n- `reanalysis`: The issue, story, specification and code are read again.\n- `counter_review`: A second agent looks for gaps; every objection ends in a ruling or a question.\n- `checklist`: The checklist is generated from the specification and published.\n- `build`: Tests where they pay, then the code.\n- `verify`: Deterministic checks decide.\n- `review`: Verifiers by risk tier, one dispatch per lens, none of them the implementer or the counter-reviewer (R8, R11, R49).\n- `pull_request`: The pull request is opened or updated, then its required checks run.\n- `merge`: Approval state: the merge gate is pending, approved or waived; the merge is awaited.",
+      "enum": [
+        "claim",
+        "reanalysis",
+        "counter_review",
+        "checklist",
+        "build",
+        "verify",
+        "review",
+        "pull_request",
+        "merge"
+      ],
+      "type": "string"
+    },
+    "IssueTouched": {
+      "additionalProperties": false,
+      "description": "The `seq` of the last event whose header names an issue.",
+      "properties": {
+        "issue": {
+          "description": "The issue.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "seq": {
+          "description": "The `seq` of the last event that names it.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "issue",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "ItemState": {
+      "description": "The state of an item of a checklist, `item_state` (SPEC-0002, Checklists, R87). It serialises as its identifier.\n\n- `open`: Declared and not checked, or reopened (R71).\n- `checked`: Checked by the step that did its work (R69).\n- `confirmed`: Confirmed (R70).\n- `dropped`: Dropped with the check that was its target (R87); counts as confirmed.",
+      "enum": [
+        "open",
+        "checked",
+        "confirmed",
+        "dropped"
+      ],
+      "type": "string"
+    },
+    "ItemTarget": {
+      "additionalProperties": false,
+      "description": "What an item is about, without its identifier: its phase, the kind of the evidence it requires, its target in the one member of that kind, and for a `test` item the coverage units it verifies (SPEC-0002, Items and table Evidence kinds; R97). One type for the item that `checklist_items_defined` defines and the item that a result declares, flattened into both, so that the two never differ but by `id` and `evidence` (#426, decided by the maintainer on 2026-12-21, Q56). The members of the target are members of the item, so that the target of a test, `{file, name}`, stays within the four levels of objects of ADR 0009 C4 (#393, decided by the maintainer on 2026-11-30). The schema of the item that holds it requires the member of the kind and `covers` for `test` (`ItemTarget::rules`); the type refuses every other member with the reason `conflict`, a rule the subset cannot state.",
+      "properties": {
+        "check": {
+          "description": "For `command`, the name of a check of `verify_checks` of the recorded policy, or for the phase `review` of `required_checks`, as the policy names it; required for `command`, absent otherwise.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "covers": {
+          "description": "For `test`, the coverage units of the task that the test verifies, sorted, each once, at least one; required for `test`, absent otherwise (SPEC-0002 R97; #426, decided by the maintainer on 2026-12-21, Q60).",
+          "items": {
+            "description": "A coverage unit, one acceptance criterion of an active requirement: `<spec>/<requirement>/<criterion>`, the sequence of the specification (four digits, or five or more without a leading zero), `R` and a number from 1, `AC` and a number from 1, for example `0009/R6/AC3` (SPEC-0003, Coverage and verification).",
+            "format": "coverage-unit",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/EvidenceKind",
+          "description": "The kind of the evidence the item requires."
+        },
+        "path": {
+          "description": "For `file`, the path of the project whose presence is the evidence; required for `file`, absent otherwise.",
+          "format": "project-path",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/CyclePhase",
+          "description": "The cycle phase that holds the item."
+        },
+        "requirement": {
+          "description": "For `requirement`, the requirement `<spec>/R<k>` or the acceptance criterion `<spec>/R<k>/AC<k>` that the item meets, of the requirements cited by the task; required for `requirement`, absent otherwise.",
+          "format": "requirement-ref",
+          "type": "string"
+        },
+        "test": {
+          "$ref": "#/$defs/TestTarget",
+          "description": "For `test`, the test written first, its file and its name; required for `test`, absent otherwise."
+        }
+      },
+      "required": [
+        "phase",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Lane": {
+      "additionalProperties": false,
+      "description": "A lane of a sprint: the paths it may change and its issues (`sprints/`).",
+      "properties": {
+        "issues": {
+          "description": "The tracker numbers of its issues.",
+          "items": {
+            "description": "Number of a tracker issue, from 1.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "The name of the lane, as the sprint names it.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "paths": {
+          "description": "The patterns of the paths of the lane.",
+          "items": {
+            "description": "A pattern of paths of the project, as the policy writes it (SPEC-0021), for example `crates/wayloop-core/**`; of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "paths",
+        "issues"
+      ],
+      "type": "object"
+    },
+    "LedgerBudgets": {
+      "additionalProperties": false,
+      "description": "The budgets of the documents of the ledger, in size tokens (SPEC-0003, Budgets).",
+      "properties": {
+        "handover": {
+          "description": "The budget of a hand-over, in size tokens.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issue": {
+          "description": "The budget of an issue summary, in size tokens.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "milestone": {
+          "description": "The budget of a milestone summary, in size tokens.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "description": "The budget of a session summary, in size tokens.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "handover",
+        "session",
+        "issue",
+        "milestone"
+      ],
+      "type": "object"
+    },
+    "Lens": {
+      "description": "The question a verifier answers about a coverage unit, `lens` (SPEC-0003, Coverage and verification). It serialises as its identifier.\n\n- `presence`: Is there code that implements the unit, cited by file and line.\n- `behaviour`: Does that code do what the criterion says, edge cases included.\n- `proof`: Does a test fail without that code and pass with it.",
+      "enum": [
+        "presence",
+        "behaviour",
+        "proof"
+      ],
+      "type": "string"
+    },
+    "Limits": {
+      "additionalProperties": false,
+      "description": "The limits of an issue (SPEC-0002, Limits and budgets).",
+      "properties": {
+        "attempts": {
+          "description": "The failed attempt number at which a question `repeated_failure` opens, from 1.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "checks_wait_minutes": {
+          "description": "The length of a wait for checks, in minutes, from 1: at the limit one request of the checks still awaited, at twice the limit a reconciliation (R38; #376; SPEC-0023).",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "executor_retries": {
+          "description": "The most retries of an executor step, from 0.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lease_minutes": {
+          "description": "The length of the lease of a session, in minutes, from 1.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "question_min_redo_turns": {
+          "description": "The fewest `redo_turns` of a question of the categories `decision` and `methodology_choice`, in turns from 0; a question below it is rejected with `question_below_threshold`, and 0 lets every such question through (R83; #376).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "questions_per_issue": {
+          "description": "The most questions of the categories `decision` and `methodology_choice` recorded for an issue, a count of questions from 0; a further one is rejected with `question_limit`, and 0 lets an agent ask none of them (R83; #376).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "same_failure": {
+          "description": "The consecutive attempts on which one check fails at which a question `repeated_failure` opens, from 1.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "turns_per_issue": {
+          "description": "The most turns of an issue, from 1.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "waived_roadmap_changes": {
+          "description": "The most gates of kind `roadmap_change` waived in one active sprint, a count of changes from 0; 0 waives none, and the next one opens a person gate (R67).",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "turns_per_issue",
+        "attempts",
+        "same_failure",
+        "executor_retries",
+        "lease_minutes",
+        "waived_roadmap_changes",
+        "questions_per_issue",
+        "question_min_redo_turns",
+        "checks_wait_minutes"
+      ],
+      "type": "object"
+    },
+    "MergeGateDocument": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "opened"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "gate"
+            ]
+          }
+        }
+      ],
+      "description": "The merge gate of an issue, which the merge of I18 reads.",
+      "properties": {
+        "gate": {
+          "description": "The gate, by the hash of its `gate_opened`; given exactly for `opened`.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/MergeGateKind",
+          "description": "Opened or waived."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "MergeGateKind": {
+      "description": "How the merge gate of an issue stands, when one exists. It serialises as its identifier.\n\n- `opened`: A merge gate was opened by `gate_opened`; whether it is pending or approved is the `gate_state` of that gate.\n- `waived`: The merge gate was waived under the policy (I17); no `gate_opened` exists.",
+      "enum": [
+        "opened",
+        "waived"
+      ],
+      "type": "string"
+    },
+    "NamesDocument": {
+      "additionalProperties": false,
+      "description": "The names of the checkout of an issue, derived at its first claim.",
+      "properties": {
+        "branch": {
+          "description": "The branch.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The worktree.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch",
+        "worktree"
+      ],
+      "type": "object"
+    },
+    "OverlapDocument": {
+      "additionalProperties": false,
+      "description": "The lane and the overlapping paths that a question `lane_overlap` names (R85).",
+      "properties": {
+        "lane": {
+          "description": "The lane whose active work the changed paths overlap.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "paths": {
+          "description": "The overlapping paths, in the order of the question.",
+          "items": {
+            "description": "Path of a repository file relative to the root of the project, in one spelling: segments joined by `/`, none empty, `.` or `..`; no leading `/`, no `\\` and no drive letter, so that it never leaves the project.",
+            "format": "project-path",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "lane",
+        "paths"
+      ],
+      "type": "object"
+    },
+    "PathTier": {
+      "additionalProperties": false,
+      "description": "The tier of the paths that match a pattern (SPEC-0002, Risk tier).",
+      "properties": {
+        "pattern": {
+          "description": "The pattern of the paths.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/RiskTier",
+          "description": "The risk tier of those paths."
+        }
+      },
+      "required": [
+        "pattern",
+        "tier"
+      ],
+      "type": "object"
+    },
+    "PlanDocument": {
+      "additionalProperties": false,
+      "description": "The plan as last observed (`plan_observed`, `coverage_planned`). The task of each issue is read from `items`, the items of kind `task` that name it.",
+      "properties": {
+        "items": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PlanItem"
+          },
+          "description": "The items, by identifier, each the latest observed. It grows with the plan.",
+          "propertyNames": {
+            "description": "The identifier of an artifact, in the form of its type (SPEC-0001, Identifiers): `BRIEF-`, `COUNCIL-`, `GATE-`, `EPIC-`, `STORY-`, `SPEC-`, `CHANGE-` or `TASK-` and a sequence, `M` and a number, or `HANDOVER-<issue>-<k>`, for example `TASK-0001`, `SPEC-0003` or `M1`.",
+            "format": "artifact-id",
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "sprint": {
+          "$ref": "#/$defs/Sprint",
+          "description": "The active sprint, when one is observed."
+        },
+        "units": {
+          "additionalProperties": {
+            "items": {
+              "description": "A coverage unit, one acceptance criterion of an active requirement: `<spec>/<requirement>/<criterion>`, the sequence of the specification (four digits, or five or more without a leading zero), `R` and a number from 1, `AC` and a number from 1, for example `0009/R6/AC3` (SPEC-0003, Coverage and verification).",
+              "format": "coverage-unit",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "The coverage units planned for each specification (`coverage_planned`), each list sorted by code point, each unit once.",
+          "propertyNames": {
+            "description": "Identifier of a living specification: `SPEC-` and four digits, or five or more without a leading zero, for example `SPEC-0003`.",
+            "format": "spec-id",
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "items",
+        "units"
+      ],
+      "type": "object"
+    },
+    "PlanItem": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "task"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "title",
+              "specification",
+              "depends_on"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "specification"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "units"
+            ]
+          }
+        }
+      ],
+      "description": "One item of the plan, with the members that apply to its type; the others are left out (SPEC-0002, Configuration in the state). A member given for a type it does not apply to is refused.",
+      "properties": {
+        "area": {
+          "description": "For an epic or a task, its area of the policy, without the `area:` prefix; absent for the other types.",
+          "format": "policy-name",
+          "maxLength": 32,
+          "type": "string"
+        },
+        "brief": {
+          "description": "For a council report, its brief; absent for the other types.",
+          "format": "brief-id",
+          "type": "string"
+        },
+        "council_report": {
+          "description": "For a milestone, the council report it was generated from; absent for the other types.",
+          "format": "council-id",
+          "type": "string"
+        },
+        "depends_on": {
+          "description": "For a task, the tasks it depends on; `[]` means none; required for a task, absent for the other types.",
+          "items": {
+            "description": "Identifier of a task: `TASK-` and four digits, or five or more without a leading zero, for example `TASK-0107`.",
+            "format": "task-id",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "epic": {
+          "description": "For a story or a task, its epic; absent for the other types.",
+          "format": "epic-id",
+          "type": "string"
+        },
+        "id": {
+          "description": "The identifier of the item, in the form of its type.",
+          "format": "artifact-id",
+          "type": "string"
+        },
+        "issue": {
+          "description": "The tracker number of its issue, once it has one.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "milestone": {
+          "description": "For an epic or a task, its milestone; absent for the other types.",
+          "format": "milestone-id",
+          "type": "string"
+        },
+        "specification": {
+          "description": "For a task, the specifications and requirements it cites, as the task records them; `[]` means none; required for a task, absent for the other types.",
+          "items": {
+            "$ref": "#/$defs/SpecReference"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "description": "The status of the item on the tracker."
+        },
+        "story": {
+          "description": "For a task, the story it serves; absent for the other types.",
+          "format": "story-id",
+          "type": "string"
+        },
+        "subject": {
+          "description": "For a gate issue, the brief or the council report it submits for approval; absent for the other types.",
+          "format": "brief-or-council-id",
+          "type": "string"
+        },
+        "title": {
+          "description": "For a task, its title as the tracker gives it, from which the engine derives the branch of its claim (SPEC-0002, Names of a checkout; #48, decided by the maintainer on 2026-12-19); required for a task, which the tracker always titles (#48, decided by the orchestrator on 2026-12-20), absent for the other types.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ArtifactKind",
+          "description": "The type of the item."
+        },
+        "units": {
+          "description": "For a specification, its coverage units, sorted by code point, each once; `[]` when it has none, as before its approval; required for a specification, absent for the other types.",
+          "items": {
+            "description": "A coverage unit, one acceptance criterion of an active requirement: `<spec>/<requirement>/<criterion>`, the sequence of the specification (four digits, or five or more without a leading zero), `R` and a number from 1, `AC` and a number from 1, for example `0009/R6/AC3` (SPEC-0003, Coverage and verification).",
+            "format": "coverage-unit",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "status"
+      ],
+      "type": "object"
+    },
+    "PolicyArea": {
+      "additionalProperties": false,
+      "description": "An area of the policy, with its paths and its tier (SPEC-0021).",
+      "properties": {
+        "name": {
+          "description": "The name of the area, without the `area:` prefix.",
+          "format": "policy-name",
+          "maxLength": 32,
+          "type": "string"
+        },
+        "paths": {
+          "description": "The patterns of the paths of the area.",
+          "items": {
+            "description": "A pattern of paths of the project, as the policy writes it (SPEC-0021), for example `crates/wayloop-core/**`; of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tier": {
+          "$ref": "#/$defs/RiskTier",
+          "description": "The risk tier of the area."
+        }
+      },
+      "required": [
+        "name",
+        "paths",
+        "tier"
+      ],
+      "type": "object"
+    },
+    "PolicyDocument": {
+      "additionalProperties": false,
+      "description": "The recorded policy (`policy_set`).",
+      "properties": {
+        "approved_by": {
+          "description": "The tracker handle of its approver.",
+          "format": "tracker-handle",
+          "type": "string"
+        },
+        "revision": {
+          "description": "The SHA-256 of the canonical policy.",
+          "format": "sha256",
+          "maxLength": 64,
+          "minLength": 64,
+          "type": "string"
+        },
+        "rules": {
+          "$ref": "#/$defs/PolicyRules",
+          "description": "Its rules."
+        }
+      },
+      "required": [
+        "revision",
+        "rules",
+        "approved_by"
+      ],
+      "type": "object"
+    },
+    "PolicyRules": {
+      "additionalProperties": false,
+      "description": "The rules of the recorded policy (SPEC-0002 R7, R17, R25; SPEC-0021).",
+      "properties": {
+        "areas": {
+          "description": "The areas of the project, with their paths and tiers, sorted by name in code point order, each name once.",
+          "items": {
+            "$ref": "#/$defs/PolicyArea"
+          },
+          "type": "array"
+        },
+        "autonomy_profile": {
+          "$ref": "#/$defs/AutonomyProfile",
+          "description": "The autonomy profile, which sets the default of every gate class (R60; ADR 0032)."
+        },
+        "kept_gates": {
+          "description": "The overrides that add gate classes to the person gates of the profile, by kind, sorted by kind in code point order, each kind once; `[]` adds none (R52, R60).",
+          "items": {
+            "$ref": "#/$defs/GateOverride"
+          },
+          "type": "array"
+        },
+        "path_tiers": {
+          "description": "The tiers of the paths that match each pattern.",
+          "items": {
+            "$ref": "#/$defs/PathTier"
+          },
+          "type": "array"
+        },
+        "project_name": {
+          "description": "The name of the project, which names its worktrees (SPEC-0002, Names of a checkout).",
+          "format": "project-name",
+          "type": "string"
+        },
+        "required_checks": {
+          "description": "The names of the required checks, sorted by code point, each once.",
+          "items": {
+            "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "security_sensitive_paths": {
+          "description": "The prefixes of the security-sensitive paths, sorted by code point, each once; the engine refuses a policy without the project file `wayloop.toml` (R52). The merge of a change whose changed paths match one is a person gate in every profile (R61, R66).",
+          "items": {
+            "description": "A prefix of paths of the project that the policy marks as security-sensitive (SPEC-0002 R66; SPEC-0021, path patterns, prefixes in M1): a path of the project, or a folder written as one and a trailing `/`, for example `.github/` or `wayloop.toml`; no leading `/`, no `\\`, no empty, `.` or `..` segment and no drive letter, so that it never leaves the project. A changed path matches it when the path begins with it (#415, decided by the maintainer on 2026-11-30).",
+            "format": "path-prefix",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skips": {
+          "description": "The steps skipped for each tier, sorted by tier in code point order, each tier once.",
+          "items": {
+            "$ref": "#/$defs/TierSkip"
+          },
+          "type": "array"
+        },
+        "verify_checks": {
+          "description": "The names of the checks that `verify` runs, sorted by code point, each once, at least one (R78; #376).",
+          "items": {
+            "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "waived_gates": {
+          "description": "The overrides that remove gate classes from the person gates of the profile, by kind, sorted by kind in code point order, each kind once; `[]` removes none (R17, R52, R60).",
+          "items": {
+            "$ref": "#/$defs/GateOverride"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "project_name",
+        "areas",
+        "path_tiers",
+        "skips",
+        "autonomy_profile",
+        "waived_gates",
+        "kept_gates",
+        "security_sensitive_paths",
+        "required_checks",
+        "verify_checks"
+      ],
+      "type": "object"
+    },
+    "PullRequestDocument": {
+      "additionalProperties": false,
+      "description": "A pull request of an issue: open in `pull_request`, cleared by I25 in `closed_pull_request` (final check 5).",
+      "properties": {
+        "checks": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CheckConclusion"
+          },
+          "description": "The conclusions of the checks at the recorded head.",
+          "propertyNames": {
+            "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "head_pending": {
+          "description": "Whether a failed required check asks for a new head that is not yet observed (I20).",
+          "type": "boolean"
+        },
+        "head_sha": {
+          "description": "The recorded head.",
+          "format": "commit-sha",
+          "maxLength": 64,
+          "minLength": 40,
+          "type": "string"
+        },
+        "heads": {
+          "description": "Every head a row recorded as the recorded head, in order, a head recorded again appended again; the last is `head_sha`. It grows with every push.",
+          "items": {
+            "description": "The full name of a git commit: 40 lower-case hexadecimal digits, or 64 in a repository whose objects are named by SHA-256.",
+            "format": "commit-sha",
+            "maxLength": 64,
+            "minLength": 40,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "description": "Its number on the tracker.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "seen_checks": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "$ref": "#/$defs/CheckConclusion"
+            },
+            "propertyNames": {
+              "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "description": "For each head of `heads` other than the recorded head, the conclusions `checks` held when it was last the recorded head, with the runs at it since. It grows with the heads.",
+          "propertyNames": {
+            "description": "The full name of a git commit: 40 lower-case hexadecimal digits, or 64 in a repository whose objects are named by SHA-256.",
+            "format": "commit-sha",
+            "maxLength": 64,
+            "minLength": 40,
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "number",
+        "head_sha",
+        "heads",
+        "head_pending",
+        "checks",
+        "seen_checks"
+      ],
+      "type": "object"
+    },
+    "QuestionCategory": {
+      "description": "The category of a question, `question_category` (SPEC-0002, Questions). It serialises as its identifier.\n\n- `decision`: A decision the agent cannot take alone; the answer reaches the next brief.\n- `irreversible_action`: An action that cannot be undone.\n- `security_sensitive_action`: An action that touches security.\n- `outside_worktree`: Work outside the worktree of the issue.\n- `broken_plan`: The plan cannot be followed as written.\n- `methodology_choice`: A choice of methodology.\n- `repeated_failure`: The engine saw the same failure repeat (R27); answered `retry` or `stop`.\n- `needs_validation`: The engine needs a fact validated by a person (R49, I38, I46).\n- `invalid_tracker_block`: A structured block of the tracker does not validate (SPEC-0005 R3).\n- `lane_overlap`: The engine saw changed paths of the issue overlap another active lane at paths not accepted for the issue (R85; #376); answered `proceed`, `rebuild` or, while the issue has no pull request, `wait`.",
+      "enum": [
+        "decision",
+        "irreversible_action",
+        "security_sensitive_action",
+        "outside_worktree",
+        "broken_plan",
+        "methodology_choice",
+        "repeated_failure",
+        "needs_validation",
+        "invalid_tracker_block",
+        "lane_overlap"
+      ],
+      "type": "string"
+    },
+    "RanStep": {
+      "additionalProperties": false,
+      "description": "The agents that ran a dispatch of one executor step of an issue.",
+      "properties": {
+        "agents": {
+          "description": "The agents, sorted by executor and then by holder, by code point, each once.",
+          "items": {
+            "$ref": "#/$defs/AgentIdentity"
+          },
+          "type": "array"
+        },
+        "step": {
+          "$ref": "#/$defs/IssueStep",
+          "description": "The step."
+        }
+      },
+      "required": [
+        "step",
+        "agents"
+      ],
+      "type": "object"
+    },
+    "ReconciliationCode": {
+      "description": "The inconsistency an observation shows, `reconciliation_code` (SPEC-0002, Reconciliation codes): it names what was found, it is not a refusal and not a constant of `Code`. It serialises as its identifier.\n\n- `issue_closed_without_merge`: The issue was closed, not by its closing pull request (I35).\n- `issue_reopened`: A `done` or `superseded` issue was reopened (I36).\n- `merged_without_approval`: The closing pull request merged without an approved or waived merge gate, or at a head other than the recorded head, which no gate approved (I24).\n- `merged_after_end`: A pull request of a `done` or `superseded` issue merged (P13, I36).\n- `status_conflict`: The tracker shows a status that is neither the current nor the previous status of the ledger.\n- `pull_request_unlinked`: The pull request of the branch of the issue does not close the issue (I15).\n- `issue_in_two_lanes`: An issue is listed in two lanes of the sprint.\n- `observation_inconsistent`: Any other observation without a fact transition (R32, I36).\n- `status_change_unapproved`: A head of the branch of the issue changes the status of an artifact by a person transition that no approval and no waiver of the ledger allows (I53, R79; #376).\n- `checklist_unconfirmed`: The required checks of the issue are green at `verified_head` while an item of its checklist is neither confirmed nor dropped (I54, R70; #376).\n- `lane_occupied`: A pull request was recorded for an issue that is not checked out while another issue occupies its lane; the issue yields the lane, and the code names the issue that occupies it (R89; #376).\n- `pull_request_checks_overdue`: The required checks of the pull request of the issue did not complete within twice `limits.checks_wait_minutes`, after one `pull_request_checks_requested`; no hold is added (R38; #376).",
+      "enum": [
+        "issue_closed_without_merge",
+        "issue_reopened",
+        "merged_without_approval",
+        "merged_after_end",
+        "status_conflict",
+        "pull_request_unlinked",
+        "issue_in_two_lanes",
+        "observation_inconsistent",
+        "status_change_unapproved",
+        "checklist_unconfirmed",
+        "lane_occupied",
+        "pull_request_checks_overdue"
+      ],
+      "type": "string"
+    },
+    "Resolution": {
+      "description": "How a resolved gate was decided, `resolution` (SPEC-0002, Gates and approval states). It serialises as its identifier.\n\n- `approved`: Approved by a recorded approver (G2).\n- `rejected`: Rejected by a recorded approver (G3).\n- `answered`: A question answered by a recorded approver (G4).",
+      "enum": [
+        "approved",
+        "rejected",
+        "answered"
+      ],
+      "type": "string"
+    },
+    "RiskTier": {
+      "description": "The risk tier of a change, `risk_tier` (SPEC-0002, Risk tier), in rising order of risk; computed by the engine at every decision that uses it, never reported by an agent. It serialises as its identifier.\n\n- `small`: The lowest risk.\n- `substantial`: A risk above `small`.\n- `contract`: The highest risk: a change of a contract.",
+      "enum": [
+        "small",
+        "substantial",
+        "contract"
+      ],
+      "type": "string"
+    },
+    "SessionDocument": {
+      "additionalProperties": false,
+      "description": "A session (SPEC-0002, Sessions).",
+      "properties": {
+        "executor": {
+          "description": "Its executor.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "holder": {
+          "description": "Its holder.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "lease_from": {
+          "description": "The time of the latest event that extends its lease: its start or a renewal.",
+          "format": "timestamp",
+          "type": "string"
+        },
+        "open": {
+          "description": "Whether it is open: started and not ended.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "holder",
+        "executor",
+        "open",
+        "lease_from"
+      ],
+      "type": "object"
+    },
+    "Settings": {
+      "additionalProperties": false,
+      "description": "The approvers, limits and budgets that `limits_set` records (SPEC-0002 R7, R53).",
+      "properties": {
+        "approvers": {
+          "description": "The tracker handles of the approvers, sorted by code point, each once, at least one.",
+          "items": {
+            "description": "A tracker handle, the one spelling of a person: `@` followed by the user name of the tracker in lower case, 1 to 39 lower-case letters, digits or single hyphens, not starting or ending with a hyphen, for example `@example-owner`.",
+            "format": "tracker-handle",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "budgets": {
+          "$ref": "#/$defs/Budgets",
+          "description": "The token budgets of the steps, in provider tokens."
+        },
+        "ledger_budgets": {
+          "$ref": "#/$defs/LedgerBudgets",
+          "description": "The budgets of the documents of the ledger, in size tokens."
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits",
+          "description": "The limits of an issue."
+        }
+      },
+      "required": [
+        "approvers",
+        "limits",
+        "budgets",
+        "ledger_budgets"
+      ],
+      "type": "object"
+    },
+    "SpecReference": {
+      "additionalProperties": false,
+      "description": "A reference of a task to a living specification and to requirements of it.",
+      "properties": {
+        "requirements": {
+          "description": "Requirements of that specification the task implements; `[]` means that the task cites the specification without a particular requirement.",
+          "items": {
+            "description": "Identifier of a requirement of a living specification: `R` and a number from 1 without a leading zero, for example `R2`.",
+            "format": "requirement-id",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "spec": {
+          "description": "The specification cited.",
+          "format": "spec-id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "spec",
+        "requirements"
+      ],
+      "type": "object"
+    },
+    "Sprint": {
+      "additionalProperties": false,
+      "description": "The active sprint, with its lanes.",
+      "properties": {
+        "id": {
+          "description": "The identifier of the sprint.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "lanes": {
+          "description": "Its lanes.",
+          "items": {
+            "$ref": "#/$defs/Lane"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "lanes"
+      ],
+      "type": "object"
+    },
+    "StateDocument": {
+      "additionalProperties": false,
+      "description": "The state of the engine by value (SPEC-0002 section Machines and state): the members that grow with the ledger are given in full in the state of a snapshot, and as their sizes in the projection `state.yaml`.",
+      "properties": {
+        "exhausted": {
+          "description": "The budget scopes exhausted, sorted by kind and then by identifier, by code point, each once.",
+          "items": {
+            "$ref": "#/$defs/BudgetScope"
+          },
+          "type": "array"
+        },
+        "external_ids_count": {
+          "description": "The number of recorded `external_id` values.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gates": {
+          "additionalProperties": {
+            "$ref": "#/$defs/GateDocument"
+          },
+          "description": "The gates, by the hash of their `gate_opened`. It grows with every gate.",
+          "propertyNames": {
+            "description": "A gate: the hash of its `gate_opened` event, 64 lower-case hexadecimal digits (SPEC-0002, Gates and approval states).",
+            "format": "sha256",
+            "maxLength": 64,
+            "minLength": 64,
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "input_hashes_count": {
+          "description": "The number of entries of `input_hashes`, one per pair of an `input_hash` and a session.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issue_touched": {
+          "description": "The `seq` of the last event whose header names each issue (SPEC-0002, Revisions), sorted by issue number as a number, each issue once. It grows with every issue an event names.",
+          "items": {
+            "$ref": "#/$defs/IssueTouched"
+          },
+          "type": "array"
+        },
+        "issues": {
+          "description": "The issues of the plan, sorted by issue number as a number, 9 before 10, each once. It grows with the plan.",
+          "items": {
+            "$ref": "#/$defs/IssueDocument"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "$ref": "#/$defs/PlanDocument",
+          "description": "The plan as last observed."
+        },
+        "policy": {
+          "$ref": "#/$defs/PolicyDocument",
+          "description": "The recorded policy of the latest `policy_set`."
+        },
+        "project_touched": {
+          "description": "The `seq` of the last event that touched the project (SPEC-0002, Revisions).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "segment_count": {
+          "description": "The number of events of the current segment, whose hashes the state keeps for the revisions of commands (SPEC-0002, Revisions).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session_touched": {
+          "additionalProperties": {
+            "description": "Position of an event in the ledger, from 0 for the genesis event; each event is one more than the event before it (SPEC-0003 R60).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "The `seq` of the last `checkout_acquired`, `checkout_released` or `session_ended` of each session (SPEC-0002, Revisions). It grows with every session.",
+          "propertyNames": {
+            "description": "Identifier of a session, `session-<ledger>-<YYYY-MM-DD>-<NN>`: the first eight digits of the `ledger_id`, the UTC date of its `session_started` event and its number on that date, from 1 with at least two digits, for example `session-5b0c7a1e-2027-01-15-01` (SPEC-0003 R47).",
+            "format": "session-id",
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "sessions": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SessionDocument"
+          },
+          "description": "The sessions, by identifier. It grows with every session.",
+          "propertyNames": {
+            "description": "Identifier of a session, `session-<ledger>-<YYYY-MM-DD>-<NN>`: the first eight digits of the `ledger_id`, the UTC date of its `session_started` event and its number on that date, from 1 with at least two digits, for example `session-5b0c7a1e-2027-01-15-01` (SPEC-0003 R47).",
+            "format": "session-id",
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "settings": {
+          "$ref": "#/$defs/Settings",
+          "description": "The recorded approvers, limits and budgets of the latest `limits_set`."
+        },
+        "unassigned_provider_tokens": {
+          "description": "The provider tokens recorded with no budget scope; 0 when none is unassigned.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input_hashes_count",
+        "external_ids_count",
+        "segment_count",
+        "plan",
+        "sessions",
+        "gates",
+        "issues",
+        "exhausted",
+        "unassigned_provider_tokens",
+        "issue_touched",
+        "session_touched"
+      ],
+      "type": "object"
+    },
+    "Status": {
+      "description": "Status of an artifact (SPEC-0001 R5), as any type allows it.\n\n- `draft`: Written, not approved.\n- `approved`: Approved by a person.\n- `surveyed`: A specification written by the survey of an existing project, not approved.\n- `implementing`: Work on it has started.\n- `done`: Delivered; terminal.\n- `superseded`: Replaced by other artifacts; terminal.",
+      "enum": [
+        "draft",
+        "approved",
+        "surveyed",
+        "implementing",
+        "done",
+        "superseded"
+      ],
+      "type": "string"
+    },
+    "TestTarget": {
+      "additionalProperties": false,
+      "description": "The test a `test` item names: its file and its name (SPEC-0002, table Evidence kinds).",
+      "properties": {
+        "file": {
+          "description": "The file of the test, relative to the root of the project.",
+          "format": "project-path",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name of the test, as its test runner names it.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TierSkip": {
+      "additionalProperties": false,
+      "description": "The steps that the policy skips for a tier (SPEC-0002 R25).",
+      "properties": {
+        "steps": {
+          "description": "The steps skipped for it; the only step a policy may skip is `counter_review` (R52).",
+          "items": {
+            "$ref": "#/$defs/IssueStep"
+          },
+          "type": "array"
+        },
+        "tier": {
+          "$ref": "#/$defs/RiskTier",
+          "description": "The risk tier."
+        }
+      },
+      "required": [
+        "tier",
+        "steps"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://salvo8519.github.io/wayloop/schemas/ledger/projection/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The projection `state.yaml` (SPEC-0003 R25): the revision and the `seq` of the last event folded, and the state with the sizes of the members that grow with the ledger.",
+  "properties": {
+    "revision": {
+      "description": "The hash of the last event folded.",
+      "format": "sha256",
+      "maxLength": 64,
+      "minLength": 64,
+      "type": "string"
+    },
+    "seq": {
+      "description": "The `seq` of the last event folded.",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "state": {
+      "$ref": "#/$defs/StateDocument",
+      "description": "The state after that event."
+    }
+  },
+  "required": [
+    "revision",
+    "seq",
+    "state"
+  ],
+  "title": "Projection",
+  "type": "object"
+}

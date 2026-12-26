@@ -679,12 +679,29 @@ computed on its bytes as stored.
   `external_ids_count`; the state, the snapshots and replay keep them in full, and the slice
   measures the cost of the rewrite (decided by the maintainer on 2026-11-25, Q16, counter-review
   item 75). `input_hashes_count` is the number of entries of that map, one per pair of an
-  `input_hash` and a session (#528, decided by the orchestrator on 2026-12-25).
+  `input_hash` and a session (#528, decided by the orchestrator on 2026-12-25). The map from the
+  hash of each event of the current segment to its `seq` grows the same way until snapshots
+  exist: the projection states its size as `segment_count` in its place (#528, decided by the
+  maintainer on 2026-12-26, extending Q16).
+- The contract of the state is one type generic over the members that grow with the ledger
+  (`input_hashes`, `external_ids`, `segment`), from which two contracts are registered, each with
+  its own history: the projection, which holds the three counts, and the snapshot, which holds
+  `input_hashes` and `external_ids` in full and leaves `segment` out (#528, decided by the
+  maintainer on 2026-12-26). The state writes facts by value, never by an index of the core: a
+  head as its commit, an agent as its identity `{executor, holder}`, a checklist item as its
+  identifier `C<k>`; lookups built from other members and facts of one result are left out, and
+  the last event is the `seq` and `revision` of the projection or of the snapshot that holds the
+  state (#528, decided by the maintainer on 2026-12-26). Both contracts keep the depth of the
+  state as recorded, which the amendment of ADR 0009 of 2026-12-06 exempts from the four levels
+  of C4: the registry marks them `as_recorded`, bounded at eight levels of objects (#528, decided
+  by the maintainer on 2026-12-26).
 - A snapshot file is `snapshots/<seq>.json`, named by the `seq` of the last event it includes,
   `{schema_version, fold_version, engine_version, seq, revision, state}` in canonical JSON. Its
   `revision` equals the `prev_hash` of the `snapshot_taken` event that anchors it. The file is
   written and flushed before that event; a file whose event was never written is ignored with
-  the warning `snapshot_orphaned` (R31).
+  the warning `snapshot_orphaned` (R31). The snapshot holds no map of the events of the segment:
+  `snapshot_taken` closes the segment and empties that map, so the state loaded from a snapshot
+  and the state of a full replay agree (#528, decided by the maintainer on 2026-12-26).
 - Every derived file is written under the lock of the writer, to a temporary file in the same
   directory that is flushed and then renamed over the target, so that a reader sees either the
   old or the new file.
@@ -745,6 +762,11 @@ unsupported.
   folds them.
 - Replay equivalence: the state loaded from any valid snapshot plus its tail is byte-identical
   to the state of a full replay (AC28).
+- No decision of the core depends on the order in which the core first met a commit or an
+  agent, the indices it keeps for them: a property checks that state, document, state and
+  document again are identical, and that `decide`, and `next_steps` once built, give the same
+  output on random inputs; every output that lists agents or heads sorts them by identity or by
+  commit (#528, decided by the maintainer on 2026-12-26).
 
 ## Integrity: detection, report and recovery
 
@@ -1205,4 +1227,4 @@ The smallest vertical slice of the issue cycle, decided by the maintainer on 202
 - [x] **Q13. How is a closed segment deleted?** Decided by the maintainer on 2026-11-22: deletion of closed segments is not part of M1 and is planned separately (#316). R1 is unchanged: no acknowledged line is deleted in M1, every segment is kept, and no event kind is added (section Storage, section Person-only commands; this narrows Q1).
 - [x] **Q14. Are commands without a session idempotent?** Decided by the maintainer on 2026-11-22: the same rule as for a command with a session: a retry with the same `input_hash` and the same `expected_revision` returns the result of the recorded events; for a command without a session the key is looked up in the whole ledger (R52, AC62). Completed by the maintainer on 2026-11-25 (counter-review item 63): the state maps every `input_hash` to the `seq` of its first and last event.
 - [x] **Q15. What happens to an observation whose event would exceed the line limit?** (Found while applying counter-review item 74.) Decided by the maintainer on 2026-11-25: (a), the adapter splits it in parts, as `plan_observed` is, applied when its last part arrives (R59; SPEC-0002 payload of `branch_changes_observed`). The `changed_paths` of `pull_request_merged` and `default_branch_pushed` are not part of a payload, so their events stay within the limit.
-- [x] **Q16. Does the projection hold the map of `input_hash` values and the set of `external_id` values?** (Counter-review item 75.) Decided by the maintainer on 2026-11-25: (b), the projection leaves them out and states their sizes; the state, the snapshots and replay keep them in full; task T10 of the tasks of SPEC-0002 measures the cost (section Storage, AC69).
+- [x] **Q16. Does the projection hold the map of `input_hash` values and the set of `external_id` values?** (Counter-review item 75.) Decided by the maintainer on 2026-11-25: (b), the projection leaves them out and states their sizes; the state, the snapshots and replay keep them in full; task T10 of the tasks of SPEC-0002 measures the cost (section Storage, AC69). Extended on 2026-12-26: the map of the events of the current segment is left out of the projection in the same way, as `segment_count` (#528, decided by the maintainer on 2026-12-26).

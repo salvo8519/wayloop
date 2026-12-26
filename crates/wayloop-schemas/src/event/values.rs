@@ -15,7 +15,8 @@ use crate::Reason;
 use crate::hash::Sha256;
 use crate::state::{QuestionCategory, RiskTier};
 use crate::value::{
-    CommonDirPath, CoverageUnit, IssueNumber, PathPrefix, ProjectPath, ToolName, TrackerHandle,
+    CommonDirPath, CoverageUnit, ExternalId, IssueNumber, PathPrefix, ProjectPath, ToolName,
+    TrackerHandle,
 };
 
 crate::positive_integer! {
@@ -152,8 +153,10 @@ crate::contract_enum! {
 }
 
 /// The key that orders the elements of a [`SortedSet`]: a text compared by code point, which
-/// is the byte order of UTF-8, for every element but an identifier of a checklist item, whose
-/// key is its number (`C9` before `C10`), the order in which the engine assigns them.
+/// is the byte order of UTF-8, for every element but two numbered identifiers, whose key is
+/// their number: an identifier of a checklist item (`C9` before `C10`), the order in which the
+/// engine assigns them, and an issue number (`#9` before `#10`). An element with several
+/// members, such as a hold, is keyed by a tuple of these keys, compared member by member.
 pub trait SortKey {
     /// The type of the key.
     type Key<'a>: Ord
@@ -182,7 +185,8 @@ keyed_by_text!(
     TrackerHandle,
     ProjectPath,
     PathPrefix,
-    CoverageUnit
+    CoverageUnit,
+    ExternalId
 );
 
 /// [`SortKey`] for the enums of the contracts, whose key is their spelling.
@@ -220,8 +224,8 @@ const NOT_SORTED: &str = "a list must be sorted by its key";
 /// specifications require of approvers, check names, coverage units, paths, path prefixes,
 /// tiers, question categories, the entries of the policy keyed by a name or a kind, the status
 /// changes of a head and the identifiers of checklist items (SPEC-0002, Events; SPEC-0003,
-/// Payloads); the key is compared by code point, and by number for an identifier of an item
-/// ([`SortKey`]). Its schema is that of the list: JSON Schema cannot
+/// Payloads), and the sets of the contract of the state; the key is compared by code point,
+/// and by number for an identifier of an item or an issue number ([`SortKey`]). Its schema is that of the list: JSON Schema cannot
 /// state the order, so reading refuses a list in order whose key repeats with the reason
 /// `duplicate`, and any other list out of order with the reason `syntax`, which the loader
 /// reports with the code `event_schema` (SPEC-0003 AC46; #356, decided by the maintainer on

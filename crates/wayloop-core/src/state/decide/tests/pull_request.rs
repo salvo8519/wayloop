@@ -90,13 +90,15 @@ pub(crate) fn merge_gate_ref() -> wayloop_schemas::hash::GateRef {
 /// reference, [`merge_gate_ref`], pending or approved, or a waiver with no gate. The one
 /// realisation of a merge gate for the tests of `decide` and for the conformance.
 pub(crate) fn merge_gate_at(state: &mut super::super::super::model::State, gate: GateAt) {
-    use super::super::super::model::{Gate, GateState, MergeGate};
+    use super::super::super::model::{Gate, GateStanding, MergeGate};
     let at = merge_gate_ref();
     let (merge_gate, opened) = match gate {
-        GateAt::Pending => (MergeGate::Pending(at.clone()), Some(GateState::Pending)),
+        GateAt::Pending => (MergeGate::Pending(at.clone()), Some(GateStanding::Pending)),
         GateAt::Approved => (
             MergeGate::Approved(at.clone()),
-            Some(GateState::Resolved(true)),
+            Some(GateStanding::Resolved(
+                wayloop_schemas::state::Resolution::Approved,
+            )),
         ),
         GateAt::Waived => (MergeGate::Waived, None),
     };
@@ -110,7 +112,7 @@ pub(crate) fn merge_gate_at(state: &mut super::super::super::model::State, gate:
                 kind: wayloop_schemas::state::GateKind::Merge,
                 issue: Some(number(ISSUE)),
                 question: None,
-                state: gate_state,
+                standing: gate_state,
                 overlap: None,
             },
         );
