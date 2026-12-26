@@ -117,7 +117,7 @@ pub struct Session {
 /// the `gate_state` and `resolution` of the contract, held as one value so that a resolution
 /// exists exactly for a resolved gate (#528, decided by the maintainer on 2026-12-26).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GateStatus {
+pub enum GateStanding {
     /// Opened and not yet resolved or withdrawn.
     Pending,
     /// Resolved by a person, with the resolution its `gate_resolved` records.
@@ -126,7 +126,7 @@ pub enum GateStatus {
     Withdrawn,
 }
 
-impl GateStatus {
+impl GateStanding {
     /// `gate_state`.
     #[must_use]
     pub const fn gate_state(self) -> GateState {
@@ -158,7 +158,7 @@ pub struct Gate {
     /// `no_unit_acknowledged`).
     pub question: Option<HeldQuestion>,
     /// Its state and resolution.
-    pub status: GateStatus,
+    pub status: GateStanding,
     /// The lane and the paths of a question `lane_overlap` (R85).
     pub overlap: Option<Overlap>,
 }
@@ -810,7 +810,7 @@ impl State {
     pub fn gate_pending(&self, issue: IssueNumber) -> bool {
         self.gates
             .values()
-            .any(|g| g.issue == Some(issue) && g.status == GateStatus::Pending)
+            .any(|g| g.issue == Some(issue) && g.status == GateStanding::Pending)
     }
 
     /// The category of a held question, when it has one.

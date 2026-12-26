@@ -1434,7 +1434,7 @@ fn h_a_task_observed_again_with_another_issue_or_none_drops_its_former_entry() {
 fn d_a_resolved_gate_keeps_the_resolution_its_event_records() {
     // SPEC-0002 section Gates and approval states (#528, decided by the maintainer on 2026-12-26):
     // a rejected gate and an answered question stay distinct in the state.
-    use super::super::model::GateStatus;
+    use super::super::model::GateStanding;
     use wayloop_schemas::state::{GateState, Resolution};
     for resolution in Resolution::ALL {
         let state = folded(&numbered(&[
@@ -1446,8 +1446,27 @@ fn d_a_resolved_gate_keeps_the_resolution_its_event_records() {
             ),
         ]));
         let gate = state.gates.values().next().unwrap();
-        assert_eq!(gate.status, GateStatus::Resolved(resolution));
+        assert_eq!(gate.status, GateStanding::Resolved(resolution));
         assert_eq!(gate.status.gate_state(), GateState::Resolved);
         assert_eq!(gate.status.resolution(), Some(resolution));
     }
+}
+
+#[test]
+fn check_invariants_refuses_a_refutation_left_after_a_complete_decision() {
+    // #528, contract audit of 2026-12-26, finding 5: `refuted` holds the items of the result
+    // being applied, until its `step_completed` returns the issue; after a complete decision it
+    // is empty, and the contract of the state leaves it out.
+    let mut state = folded(&numbered(&claimed()));
+    state
+        .issues
+        .get_mut(&issue_number())
+        .unwrap()
+        .refuted
+        .insert(0);
+    let broken = state.check_invariants().unwrap_err();
+    assert!(broken.contains(&Broken {
+        invariant: Invariant::NoRefutationPending,
+        issue: Some(issue_number()),
+    }));
 }
