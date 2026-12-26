@@ -547,7 +547,7 @@
       "type": "object"
     },
     "HoldReason": {
-      "description": "Why an issue is held, `hold_reason` (SPEC-0002, Holds): an issue is blocked while its set of holds is not empty, and keeps its state. It serialises as its identifier.\n\n- `question`: A question gate of the issue is pending; removed by its answer (G4) or by the withdrawal of its gate.\n- `turn_limit`: The issue used every turn of `limits.turns_per_issue` (R28).\n- `executor_failure`: The executor failed beyond its retries (I29).\n- `pull_request_closed`: The pull request of the issue was closed without a merge (I25).\n- `reconciliation_required`: An observation is not consistent with the state of the issue (R32).\n- `stopped_by_person`: A person stopped the issue (I33, or the answer `stop`).\n- `stopped_by_policy`: A question `repeated_failure` was waived with the resolution `stop` (G7, R62); removed by an approver, with the effect of the answer `retry`.\n- `awaiting_valid_block`: A question `invalid_tracker_block` that names the issue was waived with the resolution `no_answer` (G7, R62); removed by a later valid `plan_observed` of the item or by an approver.",
+      "description": "Why an issue is held, `hold_reason` (SPEC-0002, Holds): an issue is blocked while its set of holds is not empty, and keeps its state. It serialises as its identifier.\n\n- `question`: A question gate of the issue is pending; removed by its answer (G4) or by the withdrawal of its gate.\n- `turn_limit`: The issue used every turn of `limits.turns_per_issue` (R28).\n- `executor_failure`: The executor failed beyond its retries (I29).\n- `pull_request_closed`: The pull request of the issue was closed without a merge (I25).\n- `reconciliation_required`: An observation is not consistent with the state of the issue (R32).\n- `stopped_by_person`: A person stopped the issue (I33, or the answer `stop`).\n- `stopped_by_policy`: A question `repeated_failure` was waived with the resolution `stop` (G7, R62); removed by an approver, with the effect of the answer `retry`.\n- `awaiting_valid_block`: A question `invalid_tracker_block` that names the issue was waived with the resolution `no_answer` (G7, R62); removed by a later valid `plan_observed` of the item or by an approver.\n- `branch_type_outside_policy`: At the first claim of the issue, the type of the branch of its task, its `branch_type` or `feat` when it names none, was not a type of the recorded policy, so no branch was derived (SPEC-0002, Names of a checkout); removed by a later `plan_observed` in which that type is a type of the policy, or by a `policy_set` whose types hold it, never by a person (#529, decided by the maintainer on 2026-12-26).",
       "enum": [
         "question",
         "turn_limit",
@@ -556,7 +556,8 @@
         "reconciliation_required",
         "stopped_by_person",
         "stopped_by_policy",
-        "awaiting_valid_block"
+        "awaiting_valid_block",
+        "branch_type_outside_policy"
       ],
       "type": "string"
     },
@@ -1282,6 +1283,12 @@
           "maxLength": 32,
           "type": "string"
         },
+        "branch_type": {
+          "description": "For a task, the type of the branch of its issue, as the task records it; absent when the task names none, and for the other types (SPEC-0002, Names of a checkout). Named `branch_type` because `type` is the artifact type of the item (B10).",
+          "format": "policy-name",
+          "maxLength": 32,
+          "type": "string"
+        },
         "brief": {
           "description": "For a council report, its brief; absent for the other types.",
           "format": "brief-id",
@@ -1486,6 +1493,18 @@
           },
           "type": "array"
         },
+        "types": {
+          "description": "The types of commits, branches and pull request titles, sorted by code point, each once, at least one and at most 32, names of the policy as the member `types` of the policy of SPEC-0001 (Project policy): the first claim of a task whose `branch_type`, or `feat` when it names none, is not one of them derives no branch and holds the issue with `branch_type_outside_policy` (SPEC-0002, Names of a checkout; #529, decided by the maintainer on 2026-12-26).",
+          "items": {
+            "description": "A name of the project policy, an identifier rather than prose: a type of commits, a scope or an area, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters, for example `feat` or `area-2` (SPEC-0001, Project policy).",
+            "format": "policy-name",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
         "verify_checks": {
           "description": "The names of the checks that `verify` runs, sorted by code point, each once, at least one (R78; #376).",
           "items": {
@@ -1514,7 +1533,8 @@
         "kept_gates",
         "security_sensitive_paths",
         "required_checks",
-        "verify_checks"
+        "verify_checks",
+        "types"
       ],
       "type": "object"
     },

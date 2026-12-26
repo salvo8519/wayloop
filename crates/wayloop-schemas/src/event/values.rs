@@ -16,8 +16,7 @@ use crate::hash::Sha256;
 use crate::state::{QuestionCategory, RiskTier};
 use crate::value::{
     CommonDirPath, CoverageUnit, ExternalId, IssueNumber, PathPrefix, PolicyName, ProjectPath,
-    ToolName,
-    TrackerHandle,
+    ToolName, TrackerHandle,
 };
 
 crate::positive_integer! {
