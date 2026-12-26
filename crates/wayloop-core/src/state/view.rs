@@ -1146,10 +1146,7 @@ mod projection {
         let (Some(rules), Some(task)) = (rules, task) else {
             return false;
         };
-        let kind = task
-            .branch_type
-            .as_ref()
-            .map_or(super::super::decide::DEFAULT_BRANCH_TYPE, |b| b.as_str());
+        let kind = super::super::decide::branch_type_of(task);
         rules
             .types
             .items()

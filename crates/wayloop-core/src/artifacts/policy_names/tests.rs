@@ -159,7 +159,37 @@ fn a_branch_type_of_the_policy_is_accepted_and_a_task_without_one_too() {
         &["branch_types"],
     );
     passed_with(
-        &with_types(vec![entry(epic()), entry(task())], &["docs"]),
+        &with_types(vec![entry(epic()), entry(task())], &["feat"]),
+        &["branch_types"],
+    );
+}
+
+#[test]
+fn a_task_without_branch_type_is_refused_when_the_policy_has_no_feat() {
+    // #529, decided by the maintainer on 2026-12-26: a task without `branch_type` has the type
+    // `feat`, the same meaning for `validate` and for the claim; a policy without `feat` refuses
+    // it with `branch_type_outside_policy` at `/branch_type`, the types of the policy in
+    // `expected`, in their order.
+    let validation = with_types(vec![entry(epic()), entry(task())], &["fix", "docs"]);
+    let [error] = &validation.errors[..] else {
+        panic!("{:?}", validation.errors);
+    };
+    assert_eq!(error.code(), &codes::BRANCH_TYPE_OUTSIDE_POLICY);
+    assert_eq!(error.pointer().as_str(), "/branch_type");
+    assert_eq!(error.reason(), Reason::Enum);
+    assert_eq!(error.document(), Some(1));
+    assert_eq!(
+        error.message(),
+        "The branch type of TASK-0001, feat since it names none, is not a type of the policy."
+    );
+    assert_eq!(
+        error.expected(),
+        Some(&json!(["fix", "docs"]).as_array().unwrap()[..])
+    );
+    assert_eq!(error.fix(), None);
+    // An epic names no branch: no default applies to it.
+    passed_with(
+        &with_types(vec![entry(epic()), entry(fixing())], &["fix"]),
         &["branch_types"],
     );
 }

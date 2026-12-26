@@ -127,6 +127,7 @@ code policy_floor_not_waivable | refusal
 code policy_merge_gates_unordered | refusal
 code policy_override_conflict | refusal
 code policy_skip_not_allowed | refusal
+code policy_types_empty | refusal
 code policy_waiver_not_allowed | refusal
 code project_name_invalid | refusal
 code project_step_not_applicable | refusal

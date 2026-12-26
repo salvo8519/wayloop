@@ -169,9 +169,10 @@ pub struct PolicySection {
     /// The steps skipped for each tier.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skips: Option<Vec<TierSkip>>,
-    /// The types of commits, branches and pull request titles, at most 32 (SPEC-0001, Project
-    /// policy); `wayloop init` records them in the first `policy_set`, or the types of the
-    /// default policy when they are not given (SPEC-0002 R53; #529).
+    /// The types of commits, branches and pull request titles, sorted by code point, each once,
+    /// at most 32 (SPEC-0001, Project policy); `wayloop init` records them in the first
+    /// `policy_set`, or the types of the default policy when they are not given, and refuses an
+    /// empty list with `policy_types_empty` (SPEC-0002 R53; #529).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = Policy::TYPES_MAX))]
     pub types: Option<Vec<PolicyName>>,
@@ -491,6 +492,18 @@ mod tests {
         let mut expected = members(&recorded);
         expected.retain(|m| m != "project_name");
         assert_eq!(members(&section), expected);
+    }
+
+    #[test]
+    fn the_types_of_the_policy_section_state_their_bound_from_the_constant() {
+        // #529: the bound written in the description is the constant of the policy.
+        let section = schema_for::<super::PolicySection>(Direction::Input).unwrap();
+        let types = &section["properties"]["types"];
+        let max = crate::validate::Policy::TYPES_MAX;
+        assert_eq!(types["maxItems"], serde_json::json!(max));
+        let text = types["description"].as_str().unwrap();
+        assert!(text.contains(&format!("at most {max}")), "{text}");
+        assert!(text.contains("sorted"), "{text}");
     }
 
     #[test]

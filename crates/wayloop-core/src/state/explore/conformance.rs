@@ -192,7 +192,11 @@ fn seeds() -> Vec<Seed> {
             session: SESSION_A,
         },
         // A task whose `branch_type` the recorded policy does not hold, so that its first claim
-        // is held at `open` (I56; #529, decided by the maintainer on 2026-12-26).
+        // is held at `open` (I56; #529, decided by the maintainer on 2026-12-26). A task without
+        // `branch_type` under types that lack `feat` gives the same view (the fact
+        // `Dim::BranchType` is one bit of the effective type), so a seed of it would reach no
+        // state this one does not, since each view is expanded once; the case of `decide` is
+        // `ac64_a_task_without_branch_type_is_held_when_the_recorded_types_lack_feat`.
         Seed {
             ledger: ledger_of(&configuration(&[]), &outside_the_policy()),
             session: SESSION_A,

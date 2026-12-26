@@ -103,6 +103,17 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
+    fn the_hold_of_a_branch_type_outside_the_policy_is_spelt_as_its_code() {
+        // #529, decided by the maintainer on 2026-12-26: one name, one meaning, for the code of
+        // `validate` and the hold reason of the claim (SPEC-0002, Names of a checkout).
+        use wayloop_schemas::state::HoldReason;
+        assert_eq!(
+            HoldReason::BranchTypeOutsidePolicy.id(),
+            super::BRANCH_TYPE_OUTSIDE_POLICY.id()
+        );
+    }
+
+    #[test]
     fn the_codes_are_those_of_the_errors_table_of_spec_0001_once_each() {
         let all = ALL;
         let ids: Vec<&str> = all.iter().map(wayloop_schemas::Code::id).collect();

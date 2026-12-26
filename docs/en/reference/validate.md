@@ -516,13 +516,15 @@ it. An area outside the policy is refused with `area_outside_policy`, the reason
 ### Branch types of tasks
 
 A task may name the type of the branch of its issue in `branch_type`, for example `fix`. The
-member is optional: a task without it is valid, and its branch type is `feat`. `validate` derives
-no branch, so it reports no default for a task without it. The `branch_type` of each task that passed its schema is a type of the policy,
-in every status. The schema checks the form of the name; the check `branch_types` checks that the
-policy holds it. A type outside the policy is refused with `branch_type_outside_policy`, the
-reason `enum` at `/branch_type`, and the types of the policy in `expected`; the error carries
-no member `fix`. Against the types `feat` and `docs`, the branch type `fix` is refused. Without
-`policy`, the types are those of the default policy.
+member is optional: a task without it has the branch type `feat`. `validate` derives no branch,
+so it reports no default for a task without it. The branch type of each task that passed its
+schema, its `branch_type` or `feat`, is a type of the policy, in every status. The schema checks
+the form of the name; the check `branch_types` checks that the policy holds it. A type outside
+the policy is refused with `branch_type_outside_policy`, the reason `enum` at `/branch_type`,
+and the types of the policy in `expected`, in the order of the policy; the error carries no
+member `fix`. Against the types `feat` and `docs`, the branch type `fix` is refused; against the
+types `fix` and `docs`, a task without `branch_type` is refused too, with a message that names
+`feat` as the type it takes. Without `policy`, the types are those of the default policy.
 
 ### Branches and commit headers
 
@@ -790,7 +792,7 @@ of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carr
 | `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | The canonical input is refused: it is larger than 64 MiB or nested 128 levels deep (`length`, at the root), is not JSON, repeats a key, holds a number beyond a double, or breaks its schema or a rule of the section Input; or `--command-version` requests a version the engine does not run (`enum`, the known versions in `expected`) |
 | `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | A document breaks the schema of its type or of its input (a pull request, a commit); also a document without a `kind`, or with a `kind` outside the list (`enum`, with the types in `expected`), a `schema_version` that is missing, not an integer (reported with every other error against the current version) or beyond plus or minus (2^53 - 1) (`range`), a file that did not parse (`syntax`, at the pointer of the whole document, with its line in `source`), a file not loaded for a bound of size (`length`, likewise; one error for all the files beyond the bound of the set), the faults of a living specification in Markdown, among them a section given twice (`duplicate`; see Living specifications in Markdown), a member the `op` of an operation refuses (`unknown_field`), and `none` beside a technique in the `verification` of a task or of an acceptance criterion (`enum`; see Parts) |
 | `area_outside_policy` | `enum` | 1 | The `area` of an epic or a task is not an area of the policy, or of the default policy without `policy`; `expected` lists the areas; see Areas of epics and tasks |
-| `branch_type_outside_policy` | `enum` | 1 | The `branch_type` of a task is not a type of the policy, or of the default policy without `policy`; `expected` lists the types; see Branch types of tasks |
+| `branch_type_outside_policy` | `enum` | 1 | The branch type of a task, its `branch_type` or `feat` when it names none, is not a type of the policy, or of the default policy without `policy`; `expected` lists the types in the order of the policy; see Branch types of tasks |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | A hand-over input breaks its schema, for example by setting a member that only the engine sets (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | The `schema_version` is not a version of the type or of the input; `expected` lists the known versions |
 | `identifier_format` | `syntax` | 1 | The `id` is not in the canonical form of its type; `fix` gives the corrected identifier when one can be derived |

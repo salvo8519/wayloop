@@ -1,6 +1,6 @@
 ---
 source: reference/init.md
-source_hash: 05480a42ba7c
+source_hash: ec5baed182d2
 ---
 # wayloop init
 
@@ -55,7 +55,8 @@ dell'autonomia che il file non dà prende il suo valore predefinito, elencato in
 `meta.defaults_applied` ([Configurazione](configuration.md)). Lo stesso vale per i tipi di
 commit e di branch, `policy.types`: senza di essi, la prima policy registra i tipi della policy
 predefinita (`build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`,
-`test`).
+`test`). Se dati, sono scritti in ordine, ciascuno una volta, e contengono almeno un tipo: una
+lista vuota è rifiutata con `policy_types_empty`.
 
 ## Cosa crea
 

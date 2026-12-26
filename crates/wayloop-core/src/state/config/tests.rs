@@ -297,6 +297,21 @@ fn r53_given_types_are_recorded_and_not_listed() {
 }
 
 #[test]
+fn r53_a_policy_with_no_type_is_refused_with_policy_types_empty() {
+    // #529, decided by the maintainer on 2026-12-26: the types hold at least one type, as
+    // `verify_checks` holds one check, refused with a code of their own.
+    let c = with_policy(|p| p.types = Some(Vec::new()));
+    assert_eq!(
+        refused(run(&c)),
+        [(
+            "policy_types_empty".into(),
+            "missing".into(),
+            "/policy/types".into()
+        )]
+    );
+}
+
+#[test]
 fn ac108_a_policy_without_verify_checks_is_refused() {
     let c = with_policy(|p| p.verify_checks = Some(Vec::new()));
     assert_eq!(

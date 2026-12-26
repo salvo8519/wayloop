@@ -49,7 +49,8 @@ refused and nothing is written. Every limit, budget of the ledger and member of 
 that the file does not give takes its default, listed in `meta.defaults_applied`
 ([Configuration](configuration.md)). So do the types of commits and branches, `policy.types`:
 without them, the first policy records the types of the default policy (`build`, `chore`, `ci`,
-`docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `test`).
+`docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `test`). Given, they are written sorted,
+each once, and hold at least one type: an empty list is refused with `policy_types_empty`.
 
 ## What it creates
 

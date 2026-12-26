@@ -1,5 +1,5 @@
 {
-  "description": "The minimal input of init on an empty project with a valid project file and no ledger: every file of the structure is created in its order, then the three genesis events; the version of the command and the nine limits, four ledger budgets and four members of the autonomy not given are listed as defaults.",
+  "description": "The minimal input of init on an empty project with a valid project file and no ledger: every file of the structure is created in its order, then the three genesis events; the version of the command and the nine limits, four ledger budgets four members of the autonomy and the types of the policy not given are listed as defaults, the types last.",
   "covers": [
     "SPEC-0001 Where artifacts live",
     "SPEC-0001 plan Q1",
@@ -84,7 +84,8 @@
       "/data/changes/8/kind": "limits_set",
       "/data/changes/9/target": "ledger",
       "/data/changes/9/action": "append",
-      "/data/changes/9/kind": "policy_set"
+      "/data/changes/9/kind": "policy_set",
+      "/meta/defaults_applied/18/pointer": "/policy/types"
     },
     "absent": [
       "/error"

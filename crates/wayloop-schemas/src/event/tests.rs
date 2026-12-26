@@ -640,6 +640,14 @@ fn the_recorded_policy_holds_the_types_of_commits_and_branches_bounded_as_the_po
     );
     let types = &schema["properties"]["types"];
     assert_eq!(types["maxItems"], json!(Policy::TYPES_MAX), "{types}");
+    // At least one type (#529, decided by the maintainer on 2026-12-26), and the bound written
+    // in the description is the constant.
+    assert_eq!(types["minItems"], json!(1), "{types}");
+    let bound = format!("at most {}", Policy::TYPES_MAX);
+    assert!(
+        types["description"].as_str().unwrap().contains(&bound),
+        "{types}"
+    );
     assert_eq!(types["items"]["format"], "policy-name", "{types}");
     let change = schema_for::<PolicyRulesChange>(Direction::Input).unwrap();
     assert_eq!(

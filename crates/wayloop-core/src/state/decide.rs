@@ -120,7 +120,16 @@ pub fn is_built(id: TransitionId, failing: Option<&Transition>) -> bool {
 pub const VERIFIED_STEPS: [IssueStep; 2] = [IssueStep::CounterReview, IssueStep::Review];
 
 /// The branch type of a task that has no `branch_type` (section Names of a checkout; Q16, B10).
-pub const DEFAULT_BRANCH_TYPE: &str = "feat";
+pub use crate::policy::DEFAULT_BRANCH_TYPE;
+
+/// The type of the branch of `task`: its `branch_type`, or [`DEFAULT_BRANCH_TYPE`] when it
+/// names none; the one rule that the derived names, the view (I56) and the default reported
+/// read (section Names of a checkout; #529).
+pub(crate) fn branch_type_of(task: &wayloop_schemas::event::machine::PlanItem) -> &str {
+    task.branch_type
+        .as_ref()
+        .map_or(DEFAULT_BRANCH_TYPE, PolicyName::as_str)
+}
 
 /// What a command asks of an issue: the step requested, its verifier and its lens. The type of
 /// the branch of a claim is not asked: it is the `branch_type` of the task in the plan (section
@@ -1983,13 +1992,14 @@ fn defaults_applied(context: &Context<'_>, taken: &Transition) -> Vec<DefaultApp
     let Some(task) = task_of(context).filter(|t| derives && t.branch_type.is_none()) else {
         return Vec::new();
     };
-    let pointer = Pointer::root().join("branch_type");
-    DefaultApplied::new(pointer, DEFAULT_BRANCH_TYPE, ENGINE_DEFAULT)
+    let applied = branch_type_of(task);
+    let pointer = Pointer::root().join(crate::artifacts::members::BRANCH_TYPE);
+    DefaultApplied::new(pointer, applied, ENGINE_DEFAULT)
         .map(|d| {
             d.with_message(format!(
-                "The task {} names no branch_type: the branch of its issue takes the type {}.",
-                task.id.as_str(),
-                DEFAULT_BRANCH_TYPE
+                "The task {} names no branch_type: the branch of its issue takes the type \
+                 {applied}.",
+                task.id.as_str()
             ))
         })
         .into_iter()
@@ -2008,10 +2018,7 @@ fn derived_names(context: &Context<'_>) -> Result<(ToolName, ToolName), Box<Erro
     };
     // The type as the plan carries it, its one source (#529, decided by the maintainer on
     // 2026-11-25, SPEC-0002 Q16).
-    let kind = task
-        .branch_type
-        .clone()
-        .unwrap_or_else(|| PolicyName::new(DEFAULT_BRANCH_TYPE));
+    let kind = PolicyName::new(branch_type_of(task));
     // The title as the plan carries it, required for a task (#48, decided by the maintainer on
     // 2026-12-19, and by the orchestrator on 2026-12-20).
     let Some(title) = task.title.as_ref() else {

@@ -13,7 +13,7 @@ use wayloop_schemas::event::{Actor, ActorKind, Cause, Event, EventPayload};
 use wayloop_schemas::hash::{DispatchRef, Revision, Sha256};
 use wayloop_schemas::state::{HoldReason, IssueState};
 use wayloop_schemas::time::Timestamp;
-use wayloop_schemas::value::{ActorId, ExternalId, IssueNumber, SessionId};
+use wayloop_schemas::value::{ActorId, ExternalId, IssueNumber, PolicyName, SessionId};
 
 use super::super::apply::apply;
 use super::super::config::tests::valid;
@@ -433,6 +433,16 @@ fn ac64_the_branch_type_of_the_task_in_the_plan_names_the_branch() {
     assert_eq!(acquired["worktree"], "wayloop-12");
 }
 
+/// The configuration of [`configuration`] whose policy records the types `types`, sorted.
+pub(crate) fn configuration_with_types(types: &[&str]) -> Configuration {
+    let mut c = configuration(&[]);
+    c.policy
+        .as_mut()
+        .expect("the configuration has a policy")
+        .types = Some(types.iter().map(|t| PolicyName::new(*t)).collect());
+    c
+}
+
 /// The first claim of the issue of `ledger`, accepted: it records only `issue_blocked` with
 /// `branch_type_outside_policy` and leaves the issue at `open` (I56).
 fn held_outside_the_policy(ledger: &mut Ledger) {
@@ -477,11 +487,7 @@ fn ac64_a_task_without_branch_type_is_held_when_the_recorded_types_lack_feat() {
     // #529, decided by the maintainer on 2026-12-26: the default `feat` is checked against the
     // recorded types as a given type is; without `feat` among them, no branch is derived and
     // the issue is held with `branch_type_outside_policy`, with no default reported.
-    let mut c = configuration(&[]);
-    if let Some(policy) = c.policy.as_mut() {
-        policy.types = Some(vec![wayloop_schemas::value::PolicyName::new("fix")]);
-    }
-    let mut ledger = ledger_of(&c, &items());
+    let mut ledger = ledger_of(&configuration_with_types(&["fix"]), &items());
     let input = claim(&mut ledger, SESSION_A);
     assert_eq!(defaults_of(&ledger, &input), Vec::<Value>::new());
     held_outside_the_policy(&mut ledger);
@@ -491,16 +497,9 @@ fn ac64_a_task_without_branch_type_is_held_when_the_recorded_types_lack_feat() {
 fn ac64_a_branch_type_of_the_recorded_types_is_checked_out() {
     // The types the policy records decide, not those of the default policy: a project that
     // records `wip` claims a task of that type.
-    let mut c = configuration(&[]);
-    if let Some(policy) = c.policy.as_mut() {
-        policy.types = Some(vec![
-            wayloop_schemas::value::PolicyName::new("feat"),
-            wayloop_schemas::value::PolicyName::new("wip"),
-        ]);
-    }
     let mut items = items();
     items[5]["branch_type"] = json!("wip");
-    let mut ledger = ledger_of(&c, &items);
+    let mut ledger = ledger_of(&configuration_with_types(&["feat", "wip"]), &items);
     let input = claim(&mut ledger, SESSION_A);
     let events = accepted(&mut ledger, &input);
     assert_eq!(payload(&events[0])["branch"], "wip/12-record-a-time-entry");

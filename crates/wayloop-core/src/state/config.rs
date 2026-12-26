@@ -831,6 +831,14 @@ fn policy(
     errors.extend(policy_errors(
         p, profile, &waived, &kept, &sensitive, enabled,
     ));
+    if types.is_empty() {
+        errors.push(Error::new(
+            codes::POLICY_TYPES_EMPTY,
+            "The policy names no type of commits and branches.",
+            at(&[POLICY, TYPES]),
+            Reason::Missing,
+        ));
+    }
     json!({
         "areas": listed(p.areas.as_ref()), "path_tiers": listed(p.path_tiers.as_ref()),
         "skips": listed(p.skips.as_ref()),

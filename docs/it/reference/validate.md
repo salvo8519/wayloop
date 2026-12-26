@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: b2ad6cbe084b
+source_hash: 63f2fa7a0945
 ---
 # wayloop validate
 
@@ -538,14 +538,16 @@ rifiutata. Senza `policy`, le aree sono quelle della policy predefinita.
 ### Tipi di branch dei task
 
 Un task può indicare in `branch_type` il tipo del branch della sua issue, per esempio `fix`. Il
-membro è facoltativo: un task senza di esso è valido, e il suo tipo di branch è `feat`. `validate`
-non deriva alcun branch, quindi non riporta alcun valore predefinito per un task senza di esso.
-Il `branch_type` di ogni task che ha superato il suo schema è un tipo della policy, in ogni stato.
-Lo schema controlla la forma del nome; il controllo `branch_types` controlla che la policy lo
-contenga. Un tipo fuori dalla policy è rifiutato con `branch_type_outside_policy`, il motivo
-`enum` in `/branch_type` e i tipi della policy in `expected`; l'errore non ha il membro `fix`.
-Rispetto ai tipi `feat` e `docs`, il tipo di branch `fix` è rifiutato. Senza `policy`, i tipi
-sono quelli della policy predefinita.
+membro è facoltativo: un task senza di esso ha il tipo di branch `feat`. `validate` non deriva
+alcun branch, quindi non riporta alcun valore predefinito per un task senza di esso. Il tipo di
+branch di ogni task che ha superato il suo schema, il suo `branch_type` o `feat`, è un tipo della
+policy, in ogni stato. Lo schema controlla la forma del nome; il controllo `branch_types`
+controlla che la policy lo contenga. Un tipo fuori dalla policy è rifiutato con
+`branch_type_outside_policy`, il motivo `enum` in `/branch_type` e i tipi della policy in
+`expected`, nell'ordine della policy; l'errore non ha il membro `fix`. Rispetto ai tipi `feat` e
+`docs`, il tipo di branch `fix` è rifiutato; rispetto ai tipi `fix` e `docs`, è rifiutato anche
+un task senza `branch_type`, con un messaggio che nomina `feat` come il tipo che prende. Senza
+`policy`, i tipi sono quelli della policy predefinita.
 
 ### Branch e intestazioni dei commit
 
@@ -829,7 +831,7 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 | `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | L'input canonico è rifiutato: supera 64 MiB o è annidato a 128 livelli (`length`, alla radice), non è JSON, ripete una chiave, contiene un numero oltre un double, o viola il suo schema o una regola della sezione Input; oppure `--command-version` richiede una versione che il motore non esegue (`enum`, le versioni note in `expected`) |
 | `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), un file non caricato per un limite di dimensione (`length`, allo stesso modo; un solo errore per tutti i file oltre il limite dell'insieme), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`) e `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) |
 | `area_outside_policy` | `enum` | 1 | L'`area` di un epic o di un task non è un'area della policy, o della policy predefinita senza `policy`; `expected` elenca le aree; vedi Aree di epic e task |
-| `branch_type_outside_policy` | `enum` | 1 | Il `branch_type` di un task non è un tipo della policy, o della policy predefinita senza `policy`; `expected` elenca i tipi; vedi Tipi di branch dei task |
+| `branch_type_outside_policy` | `enum` | 1 | Il tipo di branch di un task, il suo `branch_type` o `feat` quando non ne indica uno, non è un tipo della policy, o della policy predefinita senza `policy`; `expected` elenca i tipi nell'ordine della policy; vedi Tipi di branch dei task |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | Un input di passaggio di mano viola il suo schema, per esempio impostando un membro che solo il motore imposta (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | Lo `schema_version` non è una versione del tipo o dell'input; `expected` elenca le versioni note |
 | `identifier_format` | `syntax` | 1 | L'`id` non è nella forma canonica del suo tipo; `fix` dà l'identificativo corretto quando è possibile ricavarlo |

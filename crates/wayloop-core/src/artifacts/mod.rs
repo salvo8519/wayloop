@@ -24,7 +24,7 @@ pub mod kinds;
 mod links;
 pub mod locations;
 mod markdown;
-mod members;
+pub(crate) mod members;
 mod naming;
 mod parts;
 mod policy_names;

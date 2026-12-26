@@ -318,11 +318,12 @@ configuration_group! {
         #[schemars(length(min = 1))]
         verify_checks: SortedSet<ToolName> => SortedSet<ToolName>,
         /// The types of commits, branches and pull request titles, sorted by code point, each
-        /// once, at most 32, as the policy that `validate` reads (SPEC-0001, Project policy): a
-        /// claim of a task whose `branch_type`, or `feat` when it names none, is not one of them
-        /// derives no branch and holds the issue with `branch_type_outside_policy` (SPEC-0002, Names of a checkout; #529,
+        /// once, at least one and at most 32, names of the policy as the member `types` of the
+        /// policy of SPEC-0001 (Project policy): the first claim of a task whose `branch_type`,
+        /// or `feat` when it names none, is not one of them derives no branch and holds the
+        /// issue with `branch_type_outside_policy` (SPEC-0002, Names of a checkout; #529,
         /// decided by the maintainer on 2026-12-26).
-        #[schemars(length(max = Policy::TYPES_MAX))]
+        #[schemars(length(min = 1, max = Policy::TYPES_MAX))]
         types: SortedSet<PolicyName> => SortedSet<PolicyName>,
     }
 }

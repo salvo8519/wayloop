@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 40c958cc6086
+source_hash: 0a81c99128c2
 ---
 # Codici di errore del ledger, della macchina a stati, del canale e della configurazione
 
@@ -85,6 +85,7 @@ un solo significato:
 | `limit_range` | `range` | rifiuto | Nessuno; il minimo in `message` | Il valore fornito, un intero | Un limite o un budget sotto il suo minimo |
 | `project_name_invalid` | `missing`, `syntax` | rifiuto | Nessuno; per `syntax`, lo slug che il produttore dà per il nome in `fix`, omesso quando è il ripiego `work` | Nessuno | Il nome del progetto è assente, o non è uno slug da una a cinque parole |
 | `policy_skip_not_allowed` | `enum` | rifiuto | `counter_review` | Nessuno | Una policy che salta un passo diverso da `counter_review` |
+| `policy_types_empty` | `missing` | rifiuto | Nessuno | Nessuno | Una policy i cui `types` non contengono alcun tipo di commit e di branch |
 | `policy_waiver_not_allowed` | `enum` | rifiuto | Finché è abilitato solo il profilo `supervised` (SPEC-0002 R65): `small` per un tier di `merge`, `merge` per un altro tipo; per un profilo, i profili abilitati | Nessuno | Una policy che rinuncia a una classe di gate, o nomina un profilo, che i profili abilitati non consentono |
 | `policy_floor_not_waivable` | `enum`, `missing` | rifiuto | Per una voce di `waived_gates` (`enum`): i tipi, o le categorie di `question`, a cui si può rinunciare e che sono abilitati, un elenco che può essere vuoto; per `security_sensitive_paths` (`missing`): `wayloop.toml` | Nessuno | Una policy che toglie una protezione del livello minimo |
 | `policy_override_conflict` | `conflict` | rifiuto | Nessuno; le due voci in `pointers` | Nessuno | Una classe di gate a cui `waived_gates` rinuncia e che `kept_gates` mantiene |

@@ -230,7 +230,7 @@
           "type": "array"
         },
         "types": {
-          "description": "The types of commits, branches and pull request titles, at most 32 (SPEC-0001, Project policy); `wayloop init` records them in the first `policy_set`, or the types of the default policy when they are not given (SPEC-0002 R53; #529).",
+          "description": "The types of commits, branches and pull request titles, sorted by code point, each once, at most 32 (SPEC-0001, Project policy); `wayloop init` records them in the first `policy_set`, or the types of the default policy when they are not given, and refuses an empty list with `policy_types_empty` (SPEC-0002 R53; #529).",
           "items": {
             "description": "A name of the project policy, an identifier rather than prose: a type of commits, a scope or an area, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters, for example `feat` or `area-2` (SPEC-0001, Project policy).",
             "format": "policy-name",
