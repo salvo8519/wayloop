@@ -1377,3 +1377,55 @@ fn r27_a_failed_verification_keeps_the_count_of_a_check_it_omits() {
     assert_eq!(failures.get(&ToolName::new("unit")), None);
     assert_eq!(issue(&state).state(), IssueState::Step(IssueStep::Build));
 }
+
+/// A `plan_observed` of the task of the tests with its issue `task_issue`, and the milestone `M1`
+/// with the issue 30.
+fn plan_with(task_issue: Option<u64>) -> Value {
+    let mut task = json!({"area": "core", "depends_on": [], "epic": "EPIC-0001", "id": "TASK-0001",
+        "milestone": "M1", "title": "Record a time entry",
+        "specification": [{"requirements": ["R1"], "spec": "SPEC-0001"}],
+        "status": "approved", "type": "task"});
+    if let Some(n) = task_issue {
+        task["issue"] = json!(n);
+    }
+    json!({"items": [{"id": "M1", "issue": 30, "status": "approved", "type": "milestone"},
+        {"area": "core", "id": "EPIC-0001", "milestone": "M1", "status": "approved", "type": "epic"},
+        task],
+        "part": 1, "parts": 1, "plan_sha256": hash(66)})
+}
+
+/// The map from issue to task of the plan in `state`, as pairs.
+fn tasks_of(state: &State) -> Vec<(u64, String)> {
+    state
+        .plan
+        .tasks
+        .iter()
+        .map(|(n, id)| (n.get().get(), id.clone()))
+        .collect()
+}
+
+#[test]
+fn h_the_plan_maps_only_task_items_to_their_issue() {
+    // SPEC-0002 section Machines and state (#528, decided by the maintainer on 2026-12-26): the
+    // milestone with an issue is not a task of that issue.
+    let state = folded(&numbered(&[(
+        "plan_observed",
+        observed(1),
+        plan_with(Some(ISSUE)),
+    )]));
+    assert_eq!(tasks_of(&state), [(ISSUE, "TASK-0001".to_owned())]);
+}
+
+#[test]
+fn h_a_task_observed_again_with_another_issue_or_none_drops_its_former_entry() {
+    let moved = folded(&numbered(&[
+        ("plan_observed", observed(1), plan_with(Some(ISSUE))),
+        ("plan_observed", observed(2), plan_with(Some(13))),
+    ]));
+    assert_eq!(tasks_of(&moved), [(13, "TASK-0001".to_owned())]);
+    let dropped = folded(&numbered(&[
+        ("plan_observed", observed(1), plan_with(Some(ISSUE))),
+        ("plan_observed", observed(2), plan_with(None)),
+    ]));
+    assert_eq!(tasks_of(&dropped).len(), 0);
+}

@@ -22,6 +22,7 @@
 //! predicates of the views.
 
 use wayloop_schemas::IssueStep;
+use wayloop_schemas::artifact::ArtifactKind;
 use wayloop_schemas::event::checklist::{
     ChecklistItemChecked, ChecklistItemConfirmed, ChecklistItemRefuted, ChecklistItemsDefined,
     ItemId,
@@ -32,7 +33,7 @@ use wayloop_schemas::event::kinds::{
 };
 use wayloop_schemas::event::machine::{
     AttemptFailed, BranchChangesObserved, FailureSource, GateOpened, HoldRemoved, InputName,
-    IssueBlocked, PolicySet, QuestionAnswered, StepCompleted, StepOutcome, StepStarted,
+    IssueBlocked, PlanItem, PolicySet, QuestionAnswered, StepCompleted, StepOutcome, StepStarted,
 };
 use wayloop_schemas::event::values::Lens;
 use wayloop_schemas::event::{Cause, Event, EventPayload};
@@ -87,13 +88,7 @@ impl State {
             EventPayload::PolicySet(set) => self.policy_set(set),
             EventPayload::PlanObserved(plan) => {
                 for item in &plan.items {
-                    if let Some(number) = item.issue {
-                        self.plan.tasks.insert(number, item.id.as_str().to_owned());
-                        self.issues.entry(number).or_default();
-                    }
-                    self.plan
-                        .items
-                        .insert(item.id.as_str().to_owned(), item.clone());
+                    self.plan_item_observed(item);
                 }
                 if plan.sprint.is_some() {
                     self.plan.sprint.clone_from(&plan.sprint);
@@ -646,6 +641,30 @@ impl State {
             .filter(|_| step == IssueStep::Review)
             .map(|due| due.items().iter().filter_map(|id| position(*id)).collect())
             .unwrap_or_default();
+    }
+
+    /// An item of a `plan_observed`, which replaces the item held under its identifier. Only an
+    /// item of kind `task` maps its issue to it in `plan.tasks`; when an item observed again names
+    /// another issue or none, the entry of its former issue that names it is removed (SPEC-0002
+    /// section Machines and state; #528, decided by the maintainer on 2026-12-26).
+    fn plan_item_observed(&mut self, item: &PlanItem) {
+        let id = item.id.as_str();
+        if let Some(former) = self
+            .plan
+            .items
+            .get(id)
+            .and_then(|held| held.issue)
+            .filter(|former| self.plan.tasks.get(former).is_some_and(|task| task == id))
+        {
+            self.plan.tasks.remove(&former);
+        }
+        if let Some(number) = item.issue {
+            if item.kind == ArtifactKind::Task {
+                self.plan.tasks.insert(number, id.to_owned());
+            }
+            self.issues.entry(number).or_default();
+        }
+        self.plan.items.insert(id.to_owned(), item.clone());
     }
 
     /// `step_completed`: the dispatch closed, `retries` reset (R23), and the move its step and
