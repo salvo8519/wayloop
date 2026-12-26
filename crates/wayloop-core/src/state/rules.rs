@@ -121,7 +121,7 @@ pub trait Cycle {
     /// Moves the issue into `state`; leaving `merge` clears the merge gate, since a gate passed
     /// for one head and one run no longer holds once the issue leaves `merge`, a waived gate
     /// included, which no `gate_withdrawn` names (section Machines and state, field `merge_gate`;
-    /// Q8 (a) of #515, decided by the orchestrator on 2026-12-24); leaving `review` clears
+    /// Q8 of #515, decided by the maintainer on 2026-12-26); leaving `review` clears
     /// `no_unit_acknowledged` (field `no_unit_acknowledged`).
     fn enter(&mut self, state: IssueState) {
         let merge = IssueState::Step(IssueStep::Merge);
@@ -236,7 +236,7 @@ pub trait Cycle {
             IssueStep::Build
         };
         let items = self.items();
-        let of_kind = |i: &ItemView| i.phase == CyclePhase::Review && i.kind == kind;
+        let of_kind = |i: &ItemView| super::checklist::is_review_item(i, kind);
         if items.iter().any(of_kind) {
             for item in items
                 .iter_mut()
@@ -388,8 +388,8 @@ mod tests {
 
     #[test]
     fn leaving_merge_clears_the_merge_gate_of_the_state() {
-        // One rule for every way out of `merge` (Q8 (a) of #515, decided by the orchestrator on
-        // 2026-12-24): a gate passed for one head and one run no longer holds once the issue
+        // One rule for every way out of `merge` (Q8 of #515, decided by the maintainer on
+        // 2026-12-26): a gate passed for one head and one run no longer holds once the issue
         // leaves `merge`, a waived gate included, which no `gate_withdrawn` names.
         for to in OUT_OF_MERGE {
             let mut issue = Issue::default();

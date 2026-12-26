@@ -172,8 +172,10 @@ jobs:
     # The full explorer of the state machine (SPEC-0002 plan rule 10) in two parallel jobs, the
     # searches and the conformance, each test exactly once (justfile, explore-searches and
     # explore-conformance; #515, decided by the orchestrator on 2026-12-25): on a pull request
-    # only when it touches the state machine, always on main. Both parts share the cache of one
-    # release build.
+    # only when it touches the state machine, always on main. Both are required checks (decided
+    # by the maintainer on 2026-12-26): the job always runs and only its steps are skipped when
+    # `state` is false, so it reports success on a pull request that does not touch the state
+    # machine. Both parts share one release cache (shared-key).
     name: Explorer · ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 20

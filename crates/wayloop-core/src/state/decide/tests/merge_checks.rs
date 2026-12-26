@@ -2,7 +2,8 @@
 //! #515, Tests first): the cases of AC1 for I16, I17 and I54 on a check run and chained by I44,
 //! AC100 (the `command` items of `review` confirmed before the merge gate), AC108 (its merge gate
 //! clause: no required check, no waiver, R78), AC121 (I54, and an item dropped under R87 counted
-//! as confirmed) and the later pass, which checks the items already defined again.
+//! as confirmed), the later pass, which checks the items already defined again, and I16 and I54
+//! chained by I22 and I44.
 
 use serde_json::json;
 use wayloop_schemas::IssueStep;
@@ -13,7 +14,7 @@ use wayloop_schemas::state::{AutonomyProfile, CyclePhase, EvidenceKind, HoldReas
 use super::super::super::model::{ChangedPaths, MergeGate};
 use super::super::super::transitions::TransitionId;
 use super::super::super::view::{ItemState, ItemView};
-use super::pull_request::{checks_at, pull_request_dispatched};
+use super::pull_request::{checks_at, commit, conclusions, pull_request_dispatched, synchronized};
 use super::pull_request_step::result_at;
 use super::reports::sha;
 use super::{ISSUE, Ledger, accepted, kinds, number, payload, selected};
@@ -140,9 +141,18 @@ fn ac1_i17_waives_the_merge_gate_under_the_profile_with_the_items_confirmed() {
     assert_eq!(selected(&ledger, &input), [TransitionId::I17]);
     let policy = ledger.state.policy.clone().unwrap();
     let events = accepted(&mut ledger, &input);
-    assert_eq!(kinds(&events)[0], "pull_request_checks_completed");
-    assert_eq!(kinds(&events)[1], "checklist_items_defined");
-    assert_eq!(kinds(&events).last().unwrap(), &"gate_waived");
+    assert_eq!(
+        kinds(&events),
+        [
+            "pull_request_checks_completed",
+            "checklist_items_defined",
+            "checklist_item_checked",
+            "checklist_item_checked",
+            "checklist_item_confirmed",
+            "checklist_item_confirmed",
+            "gate_waived"
+        ]
+    );
     assert_eq!(
         payload(events.last().unwrap()),
         json!({
@@ -277,4 +287,72 @@ fn ac1_i44_chains_i16_when_every_required_check_passed_during_the_dispatch() {
         ]
     );
     assert_eq!(issue(&ledger).state(), IssueState::Step(IssueStep::Merge));
+}
+
+/// [`awaiting_checks`] with `verified_head` at H2, which the tracker has not reported yet, and
+/// both required checks `success` at H2 kept in `pending_checks` (I47).
+fn green_at_an_unreported_verified_head() -> Ledger {
+    use wayloop_schemas::event::kinds::CheckConclusion;
+    let mut ledger = awaiting_checks();
+    let i = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    let h2 = i.head_of(&commit('2'));
+    i.verified_head = Some(h2);
+    i.pending_checks.insert(
+        h2,
+        conclusions(&[
+            ("docs", CheckConclusion::Success),
+            ("rust", CheckConclusion::Success),
+        ]),
+    );
+    ledger
+}
+
+#[test]
+fn ac1_i22_chains_i16_for_green_checks_kept_at_the_verified_head() {
+    // I22 chains I16 (decided by the maintainer on 2026-11-28, final check 6): the
+    // synchronisation records H2, whose conclusions kept in `pending_checks` are green, then the
+    // events of I16 without its observed event.
+    let mut ledger = green_at_an_unreported_verified_head();
+    let input = synchronized("sync:2", '2', '1');
+    assert_eq!(selected(&ledger, &input), [TransitionId::I22]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        [
+            "pull_request_synchronized",
+            "checklist_items_defined",
+            "checklist_item_checked",
+            "checklist_item_checked",
+            "checklist_item_confirmed",
+            "checklist_item_confirmed",
+            "gate_opened"
+        ]
+    );
+    assert_eq!(payload(&events[2])["evidence"]["head_sha"], sha('2'));
+    assert_eq!(issue(&ledger).state(), IssueState::Step(IssueStep::Merge));
+}
+
+#[test]
+fn ac121_i22_chains_i54_for_an_item_not_confirmed() {
+    // I22 chains I54 (AC121): the same synchronisation with a `development` item checked and not
+    // confirmed holds the issue at `pull_request`, with no gate.
+    let mut ledger = green_at_an_unreported_verified_head();
+    with_item(
+        &mut ledger,
+        CyclePhase::Development,
+        EvidenceKind::File,
+        ItemState::Checked,
+    );
+    let events = accepted(&mut ledger, &synchronized("sync:2", '2', '1'));
+    assert_eq!(
+        kinds(&events),
+        [
+            "pull_request_synchronized",
+            "reconciliation_required",
+            "issue_blocked"
+        ]
+    );
+    let i = issue(&ledger);
+    assert_eq!(i.state(), IssueState::Step(IssueStep::PullRequest));
+    assert!(i.holds_reason(HoldReason::ReconciliationRequired));
 }

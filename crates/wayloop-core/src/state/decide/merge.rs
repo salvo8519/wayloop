@@ -17,6 +17,7 @@ use wayloop_schemas::state::{CyclePhase, EvidenceKind, GateKind, ReconciliationC
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::Text;
 
+use super::super::checklist::counts_before_merge;
 use super::super::config::{engine_actor, internal};
 use super::super::model::Issue;
 use super::super::report::id_of;
@@ -40,12 +41,7 @@ pub(super) fn merge_event(
     sink: &Sink,
 ) -> Result<Option<Vec<serde_json::Map<String, Value>>>, Box<ErrorReport>> {
     let id = row.taken.id;
-    let commands = [
-        ChecklistItemsDefined::KIND,
-        ChecklistItemChecked::KIND,
-        ChecklistItemConfirmed::KIND,
-    ];
-    if DERIVES_COMMANDS.contains(&id) && commands.contains(kind) {
+    if DERIVES_COMMANDS.contains(&id) && CHECKLIST_KINDS.contains(kind) {
         let Some(issue) = sink.state.issues.get(&context.number) else {
             return Err(internal(
                 "The items of review of an issue the state does not hold.",
@@ -72,15 +68,18 @@ pub(super) fn merge_event(
     Ok(None)
 }
 
-/// Whether `item` is a derived `command` item of the phase `review` (R70).
-fn derived_command(item: &ItemView) -> bool {
-    item.phase == CyclePhase::Review && item.kind == EvidenceKind::Command
-}
+/// The kinds of the checklist events of the derived `command` items of `review` (R70), the one
+/// list of [`merge_event`] and of [`checklist_entries`].
+const CHECKLIST_KINDS: [EventKind; 3] = [
+    ChecklistItemsDefined::KIND,
+    ChecklistItemChecked::KIND,
+    ChecklistItemConfirmed::KIND,
+];
 
 /// Whether `item` is a derived `command` item of the phase `review` that a run can check: one
 /// that is not dropped (R87).
 fn review_command(item: &ItemView) -> bool {
-    derived_command(item) && item.state != ItemState::Dropped
+    !counts_before_merge(item) && item.state != ItemState::Dropped
 }
 
 /// The drafts of `kind` for the derived `command` items of the phase `review` of `issue`, the
@@ -202,7 +201,8 @@ fn merge_waived(context: &Context<'_>) -> Result<GateWaived, Box<ErrorReport>> {
 /// `command` items of the phase `review`, that is neither confirmed nor dropped.
 fn unconfirmed(context: &Context<'_>) -> Result<ReconciliationRequired, Box<ErrorReport>> {
     let first = context.issue.items.iter().position(|item| {
-        !derived_command(item) && !matches!(item.state, ItemState::Confirmed | ItemState::Dropped)
+        counts_before_merge(item)
+            && !matches!(item.state, ItemState::Confirmed | ItemState::Dropped)
     });
     let Some(first) = first else {
         return Err(internal(
@@ -224,12 +224,8 @@ fn unconfirmed(context: &Context<'_>) -> Result<ReconciliationRequired, Box<Erro
 /// clause: the checklist events of a row, which another row records as its own
 /// (`Record::ChecklistEventsOf`, I17 of I16).
 pub(super) fn checklist_entries(records: &'static [Record]) -> Vec<Record> {
-    let checklist = [
-        ChecklistItemsDefined::KIND,
-        ChecklistItemChecked::KIND,
-        ChecklistItemConfirmed::KIND,
-    ];
-    let is_checklist = |r: &Record| matches!(r, Record::Event(kind) if checklist.contains(kind));
+    let is_checklist =
+        |r: &Record| matches!(r, Record::Event(kind) if CHECKLIST_KINDS.contains(kind));
     records
         .iter()
         .filter(|r| {

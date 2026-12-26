@@ -515,8 +515,8 @@ pub enum Effect {
     MergeGateWaived,
     /// The merge gate cleared at `merge` by the close of the pull request (I25), a pending or an
     /// approved gate only. Every move out of `merge` clears the merge gate by the one rule of
-    /// `Cycle::enter`, not by an effect of its row (Q8 (a) of #515, decided by the orchestrator on
-    /// 2026-12-24).
+    /// `Cycle::enter`, not by an effect of its row (Q8 of #515, decided by the maintainer on
+    /// 2026-12-26).
     MergeGateCleared,
     /// The pull request recorded.
     PullRequestRecorded,

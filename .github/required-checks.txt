@@ -10,3 +10,5 @@ Area labels
 Quality · workflows, pins, unused dependencies
 Dependencies · licenses, bans, advisories
 Dependency review
+Explorer · searches
+Explorer · conformance

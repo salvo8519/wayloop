@@ -64,7 +64,7 @@ def test_each_part_is_a_job_of_ci_gated_by_the_state_machine() -> None:
     runs = [s for s in steps if "run" in s and "just explore" in s["run"]]
     assert [s["run"] for s in runs] == ["uv run just explore-${{ matrix.part }}"]
     assert runs[0]["if"] == "steps.changes.outputs.state == 'true'"
-    # The two parts share the cache of one release build.
+    # The two parts share one release cache (shared-key).
     caches = [s for s in steps if str(s.get("uses", "")).startswith("Swatinem/rust-cache@")]
     assert [c["with"]["shared-key"] for c in caches] == ["explore-release"]
     # The explorer no longer runs in the job `checks`, so no test runs twice.
