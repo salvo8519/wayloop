@@ -34,7 +34,7 @@ use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::tokens::ProviderTokens;
 use wayloop_schemas::value::{
     ActorId, ExecutorName, ExternalId, HandoverId, IssueNumber, ProjectPath, PullRequestNumber,
-    SessionId, SpecId, ToolName,
+    SessionId, SpecId, ToolName, TrackerHandle,
 };
 
 use super::conditions::replaces;
@@ -82,6 +82,8 @@ pub struct Policy {
     pub revision: Sha256,
     /// Its rules.
     pub rules: PolicyRules,
+    /// The tracker handle of the approver of the policy, which a `gate_waived` names (G7).
+    pub approved_by: TrackerHandle,
 }
 
 /// The plan as last observed (`plan_observed`): its items by identifier and the active sprint.
@@ -682,6 +684,10 @@ impl Cycle for Issue {
     }
 
     cycle_fields!();
+
+    fn clear_merge_gate(&mut self) {
+        self.merge_gate = MergeGate::None;
+    }
 
     fn recorded_head(&self) -> Option<Head> {
         self.pull_request.as_ref().map(|pr| pr.head)

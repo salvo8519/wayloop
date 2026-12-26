@@ -523,11 +523,29 @@ task applies them, and the review checks them.
       maintainability).
     - **CI and time budget.** `cargo test` in a debug build skips the search (an ignored test),
       so that the instrumented run of CI and `just check` stay fast. The full search, with the
-      seed, depth and walks above, runs in release mode as its own step of the Rust job of
-      `.github/workflows/ci.yml` (`uv run just explore`) and must finish within 5 minutes on the
-      runner of CI; the step has a timeout of 10 minutes. It runs on every push to `main`, and on
-      a pull request only when the change touches `crates/wayloop-core/src/state/` or how the
-      core builds (#510, decided by the maintainer on 2026-12-22). T16 measures the time and the number
+      seed, depth and walks above, runs in release mode in two parallel jobs of
+      `.github/workflows/ci.yml`, `Explorer · searches` (`uv run just explore-searches`, every
+      test of `state::explore` but the conformance) and `Explorer · conformance`
+      (`uv run just explore-conformance`, the module `state::explore::conformance`), each test
+      exactly once, which share one release cache (shared-key) (#515, decided by the orchestrator
+      on 2026-12-25, under the rule of the maintainer that slow checks are split into parallel
+      jobs), both required checks, a job whose steps are skipped reporting success (decided by
+      the maintainer on 2026-12-26); each must finish within 5 minutes on the runner of CI, and
+      each step has a timeout of 10 minutes, the job 20. `uv run just explore` runs both. The tests of one job already run in
+      parallel, one per core, and threads stay forbidden in the pure crate (`clippy.toml`,
+      `scripts/check_core_io.py`), so the time of a job is bounded below by its longest test and
+      by the processor time of its tests divided by the cores of the runner: measured on
+      2026-12-25 on a machine of two cores, each test alone in a release build, 847 seconds of
+      processor time for the 87 tests, 636 for the searches (of which 228 and 223 for the two
+      searches and 143 for every row on every model state) and 211 for the conformance (of
+      which 161 for the explored worlds); on 2026-12-26, with I16, I17 and I54, the machine no
+      longer shared, 427 seconds for the searches and 161 for the conformance (of which 157 and
+      122 for the longest test of each). The first run of the two jobs on CI is the one of the
+      pull request of #515 that splits them: its times are written here with that pull request,
+      and a job above 5 minutes is reported there with its reduction. The split gives the conformance, which grows with each
+      row that `decide` builds, a runner of its own. They run on every push to `main`, and on a
+      pull request only when the change touches `crates/wayloop-core/src/state/` or how the core
+      builds (#510, decided by the maintainer on 2026-12-22). T16 measures the time and the number
       of model states and reports both in its pull request; when the measure exceeds the budget,
       the depth or the number of walks is lowered in that pull request and this rule amended
       with the measure, never silently. A change of seed, depth or walks is a change of this

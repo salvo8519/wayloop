@@ -134,11 +134,6 @@ jobs:
       - name: Rust documentation tests (not instrumented on stable)
         if: github.event_name != 'pull_request'
         run: cargo test --workspace --doc
-      # The full explorer on a pull request only when it touches the state machine; always on main.
-      - name: Explorer of the state machine, full enumerations and search in release mode (justfile)
-        if: steps.changes.outputs.state == 'true'
-        timeout-minutes: 10
-        run: uv run just explore
       - name: Rust API documentation, broken links refused (justfile)
         if: steps.changes.outputs.code == 'true'
         run: uv run just rustdoc
@@ -172,6 +167,43 @@ jobs:
       - name: Line coverage of the pure crates at or above their floor (justfile)
         if: github.event_name != 'pull_request'
         run: uv run just coverage-floor
+
+  explore:
+    # The full explorer of the state machine (SPEC-0002 plan rule 10) in two parallel jobs, the
+    # searches and the conformance, each test exactly once (justfile, explore-searches and
+    # explore-conformance; #515, decided by the orchestrator on 2026-12-25): on a pull request
+    # only when it touches the state machine, always on main. Both are required checks (decided
+    # by the maintainer on 2026-12-26): the job always runs and only its steps are skipped when
+    # `state` is false, so it reports success on a pull request that does not touch the state
+    # machine. Both parts share one release cache (shared-key).
+    name: Explorer · ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [searches, conformance]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the changes action compares with the base
+      - id: changes
+        uses: ./.github/actions/changes
+      - if: steps.changes.outputs.state == 'true'
+        uses: ./.github/actions/rust-toolchain
+      - if: steps.changes.outputs.state == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: explore-release
+      - if: steps.changes.outputs.state == 'true'
+        uses: ./.github/actions/python-env
+        with:
+          enable-cache: "true"
+      - name: Explorer of the state machine in release mode, ${{ matrix.part }} (justfile)
+        if: steps.changes.outputs.state == 'true'
+        timeout-minutes: 10
+        run: uv run just explore-${{ matrix.part }}
 
   workflows:
     name: Quality · workflows, pins, unused dependencies

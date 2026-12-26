@@ -65,6 +65,8 @@ use crate::naming::branch::branch_name;
 use crate::{Error, ErrorReport, Pointer, Reason};
 use wayloop_schemas::result::VerifyResult;
 
+mod merge;
+
 /// The rows that `decide` builds (tasks T6a, T6b and the first part of T7a); the others come
 /// with T7a to T7c.
 pub const BUILT: &[TransitionId] = &[
@@ -81,6 +83,8 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I10,
     TransitionId::I11,
     TransitionId::I12,
+    TransitionId::I16,
+    TransitionId::I17,
     TransitionId::I20,
     TransitionId::I21,
     TransitionId::I22,
@@ -98,6 +102,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I49,
     TransitionId::I51,
     TransitionId::I52,
+    TransitionId::I54,
 ];
 
 /// Whether `decide` builds the row `id` for an input whose failing row, for I12, is `failing`:
@@ -972,6 +977,21 @@ fn record(
             if !row.chained {
                 sink.push(observed(context, at)?)?;
             }
+        } else if let Record::ChecklistEventsOf(of) = entry {
+            // I17: the checklist events of I16, under the clauses of I16, which hold here (R78
+            // waives the merge gate only with a required check).
+            let Some(of) = super::transitions::row(*of) else {
+                return Err(internal(
+                    "The checklist events of a row the table does not hold.",
+                ));
+            };
+            record(
+                context,
+                row,
+                &merge::checklist_entries(of.records),
+                at,
+                sink,
+            )?;
         } else if let Record::ChainOneOf(rows) = entry {
             chain_checks(context, rows, at, sink)?;
         } else if *entry == Record::Chain(TransitionId::I39) && taken.id == TransitionId::I44 {
@@ -1112,6 +1132,9 @@ fn event_of(
         return Ok(drafts);
     }
     if let Some(drafts) = observation_event(context, row, kind, at)? {
+        return Ok(drafts);
+    }
+    if let Some(drafts) = merge::merge_event(context, row, kind, at, sink)? {
         return Ok(drafts);
     }
     if *kind == HoldRemoved::KIND || *kind == IssueUnblocked::KIND {
@@ -1787,8 +1810,18 @@ fn kind_mismatch(context: &Context<'_>) -> Error {
     error(Pointer::root(), kinds)
 }
 
-/// `gate_opened` of the question that the row `taken` asks (column To, `Effect::Question`).
+/// `gate_opened` of the merge gate that the row `taken` opens (I16, `Effect::MergeGateOpened`),
+/// or of the question that it asks (column To, `Effect::Question`).
 fn gate_opened(context: &Context<'_>, taken: &Transition) -> Result<GateOpened, Box<ErrorReport>> {
+    if effects_flat(taken.effects).contains(&Effect::MergeGateOpened) {
+        return Ok(GateOpened {
+            kind: GateKind::Merge,
+            subject: None,
+            question: None,
+            proposal: None,
+            configuration: None,
+        });
+    }
     let asked = effects_flat(taken.effects).into_iter().find_map(|e| {
         if let Effect::Question(asked) = e {
             Some(asked)

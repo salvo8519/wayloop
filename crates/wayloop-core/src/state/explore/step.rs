@@ -920,7 +920,15 @@ impl Run {
             }
             Effect::BaseMovedCleared => v.base_moved = false,
             Effect::AwaitedLaneCleared => v.awaited_lane = false,
-            Effect::ReviewItemsConfirmed(kind) => v.confirm_review_items(kind),
+            // One `command` item for each required check (R70), one `requirement` item.
+            Effect::ReviewItemsConfirmed(kind) => {
+                let count = if kind == EvidenceKind::Command {
+                    v.checks.len()
+                } else {
+                    1
+                };
+                v.confirm_review_items(kind, count);
+            }
             Effect::AttemptsReset => {
                 v.counters.attempts_at_limit = false;
                 self.recounted.push(effect);

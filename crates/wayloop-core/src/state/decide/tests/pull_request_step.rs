@@ -3,7 +3,7 @@
 //! clauses of `result_head_mismatch` for I44, of a result naming no head, and of the close of
 //! the dispatch at another recorded head), R35 (`checkout_released` with `awaiting_checks`), and
 //! the row of the checks that I44 chains at `verified_head` without `head_pending` (I12, I20; I16,
-//! I17 and I54 come with the third part).
+//! I17 and I54 in `merge_checks.rs`).
 
 use serde_json::json;
 use wayloop_schemas::IssueStep;
@@ -22,7 +22,7 @@ use super::steps::{invalid, result_of};
 use super::{ISSUE, Ledger, accepted, at, kinds, number, payload, selected};
 
 /// The result of the open dispatch of `pull_request` naming the head `c`.
-fn result_at(ledger: &Ledger, c: char) -> Input {
+pub(crate) fn result_at(ledger: &Ledger, c: char) -> Input {
     let body = Body::PullRequest(Box::new(
         serde_json::from_value(json!({"schema_version": 1, "number": 31, "head_sha": sha(c)}))
             .unwrap(),
@@ -184,35 +184,6 @@ fn r37_i44_a_mismatch_with_no_verified_head_is_an_incoherent_state() {
     assert_eq!(refusal["errors"][0]["code"], "internal_error");
     let message = refusal["errors"][0]["message"].as_str().unwrap();
     assert!(message.contains("incoherent"), "{message}");
-}
-
-#[test]
-fn ac1_i44_with_every_check_green_waits_for_the_merge_gate_rows() {
-    // I16 and I17, which green checks select at the close, come with the third part of T7a: the
-    // result is refused as an internal error naming the row, and nothing is recorded.
-    let mut ledger = pull_request_dispatched(&['1'], '1');
-    with_checks(
-        &mut ledger,
-        conclusions(&[
-            (
-                "docs",
-                wayloop_schemas::event::kinds::CheckConclusion::Success,
-            ),
-            (
-                "rust",
-                wayloop_schemas::event::kinds::CheckConclusion::Success,
-            ),
-        ]),
-    );
-    let decision = decide(&ledger.state, &result_at(&ledger, '1'), &at());
-    assert_eq!(decision.events, Vec::new());
-    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
-    assert_eq!(refusal["errors"][0]["code"], "internal_error");
-    let message = refusal["errors"][0]["message"].as_str().unwrap();
-    assert!(
-        message.contains("I16") || message.contains("I17"),
-        "{message}"
-    );
 }
 
 #[test]
