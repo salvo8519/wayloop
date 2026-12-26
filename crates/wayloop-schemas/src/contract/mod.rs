@@ -69,9 +69,11 @@ use crate::config::{
 use crate::event::{Actor, ActorKind, EventKind};
 use crate::input::{Commit, PullRequest};
 use crate::result::{CounterReviewResult, PullRequestResult, StepResult, VerifyResult};
+use crate::state::document::{Full, MergeGateKind, Projection, StateDocument};
 use crate::state::{
-    ActionKind, GateKind, GateState, HoldReason, Integrity, IssueState, Phase, ProjectStep,
-    QuestionCategory, ReconciliationCode, Resolution, RiskTier, Step, StopReason,
+    ActionKind, GateKind, GateState, HeldQuestion, HoldReason, Integrity, IssueState, ItemState,
+    Phase, ProjectStep, QuestionCategory, ReconciliationCode, Resolution, RiskTier, Step,
+    StopReason,
 };
 use crate::validate::{
     BaseStatus, DocumentEntry, DocumentSummary, EntryFormat, InputKind, Origin, ParseError, Policy,
@@ -307,6 +309,13 @@ macro_rules! registered {
     };
 }
 
+/// The projection `state.yaml`, a document as recorded (SPEC-0003 R25; #528).
+const PROJECTION_TYPE: Registered = registered!(as_recorded Projection as "Projection");
+
+/// The state in full, as a snapshot holds it, a document as recorded (SPEC-0003 R31; #528).
+const STATE_TYPE: Registered =
+    registered!(as_recorded StateDocument<Full> as "StateDocument<Full>");
+
 /// The result of `reanalysis`, `checklist`, `build` and `review`, one type for the four
 /// contracts, read with its rules (SPEC-0002 R92 to R95).
 const STEP_RESULT_TYPE: Registered = registered!(result StepResult);
@@ -359,9 +368,9 @@ pub use registry::{
     Area, BRIEF, BUILD_RESULT, CHANGE, CHECKLIST_RESULT, COMMANDS, COMMIT, CONFIG_PROJECT,
     CONFIG_SHOW, CONFIG_SHOW_ENTRY, CONFIG_USER, CONTRACTS, COUNCIL_REPORT, COUNTER_REVIEW_RESULT,
     Changed, CommandEntry, CommandStatus, Contract, ContractFile, EPIC, EXAMPLE_CASES, Embedded,
-    GATE, HANDOVER, INIT, INIT_ENTRY, MILESTONE, PULL_REQUEST, PULL_REQUEST_RESULT, Part,
-    REANALYSIS_RESULT, REVIEW_RESULT, SPECIFICATION, STEPS, STEPS_ENTRY, STORY, TASK, VALIDATE,
-    VALIDATE_ENTRY, VERIFY_RESULT, VERSION, VERSION_ENTRY, case_path,
+    GATE, HANDOVER, INIT, INIT_ENTRY, MILESTONE, PROJECTION, PULL_REQUEST, PULL_REQUEST_RESULT,
+    Part, REANALYSIS_RESULT, REVIEW_RESULT, SPECIFICATION, STATE, STEPS, STEPS_ENTRY, STORY, TASK,
+    VALIDATE, VALIDATE_ENTRY, VERIFY_RESULT, VERSION, VERSION_ENTRY, case_path,
 };
 
 /// `parts` joined in their order into one array of `N` elements, for the lists of the registry
@@ -453,7 +462,7 @@ const TYPES_BEFORE_EVENTS: [Registered; 47] = [
 ];
 
 /// The types of [`TYPES`] whose names sort after the headers of the events.
-const TYPES_AFTER_EVENTS: [Registered; 72] = [
+const TYPES_AFTER_EVENTS: [Registered; 77] = [
     registered!(ExtraSection),
     registered!(Flag),
     registered!(ForeignValue),
@@ -465,6 +474,7 @@ const TYPES_AFTER_EVENTS: [Registered; 72] = [
     registered!(Handover),
     registered!(HandoverInput),
     registered!(HandoverReport),
+    registered!(HeldQuestion),
     registered!(HoldReason),
     registered!(InitData),
     registered!(InitInput),
@@ -472,8 +482,10 @@ const TYPES_AFTER_EVENTS: [Registered; 72] = [
     registered!(Integrity),
     registered!(IssueState),
     registered!(IssueStep),
+    registered!(ItemState),
     registered!(Layers),
     registered!(LedgerFound),
+    registered!(MergeGateKind),
     registered!(Meta),
     registered!(Milestone),
     registered!(MinimumEngineVersion),
@@ -491,6 +503,7 @@ const TYPES_AFTER_EVENTS: [Registered; 72] = [
     registered!(PolicySection),
     registered!(ProjectSection),
     registered!(ProjectStep),
+    PROJECTION_TYPE,
     registered!(PullRequest),
     registered!(PullRequestResult),
     registered!(QuestionCategory),
@@ -509,6 +522,7 @@ const TYPES_AFTER_EVENTS: [Registered; 72] = [
     registered!(SpecReference),
     registered!(Specification),
     registered!(SpecificationStatus),
+    STATE_TYPE,
     registered!(Status),
     registered!(Step),
     STEP_RESULT_TYPE,

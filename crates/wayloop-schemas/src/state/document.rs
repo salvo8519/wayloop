@@ -1,0 +1,678 @@
+//! The contract of the state (SPEC-0002 section Machines and state; SPEC-0003 section Storage,
+//! R25, R31): the state of the engine written by value, one type generic over the members that
+//! grow with the ledger, from which two contracts are registered (#528, decided by the maintainer
+//! on 2026-12-26):
+//!
+//! - [`Projection`], the file `state.yaml`: `{revision, seq, state}`, the state with the sizes of
+//!   the growing members ([`Counted`]);
+//! - [`StateDocument<Full>`], the state as a snapshot will hold it: the growing members in full,
+//!   but the map of the events of the segment, which `snapshot_taken` empties ([`Full`]).
+//!
+//! Facts are written by value, never by an index of the core: a head as its commit, an agent as
+//! its identity `{executor, holder}`, a checklist item as its identifier `C<k>`. Lookups built
+//! from other members and facts of one result are left out, and the last event is the `seq` and
+//! `revision` of the document that holds the state. An optional member is left out, never
+//! `null` (ADR 0009 C2). A map keyed by an identifier is a [`KeyedMap`]; a set, or a map keyed by
+//! an issue number or by a pair, is a [`SortedSet`] of objects. Both contracts keep the depth of
+//! the state as recorded (ADR 0009, amendment of 2026-12-06): they are registered `as_recorded`.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::IssueStep;
+use crate::contract::rules;
+use crate::event::Seq;
+use crate::event::checklist::{AgentIdentity, ItemId, ItemTarget};
+use crate::event::kinds::CheckConclusion;
+use crate::event::machine::{BudgetScope, PlanItem, PolicyRules, Settings, Sprint};
+use crate::event::values::{Lens, SortKey, SortedSet};
+use crate::hash::{CommitSha, DispatchRef, GateRef, Revision, Sha256};
+use crate::state::{
+    GateKind, GateState, HeldQuestion, HoldReason, IssueState, ItemState, ReconciliationCode,
+    Resolution,
+};
+use crate::time::Timestamp;
+use crate::tokens::ProviderTokens;
+use crate::value::{
+    ActorId, ArtifactId, CoverageUnit, ExecutorName, ExternalId, HandoverId, IssueNumber,
+    ProjectPath, PullRequestNumber, SessionId, SpecId, ToolName, TrackerHandle,
+};
+
+/// A map keyed by an identifier, its keys checked by the schema of `K` (`propertyNames`) and
+/// its values by the schema of `V`; written as a JSON object. The description is that of the
+/// member that holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct KeyedMap<K: Ord, V>(pub BTreeMap<K, V>);
+
+impl<K: Ord, V> Default for KeyedMap<K, V> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+impl<K: Ord + JsonSchema, V: JsonSchema> JsonSchema for KeyedMap<K, V> {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        format!("KeyedMap_{}_{}", K::schema_name(), V::schema_name()).into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        schemars::json_schema!({
+            "type": "object",
+            "propertyNames": generator.subschema_for::<K>(),
+            "additionalProperties": generator.subschema_for::<V>(),
+        })
+    }
+}
+
+/// The conclusions of the checks at one head, by check name.
+pub type Checks = KeyedMap<ToolName, CheckConclusion>;
+
+/// The members of the state that grow with the ledger, in full: the form of a snapshot, which
+/// leaves out the map of the events of the segment, emptied by `snapshot_taken`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Full {
+    /// The events each command caused, one entry per pair of its `input_hash` and its session
+    /// (SPEC-0003 R52). It grows with every command of the ledger.
+    pub input_hashes: SortedSet<InputHash>,
+    /// The recorded `external_id` values. It grows with every observation of the ledger
+    /// (SPEC-0002, counter-review item 63).
+    pub external_ids: SortedSet<ExternalId>,
+}
+
+/// The sizes of the members of the state that grow with the ledger: the form of the projection
+/// (SPEC-0003 Q16, extended on 2026-12-26).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Counted {
+    /// The number of entries of `input_hashes`, one per pair of an `input_hash` and a session.
+    pub input_hashes_count: u64,
+    /// The number of recorded `external_id` values.
+    pub external_ids_count: u64,
+    /// The number of events of the current segment, whose hashes the state keeps for the
+    /// revisions of commands (SPEC-0002, Revisions).
+    pub segment_count: u64,
+}
+
+/// The state of the engine by value, with the members that grow with the ledger in the form
+/// `G`: [`Full`] or [`Counted`] (SPEC-0002 section Machines and state).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StateDocument<G> {
+    /// The members that grow with the ledger, in full or as their sizes.
+    #[serde(flatten)]
+    pub growing: G,
+    /// The recorded approvers, limits and budgets of the latest `limits_set`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Settings>,
+    /// The recorded policy of the latest `policy_set`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy: Option<PolicyDocument>,
+    /// The plan as last observed.
+    pub plan: PlanDocument,
+    /// The sessions, by identifier. It grows with every session.
+    pub sessions: KeyedMap<SessionId, SessionDocument>,
+    /// The gates, by the hash of their `gate_opened`. It grows with every gate.
+    pub gates: KeyedMap<GateRef, GateDocument>,
+    /// The issues of the plan, by number. It grows with the plan.
+    pub issues: SortedSet<IssueDocument>,
+    /// The budget scopes exhausted.
+    pub exhausted: SortedSet<BudgetScope>,
+    /// The provider tokens recorded with no budget scope; 0 when none is unassigned.
+    pub unassigned_provider_tokens: ProviderTokens,
+    /// The `seq` of the last event whose header names each issue (SPEC-0002, Revisions). It
+    /// grows with every issue an event names.
+    pub issue_touched: SortedSet<IssueTouched>,
+    /// The `seq` of the last event that touched the project (SPEC-0002, Revisions).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_touched: Option<Seq>,
+    /// The `seq` of the last `checkout_acquired`, `checkout_released` or `session_ended` of
+    /// each session (SPEC-0002, Revisions). It grows with every session.
+    pub session_touched: KeyedMap<SessionId, Seq>,
+}
+
+/// The projection `state.yaml` (SPEC-0003 R25): the revision and the `seq` of the last event
+/// folded, and the state with the sizes of the members that grow with the ledger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Projection {
+    /// The hash of the last event folded.
+    pub revision: Revision,
+    /// The `seq` of the last event folded.
+    pub seq: Seq,
+    /// The state after that event.
+    pub state: StateDocument<Counted>,
+}
+
+/// The events one command caused (SPEC-0003 R52).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct InputHash {
+    /// The `input_hash` of the command.
+    pub input_hash: Sha256,
+    /// The session of its events; absent for a command without a session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+    /// The `seq` of the first event it caused.
+    pub first: Seq,
+    /// The `seq` of the last event it caused.
+    pub last: Seq,
+}
+
+/// Ordered by `input_hash`, then by session, a command without a session first.
+impl SortKey for InputHash {
+    type Key<'a> = (&'a str, Option<&'a str>);
+
+    fn sort_key(&self) -> Self::Key<'_> {
+        (
+            self.input_hash.as_str(),
+            self.session.as_ref().map(SessionId::as_str),
+        )
+    }
+}
+
+/// Recorded `external_id` values are ordered by their text.
+impl SortKey for ExternalId {
+    type Key<'a> = &'a str;
+
+    fn sort_key(&self) -> &str {
+        self.as_str()
+    }
+}
+
+/// Budget scopes are ordered by kind, then by identifier.
+impl SortKey for BudgetScope {
+    type Key<'a> = (&'a str, &'a str);
+
+    fn sort_key(&self) -> Self::Key<'_> {
+        (self.kind.id(), self.id.as_str())
+    }
+}
+
+/// Agents are ordered by executor, then by holder.
+impl SortKey for AgentIdentity {
+    type Key<'a> = (&'a str, &'a str);
+
+    fn sort_key(&self) -> Self::Key<'_> {
+        (self.executor.as_str(), self.holder.as_str())
+    }
+}
+
+/// The recorded policy (`policy_set`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PolicyDocument {
+    /// The SHA-256 of the canonical policy.
+    pub revision: Sha256,
+    /// Its rules.
+    pub rules: PolicyRules,
+    /// The tracker handle of its approver.
+    pub approved_by: TrackerHandle,
+}
+
+/// The plan as last observed (`plan_observed`, `coverage_planned`). The task of each issue is
+/// read from `items`, the items of kind `task` that name it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PlanDocument {
+    /// The items, by identifier, each the latest observed.
+    pub items: KeyedMap<ArtifactId, PlanItem>,
+    /// The active sprint, when one is observed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sprint: Option<Sprint>,
+    /// The coverage units planned for each specification (`coverage_planned`).
+    pub units: KeyedMap<SpecId, SortedSet<CoverageUnit>>,
+}
+
+/// A session (SPEC-0002, Sessions).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionDocument {
+    /// Its holder.
+    pub holder: ActorId,
+    /// Its executor.
+    pub executor: ExecutorName,
+    /// Whether it is open: started and not ended.
+    pub open: bool,
+    /// The time of the latest event that extends its lease: its start or a renewal.
+    pub lease_from: Timestamp,
+}
+
+/// A gate opened by `gate_opened` (SPEC-0002, Gates and approval states).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = gate_rules)]
+pub struct GateDocument {
+    /// Its kind.
+    pub kind: GateKind,
+    /// The issue the header of its event names; absent when it names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue: Option<IssueNumber>,
+    /// The question it holds an issue with, for a gate of kind `question`; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_question: Option<HeldQuestion>,
+    /// Its state.
+    pub gate_state: GateState,
+    /// The resolution its `gate_resolved` records; given exactly when `gate_state` is
+    /// `resolved`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<Resolution>,
+    /// The lane and the paths of a question `lane_overlap` (R85); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlap: Option<OverlapDocument>,
+}
+
+/// The rule of a gate that its schema states: a resolved gate gives its resolution.
+fn gate_rules(schema: &mut Schema) {
+    rules::require_if_equals(
+        schema,
+        "gate_state",
+        GateState::Resolved.id(),
+        &["resolution"],
+    );
+}
+
+/// The lane and the overlapping paths that a question `lane_overlap` names (R85).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OverlapDocument {
+    /// The lane whose active work the changed paths overlap.
+    pub lane: ToolName,
+    /// The overlapping paths, in the order of the question.
+    pub paths: Vec<ProjectPath>,
+}
+
+/// The `seq` of the last event whose header names an issue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IssueTouched {
+    /// The issue.
+    pub issue: IssueNumber,
+    /// The `seq` of the last event that names it.
+    pub seq: Seq,
+}
+
+/// Ordered by issue number.
+impl SortKey for IssueTouched {
+    type Key<'a> = <IssueNumber as SortKey>::Key<'a>;
+
+    fn sort_key(&self) -> Self::Key<'_> {
+        self.issue.sort_key()
+    }
+}
+
+/// The state of one issue (SPEC-0002, Machines and state, the fields of an issue).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the fields of the specification, each one fact of the issue"
+)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IssueDocument {
+    /// The number of the issue.
+    pub number: IssueNumber,
+    /// `issue_state`.
+    pub issue_state: IssueState,
+    /// The checkout, while the issue is checked out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<CheckoutDocument>,
+    /// The open dispatch, at most one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dispatch: Option<DispatchDocument>,
+    /// `holds`.
+    pub holds: SortedSet<HoldDocument>,
+    /// The code of the latest `reconciliation_required` of the issue, which its next
+    /// `issue_blocked` of that reason holds; absent when none is pending.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reconciliation_code: Option<ReconciliationCode>,
+    /// `turns`.
+    pub turns: u64,
+    /// `attempt`, from 1.
+    pub attempt: u64,
+    /// `failures`: for each check name, the consecutive attempts on which it failed.
+    pub failures: KeyedMap<ToolName, u64>,
+    /// `retries`.
+    pub retries: u64,
+    /// `panel_repeated`.
+    pub panel_repeated: bool,
+    /// `verifiers`: the agents of the lenses dispatched in the current review step, and those
+    /// of `build` and `counter_review`.
+    pub verifiers: SortedSet<AgentIdentity>,
+    /// The lenses of the current review step whose result completed (R8, R11, R49).
+    pub lenses_completed: u64,
+    /// The dispatches of `review` of the current pass, which the verification reserve bounds.
+    pub review_dispatches: u64,
+    /// The agents that ran a dispatch of each executor step of the issue, in every pass (R49,
+    /// R81), by step. It grows with the steps run.
+    pub ran: SortedSet<RanStep>,
+    /// `pull_request`, with `checks` at its recorded head.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<PullRequestDocument>,
+    /// `closed_pull_request`: the pull request that I25 cleared, kept so that I26 restores it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed_pull_request: Option<PullRequestDocument>,
+    /// `pending_checks`: the conclusions of check runs at heads not yet recorded, by commit.
+    pub pending_checks: KeyedMap<CommitSha, Checks>,
+    /// `changed_paths`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed_paths: Option<ChangedPathsDocument>,
+    /// `verified_head`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verified_head: Option<CommitSha>,
+    /// `pull_request_step_completed`.
+    pub pull_request_step_completed: bool,
+    /// `pull_request_pass_completed`.
+    pub pull_request_pass_completed: bool,
+    /// `checklist`: the items in the order of their identifiers, `C1` first.
+    pub checklist: Vec<ChecklistItemDocument>,
+    /// `cancelled_dispatches`, each with its session (R75). It grows with every cancellation.
+    pub cancelled_dispatches: SortedSet<CancelledDispatch>,
+    /// `lane_yielded` (R89).
+    pub lane_yielded: bool,
+    /// `accepted_overlaps`: the pairs of a lane and a path accepted by the answer `proceed`.
+    pub accepted_overlaps: SortedSet<AcceptedOverlap>,
+    /// `awaited_lane`: the lane of a question `lane_overlap` answered `wait`, until the next
+    /// checkout of the issue (R85).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub awaited_lane: Option<ToolName>,
+    /// `base_moved` (R91).
+    pub base_moved: bool,
+    /// `checks_wait` (R38).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks_wait: Option<ChecksWaitDocument>,
+    /// `agent_questions` (R83).
+    pub agent_questions: u64,
+    /// `no_unit_acknowledged` (R49).
+    pub no_unit_acknowledged: bool,
+    /// The merge gate of the issue; absent when none is opened or waived.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_gate: Option<MergeGateDocument>,
+    /// The provider tokens of the executor calls of the issue (R74).
+    pub provider_tokens: ProviderTokens,
+    /// The branch and the worktree derived at the first claim, which later claims reuse (R20).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub names: Option<NamesDocument>,
+    /// The latest hand-over recorded for the issue, which its next claim names (I2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_handover: Option<HandoverId>,
+}
+
+/// Ordered by issue number.
+impl SortKey for IssueDocument {
+    type Key<'a> = <IssueNumber as SortKey>::Key<'a>;
+
+    fn sort_key(&self) -> Self::Key<'_> {
+        self.number.sort_key()
+    }
+}
+
+/// The agents that ran a dispatch of one executor step of an issue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RanStep {
+    /// The step.
+    pub step: IssueStep,
+    /// The agents, each once.
+    pub agents: SortedSet<AgentIdentity>,
+}
+
+/// Ordered by the spelling of the step: a key of a map cannot be an enum in the subset of the
+/// contracts, so the steps are a list keyed by step.
+impl SortKey for RanStep {
+    type Key<'a> = &'a str;
+
+    fn sort_key(&self) -> &str {
+        self.step.id()
+    }
+}
+
+/// The checkout of an issue (`checkout_acquired`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CheckoutDocument {
+    /// The holder of its session.
+    pub holder: ActorId,
+    /// Its session; absent for a checkout of no session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+    /// The executor of its session.
+    pub executor: ExecutorName,
+    /// Its branch.
+    pub branch: ToolName,
+    /// Its worktree.
+    pub worktree: ToolName,
+}
+
+/// The open dispatch of an issue: its `step_started` event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DispatchDocument {
+    /// The hash of its `step_started` event.
+    pub at: DispatchRef,
+    /// Its step.
+    pub step: IssueStep,
+    /// Its lens, for `review`; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lens: Option<Lens>,
+    /// Its session; absent for a dispatch of no session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+    /// Its agent, which the checklist events of its result name as `by` (R92); absent when it
+    /// has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentIdentity>,
+    /// The items due: for `review`, those to confirm (R70); for `verify`, those its result
+    /// reports (R96); absent for another step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items_due: Option<SortedSet<ItemId>>,
+    /// For `verify`, the checks of `verify_checks` when the dispatch started (R96); absent
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks: Option<SortedSet<ToolName>>,
+}
+
+/// A hold of an issue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HoldDocument {
+    /// Its reason.
+    pub reason: HoldReason,
+    /// The gate of a hold `question`; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<GateRef>,
+    /// The code of a hold `reconciliation_required`; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<ReconciliationCode>,
+}
+
+/// Ordered by the spelling of the reason, then by gate, a hold without a gate first.
+impl SortKey for HoldDocument {
+    type Key<'a> = (&'a str, Option<&'a str>);
+
+    fn sort_key(&self) -> Self::Key<'_> {
+        (self.reason.id(), self.gate.as_ref().map(GateRef::as_str))
+    }
+}
+
+/// A pull request of an issue: open in `pull_request`, cleared by I25 in
+/// `closed_pull_request` (final check 5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PullRequestDocument {
+    /// Its number on the tracker.
+    pub number: PullRequestNumber,
+    /// The recorded head.
+    pub head_sha: CommitSha,
+    /// Every head a row recorded as the recorded head, in order, a head recorded again appended
+    /// again; the last is `head_sha`. It grows with every push.
+    pub heads: Vec<CommitSha>,
+    /// `head_pending`.
+    pub head_pending: bool,
+    /// The conclusions of the checks at the recorded head.
+    pub checks: Checks,
+    /// For each head of `heads` other than the recorded head, the conclusions `checks` held
+    /// when it was last the recorded head, with the runs at it since. It grows with the heads.
+    pub seen_checks: KeyedMap<CommitSha, Checks>,
+}
+
+/// The changed paths of the latest `branch_changes_observed` of the branch of an issue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChangedPathsDocument {
+    /// The head they were observed at.
+    pub head_sha: CommitSha,
+    /// The paths, every part so far.
+    pub paths: SortedSet<ProjectPath>,
+}
+
+/// An item of the checklist of an issue (SPEC-0002, Checklists).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChecklistItemDocument {
+    /// Its identifier, `C<k>` at the position `k` of the checklist.
+    pub id: ItemId,
+    /// What it is about: its phase, its kind and its target, as its event defined it.
+    pub target: ItemTarget,
+    /// Its state.
+    pub state: ItemState,
+    /// The agent that checked it, while it is checked or confirmed; absent for an item that
+    /// the engine checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked_by: Option<AgentIdentity>,
+    /// The step whose result last checked it; absent for an item never checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<IssueStep>,
+}
+
+/// A dispatch cancelled by `cancel` (R75).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CancelledDispatch {
+    /// The dispatch.
+    pub dispatch: DispatchRef,
+    /// Its session; absent for a dispatch of no session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+}
+
+/// Ordered by dispatch.
+impl SortKey for CancelledDispatch {
+    type Key<'a> = &'a str;
+
+    fn sort_key(&self) -> &str {
+        self.dispatch.as_str()
+    }
+}
+
+/// A pair of a lane and a path accepted by the answer `proceed` (R85).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AcceptedOverlap {
+    /// The lane.
+    pub lane: ToolName,
+    /// The path.
+    pub path: ProjectPath,
+}
+
+/// Ordered by lane, then by path.
+impl SortKey for AcceptedOverlap {
+    type Key<'a> = (&'a str, &'a str);
+
+    fn sort_key(&self) -> Self::Key<'_> {
+        (self.lane.as_str(), self.path.as_str())
+    }
+}
+
+/// The wait for the required checks of R38.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChecksWaitDocument {
+    /// When the wait started.
+    pub since: Timestamp,
+    /// The deadlines raised.
+    pub deadlines: Deadlines,
+}
+
+/// The deadlines of a wait for checks raised so far, from 0 to [`Deadlines::MAX`] (R38).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Deadlines(u8);
+
+impl Deadlines {
+    /// The most deadlines a wait raises.
+    pub const MAX: u8 = 2;
+
+    /// `count` deadlines; `None` above [`Deadlines::MAX`].
+    #[must_use]
+    pub const fn new(count: u8) -> Option<Self> {
+        if count <= Self::MAX {
+            Some(Self(count))
+        } else {
+            None
+        }
+    }
+
+    /// The count.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl Serialize for Deadlines {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Deadlines {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let count = u8::deserialize(deserializer)?;
+        Self::new(count).ok_or_else(|| {
+            serde::de::Error::custom("the deadlines of a wait for checks are at most 2")
+        })
+    }
+}
+
+impl JsonSchema for Deadlines {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "Deadlines".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        schemars::json_schema!({
+            "type": "integer",
+            "minimum": 0,
+            "maximum": Self::MAX,
+        })
+    }
+}
+
+crate::contract_enum! {
+    /// How the merge gate of an issue stands, when one exists. It serialises as its
+    /// identifier.
+    pub enum MergeGateKind {
+        /// A merge gate was opened by `gate_opened`; whether it is pending or approved is the
+        /// `gate_state` of that gate.
+        Opened = "opened",
+        /// The merge gate was waived under the policy (I17); no `gate_opened` exists.
+        Waived = "waived",
+    }
+}
+
+/// The merge gate of an issue, which the merge of I18 reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = merge_gate_rules)]
+pub struct MergeGateDocument {
+    /// Opened or waived.
+    pub kind: MergeGateKind,
+    /// The gate, by the hash of its `gate_opened`; given exactly for `opened`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<GateRef>,
+}
+
+/// The rule of a merge gate that its schema states: an opened gate names its gate.
+fn merge_gate_rules(schema: &mut Schema) {
+    rules::require_if_equals(schema, "kind", MergeGateKind::Opened.id(), &["gate"]);
+}
+
+/// The names of the checkout of an issue, derived at its first claim.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NamesDocument {
+    /// The branch.
+    pub branch: ToolName,
+    /// The worktree.
+    pub worktree: ToolName,
+}
+
+#[cfg(test)]
+mod tests;

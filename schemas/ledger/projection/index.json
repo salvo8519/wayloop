@@ -1,0 +1,11 @@
+{
+  "current": "1",
+  "format": 1,
+  "versions": {
+    "1": {
+      "file": "ledger/projection/v1.json",
+      "introduced_in": "unreleased",
+      "sha256": "fad55090fd029e619368c34e06ef855ed4a0b5be9b19fd0409139384dde4b064"
+    }
+  }
+}

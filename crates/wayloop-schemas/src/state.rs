@@ -13,6 +13,8 @@
 
 use crate::IssueStep;
 
+pub mod document;
+
 /// The rest of a closed enum built from other enums, from its `ALL`, `id()` and `meaning()`
 /// written by hand and the doc macro `$doc` of its schema: `IDS`, the spellings in the order of
 /// `ALL`; what every closed enum has ([`__ident_common!`](crate::__ident_common!)); and, as for a

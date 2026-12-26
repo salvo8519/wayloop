@@ -18,6 +18,7 @@ use super::{
 };
 use super::{COUNTER_REVIEW_RESULT_TYPE, STEP_RESULT_TYPE, VERIFY_RESULT_TYPE};
 use super::{Direction, ENVELOPE, Registered, VALIDATE_OUTPUT, joined, reread, schema_for};
+use super::{PROJECTION_TYPE, STATE_TYPE};
 use crate::ENVELOPE_VERSION;
 use crate::artifact::{
     ArtifactKind, Brief, Change, CouncilReport, Epic, Gate, Handover, HandoverInput, Milestone,
@@ -316,6 +317,33 @@ pub const VERSION: Contract = command!("version", NonZeroU32::MIN, EmptyInput, V
 /// envelope with the steps of the issue cycle.
 pub const STEPS: Contract = command!("steps", NonZeroU32::MIN, EmptyInput, STEPS_OUTPUT);
 
+/// The contract of a document of the ledger written by the engine and read back as recorded:
+/// `$registered` at version 1 in the area `ledger`, named `$name` (SPEC-0003, Contracts of the
+/// ledger). Its depth is that of the state as recorded (ADR 0009, amendment of 2026-12-06).
+macro_rules! recorded {
+    ($name:literal, $registered:expr) => {
+        Contract {
+            area: Area::Ledger,
+            name: $name,
+            version: NonZeroU32::MIN,
+            files: &[ContractFile {
+                part: Part::Schema,
+                direction: Direction::Input,
+                registered: $registered,
+            }],
+        }
+    };
+}
+
+/// The projection `state.yaml`: the revision, the `seq` and the state with the sizes of the
+/// members that grow with the ledger (SPEC-0003 R25, section Storage; #528, decided by the
+/// maintainer on 2026-12-26).
+pub const PROJECTION: Contract = recorded!("projection", PROJECTION_TYPE);
+
+/// The state with the members that grow with the ledger in full, as a snapshot holds it
+/// (SPEC-0003 R31, section Storage; #528, decided by the maintainer on 2026-12-26).
+pub const STATE: Contract = recorded!("state", STATE_TYPE);
+
 /// The project file `wayloop.toml` (SPEC-0004, section Configuration; R34): every section and
 /// the root key `approvers`. It follows rule (B) of ADR 0030, as the area `inputs`.
 pub const CONFIG_PROJECT: Contract = Contract {
@@ -400,9 +428,11 @@ const fn contracts_of<const N: usize>(entries: &[CommandEntry], fill: Contract) 
 const CONFIGURATION: [Contract; 2] = [CONFIG_PROJECT, CONFIG_USER];
 
 /// The contracts of [`CONTRACTS`] whose folders sort after `events/`.
-const AFTER_EVENTS: [Contract; 9] = [
+const AFTER_EVENTS: [Contract; 11] = [
     COMMIT,
     PULL_REQUEST,
+    PROJECTION,
+    STATE,
     BUILD_RESULT,
     CHECKLIST_RESULT,
     COUNTER_REVIEW_RESULT,
