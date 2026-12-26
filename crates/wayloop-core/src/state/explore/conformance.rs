@@ -561,7 +561,10 @@ fn realise_verification(
         .items()
         .iter()
         .map(|id| {
-            let kind = issue.items.get(super::super::report::position(*id))?.kind;
+            let kind = issue
+                .items
+                .get(wayloop_schemas::state::document::item_index(*id))?
+                .kind;
             Some(if kind == EvidenceKind::File {
                 json!({"item": id.to_string(), "kind": "file", "present": true})
             } else {

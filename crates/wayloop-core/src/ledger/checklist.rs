@@ -9,6 +9,7 @@ use wayloop_schemas::event::checklist::{
     ItemId,
 };
 use wayloop_schemas::event::rule;
+use wayloop_schemas::state::document::{item_at, item_index};
 use wayloop_schemas::state::{CyclePhase, EvidenceKind};
 
 /// The state of one item in the fold of a checklist.
@@ -52,14 +53,12 @@ impl Checklist {
 
     /// The identifier `offset` places after the next free one, when it exists.
     fn id_after(&self, offset: usize) -> Option<ItemId> {
-        let number = self.items.len().checked_add(offset)?.checked_add(1)?;
-        ItemId::from_number(u32::try_from(number).ok()?)
+        item_at(self.items.len().checked_add(offset)?)
     }
 
     /// The state of the item `id`, when it is defined.
     fn item(&mut self, id: ItemId) -> Option<&mut ItemState> {
-        let index = usize::try_from(id.number().get() - 1).ok()?;
-        self.items.get_mut(index)
+        self.items.get_mut(item_index(id))
     }
 
     /// The state of the item `id` when it is defined and not dropped.

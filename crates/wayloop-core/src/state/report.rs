@@ -22,6 +22,7 @@ use wayloop_schemas::event::checklist::{
 use wayloop_schemas::event::kinds::RulingRecorded;
 use wayloop_schemas::event::values::{ItemCount, Questions};
 use wayloop_schemas::event::{EventKind, Payload};
+use wayloop_schemas::state::document::{item_at, item_index};
 use wayloop_schemas::state::{CyclePhase, EvidenceKind};
 use wayloop_schemas::{
     CHECKLIST_CONFIRMATION_MISSING, CHECKLIST_ITEM_INVALID, CHECKLIST_ITEMS_UNCHECKED,
@@ -127,7 +128,7 @@ impl<'s> Reading<'s> {
     /// than that of the kind of its item (section Checklists); none when it fits, or when the
     /// issue does not define the item, which [`answer_admitted`] refuses.
     fn mark_form_defect(&self, mark: &ItemMark) -> Option<EvidenceForm> {
-        let kind = self.kind_at(position(mark.item))?;
+        let kind = self.kind_at(item_index(mark.item))?;
         mark.evidence
             .as_ref()
             .filter(|e| !e.fits(kind))
@@ -144,21 +145,11 @@ fn declared_form_defect(item: &DeclaredItem) -> Option<EvidenceForm> {
         .map(|_| EvidenceForm::of(item.target.kind))
 }
 
-/// The position of the item `id` in the checklist: `C<k>` at `k - 1`.
-pub(crate) fn position(id: ItemId) -> usize {
-    usize::try_from(id.number().get())
-        .unwrap_or(usize::MAX)
-        .saturating_sub(1)
-}
-
 /// The identifier of the item at the position `at`. A position beyond the identifiers that
 /// `C<k>` can write is a defect of the engine, since the items of an issue are bounded
 /// (`ISSUE_ITEMS_MAX`, R92): an internal error, never an item left out in silence.
 pub(crate) fn id_of(at: usize) -> Result<ItemId, Box<ErrorReport>> {
-    u32::try_from(at.saturating_add(1))
-        .ok()
-        .and_then(ItemId::from_number)
-        .ok_or_else(|| internal("An item of the checklist is beyond the identifiers C<k>."))
+    item_at(at).ok_or_else(|| internal("An item of the checklist is beyond the identifiers C<k>."))
 }
 
 /// The answer that a mark gives.
@@ -199,7 +190,7 @@ fn checklist_part(reading: &Reading<'_>, reported: &Reported) -> ChecklistPart {
         .marks
         .items()
         .iter()
-        .map(|m| (position(m.item), answer_of(m.mark)))
+        .map(|m| (item_index(m.item), answer_of(m.mark)))
         .collect();
     let forms = report
         .declared
@@ -566,7 +557,7 @@ fn mark_errors(
     let (step, issue) = (reading.step, reading.issue);
     for (i, mark) in reported.report.marks.items().iter().enumerate() {
         let here = at("marks").join_index(i);
-        let at_item = position(mark.item);
+        let at_item = item_index(mark.item);
         let answer = answer_of(mark.mark);
         let refused = answer == Answer::Refute
             && !refutation_admitted(issue.items.get(at_item), input.agent, Some(step));

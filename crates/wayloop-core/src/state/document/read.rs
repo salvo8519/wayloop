@@ -292,7 +292,10 @@ fn pull_request_of(document: &PullRequestDocument, heads: &Issue) -> Result<Pull
 
 /// The open dispatch, and for `review` the positions of its items due; the shared predicates
 /// have checked its lists and that each item due is an item of the checklist.
-fn dispatch_of(document: &DispatchDocument, items: usize) -> (Dispatch, BTreeSet<usize>) {
+fn dispatch_of(
+    document: &DispatchDocument,
+    items: usize,
+) -> Result<(Dispatch, BTreeSet<usize>), Fault> {
     let DispatchDocument {
         at,
         step,
@@ -313,8 +316,11 @@ fn dispatch_of(document: &DispatchDocument, items: usize) -> (Dispatch, BTreeSet
         items_due
             .iter()
             .flat_map(SortedSet::items)
-            .filter_map(|id| item_position(*id, items))
-            .collect()
+            .map(|id| {
+                item_position(*id, items)
+                    .ok_or_else(|| internal("An item due names no item of the checklist."))
+            })
+            .collect::<Result<_, _>>()?
     } else {
         BTreeSet::new()
     };
@@ -326,7 +332,7 @@ fn dispatch_of(document: &DispatchDocument, items: usize) -> (Dispatch, BTreeSet
         agent: agent.clone(),
         verify,
     };
-    (dispatch, due)
+    Ok((dispatch, due))
 }
 
 /// The stage of `state` with its checkout and its dispatch, which the shared predicates allow
@@ -430,7 +436,7 @@ fn issue_of(
     }
     let (dispatch, items_due) = match dispatch {
         Some(d) => {
-            let (dispatch, due) = dispatch_of(d, checklist.len());
+            let (dispatch, due) = dispatch_of(d, checklist.len())?;
             (Some(dispatch), due)
         }
         None => (None, BTreeSet::new()),

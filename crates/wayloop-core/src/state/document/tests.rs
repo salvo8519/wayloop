@@ -209,3 +209,29 @@ fn a_merge_gate_is_opened_with_its_gate_or_waived_without_one() {
         .unwrap();
     assert_eq!((waived.kind, waived.gate), (MergeGateKind::Waived, None));
 }
+
+#[test]
+fn a_gate_standing_is_read_back_from_its_contract_pair_and_a_broken_pair_from_none() {
+    // #528, review of pull request 541: `from_contract` is the inverse of `gate_state` and
+    // `resolution` for every standing, and refuses the three pairs the contract forbids.
+    let standings = [
+        GateStanding::Pending,
+        GateStanding::Resolved(Resolution::Approved),
+        GateStanding::Resolved(Resolution::Rejected),
+        GateStanding::Resolved(Resolution::Answered),
+        GateStanding::Withdrawn,
+    ];
+    for standing in standings {
+        assert_eq!(
+            GateStanding::from_contract(standing.gate_state(), standing.resolution()),
+            Some(standing)
+        );
+    }
+    for (state, resolution) in [
+        (GateState::Pending, Some(Resolution::Approved)),
+        (GateState::Withdrawn, Some(Resolution::Rejected)),
+        (GateState::Resolved, None),
+    ] {
+        assert_eq!(GateStanding::from_contract(state, resolution), None);
+    }
+}

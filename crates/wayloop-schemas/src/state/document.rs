@@ -464,13 +464,14 @@ pub struct DispatchDocument {
     /// has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentIdentity>,
-    /// The items due: for `review`, those to confirm (R70); for `verify`, those its result
-    /// reports (R96); sorted by the number of their identifier, `C2` before `C10`, each once;
-    /// absent for another step.
+    /// The items due: for `review`, those to confirm (R70), always given, empty when none is
+    /// due; for `verify`, those its result reports (R96), given exactly with `checks`; absent for
+    /// another step. Sorted by the number of their identifier, `C2` before `C10`, each once, and
+    /// each an item of the checklist of the issue.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items_due: Option<SortedSet<ItemId>>,
-    /// For `verify`, the checks of `verify_checks` when the dispatch started (R96), sorted by
-    /// code point, each once; absent otherwise.
+    /// For `verify`, the checks of `verify_checks` when the dispatch started (R96), given exactly
+    /// with `items_due`, sorted by code point, each once; absent for another step.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checks: Option<SortedSet<ToolName>>,
 }
@@ -698,9 +699,22 @@ pub struct NamesDocument {
     pub worktree: ToolName,
 }
 
+// Every number of an item identifier, a `u32`, is a position of a `usize`: the engine builds
+// only for targets whose `usize` has at least 32 bits, so [`item_index`] never truncates.
+const _: () = assert!(usize::BITS >= u32::BITS, "a usize holds every u32");
+
+/// The position, from 0, of the item `id` in a checklist, `C<k>` at `k - 1`, whether or not
+/// the checklist holds it. The one conversion of an identifier to a position, of which
+/// [`item_position`] is the bounded form and [`item_at`] the inverse.
+#[must_use]
+pub const fn item_index(id: ItemId) -> usize {
+    // From 1, so the subtraction never wraps; a `u32` fits a `usize` (asserted above).
+    (id.number().get() - 1) as usize
+}
+
 /// The identifier `C<k>` of the item at the position `k - 1` of a checklist; none beyond the
-/// numbers an identifier holds. The numbering of the checklist, of which [`item_position`] is
-/// the inverse.
+/// numbers an identifier holds. The numbering of the checklist, of which [`item_index`] is the
+/// inverse.
 #[must_use]
 pub fn item_at(position: usize) -> Option<ItemId> {
     u32::try_from(position)
@@ -713,10 +727,7 @@ pub fn item_at(position: usize) -> Option<ItemId> {
 /// none for an item the checklist does not hold. The inverse of the numbering of the checklist.
 #[must_use]
 pub fn item_position(id: ItemId, items: usize) -> Option<usize> {
-    usize::try_from(id.number().get())
-        .ok()
-        .and_then(|k| k.checked_sub(1))
-        .filter(|position| *position < items)
+    Some(item_index(id)).filter(|position| *position < items)
 }
 
 /// A rule of the contract of the state that its schema cannot state, broken by a document: the
@@ -794,11 +805,8 @@ impl DispatchDocument {
         if self.checks.is_some() && self.step != IssueStep::Verify {
             return Err("a dispatch gives checks only for verify");
         }
-        let due = self.items_due.iter().flat_map(SortedSet::items);
-        if due
-            .into_iter()
-            .all(|id| item_position(*id, items).is_some())
-        {
+        let mut due = self.items_due.iter().flat_map(SortedSet::items);
+        if due.all(|id| item_position(*id, items).is_some()) {
             Ok(())
         } else {
             Err("an item due names an item of the checklist")
@@ -819,8 +827,8 @@ impl IssueDocument {
         let numbered = self
             .checklist
             .iter()
-            .zip(1_u32..)
-            .all(|(item, k)| ItemId::from_number(k) == Some(item.id));
+            .enumerate()
+            .all(|(position, item)| item_at(position) == Some(item.id));
         if !numbered {
             return Err("the item at the position k of a checklist is C<k>");
         }

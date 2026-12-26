@@ -315,7 +315,7 @@
           "type": "string"
         },
         "checks": {
-          "description": "For `verify`, the checks of `verify_checks` when the dispatch started (R96), sorted by code point, each once; absent otherwise.",
+          "description": "For `verify`, the checks of `verify_checks` when the dispatch started (R96), given exactly with `items_due`, sorted by code point, each once; absent for another step.",
           "items": {
             "description": "A name or identifier given by a tool such as the tracker or git, for example a label or a branch, spelt as the tool spells it; not prose and in no language, of at least one character.",
             "minLength": 1,
@@ -324,7 +324,7 @@
           "type": "array"
         },
         "items_due": {
-          "description": "The items due: for `review`, those to confirm (R70); for `verify`, those its result reports (R96); sorted by the number of their identifier, `C2` before `C10`, each once; absent for another step.",
+          "description": "The items due: for `review`, those to confirm (R70), always given, empty when none is due; for `verify`, those its result reports (R96), given exactly with `checks`; absent for another step. Sorted by the number of their identifier, `C2` before `C10`, each once, and each an item of the checklist of the issue.",
           "items": {
             "description": "The identifier of an item of the checklist of an issue, `C` and a number from 1 to 4294967295 without a leading zero, for example `C3`, assigned by the engine in the order the items are declared (SPEC-0002 Q39).",
             "format": "item-id",
