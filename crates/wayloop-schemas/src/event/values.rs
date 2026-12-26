@@ -15,7 +15,8 @@ use crate::Reason;
 use crate::hash::Sha256;
 use crate::state::{QuestionCategory, RiskTier};
 use crate::value::{
-    CommonDirPath, CoverageUnit, ExternalId, IssueNumber, PathPrefix, ProjectPath, ToolName,
+    CommonDirPath, CoverageUnit, ExternalId, IssueNumber, PathPrefix, PolicyName, ProjectPath,
+    ToolName,
     TrackerHandle,
 };
 
@@ -186,7 +187,8 @@ keyed_by_text!(
     ProjectPath,
     PathPrefix,
     CoverageUnit,
-    ExternalId
+    ExternalId,
+    PolicyName
 );
 
 /// [`SortKey`] for the enums of the contracts, whose key is their spelling.

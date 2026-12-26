@@ -22,7 +22,7 @@ use crate::state::{
     ReconciliationCode, Resolution, RiskTier, Step, WaivedResolution,
 };
 use crate::tokens::{ProviderTokens, SizeTokens};
-use crate::validate::Status;
+use crate::validate::{Policy, Status};
 use crate::value::{
     ArtifactId, BriefId, BriefOrCouncilId, CouncilId, CoverageUnit, EpicId, ExecutorName,
     IssueNumber, MilestoneId, PathPattern, PathPrefix, PolicyName, ProjectName, ProjectPath,
@@ -317,6 +317,13 @@ configuration_group! {
         /// least one (R78; #376).
         #[schemars(length(min = 1))]
         verify_checks: SortedSet<ToolName> => SortedSet<ToolName>,
+        /// The types of commits, branches and pull request titles, sorted by code point, each
+        /// once, at most 32, as the policy that `validate` reads (SPEC-0001, Project policy): a
+        /// claim of a task whose `branch_type` is not one of them derives no branch and holds
+        /// the issue with `branch_type_outside_policy` (SPEC-0002, Names of a checkout; #529,
+        /// decided by the maintainer on 2026-12-26).
+        #[schemars(length(max = Policy::TYPES_MAX))]
+        types: SortedSet<PolicyName> => SortedSet<PolicyName>,
     }
 }
 

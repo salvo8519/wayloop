@@ -26,8 +26,8 @@ use crate::event::machine::{
 };
 use crate::state::AutonomyProfile;
 use crate::tokens::SizeTokens;
-use crate::validate::{FreeDocument, Lines, ParseError};
-use crate::value::{PathPrefix, ToolName, TrackerHandle};
+use crate::validate::{FreeDocument, Lines, ParseError, Policy};
+use crate::value::{PathPrefix, PolicyName, ToolName, TrackerHandle};
 use crate::{Format, Pointer};
 
 /// The sections that the user file may hold, in byte order: the settings of a person, not of
@@ -169,6 +169,12 @@ pub struct PolicySection {
     /// The steps skipped for each tier.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skips: Option<Vec<TierSkip>>,
+    /// The types of commits, branches and pull request titles, at most 32 (SPEC-0001, Project
+    /// policy); `wayloop init` records them in the first `policy_set`, or the types of the
+    /// default policy when they are not given (SPEC-0002 R53; #529).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = Policy::TYPES_MAX))]
+    pub types: Option<Vec<PolicyName>>,
     /// The names of the checks that `verify` runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verify_checks: Option<Vec<ToolName>>,

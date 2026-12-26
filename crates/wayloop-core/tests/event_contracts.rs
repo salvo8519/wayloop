@@ -469,7 +469,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
                 ],
                 "security_sensitive_paths": [".github/", "wayloop.toml"],
                 "required_checks": ["docs", "rust"], "verify_checks": ["clippy", "unit"],
-                "approved_by": "@example-owner", "gate": GATE
+                "types": ["docs", "feat", "fix"], "approved_by": "@example-owner", "gate": GATE
             }),
         ),
         (
@@ -1346,7 +1346,7 @@ fn policy_with(list: &str, entry: Value) -> Value {
         "policy_revision": HASH, "project_name": "wayloop", "areas": [], "path_tiers": [],
         "skips": [], "autonomy_profile": "supervised", "waived_gates": [], "kept_gates": [],
         "security_sensitive_paths": ["wayloop.toml"], "required_checks": [],
-        "verify_checks": ["rust"], "approved_by": "@example-owner"
+        "types": ["feat", "fix"], "verify_checks": ["rust"], "approved_by": "@example-owner"
     });
     payload[list] = Value::Array(vec![entry]);
     payload

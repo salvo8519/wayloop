@@ -47,7 +47,9 @@ verify_checks = ["rust"]
 The token budgets and the checks of `verify` have no default: without them the command is
 refused and nothing is written. Every limit, budget of the ledger and member of the autonomy
 that the file does not give takes its default, listed in `meta.defaults_applied`
-([Configuration](configuration.md)).
+([Configuration](configuration.md)). So do the types of commits and branches, `policy.types`:
+without them, the first policy records the types of the default policy (`build`, `chore`, `ci`,
+`docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `test`).
 
 ## What it creates
 

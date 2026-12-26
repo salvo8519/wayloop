@@ -1,6 +1,6 @@
 ---
 source: reference/init.md
-source_hash: e657328bb9e8
+source_hash: 05480a42ba7c
 ---
 # wayloop init
 
@@ -52,7 +52,10 @@ verify_checks = ["rust"]
 I budget di token e i controlli di `verify` non hanno un valore predefinito: senza di essi il
 comando è rifiutato e nulla viene scritto. Ogni limite, budget del ledger e membro
 dell'autonomia che il file non dà prende il suo valore predefinito, elencato in
-`meta.defaults_applied` ([Configurazione](configuration.md)).
+`meta.defaults_applied` ([Configurazione](configuration.md)). Lo stesso vale per i tipi di
+commit e di branch, `policy.types`: senza di essi, la prima policy registra i tipi della policy
+predefinita (`build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`,
+`test`).
 
 ## Cosa crea
 

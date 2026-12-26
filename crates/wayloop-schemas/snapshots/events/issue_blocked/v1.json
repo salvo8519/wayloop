@@ -31,7 +31,7 @@
       "type": "string"
     },
     "HoldReason": {
-      "description": "Why an issue is held, `hold_reason` (SPEC-0002, Holds): an issue is blocked while its set of holds is not empty, and keeps its state. It serialises as its identifier.\n\n- `question`: A question gate of the issue is pending; removed by its answer (G4) or by the withdrawal of its gate.\n- `turn_limit`: The issue used every turn of `limits.turns_per_issue` (R28).\n- `executor_failure`: The executor failed beyond its retries (I29).\n- `pull_request_closed`: The pull request of the issue was closed without a merge (I25).\n- `reconciliation_required`: An observation is not consistent with the state of the issue (R32).\n- `stopped_by_person`: A person stopped the issue (I33, or the answer `stop`).\n- `stopped_by_policy`: A question `repeated_failure` was waived with the resolution `stop` (G7, R62); removed by an approver, with the effect of the answer `retry`.\n- `awaiting_valid_block`: A question `invalid_tracker_block` that names the issue was waived with the resolution `no_answer` (G7, R62); removed by a later valid `plan_observed` of the item or by an approver.",
+      "description": "Why an issue is held, `hold_reason` (SPEC-0002, Holds): an issue is blocked while its set of holds is not empty, and keeps its state. It serialises as its identifier.\n\n- `question`: A question gate of the issue is pending; removed by its answer (G4) or by the withdrawal of its gate.\n- `turn_limit`: The issue used every turn of `limits.turns_per_issue` (R28).\n- `executor_failure`: The executor failed beyond its retries (I29).\n- `pull_request_closed`: The pull request of the issue was closed without a merge (I25).\n- `reconciliation_required`: An observation is not consistent with the state of the issue (R32).\n- `stopped_by_person`: A person stopped the issue (I33, or the answer `stop`).\n- `stopped_by_policy`: A question `repeated_failure` was waived with the resolution `stop` (G7, R62); removed by an approver, with the effect of the answer `retry`.\n- `awaiting_valid_block`: A question `invalid_tracker_block` that names the issue was waived with the resolution `no_answer` (G7, R62); removed by a later valid `plan_observed` of the item or by an approver.\n- `branch_type_outside_policy`: The first claim of the issue found a `branch_type` of its task that is not a type of the recorded policy, so no branch was derived (SPEC-0002, Names of a checkout); removed by a later `plan_observed` in which the type of the task is a type of the policy or absent, or by a `policy_set` whose types hold it, never by a person (#529, decided by the maintainer on 2026-12-26).",
       "enum": [
         "question",
         "turn_limit",
@@ -40,7 +40,8 @@
         "reconciliation_required",
         "stopped_by_person",
         "stopped_by_policy",
-        "awaiting_valid_block"
+        "awaiting_valid_block",
+        "branch_type_outside_policy"
       ],
       "type": "string"
     },

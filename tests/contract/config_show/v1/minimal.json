@@ -68,10 +68,13 @@
       "/data/values/17/key": "policy.security_sensitive_paths",
       "/data/values/17/source": "default",
       "/data/values/17/value/17": "wayloop.toml",
-      "/data/values/18/key": "policy.waived_gates",
-      "/data/values/18/value/0/kind": "merge",
-      "/data/values/18/value/0/tiers/0": "small",
+      "/data/values/18/key": "policy.types",
+      "/data/values/18/value/4": "feat",
       "/data/values/18/source": "default",
+      "/data/values/19/key": "policy.waived_gates",
+      "/data/values/19/value/0/kind": "merge",
+      "/data/values/19/value/0/tiers/0": "small",
+      "/data/values/19/source": "default",
       "/data/unset/0": "approvers",
       "/data/unset/1": "budgets.council",
       "/data/unset/2": "budgets.issue",
@@ -90,7 +93,7 @@
       "/error"
     ],
     "lengths": {
-      "/data/values": 19,
+      "/data/values": 20,
       "/data/unset": 12,
       "/diagnostics/warnings": 0
     }

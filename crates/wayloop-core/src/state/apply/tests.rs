@@ -338,8 +338,8 @@ fn policy(skips: &[Value]) -> Value {
     json!({"approved_by": "@salvo8519", "areas": [{"name": "core", "paths": ["src/"], "tier": "substantial"}],
         "autonomy_profile": "supervised", "kept_gates": [], "path_tiers": [{"pattern": "docs/", "tier": "small"}],
         "policy_revision": hash(77), "project_name": "wayloop", "required_checks": ["rust"],
-        "security_sensitive_paths": ["wayloop.toml"], "skips": skips, "verify_checks": ["rust"],
-        "waived_gates": []})
+        "security_sensitive_paths": ["wayloop.toml"], "skips": skips, "types": ["feat", "fix"],
+        "verify_checks": ["rust"], "waived_gates": []})
 }
 
 /// A `plan_observed` payload with the task of the issue of the tests.
