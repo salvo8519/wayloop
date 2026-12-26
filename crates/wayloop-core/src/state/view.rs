@@ -18,6 +18,9 @@ use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{
     CyclePhase, EvidenceKind, HoldReason, IssueState, QuestionCategory, RiskTier,
 };
+/// The state of an item of a checklist and the question a gate holds an issue with, contract
+/// types of `wayloop-schemas` read by the views (#528, decided by the maintainer on 2026-12-26).
+pub use wayloop_schemas::state::{HeldQuestion, ItemState};
 
 use super::profiles::GateClass;
 
@@ -39,20 +42,6 @@ impl Head {
 /// agents are equal exactly when both their executor and their holder are equal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Agent(pub u32);
-
-wayloop_schemas::closed_enum! {
-    /// The state of an item of the checklist (section Checklists, R87).
-    pub enum ItemState {
-        /// Declared and not checked, or reopened (R71).
-        Open = "open",
-        /// Checked by the step that did its work (R69).
-        Checked = "checked",
-        /// Confirmed (R70).
-        Confirmed = "confirmed",
-        /// Dropped with the check that was its target (R87); counts as confirmed.
-        Dropped = "dropped",
-    }
-}
 
 wayloop_schemas::closed_enum! {
     /// The option an answer chooses for a question that has fixed options (table Questions; the
@@ -200,19 +189,6 @@ pub struct ClosedPullRequest {
     pub pull_request: PullRequestView,
     /// `checks` at its head.
     pub checks: Conclusions,
-}
-
-/// A question that holds an issue with the hold `question`: the hold is keyed by the gate of its
-/// question, so an issue holds the hold while one question remains (section Machines and state,
-/// field `holds`). A question is named by its category; the question of I46 apart, since a move
-/// out of `review` withdraws it (I43, I48) and its answer sets `no_unit_acknowledged` (R49).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum HeldQuestion {
-    /// A question of the category, raised by an agent (I27) or opened by the engine (I12, I37,
-    /// I38, I53).
-    Of(QuestionCategory),
-    /// The question of I46, that the task has no coverage unit.
-    NoCoverageUnit,
 }
 
 /// The facts of readiness (R19) that the plan and the lanes give, each a comparison of the
