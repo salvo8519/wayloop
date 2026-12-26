@@ -1,6 +1,6 @@
 ---
 source: reference/index.md
-source_hash: 63817fdcff5c
+source_hash: da5ae42e566e
 ---
 # Riferimento
 
@@ -76,7 +76,7 @@ nella cartella di ciascun contratto.
 | Envelope del risultato di ogni comando ([ADR 0009](https://salvo8519.github.io/wayloop/project/adr/0009-contract-guidelines/), C1) | `schemas/envelope/result/index.json` |
 | Evento del ledger, un contratto per tipo ([Ledger](../concepts/ledger.md)) | `schemas/events/<kind>/index.json` |
 | Proiezione `state.yaml` del ledger: la revisione, il `seq` e lo stato del motore per valori, con le dimensioni dei membri che crescono con il ledger ([Ledger](../concepts/ledger.md)) | `schemas/ledger/projection/index.json` |
-| Stato del motore come lo contiene uno snapshot: lo stesso stato con quei membri per intero, e senza la mappa degli eventi del segmento ([Ledger](../concepts/ledger.md)) | `schemas/ledger/state/index.json` |
+| Stato del motore come lo contiene uno snapshot: lo stesso stato con quei membri per intero, e senza la mappa degli eventi del segmento. Il motore controlla le regole che il suo schema non può esprimere quando scrive lo stato e quando lo rilegge: un dispatch di `review` dà i suoi elementi dovuti, uno di `verify` entrambe le liste o nessuna, e ogni elemento dovuto è un elemento della checklist ([Ledger](../concepts/ledger.md)) | `schemas/ledger/state/index.json` |
 | Risultato del passo `pull_request`: la pull request e la head del suo branch dopo il passo, obbligatoria | `schemas/results/pull_request/index.json` |
 | Risultato dei passi `reanalysis`, `checklist`, `build` e `review`: il contesto, le decisioni, le voci dichiarate e le marcature sulle voci già definite, e una domanda di un agente | `schemas/results/<step>/index.json` |
 | Risultato del passo `counter_review`: gli stessi membri e le obiezioni, ognuna con la decisione che la risolve | `schemas/results/counter_review/index.json` |
