@@ -378,10 +378,16 @@ pub fn refuted_step(issue: &IssueView, input: &InputView) -> Option<IssueStep> {
         .min()
 }
 
+/// Whether `item` is a derived item of the phase `review` of `kind`: a `requirement` item of I13,
+/// a `command` item of I16 and I17 (R70). The one test of a derived item of `review`.
+pub(crate) fn is_review_item(item: &ItemView, kind: EvidenceKind) -> bool {
+    item.phase == CyclePhase::Review && item.kind == kind
+}
+
 /// Whether the item counts for the merge: every item other than the `command` items of the
 /// phase `review`, which I16 and I17 confirm themselves.
-fn counts_before_merge(item: &ItemView) -> bool {
-    !(item.kind == EvidenceKind::Command && item.phase == CyclePhase::Review)
+pub(crate) fn counts_before_merge(item: &ItemView) -> bool {
+    !is_review_item(item, EvidenceKind::Command)
 }
 
 /// R70, R87: every item of the checklist other than the `command` items of the phase `review`
@@ -413,10 +419,7 @@ pub fn review_skip_allowed(issue: &IssueView) -> bool {
 /// 2026-12-18, once per kind on 2026-12-19).
 #[must_use]
 pub fn review_items_defined(issue: &IssueView, kind: EvidenceKind) -> bool {
-    issue
-        .items
-        .iter()
-        .any(|item| item.phase == CyclePhase::Review && item.kind == kind)
+    issue.items.iter().any(|item| is_review_item(item, kind))
 }
 
 #[cfg(test)]

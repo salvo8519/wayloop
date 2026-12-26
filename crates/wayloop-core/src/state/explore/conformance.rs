@@ -775,7 +775,13 @@ fn same_events(expected: &[super::step::Leaf], found: &[EventKind], call_carried
                     rest = tail;
                 }
             }
-            None if *leaf.record == Record::ChecklistEvents => {
+            // The checklist events of a result (R92), or of another row that this row records
+            // as its own (I17 of I16, the derived `command` items of `review`, R70).
+            None if matches!(
+                leaf.record,
+                Record::ChecklistEvents | Record::ChecklistEventsOf(_)
+            ) =>
+            {
                 while let Some((first, tail)) = rest.split_first() {
                     if !checklist.contains(first) {
                         break;
@@ -1334,7 +1340,10 @@ const DEPTH: usize = 4;
 fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     let report = conform(decide, DEPTH);
     assert_eq!(report.failures, Vec::<String>::new());
-    let built: BTreeSet<TransitionId> = BUILT.iter().copied().collect();
+    // I17 needs a profile that waives the merge, which no seed of the sequences holds; the
+    // conformance on the explored worlds takes it under every configuration.
+    let mut built = reachable_built();
+    built.remove(&TransitionId::I17);
     assert_eq!(report.rows, built, "every built row is taken");
     assert!(report.refusals > 0);
     assert!(report.ignored > 0);
@@ -1348,7 +1357,9 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // 23 states and 709 inputs more; a new head and a pull request opened at `pull_request`
     // (I22, I39, T7a part 2b): 106 states and 3,371 inputs more; the close of the pull request
     // (I25, with R16 and R36): 149 states, 1,816 inputs and 298 refusals more, the commands
-    // refused while the hold `pull_request_closed` holds.
+    // refused while the hold `pull_request_closed` holds; on 2026-12-25, the rows of the merge
+    // gate (I16, I54; T7a, third part, #515), whose `command` items of `review` and merge gate
+    // the projection now compares: 3 states, 101 inputs and 6 refusals more.
     assert_eq!(
         (
             report.states,
@@ -1356,7 +1367,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored
         ),
-        (824, 19_873, 1_224, 598)
+        (827, 19_974, 1_230, 598)
     );
 }
 
@@ -1732,6 +1743,53 @@ fn drops_the_checklist_events(
         .events
         .retain(|e| !e.kind.id().starts_with("checklist_item"));
     decision
+}
+
+/// The built rows that some explored sequence reaches: every row of [`BUILT`] but I54, which R70
+/// makes unreachable (an item neither confirmed nor dropped at `pull_request`, which E9 checks),
+/// covered by its hand cases (AC121).
+fn reachable_built() -> BTreeSet<TransitionId> {
+    BUILT
+        .iter()
+        .copied()
+        .filter(|id| *id != TransitionId::I54)
+        .collect()
+}
+
+/// `decide` with a planted defect: the merge gate opened or waived by I16 or I17 is not recorded.
+fn drops_the_merge_gate_event(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    decision
+        .events
+        .retain(|e| !matches!(e.kind.id(), "gate_opened" | "gate_waived"));
+    decision
+}
+
+#[test]
+fn the_conformance_of_the_merge_gate_rows_fails_on_a_planted_defect() {
+    // I16 (T7a, third part, #515): a run of the required checks at `verified_head` confirms the
+    // `command` items of `review` and opens the merge gate; dropping the checklist events or the
+    // event of the gate fails on I16 on the explored sequences. I17, which needs a profile that
+    // waives the merge, is compared on the explored worlds under every configuration, and the
+    // payload of its `gate_waived` is checked by the hand case
+    // `ac1_i17_waives_the_merge_gate_under_the_profile_with_the_items_confirmed`; I54 is
+    // reached by no world, since R70 confirms every item before `pull_request` (E9 checks it),
+    // and is covered by its hand cases.
+    for decider in [
+        drops_the_checklist_events as Decider,
+        drops_the_merge_gate_event,
+    ] {
+        let found: BTreeSet<String> = conform(decider, DEPTH)
+            .failures
+            .iter()
+            .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
+            .collect();
+        assert!(found.contains("I16"), "{found:?}");
+    }
 }
 
 #[test]
@@ -2124,6 +2182,20 @@ fn pull_request_worlds(configuration: super::search::Configuration) -> Vec<World
         let mut pr = PullRequestView::opened_at(H1);
         pr.head_pending = pending;
         v.pull_request = Some(pr);
+        // At `pull_request` every item that counts before the merge is confirmed (R70: `verify`
+        // and `review` confirmed them), so that a run of the required checks there reaches I16
+        // and I17, not I54, as the explored sequences do; the derived `command` items of
+        // `review` keep their state, so that a later pass on them is explored (T7a, third part,
+        // #515).
+        if step == IssueStep::PullRequest {
+            for item in v
+                .items
+                .iter_mut()
+                .filter(|i| super::super::checklist::counts_before_merge(i))
+            {
+                item.state = super::super::view::ItemState::Confirmed;
+            }
+        }
         world.reported = [Some(H1), Some(H1)];
         world
     };
@@ -2288,8 +2360,11 @@ const LATER_DEPTH: u32 = 4;
 fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
     let found = breadth(BREADTH_DEPTH, LATER_DEPTH);
     assert_eq!(found.report.failures, Vec::<String>::new());
-    let built: BTreeSet<TransitionId> = BUILT.iter().copied().collect();
-    assert_eq!(found.report.rows, built, "every built row is taken");
+    assert_eq!(
+        found.report.rows,
+        reachable_built(),
+        "every built row is taken"
+    );
     assert_eq!(
         (
             found.geneses,
@@ -2327,15 +2402,20 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // machine slower that day (the search of the explorer, whose states are unchanged, went
         // from 112.8 to 151.6 seconds), on 2026-12-24; with no merge gate at `merge` after a
         // withdrawal, which no approval reaches, and the merge gate cleared by the rejection of
-        // I19 (review of #515; 76 worlds and 926 inputs fewer): 98.3 seconds, on 2026-12-24.
+        // I19 (review of #515; 76 worlds and 926 inputs fewer): 98.3 seconds, on 2026-12-24; with
+        // the merge gate cleared by every move out of `merge` (Q8 of #515; 60 worlds fewer,
+        // the same inputs): 165 seconds alone on a loaded machine of two cores, on 2026-12-25;
+        // with I16, I17 and I54 (T7a, third part, #515) and every item confirmed in the worlds at
+        // `pull_request`, as R70 leaves them (976 worlds and 10,288 inputs fewer): 122 seconds, on
+        // 2026-12-26.
         (
             32,
-            181_008,
-            181_008,
-            1_984_418,
-            245_382,
-            8_848,
-            86_298,
+            179_972,
+            179_972,
+            1_974_130,
+            244_230,
+            8_576,
+            85_882,
             "{}".to_owned()
         ),
     );

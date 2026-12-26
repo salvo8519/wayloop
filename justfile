@@ -149,10 +149,21 @@ coverage-floor floor=pure_coverage_floor:
 # and T16), ignored in a debug build: every pair of source state and input kind over every model
 # state, a positive and a negative case of each guard, and the search under every configuration,
 # breadth first and by random walks from fixed seeds, with the budget of the constants `DEPTH`,
-# `WALKS`, `WALK_LENGTH` and `SEED` of `state/explore/search.rs`. Release mode, within the CI step
-# of 10 minutes.
-explore:
-    cargo test --release -p wayloop-core --lib state::explore -- --include-ignored
+# `WALKS`, `WALK_LENGTH` and `SEED` of `state/explore/search.rs`. Release mode. CI runs the two
+# parts in two parallel jobs, each within its step of 10 minutes (#515, decided by the
+# orchestrator on 2026-12-25): the conformance is the module `state::explore::conformance`, the
+# searches every other test of `state::explore`, so that each test runs exactly once
+# (`tests/process/test_explorer_jobs.py`).
+explore: explore-searches explore-conformance
+
+# The searches of the explorer and its other tests: every test of `state::explore` but the
+# conformance.
+explore-searches:
+    cargo test --release -p wayloop-core --lib state::explore -- --include-ignored --skip state::explore::conformance
+
+# The conformance of `decide` and `apply` to the model of the explorer.
+explore-conformance:
+    cargo test --release -p wayloop-core --lib state::explore::conformance -- --include-ignored
 
 # Mutation testing of the pure crates (cargo-mutants); surviving mutants in
 # target/mutants/mutants.out/missed.txt. Built with the profile `mutants` of Cargo.toml and run
