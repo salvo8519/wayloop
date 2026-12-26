@@ -5,7 +5,7 @@
     "1": {
       "file": "ledger/projection/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "29c29e83325955695ee57542fe512bc921a37f58ff26d37731cb74371dbd21d7"
+      "sha256": "04364d55b005bace3193e1f2148d3d319b274dc7cc12df7e3c1dd832df955a77"
     }
   }
 }

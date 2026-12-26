@@ -13,6 +13,9 @@ pub const ARTIFACT_SCHEMA: Code = Code::new("artifact_schema");
 /// The `area` of an epic or a task is not an area of the project policy, or of the default
 /// policy (R21; #160, decided by the maintainer on 2026-11-28).
 pub const AREA_OUTSIDE_POLICY: Code = Code::new("area_outside_policy");
+/// The `branch_type` of a task is not a type of the project policy, or of the default policy
+/// (R21; SPEC-0002, Names of a checkout; #529, decided by the maintainer on 2026-12-25).
+pub const BRANCH_TYPE_OUTSIDE_POLICY: Code = Code::new("branch_type_outside_policy");
 /// A link of an artifact in a non-terminal status points to nothing (R3, R4, R9).
 pub const LINK_MISSING: Code = Code::new("link_missing");
 /// A link of an artifact in a non-terminal status points to a superseded artifact (R4), or
@@ -66,9 +69,10 @@ pub const ARTIFACT_LOCATION_MISSING: Code = Code::new("artifact_location_missing
 pub const ROADMAP_UNREADABLE: Code = Code::new("roadmap_unreadable");
 
 /// Every code of SPEC-0001, in the order of its Errors table.
-pub const ALL: [Code; 24] = [
+pub const ALL: [Code; 25] = [
     ARTIFACT_SCHEMA,
     AREA_OUTSIDE_POLICY,
+    BRANCH_TYPE_OUTSIDE_POLICY,
     LINK_MISSING,
     LINK_SUPERSEDED,
     LINK_BROKEN_TERMINAL,
@@ -99,6 +103,17 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
+    fn the_hold_of_a_branch_type_outside_the_policy_is_spelt_as_its_code() {
+        // #529, decided by the maintainer on 2026-12-26: one name, one meaning, for the code of
+        // `validate` and the hold reason of the claim (SPEC-0002, Names of a checkout).
+        use wayloop_schemas::state::HoldReason;
+        assert_eq!(
+            HoldReason::BranchTypeOutsidePolicy.id(),
+            super::BRANCH_TYPE_OUTSIDE_POLICY.id()
+        );
+    }
+
+    #[test]
     fn the_codes_are_those_of_the_errors_table_of_spec_0001_once_each() {
         let all = ALL;
         let ids: Vec<&str> = all.iter().map(wayloop_schemas::Code::id).collect();
@@ -107,6 +122,7 @@ mod tests {
             [
                 "artifact_schema",
                 "area_outside_policy",
+                "branch_type_outside_policy",
                 "link_missing",
                 "link_superseded",
                 "link_broken_terminal",

@@ -17,6 +17,11 @@ pub(crate) const DEFAULT_POLICY: DefaultReason = DefaultReason::new("default_pol
 /// The member of the input that holds the policy.
 pub(crate) const POLICY: &str = "policy";
 
+/// The branch type of a task that names no `branch_type`, for `validate` and for the claim
+/// alike (SPEC-0002, Names of a checkout; Q16, B10; #529, decided by the maintainer on
+/// 2026-12-26).
+pub const DEFAULT_BRANCH_TYPE: &str = "feat";
+
 /// Types of commits, branches and pull request titles.
 pub(crate) const TYPES: [&str; 10] = [
     "feat", "fix", "perf", "refactor", "docs", "test", "build", "ci", "chore", "revert",

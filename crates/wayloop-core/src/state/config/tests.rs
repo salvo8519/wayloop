@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use wayloop_schemas::event::{Cause, EventPayload};
 use wayloop_schemas::state::{AutonomyProfile, GateKind, QuestionCategory, RiskTier};
 use wayloop_schemas::time::Timestamp;
-use wayloop_schemas::value::{LedgerId, PathPrefix, ToolName, TrackerHandle};
+use wayloop_schemas::value::{LedgerId, PathPrefix, PolicyName, ToolName, TrackerHandle};
 
 use super::super::profiles::tests::{kind, merge, question};
 use wayloop_schemas::config::{Configuration, PolicySection};
@@ -264,6 +264,51 @@ fn ac64_a_missing_or_invalid_project_name_is_refused_with_project_name_invalid()
 fn ac64_the_project_name_is_recorded_by_the_first_policy_set() {
     let g = run(&valid()).unwrap();
     assert_eq!(payload(&g, 2)["project_name"], "wayloop");
+}
+
+#[test]
+fn r53_the_types_not_given_are_those_of_the_default_policy_recorded_and_listed() {
+    // #529, decided by the maintainer on 2026-12-26: `wayloop init` writes the types of the
+    // policy in the first `policy_set`; not given, the types of the default policy (SPEC-0021
+    // R1), sorted by code point, listed in `meta.defaults_applied` with `engine_default`.
+    let g = run(&valid()).unwrap();
+    let mut expected: Vec<&str> = crate::policy::TYPES.to_vec();
+    expected.sort_unstable();
+    assert_eq!(payload(&g, 2)["types"], json!(expected));
+    let listed: Vec<Value> = g
+        .defaults_applied
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .filter(|d| d["pointer"] == "/policy/types")
+        .collect();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["reason"], "engine_default");
+    assert_eq!(listed[0]["value"], json!(expected));
+}
+
+#[test]
+fn r53_given_types_are_recorded_and_not_listed() {
+    let c = with_policy(|p| {
+        p.types = Some(vec![PolicyName::new("feat"), PolicyName::new("fix")]);
+    });
+    let g = run(&c).unwrap();
+    assert_eq!(payload(&g, 2)["types"], json!(["feat", "fix"]));
+    assert!(!defaults(&g).contains(&"/policy/types".to_owned()));
+}
+
+#[test]
+fn r53_a_policy_with_no_type_is_refused_with_policy_types_empty() {
+    // #529, decided by the maintainer on 2026-12-26: the types hold at least one type, as
+    // `verify_checks` holds one check, refused with a code of their own.
+    let c = with_policy(|p| p.types = Some(Vec::new()));
+    assert_eq!(
+        refused(run(&c)),
+        [(
+            "policy_types_empty".into(),
+            "missing".into(),
+            "/policy/types".into()
+        )]
+    );
 }
 
 #[test]

@@ -502,6 +502,8 @@ pub enum RuleId {
     MergeGatesUnordered,
     /// A policy without `verify_checks` (R78, R52, R53).
     VerifyChecksEmpty,
+    /// A policy whose `types` hold no type (R52, R53; #529).
+    PolicyTypesEmpty,
     /// A configuration without a budget it requires (R53).
     BudgetMissing,
     /// A project name absent or not a slug (R53, section Names of a checkout).
@@ -545,6 +547,7 @@ impl RuleId {
         Self::OverrideConflict,
         Self::MergeGatesUnordered,
         Self::VerifyChecksEmpty,
+        Self::PolicyTypesEmpty,
         Self::BudgetMissing,
         Self::ProjectNameInvalid,
         Self::ProjectStepNotApplicable,
@@ -573,6 +576,7 @@ impl RuleId {
             Self::OverrideConflict => codes::POLICY_OVERRIDE_CONFLICT,
             Self::MergeGatesUnordered => codes::POLICY_MERGE_GATES_UNORDERED,
             Self::VerifyChecksEmpty => VERIFY_CHECKS_EMPTY,
+            Self::PolicyTypesEmpty => codes::POLICY_TYPES_EMPTY,
             Self::BudgetMissing => codes::BUDGET_MISSING,
             Self::ProjectNameInvalid => codes::PROJECT_NAME_INVALID,
             Self::ProjectStepNotApplicable => codes::PROJECT_STEP_NOT_APPLICABLE,
@@ -611,6 +615,7 @@ impl RuleId {
             | Self::OverrideConflict
             | Self::MergeGatesUnordered
             | Self::VerifyChecksEmpty
+            | Self::PolicyTypesEmpty
             | Self::BudgetMissing
             | Self::ProjectNameInvalid
             | Self::ProjectStepNotApplicable

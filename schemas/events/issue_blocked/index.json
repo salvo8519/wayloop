@@ -5,7 +5,7 @@
     "1": {
       "file": "events/issue_blocked/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "61a7a52f1db2b0daa90ad78916e4b2b3b2c0f786acbf4bd681c27f63c71d12e2"
+      "sha256": "4ee68101d46faf984c380f2133a0129b7709e489aa20dbc2a10dae88eefdad06"
     }
   }
 }

@@ -157,6 +157,8 @@ wayloop_schemas::closed_enum! {
         I54 = "I54",
         /// A push at `pull_request` before the pull request is observed, deferred.
         I55 = "I55",
+        /// The first claim of a task whose `branch_type` the recorded policy does not hold.
+        I56 = "I56",
         /// The start of a session.
         S1 = "S1",
         /// The end of a session with a hand-over.
@@ -1450,6 +1452,7 @@ pub const TRANSITIONS: &[Transition] = &[
         id: T::I1,
         from: &[OPEN],
         input: &[InputKind::Input(In::ClaimRequested)],
+        selectors: &[Select::NotRow(T::I56)],
         guards: &[Guard::Check(G::SessionOpen), Guard::Ready],
         to: &[to(IssueStep::Claim)],
         effects: &[Effect::CheckedOut, Effect::AwaitedLaneCleared],
@@ -2587,6 +2590,19 @@ pub const TRANSITIONS: &[Transition] = &[
         selectors: &[Select::Not(Sel::PullRequestRecorded)],
         records: &[ev!(PullRequestSynchronized)],
         before: Before::Rows(&[T::I39]),
+        ..ROW
+    },
+    // Section Names of a checkout (#529, decided by the maintainer on 2026-12-26): the first
+    // claim of a task whose `branch_type` the recorded policy does not hold derives no branch and
+    // never falls back to `feat`; the issue is held at `open`, not checked out.
+    Transition {
+        id: T::I56,
+        from: &[OPEN],
+        input: &[InputKind::Input(In::ClaimRequested)],
+        selectors: &[Select::Is(Sel::BranchTypeOutsidePolicy)],
+        guards: &[Guard::OfRow(T::I1)],
+        effects: &[Effect::Hold(HoldReason::BranchTypeOutsidePolicy)],
+        records: &[ev!(IssueBlocked)],
         ..ROW
     },
     Transition {

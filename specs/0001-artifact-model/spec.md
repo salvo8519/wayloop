@@ -158,6 +158,18 @@ status, as the title rules do; an area outside the policy is refused with its ow
 one code, one meaning, rather than `artifact_schema` with the reason `enum` (#160, decided by
 the maintainer on 2026-11-28).
 
+The check `branch_types` reads the `branch_type` of each task that passed its schema and gives
+one, in every status, against the types of the policy, in the same way; a type outside the
+policy is refused with its own code, `branch_type_outside_policy`, the reason `enum` at
+`/branch_type` and the types of the policy in `expected`, in the order of the policy; the error
+carries no member `fix` (#529, decided by the maintainer on 2026-12-25: one code, one meaning,
+as `area_outside_policy`). A task without `branch_type` has the type `feat`, the type its claim
+takes (SPEC-0002, Names of a checkout), and is checked in the same way: a policy whose types do
+not hold `feat` refuses it with `branch_type_outside_policy` at `/branch_type`, with the types
+of the policy in `expected` and a message that names `feat` as the type it takes; `validate`
+reports no default for it, since it derives no branch (#529, decided by the maintainer on
+2026-12-26: the same meaning for `validate` and the claim).
+
 ### Identifiers
 
 The rules below are those of ADR 0008, accepted with its amendment on the roles of the two
@@ -642,10 +654,10 @@ A reviewable change of a living specification (ADR 0014, SPEC-0009 R2).
 | `expanded_from` | `TASK` identifier | no | Task this subtask was expanded from (SPEC-0013 R3); that task is superseded and lists this one in its `superseded_by` |
 | `parallel` | boolean | no | Can run in parallel with other tasks of the epic |
 | `issue` | integer | when `status` is `implementing` or `done` | Tracker number, cited by branches and pull requests (R10, R11) |
-| `branch_type` | a commit type of the project policy (R21) | no | Type of the branch the engine derives for the issue of the task (R11, SPEC-0002 section Names of a checkout); when absent, `feat` (decided by the maintainer on 2026-11-25, SPEC-0002 Q16; named `branch_type`, not `type`, because `type` names the artifact type of an item of the plan observation of SPEC-0002: decided by the maintainer on 2026-11-25, second counter-review of SPEC-0002 and SPEC-0003, B10) |
+| `branch_type` | a commit type of the project policy (R21), checked by `branch_types` | no | Type of the branch the engine derives for the issue of the task (R11, SPEC-0002 section Names of a checkout); when absent, `feat` (decided by the maintainer on 2026-11-25, SPEC-0002 Q16), reported as a default applied where the engine derives the branch (#529, decided by the maintainer on 2026-12-25; named `branch_type`, not `type`, because `type` names the artifact type of an item of the plan observation of SPEC-0002: decided by the maintainer on 2026-11-25, second counter-review of SPEC-0002 and SPEC-0003, B10) |
 
 - Identifier: `TASK-<seq>`. Title rules: R7 and R8.
-- The member `branch_type` is an additive change of the contract `artifacts/task`; until it is built, the engine uses `feat` for every task (decided by the maintainer on 2026-11-25, SPEC-0002 Q16).
+- The member `branch_type` is an additive change of the contract `artifacts/task`, and of the items of type `task` of `plan_observed` (SPEC-0002); the claim reads it from the task in the plan, and uses `feat` for a task without it (decided by the maintainer on 2026-11-25, SPEC-0002 Q16; the member and its reading built in #529).
 - Statuses: `draft`, `approved`, `implementing`, `done`, `superseded`.
 - Transitions: `draft` to `approved` (person: roadmap approval); `approved` to `implementing` (engine: claim); `implementing` to `approved` (engine: lease expired, SPEC-0003 R11, only while no `step_completed` of the step `pull_request` is recorded for the issue, SPEC-0002 R22; decided by the maintainer on 2026-11-25, second counter-review of SPEC-0002 and SPEC-0003, B1); `implementing` to `done` (engine: closing pull request merged); `approved` to `done` (engine: closing pull request merged while the task is `approved`, as when the merge is observed before any claim, SPEC-0002 I24; decided by the maintainer on 2026-11-25, counter-review of SPEC-0002 and SPEC-0003, item 27); `draft`, `approved` or `implementing` to `superseded` (person, also when a person approves the expansion of the task into subtasks through a `roadmap_change` gate, SPEC-0002 I34, the engine recording it; #347, decided by the maintainer on 2026-11-28).
 - Required links: `epic`, `milestone`; every cited specification and requirement; `expanded_from`, when present.
@@ -1040,6 +1052,7 @@ Bounds of an input and of a report (#416):
 | --- | --- | --- |
 | R1, R6, R12 | `artifact_schema` | `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `syntax`, `requires`, `duplicate` (a repeated section or a repeated paragraph of Scope of a Markdown specification); `unknown_field` also for a member refused by the `op` of an operation, and `enum` for `none` beside a technique in the `verification` of a task or of an acceptance criterion, at each `none`, with the techniques in `expected` (decided by the maintainer on 2026-11-23 and 2026-11-25) |
 | R21 | `area_outside_policy` | `enum`, with the areas of the policy in `expected` (#160, decided by the maintainer on 2026-11-28) |
+| R21 | `branch_type_outside_policy` | `enum`, with the types of the policy in `expected`, in the order of the policy, for a task whose `branch_type`, or `feat` when it names none, is not a type of the policy (#529, decided by the maintainer on 2026-12-25 and 2026-12-26) |
 | R3, R4, R9 | `link_missing` | `missing` |
 | R4 | `link_superseded` | `state` |
 | R3 (terminal holder) | `link_broken_terminal` (warning) | `missing`, `state` |

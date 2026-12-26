@@ -5,7 +5,7 @@
     "1": {
       "file": "events/hold_removed/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "9886a10adb5aaf8b64c21c2947276476ce61ba49069485a11d6474472b201fd0"
+      "sha256": "afe97be8c747ba2dc78f05f12364885becf8905063a572acbe83168953a5c1bc"
     }
   }
 }

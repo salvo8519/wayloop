@@ -5,7 +5,7 @@
     "1": {
       "file": "ledger/state/v1.json",
       "introduced_in": "unreleased",
-      "sha256": "8a021e1fef444b333828a823628ebcfdd0c448cabc70cd5fa2518015e4f3f6da"
+      "sha256": "106b4bb255a540f2c71f3bc8b94c7d531710c4938bdd6597bfcc566ef4dd9102"
     }
   }
 }

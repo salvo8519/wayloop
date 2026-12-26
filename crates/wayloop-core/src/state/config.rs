@@ -28,7 +28,7 @@ use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::state::{AutonomyProfile, GateKind, RiskTier};
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::{
-    ActorId, EngineVersion, LedgerId, PathPrefix, ProjectName, TrackerHandle,
+    ActorId, EngineVersion, LedgerId, PathPrefix, PolicyName, ProjectName, TrackerHandle,
 };
 use wayloop_schemas::{DefaultApplied, DefaultReason, IssueStep};
 
@@ -241,6 +241,9 @@ pub(crate) const WAIVED_GATES: &str = "waived_gates";
 pub(crate) const KEPT_GATES: &str = "kept_gates";
 /// The member of the prefixes of the security-sensitive paths.
 pub(crate) const SECURITY_SENSITIVE_PATHS: &str = "security_sensitive_paths";
+/// The member of the types of commits, branches and pull request titles (#529).
+pub(crate) const TYPES: &str = "types";
+
 /// The section of the policy, the root of the pointers of its members.
 pub(crate) const POLICY: &str = "policy";
 
@@ -257,6 +260,10 @@ pub(crate) struct PolicyDefaults {
     pub kept: Vec<GateOverride>,
     /// The security-sensitive paths, [`DEFAULT_SECURITY_SENSITIVE_PATHS`].
     pub sensitive: Vec<PathPrefix>,
+    /// The types of the default policy (SPEC-0021 R1), sorted by code point as the recorded
+    /// policy holds them: the list a `branch_type` is checked against at a claim (#529, decided
+    /// by the maintainer on 2026-12-26).
+    pub types: Vec<PolicyName>,
 }
 
 impl PolicyDefaults {
@@ -271,15 +278,24 @@ impl PolicyDefaults {
                 .iter()
                 .map(|p| PathPrefix::new(*p))
                 .collect(),
+            types: {
+                let mut types: Vec<PolicyName> = crate::policy::TYPES
+                    .iter()
+                    .map(|t| PolicyName::new(*t))
+                    .collect();
+                types.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+                types
+            },
         }
     }
 
     /// Each default as the member of the policy it fills, in byte order of the members.
-    pub(crate) fn members(&self) -> [(&'static str, Value); 4] {
+    pub(crate) fn members(&self) -> [(&'static str, Value); 5] {
         [
             (AUTONOMY_PROFILE, json!(self.profile)),
             (KEPT_GATES, json!(self.kept)),
             (SECURITY_SENSITIVE_PATHS, json!(self.sensitive)),
+            (TYPES, json!(self.types)),
             (WAIVED_GATES, json!(self.waived)),
         ]
     }
@@ -808,9 +824,21 @@ fn policy(
         default(SECURITY_SENSITIVE_PATHS, json!(fallback.sensitive));
         fallback.sensitive.clone()
     });
+    let types = p.types.clone().unwrap_or_else(|| {
+        default(TYPES, json!(fallback.types));
+        fallback.types.clone()
+    });
     errors.extend(policy_errors(
         p, profile, &waived, &kept, &sensitive, enabled,
     ));
+    if types.is_empty() {
+        errors.push(Error::new(
+            codes::POLICY_TYPES_EMPTY,
+            "The policy names no type of commits and branches.",
+            at(&[POLICY, TYPES]),
+            Reason::Missing,
+        ));
+    }
     json!({
         "areas": listed(p.areas.as_ref()), "path_tiers": listed(p.path_tiers.as_ref()),
         "skips": listed(p.skips.as_ref()),
@@ -818,6 +846,7 @@ fn policy(
         (SECURITY_SENSITIVE_PATHS): sensitive,
         "required_checks": listed(p.required_checks.as_ref()),
         (VERIFY_CHECKS): listed(p.verify_checks.as_ref()),
+        (TYPES): types,
     })
 }
 

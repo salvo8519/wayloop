@@ -152,6 +152,18 @@
           },
           "type": "array"
         },
+        "types": {
+          "description": "The types of commits, branches and pull request titles, sorted by code point, each once, at least one and at most 32, names of the policy as the member `types` of the policy of SPEC-0001 (Project policy): the first claim of a task whose `branch_type`, or `feat` when it names none, is not one of them derives no branch and holds the issue with `branch_type_outside_policy` (SPEC-0002, Names of a checkout; #529, decided by the maintainer on 2026-12-26).",
+          "items": {
+            "description": "A name of the project policy, an identifier rather than prose: a type of commits, a scope or an area, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters, for example `feat` or `area-2` (SPEC-0001, Project policy).",
+            "format": "policy-name",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
         "verify_checks": {
           "description": "The names of the checks that `verify` runs, sorted by code point, each once, at least one (R78; #376).",
           "items": {

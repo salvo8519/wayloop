@@ -123,6 +123,12 @@
       "maxLength": 32,
       "type": "string"
     },
+    "branch_type": {
+      "description": "Type of the branch the engine derives for the issue of the task, a type of the project policy, for example `fix`; absent, the type is `feat` (SPEC-0002, Names of a checkout).",
+      "format": "policy-name",
+      "maxLength": 32,
+      "type": "string"
+    },
     "complexity": {
       "description": "Complexity score, from 1 to 10.",
       "maximum": 10,

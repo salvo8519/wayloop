@@ -40,11 +40,11 @@ use wayloop_schemas::validate::Status;
 use wayloop_schemas::value::{
     ArtifactId, ErrorCount, ExternalId, IssueNumber, PolicyName, SessionId, ToolName,
 };
-use wayloop_schemas::{CheckoutHolder, IssueStep, RESULT_HEAD_MISMATCH};
+use wayloop_schemas::{CheckoutHolder, DefaultApplied, IssueStep, RESULT_HEAD_MISMATCH};
 
 use super::apply::apply;
 use super::codes;
-use super::config::{engine_actor, finished, header, internal};
+use super::config::{ENGINE_DEFAULT, engine_actor, finished, header, internal};
 use super::failure;
 use super::guards::{GuardId, LEVEL_ONE};
 use super::model::{Issue, State, VerifyLists};
@@ -103,6 +103,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I51,
     TransitionId::I52,
     TransitionId::I54,
+    TransitionId::I56,
 ];
 
 /// Whether `decide` builds the row `id` for an input whose failing row, for I12, is `failing`:
@@ -119,10 +120,20 @@ pub fn is_built(id: TransitionId, failing: Option<&Transition>) -> bool {
 pub const VERIFIED_STEPS: [IssueStep; 2] = [IssueStep::CounterReview, IssueStep::Review];
 
 /// The branch type of a task that has no `branch_type` (section Names of a checkout; Q16, B10).
-pub const DEFAULT_BRANCH_TYPE: &str = "feat";
+pub use crate::policy::DEFAULT_BRANCH_TYPE;
 
-/// What a command asks of an issue: the step requested, its verifier and its lens, and for a
-/// claim the `branch_type` of the task, which the plan does not carry until T13.
+/// The type of the branch of `task`: its `branch_type`, or [`DEFAULT_BRANCH_TYPE`] when it
+/// names none; the one rule that the derived names, the view (I56) and the default reported
+/// read (section Names of a checkout; #529).
+pub(crate) fn branch_type_of(task: &wayloop_schemas::event::machine::PlanItem) -> &str {
+    task.branch_type
+        .as_ref()
+        .map_or(DEFAULT_BRANCH_TYPE, PolicyName::as_str)
+}
+
+/// What a command asks of an issue: the step requested, its verifier and its lens. The type of
+/// the branch of a claim is not asked: it is the `branch_type` of the task in the plan (section
+/// Names of a checkout; #529).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Request {
     /// The step a `step_requested` asks for.
@@ -131,8 +142,6 @@ pub struct Request {
     pub verifier: Option<AgentIdentity>,
     /// The lens of a dispatch of `review` (R49).
     pub lens: Option<Lens>,
-    /// The `branch_type` of the task; `feat` while the task has none (T13 adds the member).
-    pub branch_type: Option<PolicyName>,
 }
 
 /// An input of the engine, as the entry point gives it to `decide` (section Input classes): its
@@ -284,15 +293,21 @@ pub struct Decision<E> {
     pub events: Vec<E>,
     /// The refusal of the input; none when it is accepted.
     pub refusal: Option<Box<ErrorReport>>,
+    /// The defaults applied on the user's behalf, in order, empty when none: the branch type
+    /// `feat` of a first claim of a task without `branch_type` (section Names of a checkout).
+    /// The entry point of the command reports them in `meta.defaults_applied`; no event carries
+    /// them (#529, decided by the maintainer on 2026-12-26).
+    pub defaults_applied: Vec<DefaultApplied>,
 }
 
 impl<E> Decision<E> {
-    /// An accepted input and its events.
+    /// An accepted input and its events, with no default applied.
     #[must_use]
     pub const fn accepted(events: Vec<E>) -> Self {
         Self {
             events,
             refusal: None,
+            defaults_applied: Vec::new(),
         }
     }
 
@@ -302,6 +317,7 @@ impl<E> Decision<E> {
         Self {
             events: Vec::new(),
             refusal: Some(refusal),
+            defaults_applied: Vec::new(),
         }
     }
 }
@@ -376,7 +392,7 @@ fn decided(
     match found {
         Outcome::Row(id) if is_built(id, context.failing) => {
             let taken = at_the_limits(&mut context, row_of(id)?)?;
-            build(&context, taken, context.on, &[], at).map(Decision::accepted)
+            taken_row(&context, taken, at)
         }
         Outcome::Rejected { row: id, codes } if BUILT.contains(&id) => {
             let refused = InputKind::Refused(ResultInput::of(input.name));
@@ -386,7 +402,7 @@ fn decided(
             let refusal = Box::new(ErrorReport::single(stale_result(&context, &codes)?));
             Ok(Decision {
                 events: cost(&context, at)?,
-                refusal: Some(refusal),
+                ..Decision::refused(refusal)
             })
         }
         Outcome::Refused(codes) => {
@@ -1951,18 +1967,61 @@ fn checkout_acquired(context: &Context<'_>) -> Result<CheckoutAcquired, Box<Erro
     })
 }
 
+/// The decision of the row `taken` for the input of `context`: its events, and the defaults it
+/// applied.
+fn taken_row(
+    context: &Context<'_>,
+    taken: &'static Transition,
+    at: &Timestamp,
+) -> Result<Decision<Event<EventPayload>>, Box<ErrorReport>> {
+    let events = build(context, taken, context.on, &[], at)?;
+    Ok(Decision {
+        defaults_applied: defaults_applied(context, taken),
+        ..Decision::accepted(events)
+    })
+}
+
+/// The defaults that the row `taken` applies (section Names of a checkout): `feat` for a row
+/// that derives the names of a first claim from a task without `branch_type`, at the member
+/// `/branch_type` of the task, with the reason `engine_default`; none otherwise.
+fn defaults_applied(context: &Context<'_>, taken: &Transition) -> Vec<DefaultApplied> {
+    let derives = context.issue.names.is_none()
+        && taken
+            .records
+            .contains(&Record::Event(CheckoutAcquired::KIND));
+    let Some(task) = task_of(context).filter(|t| derives && t.branch_type.is_none()) else {
+        return Vec::new();
+    };
+    let applied = branch_type_of(task);
+    let pointer = Pointer::root().join(crate::artifacts::members::BRANCH_TYPE);
+    DefaultApplied::new(pointer, applied, ENGINE_DEFAULT)
+        .map(|d| {
+            d.with_message(format!(
+                "The task {} names no branch_type: the branch of its issue takes the type \
+                 {applied}.",
+                task.id.as_str()
+            ))
+        })
+        .into_iter()
+        .collect()
+}
+
 /// The branch and the worktree of the first claim (section Names of a checkout): the producer of
-/// SPEC-0001 R11 for the `branch_type` and the title of the task, `feat` while it has no type, and
-/// `<project>-<issue>` from the `project_name` of the recorded policy.
+/// SPEC-0001 R11 for the `branch_type` and the title of the task as the plan carries them, `feat`
+/// when the task has no type, and `<project>-<issue>` from the `project_name` of the recorded
+/// policy.
 fn derived_names(context: &Context<'_>) -> Result<(ToolName, ToolName), Box<ErrorReport>> {
-    let request = &context.input.request;
-    let kind = request
-        .branch_type
-        .clone()
-        .unwrap_or_else(|| PolicyName::new(DEFAULT_BRANCH_TYPE));
+    let Some(task) = task_of(context) else {
+        return Err(internal(
+            "A claim selected for an issue with no task in the plan.",
+        ));
+    };
+    // The type as the plan carries it, its one source (#529, decided by the maintainer on
+    // 2026-11-25, SPEC-0002 Q16).
+    let kind = PolicyName::new(branch_type_of(task));
     // The title as the plan carries it, required for a task (#48, decided by the maintainer on
     // 2026-12-19, and by the orchestrator on 2026-12-20).
-    let Some(title) = task_of(context).and_then(|t| t.title.as_ref()) else {
+    let Some(title) = task.title.as_ref() else {
         return Err(internal(
             "A claim selected for a task the plan gives no title.",
         ));

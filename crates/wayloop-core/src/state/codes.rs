@@ -90,6 +90,9 @@ pub const HEAD_NOT_OBSERVED: Code = Code::new("head_not_observed");
 pub const CHECKOUT_MISMATCH: Code = Code::new("checkout_mismatch");
 /// A policy that skips a step other than `counter_review` (R52).
 pub const POLICY_SKIP_NOT_ALLOWED: Code = Code::new("policy_skip_not_allowed");
+/// A policy whose `types` hold no type (R52, R53; #529, decided by the maintainer on
+/// 2026-12-26): a refusal with the reason `missing`, as `verify_checks_empty`.
+pub const POLICY_TYPES_EMPTY: Code = Code::new("policy_types_empty");
 /// A policy with a profile or a waiver that the constant of R65 does not enable (R52, R65).
 pub const POLICY_WAIVER_NOT_ALLOWED: Code = Code::new("policy_waiver_not_allowed");
 /// A policy that removes a protection of the floor (R52, R61).

@@ -96,6 +96,7 @@ impl Engine for Fake {
         Decision {
             events: stamped(&self.events, at),
             refusal: self.refusal.clone(),
+            defaults_applied: Vec::new(),
         }
     }
 }

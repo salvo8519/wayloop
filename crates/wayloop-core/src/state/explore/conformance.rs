@@ -191,6 +191,16 @@ fn seeds() -> Vec<Seed> {
             ledger: ledger_of(&configuration(&[(LimitKey::ExecutorRetries, 0)]), &items()),
             session: SESSION_A,
         },
+        // A task whose `branch_type` the recorded policy does not hold, so that its first claim
+        // is held at `open` (I56; #529, decided by the maintainer on 2026-12-26). A task without
+        // `branch_type` under types that lack `feat` gives the same view (the fact
+        // `Dim::BranchType` is one bit of the effective type), so a seed of it would reach no
+        // state this one does not, since each view is expanded once; the case of `decide` is
+        // `ac64_a_task_without_branch_type_is_held_when_the_recorded_types_lack_feat`.
+        Seed {
+            ledger: ledger_of(&configuration(&[]), &outside_the_policy()),
+            session: SESSION_A,
+        },
     ]
     .into_iter()
     .chain(pull_request_seeds())
@@ -304,7 +314,6 @@ fn realise_one(ledger: &mut Ledger, session: &str, action: &Action) -> Option<In
                 step: view.step,
                 verifier,
                 lens,
-                ..Request::default()
             };
             Some(command(ledger, *name, session, request))
         }
@@ -1359,7 +1368,9 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // (I25, with R16 and R36): 149 states, 1,816 inputs and 298 refusals more, the commands
     // refused while the hold `pull_request_closed` holds; on 2026-12-25, the rows of the merge
     // gate (I16, I54; T7a, third part, #515), whose `command` items of `review` and merge gate
-    // the projection now compares: 3 states, 101 inputs and 6 refusals more.
+    // the projection now compares: 3 states, 101 inputs and 6 refusals more; on 2026-12-26,
+    // the seed of a task whose `branch_type` the policy does not hold (I56, #529): 2 states,
+    // 10 inputs and 1 refusal more, the claim refused while the issue is held.
     assert_eq!(
         (
             report.states,
@@ -1367,8 +1378,47 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored
         ),
-        (827, 19_974, 1_230, 598)
+        (829, 19_984, 1_231, 598)
     );
+}
+
+/// The plan of [`items`] with the `branch_type` `wip` on the task of the issue, a type that the
+/// default policy recorded by `genesis` does not hold.
+fn outside_the_policy() -> serde_json::Value {
+    let mut plan = items();
+    if let Some(task) = plan
+        .as_array_mut()
+        .and_then(|all| all.iter_mut().find(|i| i["issue"] == ISSUE))
+    {
+        task["branch_type"] = serde_json::json!("wip");
+    }
+    plan
+}
+
+/// `decide` with a planted defect: the claim reads no `branch_type` from the plan, so that a
+/// task outside the policy falls back to `feat` and is checked out.
+fn ignores_the_branch_type(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut state = state.clone();
+    for item in state.plan.items.values_mut() {
+        item.branch_type = None;
+    }
+    decide(&state, input, at)
+}
+
+#[test]
+fn the_conformance_of_the_claim_outside_the_policy_fails_on_a_planted_defect() {
+    // I56 (#529): a claim that falls back to `feat` records `checkout_acquired` where the model
+    // holds the issue with `branch_type_outside_policy`.
+    let found: BTreeSet<String> = conform(ignores_the_branch_type, DEPTH)
+        .failures
+        .iter()
+        .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
+        .collect();
+    assert!(found.contains("I56"), "{found:?}");
 }
 
 /// `decide` with a planted defect: the last event of a claim is not recorded.
@@ -1867,6 +1917,19 @@ fn base(configuration: &super::search::Configuration) -> Ledger {
     ledger_of(&c, &items())
 }
 
+/// The fact of I56 in `state`: when `outside`, the task of the issue names `wip`, a type that the
+/// default policy recorded by the seeds does not hold (#529).
+fn realise_branch_type(state: &mut State, outside: bool) {
+    if !outside {
+        return;
+    }
+    for item in state.plan.items.values_mut() {
+        if item.issue == Some(number(ISSUE)) {
+            item.branch_type = Some(wayloop_schemas::value::PolicyName::new("wip"));
+        }
+    }
+}
+
 /// The state of `base` with the issue in the facts of `world` that the built rows read, set
 /// field by field; the plan, the policy and the sessions of `base` unchanged.
 fn realise_world(base: &Ledger, world: &World) -> Ledger {
@@ -1878,6 +1941,7 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
         commands: base.commands,
         events: Vec::new(),
     };
+    realise_branch_type(&mut ledger.state, v.branch_type_outside_policy);
     let required = ledger.state.required_checks();
     let checks = |conclusions: &[Option<wayloop_schemas::event::kinds::CheckConclusion>]| {
         required
@@ -2105,6 +2169,12 @@ fn breadth(depth: u32, later_depth: u32) -> Breadth {
                 .chain(merge_world(configuration))
                 .map(|w| (w, PULL_REQUEST_DEPTH)),
         );
+        // The initial world of a task whose type of branch the policy does not hold, so that its
+        // first claim takes I56 (#529, decided by the maintainer on 2026-12-26); the claim and
+        // the refusals of the held issue are within depth 2.
+        let mut outside = configuration.initial();
+        outside.model.branch_type_outside_policy = true;
+        seeds.push((outside, OUTSIDE_THE_POLICY_DEPTH));
         for (seed, depth) in seeds {
             if seen.insert(seed.clone()) {
                 search_from(decide, &base, seed, depth, &mut seen, &mut out);
@@ -2355,6 +2425,10 @@ const PULL_REQUEST_DEPTH: u32 = 2;
 /// The depth of the search from each of the later seeds.
 const LATER_DEPTH: u32 = 4;
 
+/// The depth of the search from the world of a task whose type of branch the policy does not
+/// hold: the claim of I56, then the inputs refused while the issue is held.
+const OUTSIDE_THE_POLICY_DEPTH: u32 = 2;
+
 #[test]
 #[ignore = "the search of every configuration runs in a release build: uv run just explore"]
 fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
@@ -2407,15 +2481,17 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // the same inputs): 165 seconds alone on a loaded machine of two cores, on 2026-12-25;
         // with I16, I17 and I54 (T7a, third part, #515) and every item confirmed in the worlds at
         // `pull_request`, as R70 leaves them (976 worlds and 10,288 inputs fewer): 122 seconds, on
-        // 2026-12-26.
+        // 2026-12-26; with the world of a task whose type of branch the policy does not hold, at
+        // depth 2 (I56, #529; 384 worlds, 1,584 inputs and 160 refusals more): 146 seconds for
+        // the conformance tests together on a shared machine, on 2026-12-26.
         (
             32,
-            179_972,
-            179_972,
-            1_974_130,
-            244_230,
+            180_356,
+            180_356,
+            1_975_714,
+            244_390,
             8_576,
-            85_882,
+            86_058,
             "{}".to_owned()
         ),
     );

@@ -13,7 +13,7 @@ use wayloop_schemas::event::{Actor, ActorKind, Cause, Event, EventPayload};
 use wayloop_schemas::hash::{DispatchRef, Revision, Sha256};
 use wayloop_schemas::state::{HoldReason, IssueState};
 use wayloop_schemas::time::Timestamp;
-use wayloop_schemas::value::{ActorId, ExternalId, IssueNumber, SessionId};
+use wayloop_schemas::value::{ActorId, ExternalId, IssueNumber, PolicyName, SessionId};
 
 use super::super::apply::apply;
 use super::super::config::tests::valid;
@@ -417,6 +417,127 @@ fn ac64_the_claim_derives_the_branch_and_the_worktree() {
     assert_eq!(acquired["worktree"], "wayloop-12");
     assert_eq!(acquired["holder"], "agent-1");
     assert_eq!(acquired["executor"], "claude");
+}
+
+#[test]
+fn ac64_the_branch_type_of_the_task_in_the_plan_names_the_branch() {
+    // SPEC-0002 AC64, clause of T13 (#529): the type comes from the task as the plan carries
+    // it, the one source of the branch; a task without one keeps `feat` (the test above).
+    let mut items = items();
+    items[5]["branch_type"] = json!("fix");
+    let mut ledger = ready_with(&items, &[]);
+    let input = claim(&mut ledger, SESSION_A);
+    let events = accepted(&mut ledger, &input);
+    let acquired = payload(&events[0]);
+    assert_eq!(acquired["branch"], "fix/12-record-a-time-entry");
+    assert_eq!(acquired["worktree"], "wayloop-12");
+}
+
+/// The configuration of [`configuration`] whose policy records the types `types`, sorted.
+pub(crate) fn configuration_with_types(types: &[&str]) -> Configuration {
+    let mut c = configuration(&[]);
+    c.policy
+        .as_mut()
+        .expect("the configuration has a policy")
+        .types = Some(types.iter().map(|t| PolicyName::new(*t)).collect());
+    c
+}
+
+/// The first claim of the issue of `ledger`, accepted: it records only `issue_blocked` with
+/// `branch_type_outside_policy` and leaves the issue at `open` (I56).
+fn held_outside_the_policy(ledger: &mut Ledger) {
+    let input = claim(ledger, SESSION_A);
+    let events = accepted(ledger, &input);
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind.id()).collect();
+    assert_eq!(kinds, ["issue_blocked"]);
+    assert_eq!(
+        payload(&events[0]),
+        json!({"reason": "branch_type_outside_policy"})
+    );
+    assert_eq!(issue_state(ledger), IssueState::Open);
+}
+
+#[test]
+fn ac64_a_branch_type_outside_the_policy_holds_the_issue_at_its_first_claim() {
+    // SPEC-0002 AC64 and section Names of a checkout (#529, decided by the maintainer on
+    // 2026-12-26): no branch is derived and the claim never falls back to `feat`; the issue is
+    // held with `branch_type_outside_policy` at `open`, no artifact moves, and it is not ready.
+    let mut items = items();
+    items[5]["branch_type"] = json!("wip");
+    let mut ledger = ready_with(&items, &[]);
+    held_outside_the_policy(&mut ledger);
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert!(issue.stage.checkout().is_none());
+    assert!(
+        issue
+            .holds
+            .keys()
+            .any(|(r, _)| *r == HoldReason::BranchTypeOutsidePolicy)
+    );
+    let again = claim(&mut ledger, SESSION_A);
+    let codes: Vec<String> = refused(&ledger, &again)
+        .into_iter()
+        .map(|(c, _)| c)
+        .collect();
+    assert!(codes.contains(&"issue_on_hold".to_owned()), "{codes:?}");
+}
+
+#[test]
+fn ac64_a_task_without_branch_type_is_held_when_the_recorded_types_lack_feat() {
+    // #529, decided by the maintainer on 2026-12-26: the default `feat` is checked against the
+    // recorded types as a given type is; without `feat` among them, no branch is derived and
+    // the issue is held with `branch_type_outside_policy`, with no default reported.
+    let mut ledger = ledger_of(&configuration_with_types(&["fix"]), &items());
+    let input = claim(&mut ledger, SESSION_A);
+    assert_eq!(defaults_of(&ledger, &input), Vec::<Value>::new());
+    held_outside_the_policy(&mut ledger);
+}
+
+#[test]
+fn ac64_a_branch_type_of_the_recorded_types_is_checked_out() {
+    // The types the policy records decide, not those of the default policy: a project that
+    // records `wip` claims a task of that type.
+    let mut items = items();
+    items[5]["branch_type"] = json!("wip");
+    let mut ledger = ledger_of(&configuration_with_types(&["feat", "wip"]), &items);
+    let input = claim(&mut ledger, SESSION_A);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(payload(&events[0])["branch"], "wip/12-record-a-time-entry");
+}
+
+/// The defaults that `decide` applied for `input`, as JSON, in order.
+fn defaults_of(ledger: &Ledger, input: &Input) -> Vec<Value> {
+    decide(&ledger.state, input, &at())
+        .defaults_applied
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .collect()
+}
+
+#[test]
+fn ac64_the_default_branch_type_is_reported_as_applied_and_only_when_applied() {
+    // SPEC-0002 AC64 and section Names of a checkout (#529, decided by the maintainer on
+    // 2026-12-25 and 2026-12-26): `feat` for a task without `branch_type` is listed in
+    // `defaults_applied` of the decision at `/branch_type`, never silently; a type given, a held
+    // claim and a later claim that reuses the names apply no default.
+    let mut ledger = ready();
+    let input = claim(&mut ledger, SESSION_A);
+    let listed = defaults_of(&ledger, &input);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["pointer"], "/branch_type");
+    assert_eq!(listed[0]["value"], "feat");
+    assert_eq!(listed[0]["reason"], "engine_default");
+    let _first = accepted(&mut ledger, &input);
+    release(&mut ledger);
+    let again = claim(&mut ledger, SESSION_A);
+    assert_eq!(defaults_of(&ledger, &again), Vec::<Value>::new());
+    for kind in ["fix", "wip"] {
+        let mut items = items();
+        items[5]["branch_type"] = json!(kind);
+        let mut ledger = ready_with(&items, &[]);
+        let input = claim(&mut ledger, SESSION_A);
+        assert_eq!(defaults_of(&ledger, &input), Vec::<Value>::new(), "{kind}");
+    }
 }
 
 #[test]
@@ -995,7 +1116,6 @@ fn at_review_without_paths(lens: wayloop_schemas::event::values::Lens) -> (Ledge
             holder: ActorId::new("agent-7"),
         }),
         lens: Some(lens),
-        ..Request::default()
     };
     let input = command(&mut ledger, InputName::StepRequested, SESSION_A, request);
     (ledger, input)

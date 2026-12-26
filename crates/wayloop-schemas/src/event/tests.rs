@@ -621,3 +621,46 @@ fn an_error_of_a_rejected_result_keeps_the_pointers_of_its_error() {
     let schema = schema_for::<RejectedError>(Direction::Input).unwrap();
     assert_eq!(schema["required"], json!(["code", "pointer", "reason"]));
 }
+
+#[test]
+fn the_recorded_policy_holds_the_types_of_commits_and_branches_bounded_as_the_policy() {
+    // #529, decided by the maintainer on 2026-12-26: the recorded policy carries the types of
+    // the project policy, the list that a `branch_type` is checked against at a claim; sorted by
+    // code point, each once, at most `Policy::TYPES_MAX`, each a name of the policy.
+    use super::machine::{PolicyRules, PolicyRulesChange, PolicySet};
+    use crate::validate::Policy;
+    assert!(members_of::<PolicyRules>().contains(&"types".to_owned()));
+    let schema = schema_for::<PolicySet>(Direction::Input).unwrap();
+    assert!(
+        schema["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("types")),
+        "{schema}"
+    );
+    let types = &schema["properties"]["types"];
+    assert_eq!(types["maxItems"], json!(Policy::TYPES_MAX), "{types}");
+    // At least one type (#529, decided by the maintainer on 2026-12-26), and the bound written
+    // in the description is the constant.
+    assert_eq!(types["minItems"], json!(1), "{types}");
+    let bound = format!("at most {}", Policy::TYPES_MAX);
+    assert!(
+        types["description"].as_str().unwrap().contains(&bound),
+        "{types}"
+    );
+    assert_eq!(types["items"]["format"], "policy-name", "{types}");
+    let change = schema_for::<PolicyRulesChange>(Direction::Input).unwrap();
+    assert_eq!(
+        change["properties"]["types"]["maxItems"],
+        json!(Policy::TYPES_MAX)
+    );
+    let unsorted: Result<PolicyRulesChange, _> =
+        serde_json::from_value(json!({"types": ["fix", "feat"]}));
+    assert!(unsorted.is_err());
+    let read: PolicyRulesChange =
+        serde_json::from_value(json!({"types": ["feat", "fix"]})).unwrap();
+    assert_eq!(
+        serde_json::to_value(&read).unwrap(),
+        json!({"types": ["feat", "fix"]})
+    );
+}
