@@ -119,6 +119,20 @@ fn refused(result: Result<Genesis, Box<ErrorReport>>) -> Vec<(String, String, St
         .collect()
 }
 
+/// The code, the pointer and the pointers of each error of a refusal.
+fn located(errors: &[Value]) -> Vec<(Value, Value, Value)> {
+    errors
+        .iter()
+        .map(|e| {
+            (
+                e["code"].clone(),
+                e["pointer"].clone(),
+                e["pointers"].clone(),
+            )
+        })
+        .collect()
+}
+
 /// The errors of a refusal as JSON.
 fn report_of(result: Result<Genesis, Box<ErrorReport>>) -> Vec<Value> {
     let report = result.expect_err("the configuration is refused");
@@ -785,16 +799,7 @@ fn r52_a_tier_or_a_category_given_twice_in_an_override_is_refused_with_policy_en
         ]
     }));
     let errors = report_of(run(&c));
-    let found: Vec<(Value, Value, Value)> = errors
-        .iter()
-        .map(|e| {
-            (
-                e["code"].clone(),
-                e["pointer"].clone(),
-                e["pointers"].clone(),
-            )
-        })
-        .collect();
+    let found = located(&errors);
     assert_eq!(
         found,
         [
@@ -860,16 +865,7 @@ fn r52_the_paths_of_an_area_and_the_steps_of_a_skip_are_sets() {
         "skips": [{"tier": "small", "steps": ["counter_review", "counter_review"]}]
     }));
     let errors = report_of(run(&c));
-    let found: Vec<(Value, Value, Value)> = errors
-        .iter()
-        .map(|e| {
-            (
-                e["code"].clone(),
-                e["pointer"].clone(),
-                e["pointers"].clone(),
-            )
-        })
-        .collect();
+    let found = located(&errors);
     assert_eq!(
         found,
         [
