@@ -5,7 +5,7 @@
 | Status | Approved |
 | Milestone | M0 · Foundations |
 | Owner | @salvo8519 |
-| Related | #3, #4, #5, #6, #95, #160, #347, #372; ADR 0002, 0003, 0007, 0008, 0009, 0012, 0014, 0016, 0017, 0032; SPEC-0002, SPEC-0003, SPEC-0004, SPEC-0005, SPEC-0007, SPEC-0009, SPEC-0011, SPEC-0012, SPEC-0013, SPEC-0021 |
+| Related | #3, #4, #5, #6, #95, #160, #347, #372, #540; ADR 0002, 0003, 0007, 0008, 0009, 0012, 0014, 0016, 0017, 0032; SPEC-0002, SPEC-0003, SPEC-0004, SPEC-0005, SPEC-0007, SPEC-0009, SPEC-0011, SPEC-0012, SPEC-0013, SPEC-0021 |
 | Commit scope | schemas |
 
 ## Problem
@@ -41,7 +41,7 @@ Every level of the loop must have a validated structure so that the engine can c
 - **R18**: THE ENGINE SHALL refuse a duplicate part identifier within an artifact, a dissent that names a decision that does not exist, a recommendation or an answer that is not among the options of its question, and a dependency of a task on itself, on a superseded task or that closes a cycle.
 - **R19**: IF an artifact is created in a status that is not an initial status of its type, THEN THE ENGINE SHALL refuse it with the reason `state` and the initial statuses in `expected`.
 - **R20**: THE ENGINE SHALL refuse a change delta with two operations on one requirement, and assign the identifier of every added requirement when the delta is merged, after the highest identifier ever used in the specification, removed ones included.
-- **R21**: WHERE the project has no policy, THE ENGINE SHALL validate types, scopes and areas against the default policy of SPEC-0021 R1 and list it in `meta.defaults_applied`.
+- **R21**: THE ENGINE SHALL validate types, scopes and areas against one policy, taken in each run from one source (section Project policy, Source of the policy): the member `policy` of the input, or else the project policy, the keys `policy.types`, `policy.scopes` and `policy.areas` of the effective configuration (SPEC-0004 R36), read with the functions `wayloop init` uses for the same lists, and never the ledger. IF the input gives `policy` while the project has a policy, THEN THE ENGINE SHALL refuse the command with `command_input` and the reason `conflict` at `/policy`. WHERE the project has a policy that does not give `types` or `scopes`, THE ENGINE SHALL apply the default list of that member and list it in `meta.defaults_applied` at `/policy/<member>` with the reason `engine_default`; WHERE the project has a policy that gives no area, THE ENGINE SHALL accept no area and apply no default. WHERE the project has no policy and the input gives none, THE ENGINE SHALL validate types, scopes and areas against the default policy of SPEC-0021 R1 and list it in `meta.defaults_applied` (#540, decided by the maintainer on 2026-12-27).
 - **R22**: WHEN an agent submits a hand-over, THE ENGINE SHALL validate the agent input against the hand-over input schema before it fills the engine fields, and refuse an engine field in the input with the reason `unknown_field`.
 - **R23**: THE ENGINE SHALL allocate the next identifier of a type as the highest sequence of that type found on the default branch and in the tracker plus one, and check again before merge that the identifier is still unique.
 - **R24**: WHEN an epic moves to another milestone, THE ENGINE SHALL change the milestone of every story and task of the epic in a non-terminal status in the same plan change.
@@ -91,6 +91,11 @@ Every level of the loop must have a validated structure so that the engine can c
 - **AC38** (R13): Given a brief in `draft` and the transition to `approved` asked by the engine with no waiver, when it is checked against the transitions held as data, then it is refused with `transition_refused`, the reason `state` and no target in `expected`; given the same transition asked by the engine with the reference of a `gate_waived` of kind `brief`, then it is allowed and recorded with the engine as actor and that reference; given the move of the brief to `superseded` asked by the engine with a reference of a `gate_waived`, then it is refused, since no gate guards it; given the transition of the brief to `approved` asked by the engine with the reference of a `gate_waived` of kind `council_report`, or of kind `brief` whose subject is another brief, then it is refused with `transition_refused` and the reason `state`; given the gate issue of a waived brief moved to `done` with `waiver` and no `approved_by`, then it is valid, and given it with both, or with neither, then it is refused with the reason `requires` (#372, ADR 0032 D6, decided by the maintainer on 2026-11-28; the negative cases, #372 point 8, and the member `waiver`, Q7, decided by the maintainer on 2026-11-28). Verification: TDD.
 - **AC39** (R3, R27): Given a living specification in milestone M2 that no artifact of the set carries, when validated with `milestones: ["M3", "M2"]`, then it passes; given `milestones` without M2, then it is refused with `link_missing` at its milestone; given a milestone M1 of the set in status `superseded` and M1 among `milestones`, then a link to M1 is still `link_superseded`. Verification: TDD and contract test.
 - **AC40** (R28): Given `roadmap_unreadable` with the fault `syntax` at line 2, when validated, then the result succeeds with the one warning `roadmap_unreadable`, reason `syntax`, at `/roadmap_unreadable`, whose `source` is `roadmap/roadmap.yaml` at line 2, without `fix`, and a link to a milestone only the file would hold is `link_missing`; given the fault `link`, `not_a_file` or `read`, then the reason is `state` and `source` has no line; given the fault `read` with a message, then the warning carries the message, and a message longer than 80 characters is cut to 80, then `...`; given a living specification in M7, `milestones: ["M7"]` and `roadmap_unreadable` with the fault `link`, then the result succeeds with the one warning and no error; given the fault `link`, `not_a_file` or `read` with a `line`, then the input is refused as `command_input`, reason `conflict`, at `/roadmap_unreadable/line`, without `fix`. Verification: TDD and contract test.
+- **AC41** (R21): Given a project file whose `[policy]` holds `types = ["fix", "feat"]`, `scopes = ["api"]` and one area `{name: "api", paths: ["src/"], tier: "small"}`, and an input without `policy`, when a task with the area `api` and the `branch_type` `fix` and a commit with the header `fix(api): close the file` are validated, then the result succeeds and `meta.defaults_applied` holds no entry at `/policy` nor under it; when the commit header is `fix(core): close the file`, then it is refused with the reason `enum` and `expected` is `["api"]`; when the task has the `branch_type` `docs`, then it is refused with `branch_type_outside_policy` and `expected` is `["feat", "fix"]`, sorted by code point. Verification: contract test (#540, decided by the maintainer on 2026-12-27).
+- **AC42** (R21): Given a project file whose `[policy]` holds only `verify_checks = ["unit"]`, and an input without `policy`, when a commit with the header `fix(ledger): chain events by hash` is validated, then it passes and `meta.defaults_applied` lists `/policy/scopes` and then `/policy/types`, each with the reason `engine_default` and the list of the default policy sorted by code point, and no entry at `/policy`; when a task with the area `core` is validated, then it is refused with `area_outside_policy`, the reason `enum` at `/area`, `expected` the empty list and a message that says that the project declares no area, and no entry of `meta.defaults_applied` names the areas. Verification: contract test (#540, decided by the maintainer on 2026-12-27).
+- **AC43** (R21): Given a project file whose `[policy]` holds `types = ["feat"]` and an input whose `policy` holds any value, when validated, then the command is refused with the one error `command_input`, reason `conflict`, at `/policy`, without `fix`, exit code 1, and no document is checked; given the same input and layers that give no key of the section `policy`, then the input policy applies as before. Verification: contract test (#540, decided by the maintainer on 2026-12-27).
+- **AC44** (R21): Given a project file whose `[policy]` holds `types = ["feat", "fix", "feat"]`, when validated, then the command is refused with `policy_entry_duplicate`, reason `duplicate`, at `/policy/types/2` with `/policy/types/0` in `pointers`, and no document is checked; given `types = []`, then with `policy_types_empty`, reason `missing`, at `/policy/types`; given two areas of the name `api`, then with `policy_entry_duplicate` at `/policy/areas/1`; given a `[policy]` that `wayloop init` refuses only for its autonomy members, such as one without `verify_checks`, then `validate` is not refused for it. Verification: contract test (#540, decided by the maintainer on 2026-12-27).
+- **AC45** (R21): Given layers without a project file, a user file refused and no variable or flag of the section `policy`, and an input without `policy`, when a commit header is validated, then the default policy is listed once at `/policy` with the reason `default_policy`, as in AC30; given a project file without the section `policy` and the flag `policy.types` set to `["feat"]`, then the project has a policy, the types are `["feat"]` and the default scopes are listed at `/policy/scopes`. Verification: contract test (#540, decided by the maintainer on 2026-12-27).
 
 ## Artifact model
 
@@ -137,6 +142,87 @@ The default policy is listed once, `{pointer: "/policy", reason: "default_policy
 policy as its value, and only when a check reads the policy: when the set holds at least one
 epic or task, or an input whose check reads types or scopes (decided by the maintainer on
 2026-11-25).
+
+Source of the policy. In each run `validate` reads one policy, from one source, in this order
+(#540, decided by the maintainer on 2026-12-27):
+
+1. The member `policy` of the input, when the project has no policy. It is the only source of
+   a caller that passes no layer of the configuration, such as an SDK (SPEC-0004 R36).
+2. The project policy: the keys `policy.types`, `policy.scopes` and `policy.areas` of the
+   effective configuration, which the engine resolves from its layers before the command runs
+   (SPEC-0004 R36, R40 class 2). `validate` reads the configuration, never the ledger.
+3. The default policy, whole, when neither exists.
+
+The project has a policy when a layer of the configuration, the project file, the environment
+or a flag, gives at least one key of the section `policy`, whichever key it is: a project that
+`wayloop init` accepts always has one, since `policy.verify_checks` has no default (SPEC-0002
+R53). A key that only the defaults of the configuration fill, such as `policy.types` listed by
+`config show` with the source `default`, does not make a policy (#540, proposed by the
+spec-writer on 2026-12-27 as the one reading that satisfies the two decisions of the maintainer
+of that day, the default policy only for a project without a policy and no area for a project
+file without areas; Q9).
+
+Both sources given. When the project has a policy and the input gives `policy`, the command is
+refused with `command_input`, the reason `conflict`, at `/policy` of the input, without `fix`,
+whether or not the two policies are equal, and no check of the documents runs; the error is one
+of the rules of the input (SPEC-0004 R40, class 6) and is reported with the other errors of that
+class (#540, decided by the maintainer on 2026-12-27); the code and the reason are those of the same condition in R28, a member of the
+input that conflicts with what the command already holds (#540, proposed by the spec-writer on
+2026-12-27; Q10). A caller that wants to check a project against another policy changes a layer
+of the configuration, a flag `--set policy.<key>=<value>` or a variable `WAYLOOP_POLICY_<KEY>`
+(SPEC-0004 R35, R36), where `config show` names the source of every value.
+
+The lists of the project policy. `validate` reads them with the functions that `wayloop init`
+uses to make the same lists sets (SPEC-0002 R52, R53), so that one file gives one answer from
+both commands (#540, decided by the maintainer on 2026-12-27):
+
+| List | Read from | Absent in every layer | Given empty | An entry given twice |
+| --- | --- | --- | --- | --- |
+| Types | `policy.types`, names | The types of the default policy, reported as a default | Refused with `policy_types_empty`, reason `missing`, at `/policy/types` | Refused with `policy_entry_duplicate` |
+| Scopes | `policy.scopes`, names (SPEC-0021 R1) | The scopes of the default policy, reported as a default | The project has no scope: a header that names a scope is refused with the reason `enum` and an empty `expected`; only a `revert` header without a scope passes (Naming grammar) | Refused with `policy_entry_duplicate` |
+| Areas | the member `name` of each entry `{name, paths, tier}` of `policy.areas`; `paths` and `tier` are not read | The project has no area; no default applies and none is reported | The same as absent | Refused with `policy_entry_duplicate`, the key being the name |
+
+- Each list is a set: it is read sorted by code point, whatever the order given, and that is
+  the order of the policy in `expected` for a project policy; the lists of an input policy keep
+  the order given.
+- A default applied to a list is listed in `meta.defaults_applied` as
+  `{pointer: "/policy/<member>", value: <the list, sorted by code point>, reason:
+  "engine_default"}`, the form `wayloop init` gives to the same default (SPEC-0002 R53), under
+  the condition of the whole default above, that a check reads the policy, in the place of the
+  entry `/policy` and in byte order of the members, `scopes` before `types`. The pointer names
+  the key of the configuration; it cannot be mistaken for a member of the input, since the input
+  has no `policy` whenever the project policy is read (#540, decided by the maintainer on 2026-12-27).
+- A project without areas accepts no area: each epic and task is refused by the check `areas`
+  with `area_outside_policy`, the reason `enum` at `/area`, `expected` the empty list, no `fix`,
+  and a message that says that the project declares no area and names the key `policy.areas`.
+  The default areas are names of the Wayloop repository without paths or tiers, which
+  `wayloop init` cannot record; the engine records no area for such a project, and an issue
+  whose area is not an area of the recorded policy is never ready (`not_in_lane`, SPEC-0002,
+  Ready work and lanes) (#540, decided by the maintainer on 2026-12-27).
+- `validate` applies only the rules of the three lists: a repeated entry
+  (`policy_entry_duplicate`, reason `duplicate`, at the pointer of each later entry with the
+  first in `pointers`), no type (`policy_types_empty`), in the order types, scopes, areas, with
+  pointers from `/policy` as `wayloop init` writes them. A project policy refused by them
+  refuses the command, exit code 1, and no check of the documents runs, as for an input policy
+  outside its bounds; these errors are reported only when the input passed its own rules. The
+  other rules of `wayloop init` (the autonomy members, `verify_checks_empty`, the overlap of
+  the paths of two areas, a repeated path of an area) are not applied, so that a person can
+  check the documents of a project that is not yet ready for `wayloop init` (#540, decided by the maintainer on 2026-12-27).
+- The bounds of the lists (32 types, 256 scopes, 256 areas, the form of a name) are those of
+  the schema of the configuration (SPEC-0004, section Configuration), checked when the
+  configuration is resolved, for every command, with `config_schema`.
+
+`meta.input_hash` covers the input only. Two runs with one input hash give different results
+when the configuration differs; `wayloop config show` gives the configuration of a run (#540, decided by the maintainer on 2026-12-27).
+
+Known limit. `validate` reads the configuration of the checkout, while the loop decides with
+the policy recorded by the latest `policy_set` (SPEC-0002 R7). A change of `wayloop.toml` that
+loosens the policy, such as a new type, is recorded only after its gate at the next run start
+(SPEC-0002 R45): until then `validate` accepts a task of that type and the claim holds its
+issue with `branch_type_outside_policy`, a hold that the `policy_set` removes. The ledger is
+not read because it is never committed (SPEC-0003), so that one commit gives one result on
+every machine and in CI, and because `validate` must run before `wayloop init` and beside a
+ledger that does not load (#540, decided by the maintainer on 2026-12-27).
 
 The schema of the policy bounds its lists and the form of its names: at most 32 types, 256
 scopes and 256 areas, and each name is one lower-case word of ASCII letters, digits and hyphens
@@ -1053,6 +1139,8 @@ Bounds of an input and of a report (#416):
 | R1, R6, R12 | `artifact_schema` | `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `syntax`, `requires`, `duplicate` (a repeated section or a repeated paragraph of Scope of a Markdown specification); `unknown_field` also for a member refused by the `op` of an operation, and `enum` for `none` beside a technique in the `verification` of a task or of an acceptance criterion, at each `none`, with the techniques in `expected` (decided by the maintainer on 2026-11-23 and 2026-11-25) |
 | R21 | `area_outside_policy` | `enum`, with the areas of the policy in `expected` (#160, decided by the maintainer on 2026-11-28) |
 | R21 | `branch_type_outside_policy` | `enum`, with the types of the policy in `expected`, in the order of the policy, for a task whose `branch_type`, or `feat` when it names none, is not a type of the policy (#529, decided by the maintainer on 2026-12-25 and 2026-12-26) |
+| R21 | `command_input` | `conflict`, at `/policy` of the input, when the project has a policy and the input gives one (#540, decided by the maintainer on 2026-12-27) |
+| R21 | `policy_entry_duplicate`, `policy_types_empty` (codes of SPEC-0002 R52 and R53) | `duplicate`, `missing`: the same conditions as at `wayloop init`, for the lists `types`, `scopes` and `areas` of the project policy, at the same pointers from `/policy` (#540, decided by the maintainer on 2026-12-27) |
 | R3, R4, R9 | `link_missing` | `missing` |
 | R4 | `link_superseded` | `state` |
 | R3 (terminal holder) | `link_broken_terminal` (warning) | `missing`, `state` |
@@ -1125,3 +1213,7 @@ expected pointer and reason.
 - [x] **Q5. Are ADRs a checked kind?** Decided by the maintainer on 2026-11-17: (b), no new kind; a citation `ADR <NNNN>` with no ADR of that number gives a warning.
 - [x] **Q6. How are `tokens` counted?** Decided by the maintainer on 2026-11-17: (b), the deterministic estimate computed by the engine.
 - [x] **Q7. Which gate guards each person transition, and what does a gate issue record when its gate is waived?** (#372; ADR 0032 D6.) Decided by the maintainer on 2026-11-28 (#372, with SPEC-0002 Q32): (a), with the member named `waiver` as in `artifact_status_changed`: the gate issue moves to `done` with the engine as actor and the reference of the `gate_waived`, and `waiver` takes the place of `approved_by`, exactly one of the two being present; the status in the file of a brief or a council report approved under a waiver is written through a pull request, as after an approval (R17). The rows of the table of section Statuses and transitions are confirmed.
+- [x] **Q8. From which source does `validate` take the policy of a project?** (#540, found in the review of #538.) Decided by the maintainer on 2026-12-27, seven answers: (1) the project policy and an input policy together refuse the command; (2) the scopes are the new key `policy.scopes` of the configuration, read by `validate` and not recorded in the ledger; (3) the whole default policy applies only to a project without a policy, otherwise each absent list is filled and reported on its own; (4) a project without areas accepts no area; (5) `validate` reads the configuration, never the ledger, and the limit is written down; (6) only the rules of the lists `validate` reads apply, with the functions of `wayloop init`; (7) defaults and errors have the form of `wayloop init`, `/policy/<member>` and `engine_default`. Also decided: `meta.input_hash` covers the input only, and the file bounds its areas to 256. At: R21, AC41 to AC45, section Project policy (Source of the policy), section Errors; SPEC-0004, section Configuration; SPEC-0021 R1. Two points of the proposal were verified on 2026-12-27: the keys of the section `policy` can be set by a flag and by a variable (SPEC-0004 R35; the test of the flag `policy.areas` in `crates/wayloop-core/src/config/tests.rs`), and an issue whose area is not an area of the recorded policy is not ready, with `not_in_lane` (SPEC-0002, Ready work and lanes).
+- [ ] **Q9. When does a project have a policy?** (#540, found while writing Q8.) The proposal said: when a layer gives one of the three lists. That reading leaves a project file with `[policy]` and none of the three lists on the whole default policy, with the 14 default areas, against answer (4) of Q8. Written in section Project policy: (a) the project has a policy when a layer gives at least one key of the section `policy`. Other options: (b) when the layers hold a project file, whatever its sections, so that a file without `[policy]` also accepts no area; (c) when a layer gives one of the three lists, as the proposal said. Recommendation: (a): it agrees with what `wayloop init` records for every file it accepts, and a folder without `[policy]` keeps the result it has today.
+- [ ] **Q10. Which code refuses the two sources given together?** (#540, found while writing Q8.) Written in section Project policy: (a) `command_input` with the reason `conflict` at `/policy`, as R28 and AC40 refuse a member of the input that conflicts. Other option: (b) a new code of its own, such as `policy_source_conflict`. Recommendation: (a): the condition is a rule of the input, and a client already handles that code and reason.
+- [ ] **Q11. The new key `policy.scopes` changes nine contract cases of `config show` on `main`: does the maintainer authorise it?** (#540, found while writing Q8.) Every key of the configuration is listed by `config show` in `data.values` or in `data.unset` (SPEC-0004 R33), and these cases assert the lengths of both lists: `tests/contract/config_show/v1/dry-run.json`, `environment-attempts-4.json`, `environment-attempts-7.json`, `environment-keys.json`, `environment-other-variable.json`, `environment-unknown-variable.json`, `maximal.json`, `minimal.json` and `user-absent.json`. Written in SPEC-0004, section Configuration: (a) `policy.scopes` has the default scopes as its default, listed in `data.values` with the source `default`, as `policy.types` is: `data.values` grows by one, and the entries after `policy.kept_gates` move by one in `minimal.json` and `environment-keys.json`. Other option: (b) no default in `config show`, the key listed in `data.unset`, while `validate` still applies the default scopes: `data.unset` grows by one. Recommendation: (a): `config show` then says what `validate` applies. Either way the nine files change, as `minimal.json` changed for `policy.types` with #538; no case of `validate` on `main` changes.
