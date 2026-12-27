@@ -300,3 +300,204 @@ fn r85_an_observation_beside_another_occupied_lane_is_not_decided_before_i53() {
     other.stage.set_checkout(holder);
     assert_eq!(refused_alone(&ledger, &input), "internal_error");
 }
+
+/// The ledger of [`at_review`] with the pull request of the tests recorded at the head `a`, the
+/// head that `verify` verified.
+fn at_review_with_pull_request(tier: RiskTier) -> Ledger {
+    let mut ledger = at_review(tier, &[]);
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    let head = issue.head_of(&commit('a'));
+    issue.pull_request = Some(super::super::super::model::PullRequest {
+        number: wayloop_schemas::value::PullRequestNumber::new(
+            core::num::NonZeroU64::new(31).unwrap(),
+        ),
+        head,
+        heads: std::iter::once(head).collect(),
+        head_pending: false,
+        seen_checks: BTreeMap::new(),
+    });
+    ledger
+}
+
+/// Asks the question of I46 of the issue at `review`, whose task lost its coverage units; the
+/// `gate_opened` of the question.
+fn no_unit_question_asked(ledger: &mut Ledger) -> wayloop_schemas::event::Event<EventPayload> {
+    ledger.state.plan.units.clear();
+    let opened = super::reports::review_dispatched(ledger);
+    assert_eq!(opened.kind.id(), "gate_opened");
+    opened
+}
+
+#[test]
+fn ac1_i43_changed_paths_at_another_head_return_review_to_verify() {
+    // I43, R75: at `review` with its dispatch open, the changed paths of a head other than
+    // `verified_head` return the issue to `verify` with no attempt counted: the paths recorded
+    // with their head, `verified_head` cleared, the dispatch closed and kept in
+    // `cancelled_dispatches`.
+    let mut ledger = at_review(RiskTier::Substantial, &[]);
+    let started = super::reports::review_dispatched(&mut ledger);
+    assert_eq!(started.kind.id(), "step_started");
+    let before = ledger.state.issues[&number(ISSUE)].clone();
+    let dispatch = before.stage.dispatch().unwrap().at.clone();
+    let input = changes_at("branch:feat:b:1", 'b', &["src/lib.rs"]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I43]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["branch_changes_observed"]);
+    assert_eq!(events[0].actor.kind, ActorKind::Tracker);
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::Verify));
+    assert_eq!(issue.verified_head, None);
+    assert_eq!(issue.attempt, before.attempt);
+    assert!(issue.stage.dispatch().is_none());
+    assert!(issue.cancelled_dispatches.contains_key(&dispatch));
+    assert_eq!(
+        changed_paths(&ledger),
+        Some(paths_at(&ledger, 'b', &["src/lib.rs"]))
+    );
+}
+
+#[test]
+fn later_passes_i43_sets_the_items_of_verify_back_to_checked_and_reopens_those_of_review() {
+    // Section Checklists, Later passes: on a return to `verify` without an attempt (I43), the
+    // items that `verify` confirms are back to `checked` and the items of `review` are open,
+    // so that the next passing `verify` and the next tally confirm them at the new head.
+    use super::super::super::view::{ItemState, ItemView};
+    use wayloop_schemas::state::{CyclePhase, EvidenceKind};
+    let mut ledger = at_review(RiskTier::Substantial, &[]);
+    let item = |phase, kind| ItemView {
+        phase,
+        kind,
+        state: ItemState::Confirmed,
+        checked_by: None,
+        checked_at: Some(IssueStep::Build),
+    };
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    issue.items = vec![
+        item(CyclePhase::Development, EvidenceKind::Test),
+        item(CyclePhase::Review, EvidenceKind::Requirement),
+    ];
+    accepted(
+        &mut ledger,
+        &changes_at("branch:feat:b:1", 'b', &["src/lib.rs"]),
+    );
+    let states: Vec<ItemState> = ledger.state.issues[&number(ISSUE)]
+        .items
+        .iter()
+        .map(|i| i.state)
+        .collect();
+    assert_eq!(states, [ItemState::Checked, ItemState::Open]);
+}
+
+#[test]
+fn ac1_i43_a_synchronisation_at_another_head_returns_review_to_verify() {
+    // I43, R37: at `review`, a `pull_request_synchronized` at a head other than `verified_head`
+    // records the head, clears `head_pending` and returns the issue to `verify`; the changed
+    // paths recorded stay those of the head they were observed at.
+    let mut ledger = at_review_with_pull_request(RiskTier::Substantial);
+    let paths = changed_paths(&ledger);
+    let input = super::pull_request::synchronized("pull_request:31:sync:b", 'b', 'a');
+    assert_eq!(selected(&ledger, &input), [TransitionId::I43]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["pull_request_synchronized"]);
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::Verify));
+    assert_eq!(issue.verified_head, None);
+    let pr = issue.pull_request.as_ref().unwrap();
+    assert_eq!(pr.head, issue.head_index[&commit('b')]);
+    assert!(!pr.head_pending);
+    assert_eq!(changed_paths(&ledger), paths);
+}
+
+#[test]
+fn ac1_i43_withdraws_the_question_of_i46_with_review_left() {
+    // I43, R31, G5: any move out of `review` withdraws the pending question of I46 with
+    // `gate_withdrawn` (`review_left`), its hold removed with `hold_removed` at `verify`, the
+    // final state of the input, and `issue_unblocked` last.
+    for by_changes in [true, false] {
+        let mut ledger = at_review_with_pull_request(RiskTier::Substantial);
+        let opened = no_unit_question_asked(&mut ledger);
+        let gate = json!(opened.hash);
+        let input = if by_changes {
+            changes_at("branch:feat:b:1", 'b', &["src/lib.rs"])
+        } else {
+            super::pull_request::synchronized("pull_request:31:sync:b", 'b', 'a')
+        };
+        assert_eq!(selected(&ledger, &input), [TransitionId::I43]);
+        let events = accepted(&mut ledger, &input);
+        assert_eq!(
+            kinds(&events),
+            [
+                input.name.id(),
+                "gate_withdrawn",
+                "hold_removed",
+                "issue_unblocked"
+            ]
+        );
+        let withdrawn = payload(&events[1]);
+        assert_eq!(withdrawn["reason"], "review_left");
+        assert_eq!(withdrawn["gate"], gate);
+        assert_eq!(events[1].actor.kind, ActorKind::Engine);
+        let removed = payload(&events[2]);
+        assert_eq!(removed["reason"], "question");
+        assert_eq!(removed["gate"], gate);
+        assert_eq!(removed["issue_state"], "verify");
+        assert_eq!(payload(&events[3])["resumed_at"], "verify");
+        let issue = &ledger.state.issues[&number(ISSUE)];
+        assert_eq!(issue.holds, BTreeMap::new());
+        assert_eq!(issue.state(), IssueState::Step(IssueStep::Verify));
+        assert!(!ledger.state.gate_pending(number(ISSUE)));
+    }
+}
+
+#[test]
+fn r79_i43_removes_the_hold_of_a_status_change_for_changed_paths_only() {
+    // I43, R79: the changed paths of a later head remove the hold of an unapproved status
+    // change; a `pull_request_synchronized` carries no status change and keeps it.
+    let mut ledger = at_review_with_pull_request(RiskTier::Substantial);
+    held_for_reconciliation(&mut ledger, ReconciliationCode::StatusChangeUnapproved);
+    let mut synchronised = Ledger {
+        state: ledger.state.clone(),
+        commands: ledger.commands,
+        events: ledger.events.clone(),
+    };
+    let events = accepted(
+        &mut ledger,
+        &changes_at("branch:feat:b:1", 'b', &["src/lib.rs"]),
+    );
+    assert_eq!(
+        kinds(&events),
+        ["branch_changes_observed", "hold_removed", "issue_unblocked"]
+    );
+    assert_eq!(payload(&events[1])["reason"], "reconciliation_required");
+    assert_eq!(payload(&events[1])["issue_state"], "verify");
+    assert_eq!(payload(&events[2])["resumed_at"], "verify");
+    assert_eq!(ledger.state.issues[&number(ISSUE)].holds, BTreeMap::new());
+    let sync = super::pull_request::synchronized("pull_request:31:sync:b", 'b', 'a');
+    let events = accepted(&mut synchronised, &sync);
+    assert_eq!(kinds(&events), ["pull_request_synchronized"]);
+    let issue = &synchronised.state.issues[&number(ISSUE)];
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::Verify));
+    assert!(
+        issue
+            .holds
+            .contains_key(&(HoldReason::ReconciliationRequired, None))
+    );
+}
+
+#[test]
+fn ac85_i43_moves_an_issue_held_with_pull_request_closed_and_keeps_its_hold() {
+    // AC85 (its first clause, R30): I43 applies to a held issue; an issue at `review` held with
+    // `pull_request_closed` moves to `verify` and stays held, with no `hold_removed`. The
+    // reopening that follows is I26.
+    let mut ledger = at_review(RiskTier::Substantial, &[]);
+    let closed = (HoldReason::PullRequestClosed, None);
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    let _before = issue.holds.insert(closed.clone(), Hold { code: None });
+    let input = changes_at("branch:feat:b:1", 'b', &["src/lib.rs"]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I43]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["branch_changes_observed"]);
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::Verify));
+    assert_eq!(issue.holds.keys().collect::<Vec<_>>(), [&closed]);
+}

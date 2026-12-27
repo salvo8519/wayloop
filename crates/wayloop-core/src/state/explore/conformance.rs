@@ -212,7 +212,8 @@ fn seeds() -> Vec<Seed> {
 /// a head not yet observed (I47); at `build` with an earlier head in `heads`, for a run at a stale
 /// head (I23); at `pull_request` with its dispatch open and `verified_head` pushed and not yet
 /// observed (I21, I49); at `pull_request` with no dispatch while `verified_head` is not in
-/// `heads` (I51).
+/// `heads` (I51); at `review` at `verified_head`, for the changed paths and a push of another
+/// head (I43).
 fn pull_request_seeds() -> Vec<Seed> {
     use super::super::decide::tests::pull_request::with_pull_request_limited;
     use super::super::decide::tests::pull_request::{
@@ -237,7 +238,12 @@ fn pull_request_seeds() -> Vec<Seed> {
     let mut at_limit =
         with_pull_request_limited(IssueStep::PullRequest, &['a'], &[(LimitKey::Attempts, 1)]);
     verified_at(&mut at_limit, 'a');
+    // At `review` at `verified_head`, so that the changed paths and a push of another head
+    // return the issue to `verify` (I43).
+    let mut reviewed = with_pull_request(IssueStep::Review, &['a']);
+    verified_at(&mut reviewed, 'a');
     [
+        reviewed,
         with_pull_request(IssueStep::Build, &['a']),
         with_pull_request(IssueStep::Build, &['a', 'b']),
         pull_request_dispatched(&['a'], 'b'),
@@ -1409,7 +1415,9 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // 10 inputs and 1 refusal more, the claim refused while the issue is held; on 2026-12-27,
     // the changed paths of the branch recorded from the seeds with a pull request (I50; T7a,
     // pull request 3c of #515), which reach the states with the paths at a head: 417 states,
-    // 11,937 inputs, 559 refusals and 365 ignored observations more.
+    // 11,937 inputs, 559 refusals and 365 ignored observations more; the seed at `review` with
+    // a pull request, whose changed paths and whose push of another head return it to `verify`
+    // (I43): 80 states, 1,831 inputs, 148 refusals and 61 ignored observations more.
     assert_eq!(
         (
             report.states,
@@ -1417,7 +1425,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored
         ),
-        (1_246, 31_921, 1_790, 963)
+        (1_326, 33_752, 1_938, 1_024)
     );
 }
 
@@ -1733,7 +1741,7 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     };
     let dropped = failing(drops_the_observed_event);
     for row in [
-        "I20", "I21", "I22", "I23", "I39", "I41", "I42", "I47", "I49", "I50", "I51",
+        "I20", "I21", "I22", "I23", "I39", "I41", "I42", "I43", "I47", "I49", "I50", "I51",
     ] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
@@ -2526,12 +2534,14 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // paths of the branch recorded (I50; T7a, pull request 3c of #515) and the skip of
         // `review` by I48 only while R72 allows it, read by the selector `tier_small` (one world
         // fewer in each configuration; 81,726 inputs more): 159 seconds for the conformance
-        // tests together, on 2026-12-27.
+        // tests together, on 2026-12-27; with the return of `review` to `verify` by the changed
+        // paths and by a push of another head (I43; 784 inputs more): 203 seconds for the
+        // conformance tests together on a shared machine, on 2026-12-27.
         (
             32,
             180_324,
             180_324,
-            2_057_440,
+            2_058_224,
             244_374,
             8_576,
             86_042,

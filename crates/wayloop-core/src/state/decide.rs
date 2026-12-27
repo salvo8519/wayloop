@@ -96,6 +96,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I39,
     TransitionId::I41,
     TransitionId::I42,
+    TransitionId::I43,
     TransitionId::I44,
     TransitionId::I46,
     TransitionId::I47,
@@ -1235,7 +1236,7 @@ fn event_of(
         return Ok(vec![draft(context, &engine_actor(), at, &opened)]);
     }
     if *kind == GateWithdrawn::KIND
-        && let Some(withdrawn) = merge_gate_withdrawn(context, taken.id)?
+        && let Some(withdrawn) = gate_withdrawn(context, taken)?
     {
         return Ok(vec![draft(context, &engine_actor(), at, &withdrawn)]);
     }
@@ -1282,6 +1283,36 @@ fn merge_gate_withdrawn(
     Ok(Some(GateWithdrawn {
         gate: gate.clone(),
         reason,
+    }))
+}
+
+/// `gate_withdrawn` of the row `taken`: of the question of I46, which a move out of `review`
+/// withdraws with `review_left` (I43, I48; the effect `no_unit_question_withdrawn`, under the
+/// clause of the row), or of the merge gate ([`merge_gate_withdrawn`]). None for a row of
+/// another withdrawal; an internal error when the issue holds no question of I46, which the
+/// clause excludes.
+fn gate_withdrawn(
+    context: &Context<'_>,
+    taken: &Transition,
+) -> Result<Option<GateWithdrawn>, Box<ErrorReport>> {
+    if !effects_flat(taken.effects).contains(&Effect::NoUnitQuestionWithdrawn) {
+        return merge_gate_withdrawn(context, taken.id);
+    }
+    let asked = context
+        .issue
+        .holds
+        .keys()
+        .filter_map(|(_, gate)| gate.as_ref())
+        .find(|gate| asks_no_coverage_unit(context.state, gate));
+    let Some(gate) = asked else {
+        return Err(internal(&format!(
+            "The row {} withdraws the question of I46, which holds no hold of the issue.",
+            taken.id.id()
+        )));
+    };
+    Ok(Some(GateWithdrawn {
+        gate: gate.clone(),
+        reason: WithdrawalReason::ReviewLeft,
     }))
 }
 
