@@ -69,6 +69,10 @@ pub enum Fault {
     /// The operation of this index, from 0 since the last revival, fails before it does
     /// anything.
     Fail(usize),
+    /// The operation of this index, from 0 since the last revival, fails before it does
+    /// anything, and the process goes on: the operations after it succeed, as when the file
+    /// system refuses one operation (a full disk freed at once, a file locked for a moment).
+    Refuse(usize),
     /// The append of this index, from 0 since the last revival, writes only its first
     /// `bytes` bytes, then fails.
     Cut {
@@ -197,6 +201,7 @@ impl Memory {
                 shared.dead = true;
                 Err(injected())
             }
+            Some(Fault::Refuse(at)) if at == index => Err(injected()),
             Some(Fault::Cut { at, bytes }) if at == index && operation == Operation::Append => {
                 shared.dead = true;
                 Ok(bytes.min(length))
@@ -242,6 +247,14 @@ impl Storage for Memory {
         let bytes = shared.files.get(path).ok_or_else(|| not_found(path))?;
         let from = usize::try_from(from).unwrap_or(usize::MAX);
         Ok(bytes.get(from..).unwrap_or_default().to_vec())
+    }
+
+    fn read_derived(&self, path: &str, limit: u64) -> io::Result<Vec<u8>> {
+        self.call(Operation::Read, path, 0)?;
+        let shared = self.shared();
+        let bytes = shared.files.get(path).ok_or_else(|| not_found(path))?;
+        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+        Ok(bytes.get(..limit).unwrap_or(bytes).to_vec())
     }
 
     fn create(&self, path: &str) -> io::Result<()> {

@@ -202,8 +202,8 @@ struct Projected {
     compared: bool,
     /// The stored file differed from that projection.
     differed: bool,
-    /// The write appended at least one event.
-    appended: bool,
+    /// At least one append of the write was flushed.
+    flushed: bool,
 }
 
 impl<'s, S: Storage> Writer<'s, S> {
@@ -241,8 +241,10 @@ impl<'s, S: Storage> Writer<'s, S> {
     /// [`Failure::Storage`] when an operation fails, after which the events not flushed are not
     /// acknowledged. A rewrite of the projection that the storage refuses after the events were
     /// flushed is not a failure: the write succeeds with the warning `projection_not_current`,
-    /// and the next append reports the stale file and rebuilds it (R25, AC22; #528, decided by
-    /// the maintainer on 2026-12-27).
+    /// and the next append rebuilds the file, reporting `projection_mismatch` only when the
+    /// stored file differs (R25, AC22; #528, decided by the maintainer on 2026-12-27). A write
+    /// that fails after one of its appends was flushed still rewrites the projection (#528,
+    /// decided by the orchestrator on 2026-12-27).
     pub fn write(&mut self, now: &Timestamp, engine: &dyn Engine) -> Result<Written, Failure> {
         // A command that finds no ledger is refused before it takes the lock, which would
         // create the folder of the ledger (R63); under the lock the loader checks again.
@@ -257,17 +259,30 @@ impl<'s, S: Storage> Writer<'s, S> {
         }
         let _lock = hold(&self.storage, self.options.lock_timeout)?;
         self.projection = Projected::default();
-        let mut written = self.write_locked(now, engine)?;
-        if self.projection.appended {
-            if self.projection.differed {
-                written.warnings.push(projection::mismatch());
+        let written = self.write_locked(now, engine);
+        if !self.projection.flushed {
+            return written;
+        }
+        let state = self.loader.loaded().state();
+        match written {
+            Ok(mut written) => {
+                if self.projection.differed {
+                    written.warnings.push(projection::mismatch());
+                }
+                if let Some(warning) = rewrite(&self.storage, state)? {
+                    written.warnings.push(warning);
+                }
+                Ok(written)
             }
-            let state = self.loader.loaded().state();
-            if let Some(warning) = rewrite(&self.storage, state)? {
-                written.warnings.push(warning);
+            // A failure after an append was flushed: the projection still follows the events
+            // flushed (R25; #528, decided by the orchestrator on 2026-12-27, review of #544, S6).
+            // The failure is what the write reports; a rewrite that fails as well leaves a file
+            // that the next append rebuilds.
+            Err(failure) => {
+                drop(rewrite(&self.storage, state));
+                Err(failure)
             }
         }
-        Ok(written)
     }
 
     /// The write of [`Writer::write`] under the lock, but the projection.
@@ -368,27 +383,34 @@ impl<'s, S: Storage> Writer<'s, S> {
             self.projection.differed = self.stored_differs()?;
             self.projection.compared = true;
         }
-        self.projection.appended = true;
         self.storage
             .append(&segment, lines.as_bytes())
             .map_err(Failure::storage(Operation::Append, &segment))?;
         self.storage
             .flush(&segment)
             .map_err(Failure::storage(Operation::Flush, &segment))?;
+        self.projection.flushed = true;
         self.loader.appended(lines.as_bytes(), checked);
         Ok(Ok(appended))
     }
 
     /// Whether the stored projection differs from the projection of the state read so far, the
-    /// state that the writer which appended last projected (R25). A missing file differs from
-    /// nothing: it is written again without a warning, as any derived file.
+    /// state that the writer which appended last projected (R25). The file is read up to one
+    /// byte past the projection, so a file that grew is never read whole; a missing file differs
+    /// from nothing and is written again without a warning (#528, decided by the maintainer on
+    /// 2026-12-27); a path that is not a regular file, or a symbolic link on Unix, differs and
+    /// is replaced by the rename.
     fn stored_differs(&self) -> Result<bool, Failure> {
-        let stored = match self.storage.read(layout::PROJECTION, 0) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(Failure::storage(Operation::Read, layout::PROJECTION)(error)),
-        };
-        Ok(stored != projected(self.loader.loaded().state())?)
+        let expected = projected(self.loader.loaded().state())?;
+        let limit = u64::try_from(expected.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        match self.storage.read_derived(layout::PROJECTION, limit) {
+            Ok(stored) => Ok(stored != expected),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) if crate::regular::not_regular(&error) => Ok(true),
+            Err(error) => Err(Failure::storage(Operation::Read, layout::PROJECTION)(error)),
+        }
     }
 
     /// Repairs the torn tail `torn` at `at` (R20), in this order, each step flushed before the
@@ -514,7 +536,7 @@ pub fn create<S: Storage>(
 
 /// Rewrites the projection `state.yaml` from `state`, after its events were flushed (R25): the
 /// warning `projection_not_current` when the storage refuses an operation, since the events are
-/// recorded and the next append rebuilds the file (#528, decided by the maintainer on
+/// recorded and the next append writes the file again (#528, decided by the maintainer on
 /// 2026-12-27).
 ///
 /// # Errors
@@ -527,11 +549,18 @@ fn rewrite<S: Storage>(storage: &S, state: &State) -> Result<Option<Error>, Fail
             operation,
             path,
             error,
-        }) => Ok(Some(projection::not_current(
-            operation.id(),
-            &path,
-            &error.to_string(),
-        ))),
+        }) => {
+            // Only the flush of the folder follows the rename: the file then holds the new
+            // projection (#528, wording corrected after review on 2026-12-27).
+            let renamed =
+                operation == Operation::Flush && path != layout::temporary(layout::PROJECTION);
+            Ok(Some(projection::not_current(
+                operation.id(),
+                &path,
+                &error.to_string(),
+                renamed,
+            )))
+        }
         Err(other) => Err(other),
     }
 }

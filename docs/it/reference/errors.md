@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 8c636a250307
+source_hash: 04a842c02fef
 ---
 # Codici di errore del ledger, della macchina a stati, del canale e della configurazione
 
@@ -106,7 +106,7 @@ svuotato su disco viene registrato.
 | `clock_behind` | `range` | rifiuto | 3 | L'ora data allo scrittore è precedente all'ultimo evento di più del lease di una sessione, 120 minuti prima del primo `limits_set` (R27) |
 | `ledger_torn_tail` | `syntax` | avviso | Nessuno | L'ultima riga del ledger non aveva il line feed: i suoi byte sono conservati in `quarantine/torn-<seq>-<sha256>.bin` e `torn_tail_discarded` li registra (R20) |
 | `projection_mismatch` | `conflict` | avviso | Nessuno | La proiezione `state.yaml` era diversa dalla proiezione dello stato quando è stato aggiunto un evento, come dopo una modifica a mano o una scrittura interrotta: viene riscritta dal ledger. Uno `state.yaml` mancante viene riscritto senza l'avviso (R25) |
-| `projection_not_current` | `state` | avviso | Nessuno | Gli eventi della scrittura sono registrati, ma lo storage ha rifiutato di riscrivere `state.yaml`, indicato in `message` con l'operazione: il comando riesce, perché il ledger è la fonte di verità, e la prossima aggiunta ricostruisce il file con `projection_mismatch` (R25) |
+| `projection_not_current` | `state` | avviso | Nessuno | Gli eventi della scrittura sono registrati, ma lo storage ha rifiutato di riscrivere `state.yaml`, indicato in `message` con l'operazione: il comando riesce, perché il ledger è la fonte di verità. Il messaggio dice se il file è la proiezione precedente, o contiene quella nuova non ancora scritta su disco quando è fallito solo lo svuotamento della sua cartella. La prossima aggiunta ricostruisce il file e segnala `projection_mismatch` solo quando il file conservato differisce dalla proiezione dello stato (R25) |
 
 Quando il loader del ledger si ferma su un ledger rotto o non supportato, ogni codice che
 segnala ha exit code 3: `ledger_line_malformed`, `ledger_hash_mismatch`,

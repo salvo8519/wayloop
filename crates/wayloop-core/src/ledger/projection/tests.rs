@@ -141,10 +141,22 @@ fn no_projection_exists_before_the_genesis_event_and_a_mismatch_is_a_warning_of_
 
 #[test]
 fn a_projection_the_storage_refused_is_a_warning_of_state_naming_the_operation() {
-    let warning = not_current("rename", "state.yaml", "disk full");
+    let renamed = not_current("flush", "", "disk full", true);
+    assert_eq!(renamed.code().id(), "projection_not_current");
+    assert!(
+        renamed.message().contains("holds the projection"),
+        "{}",
+        renamed.message()
+    );
+    let warning = not_current("rename", "state.yaml", "disk full", false);
     assert_eq!(warning.code().id(), "projection_not_current");
     assert_eq!(warning.reason(), Reason::State);
-    for part in ["rename", "wayloop/state.yaml", "disk full", "next append"] {
+    for part in [
+        "rename",
+        "wayloop/state.yaml",
+        "disk full",
+        "previous projection",
+    ] {
         assert!(
             warning.message().contains(part),
             "{part}: {}",

@@ -424,6 +424,38 @@ mod tests {
     }
 
     #[test]
+    fn warnings_of_the_runtime_follow_those_of_the_envelope_and_nothing_else_changes() {
+        use core::num::NonZeroU32;
+        use wayloop_schemas::{Check, Diagnostics, Envelope, NotDone, NotDoneReason, Outcome};
+        let first = Error::new(COMMAND_INPUT, "First.", Pointer::root(), Reason::Type);
+        let later = Error::new(COMMAND_INPUT, "Later.", Pointer::root(), Reason::State);
+        let check = Check::new("document_kind");
+        let envelope = Envelope::new(
+            "init",
+            Outcome::success(serde_json::json!({"changes": []})).unwrap(),
+            Diagnostics::new(
+                vec![first.clone()],
+                vec![NotDone::new(check.clone(), NotDoneReason::NotBuilt)],
+                vec![check],
+            ),
+            crate::envelope::meta_of_bytes(NonZeroU32::MIN, b"{}", false, Vec::new()),
+        );
+        let warned = super::warned(&envelope, vec![later.clone()]);
+        assert_eq!(warned.diagnostics().warnings(), [first, later]);
+        assert_eq!(
+            warned.diagnostics().not_done(),
+            envelope.diagnostics().not_done()
+        );
+        assert_eq!(
+            warned.diagnostics().checks(),
+            envelope.diagnostics().checks()
+        );
+        assert_eq!(warned.outcome(), envelope.outcome());
+        assert_eq!(warned.meta(), envelope.meta());
+        assert_eq!(warned.command(), envelope.command());
+    }
+
+    #[test]
     fn a_report_tells_its_outcome_and_a_mixed_one_is_a_failure() {
         let refusal = Error::new(COMMAND_INPUT, "Refused.", Pointer::root(), Reason::Type);
         let failure = Error::internal("Broken.");

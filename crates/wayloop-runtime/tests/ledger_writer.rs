@@ -1400,3 +1400,103 @@ fn r25_a_genesis_whose_projection_cannot_be_written_is_created_with_the_warning(
     assert!(written.warnings.is_empty(), "{written:?}");
     assert_eq!(memory.file(layout::PROJECTION).unwrap(), projected(&memory));
 }
+
+#[test]
+fn r25_a_failed_flush_of_the_folder_after_the_rename_keeps_the_new_projection_and_says_so() {
+    // The rename put the new projection in place; only the flush of its folder failed, so the
+    // file holds the projection, and the next append finds nothing that differs (#528, wording
+    // corrected after review on 2026-12-27).
+    let probe = valid();
+    writer(&probe).write(&ts(NOW), &end(1, None)).unwrap();
+    let from = probe.calls().len();
+    writer(&probe).write(&ts(NOW), &end(2, None)).unwrap();
+    let calls = probe.calls();
+    let at = projection_rename(&calls, from) + 1;
+    assert_eq!(calls[from + at], (Operation::Flush, String::new()));
+
+    let memory = valid();
+    writer(&memory).write(&ts(NOW), &end(1, None)).unwrap();
+    memory.inject(Fault::Fail(at));
+    let written = writer(&memory).write(&ts(NOW), &end(2, None)).unwrap();
+    memory.revive();
+    assert_eq!(
+        warned(&written.warnings),
+        [("projection_not_current", Reason::State)]
+    );
+    let message = written.warnings[0].message();
+    assert!(message.contains("holds the projection"), "{message}");
+    assert_eq!(memory.file(layout::PROJECTION).unwrap(), projected(&memory));
+    let next = writer(&memory).write(&ts(NOW), &end(3, None)).unwrap();
+    assert!(next.warnings.is_empty(), "{next:?}");
+}
+
+#[test]
+fn r25_a_write_that_fails_after_an_append_was_flushed_still_rewrites_the_projection() {
+    // Decided by the orchestrator on 2026-12-27 (#528, review of #544, S6): the events due were
+    // flushed, then the append of the input failed; the projection follows the events flushed.
+    let engine = || Fake {
+        due: vec![renewed(&hash(7))],
+        ..end(2, None)
+    };
+    let probe = valid();
+    writer(&probe).write(&ts(NOW), &end(1, None)).unwrap();
+    let from = probe.calls().len();
+    writer(&probe).write(&ts(NOW), &engine()).unwrap();
+    let appends: Vec<usize> = probe.calls()[from..]
+        .iter()
+        .enumerate()
+        .filter(|(_, (operation, path))| *operation == Operation::Append && path == SEGMENT)
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(appends.len(), 2, "the events due, then the input");
+
+    let memory = valid();
+    writer(&memory).write(&ts(NOW), &end(1, None)).unwrap();
+    memory.inject(Fault::Refuse(appends[1]));
+    let failure = writer(&memory).write(&ts(NOW), &engine()).unwrap_err();
+    assert!(
+        matches!(
+            failure,
+            Failure::Storage {
+                operation: Operation::Append,
+                ..
+            }
+        ),
+        "{failure:?}"
+    );
+    assert_eq!(caused_by(&memory, 7), 1, "the events due are recorded");
+    assert_eq!(memory.file(layout::PROJECTION).unwrap(), projected(&memory));
+}
+
+#[cfg(unix)]
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test puts a link in place of the projection on the file system"
+)]
+fn r25_a_stored_projection_that_is_not_a_regular_file_is_rewritten_without_being_read() {
+    // A link to a device that never ends is not read past the size of the projection: it is not
+    // a regular file, so it differs, and the rename puts a file in its place.
+    let project = TempProject::new("projection-link", &[]);
+    let files = Files::new(project.root());
+    files.create(SEGMENT).unwrap();
+    files.append(SEGMENT, &VALID).unwrap();
+    let path = project.root().join(layout::PROJECTION);
+    std::os::unix::fs::symlink("/dev/zero", &path).unwrap();
+    let written = Writer::new(files.clone(), schemas(), Options::default())
+        .write(&ts(NOW), &end(1, None))
+        .unwrap();
+    assert_eq!(
+        warned(&written.warnings),
+        [("projection_mismatch", Reason::Conflict)]
+    );
+    assert!(
+        std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_file()
+    );
+    let loader = load(&files, schemas()).unwrap();
+    let expected = text(loader.loaded().state()).unwrap().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), expected.into_bytes());
+}

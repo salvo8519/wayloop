@@ -214,18 +214,34 @@ fn pad(out: &mut String, indent: usize) {
 
 /// The warning of a projection that the storage refused to rewrite, at the `operation` on
 /// `path`, relative to the folder `wayloop`, with `detail`, after the events of the write were
-/// flushed (R25; #528, decided by the maintainer on 2026-12-27).
+/// flushed (R25; #528, decided by the maintainer on 2026-12-27). When `renamed`, the operation
+/// failed after the new projection was renamed into place, the flush of its folder: the file
+/// holds the projection, which may not be on stable storage; otherwise the file is the previous
+/// one, or none (#528, wording corrected after review on 2026-12-27).
 #[must_use]
-pub fn not_current(operation: &str, path: &str, detail: &str) -> Error {
-    Error::new(
-        PROJECTION_NOT_CURRENT,
+pub fn not_current(operation: &str, path: &str, detail: &str, renamed: bool) -> Error {
+    let file = layout::common_dir_path(layout::PROJECTION);
+    let failed = layout::common_dir_path(path);
+    let message = if renamed {
+        format!(
+            "The events are recorded and {} holds the projection of the state, but the storage \
+             refused the operation {operation} on {} after the file was renamed into place: \
+             {detail}. The file may not be on stable storage; the next append rewrites it.",
+            file.as_str(),
+            failed.as_str()
+        )
+    } else {
         format!(
             "The events are recorded, but the storage refused the operation {operation} on {} \
-             while {} was rewritten: {detail}. The file is not the projection of the state; the \
+             while {} was rewritten: {detail}. The file is the previous projection, or none; the \
              next append rebuilds it from the ledger.",
-            layout::common_dir_path(path).as_str(),
-            layout::common_dir_path(layout::PROJECTION).as_str()
-        ),
+            failed.as_str(),
+            file.as_str()
+        )
+    };
+    Error::new(
+        PROJECTION_NOT_CURRENT,
+        message,
         Pointer::root(),
         Reason::State,
     )
