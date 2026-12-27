@@ -434,3 +434,23 @@ fn y_a_status_change_beside_a_reconciliation_of_another_code_is_not_decided_yet(
     let message = not_decided(&ledger, &with_status('a', &approves_spec_7()));
     assert!(message.contains("question (y)"), "{message}");
 }
+
+#[test]
+fn z_a_waived_lane_overlap_is_not_decided_before_its_resolutions_are_built() {
+    // R62, G7 (#514, decided by the maintainer on 2026-12-23): under a profile that waives the
+    // question `lane_overlap`, I53 records `gate_waived` and the events of its resolution,
+    // `rebuild` at `build` or a later state and `wait` before `build`. The table does not hold
+    // those effects yet (question (z) of T7a), and R65 enables no profile that waives the class:
+    // the observation is refused as a failure of the engine and records nothing.
+    for step in [IssueStep::Checklist, IssueStep::Build] {
+        let mut ledger = at_step(step, RiskTier::Substantial, &[]);
+        beside_the_lane_docs(&mut ledger, true);
+        if let Some(policy) = ledger.state.policy.as_mut() {
+            policy.rules.autonomy_profile = wayloop_schemas::state::AutonomyProfile::Delegated;
+        }
+        let input = changes_at("branch:feat:a:1", 'a', &["docs/x.md"]);
+        assert_eq!(selected(&ledger, &input), [TransitionId::I53], "{step:?}");
+        let message = not_decided(&ledger, &input);
+        assert!(message.contains("gate_waived"), "{step:?}: {message}");
+    }
+}
