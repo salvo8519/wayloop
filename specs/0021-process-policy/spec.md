@@ -44,7 +44,8 @@ members of the contract that those rules read. Rollback (#370).
 
 ## Requirements (EARS)
 - **R1**: THE ENGINE SHALL read the policy from `wayloop.toml` under `[policy]`, validated by a
-  published schema, with defaults equal to the policy of this repository, except the members of
+  published schema, with defaults equal to the policy of this repository, except its areas,
+  which have no default in a project that has a policy (below; #540), and except the members of
   the autonomy (R11), whose defaults are those of `genesis` in SPEC-0002 R53, applied only by
   `wayloop init` (#372, M2, decided by the maintainer on 2026-11-28). The names that commits,
   branches, pull request titles, epics and tasks are checked against are three lists of that
