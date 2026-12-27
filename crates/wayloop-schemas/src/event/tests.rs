@@ -395,7 +395,7 @@ fn a_list_in_any_order_is_sorted_into_a_set_or_gives_each_repeated_entry_once() 
     use crate::value::ToolName;
     let names = |list: &[&str]| list.iter().map(|n| ToolName::new(*n)).collect::<Vec<_>>();
     let (sorted, repeats) = SortedSet::sorted(names(&["rust", "docs", "Zeta"]));
-    assert!(repeats.is_empty());
+    assert_eq!(repeats, []);
     assert_eq!(
         serde_json::to_value(&sorted).unwrap(),
         json!(["Zeta", "docs", "rust"])
