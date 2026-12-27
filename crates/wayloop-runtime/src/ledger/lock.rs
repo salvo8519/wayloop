@@ -9,7 +9,8 @@
 
 use std::fs::{File, TryLockError};
 use std::io;
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
 /// The lock of the writer, held while the value lives; the file is closed, and the lock
 /// released, when it is dropped.
@@ -18,28 +19,37 @@ pub struct Held {
     _file: File,
 }
 
-/// The longest pause between two attempts to take the lock.
-const MOST_PAUSE: Duration = Duration::from_millis(50);
-
-/// Takes the exclusive lock of `file`, trying again with growing pauses until `timeout` has
-/// passed; `None` when another process held it all along.
+/// Takes the exclusive lock of `file`, waiting at most `timeout`; `None` when another process
+/// held it all along.
+///
+/// A free lock is taken at once. Otherwise a thread waits in the blocking call of the operating
+/// system, which hands the lock to a waiter when its holder releases it, so that a writer that
+/// writes again at once cannot keep another waiting past its timeout, as a waiter that tries
+/// again after a pause can be kept (#528, found on Windows by SPEC-0003 AC13). When the timeout
+/// passes first, the thread keeps waiting; the lock it takes then is released at once, since
+/// nobody receives it.
 ///
 /// # Errors
 ///
 /// The error of the operating system.
 pub fn exclusive(file: File, timeout: Duration) -> io::Result<Option<Held>> {
-    let start = Instant::now();
-    let mut pause = Duration::from_millis(1);
-    loop {
-        if try_lock(&file)? {
-            return Ok(Some(Held { _file: file }));
-        }
-        let waited = start.elapsed();
-        if waited >= timeout {
-            return Ok(None);
-        }
-        std::thread::sleep(pause.min(timeout.saturating_sub(waited)));
-        pause = pause.saturating_mul(2).min(MOST_PAUSE);
+    if try_lock(&file)? {
+        return Ok(Some(Held { _file: file }));
+    }
+    let (sender, receiver) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("wayloop-ledger-lock".to_owned())
+        .spawn(move || {
+            let taken = file.lock().map(|()| Held { _file: file });
+            // A send after the timeout fails, and dropping the lock releases it.
+            drop(sender.send(taken));
+        })?;
+    match receiver.recv_timeout(timeout) {
+        Ok(taken) => taken.map(Some),
+        Err(RecvTimeoutError::Timeout) => Ok(None),
+        Err(RecvTimeoutError::Disconnected) => Err(io::Error::other(
+            "the thread that waited for the lock of the ledger ended without it",
+        )),
     }
 }
 
