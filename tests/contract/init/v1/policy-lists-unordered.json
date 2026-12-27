@@ -1,5 +1,5 @@
 {
-  "description": "init with lists of the policy given out of order: their order carries no meaning, so the engine accepts them and records them sorted, never internal_error (#537, decided by the maintainer on 2026-12-27).",
+  "description": "init with lists of the policy given out of order, the tiers and categories of an override included: their order carries no meaning, so the engine accepts them and records them sorted, never internal_error (#537, decided by the maintainer on 2026-12-27).",
   "covers": [
     "SPEC-0002 R52",
     "SPEC-0002 R53"
@@ -40,6 +40,22 @@
           "types": [
             "fix",
             "feat"
+          ],
+          "kept_gates": [
+            {
+              "kind": "question",
+              "categories": [
+                "security_sensitive_action",
+                "decision"
+              ]
+            },
+            {
+              "kind": "merge",
+              "tiers": [
+                "substantial",
+                "contract"
+              ]
+            }
           ]
         }
       }
@@ -96,12 +112,12 @@
     },
     "absent": [
       "/error",
-      "/meta/defaults_applied/17"
+      "/meta/defaults_applied/16"
     ],
     "lengths": {
       "/data/changes": 10,
       "/diagnostics/warnings": 0,
-      "/meta/defaults_applied": 17
+      "/meta/defaults_applied": 16
     }
   }
 }

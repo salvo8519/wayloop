@@ -9,7 +9,8 @@ use wayloop_schemas::state::{AutonomyProfile, GateKind, QuestionCategory, RiskTi
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::{LedgerId, PathPrefix, PolicyName, ToolName, TrackerHandle};
 
-use super::super::profiles::tests::{kind, merge, question};
+use super::super::profiles::tests as recorded;
+use wayloop_schemas::config::GivenOverride;
 use wayloop_schemas::config::{Configuration, PolicySection};
 
 use super::{
@@ -25,6 +26,21 @@ const ALL_PROFILES: &[AutonomyProfile] = &[
     AutonomyProfile::Critical,
     AutonomyProfile::Delegated,
 ];
+
+/// The override of `merge` with `tiers`, as a person writes it in the section policy (#537).
+fn merge(tiers: &[RiskTier]) -> GivenOverride {
+    GivenOverride::from(&recorded::merge(tiers))
+}
+
+/// The override of `question` with `categories`, as a person writes it.
+fn question(categories: &[QuestionCategory]) -> GivenOverride {
+    GivenOverride::from(&recorded::question(categories))
+}
+
+/// The override of `kind` alone, as a person writes it.
+fn kind(kind: GateKind) -> GivenOverride {
+    GivenOverride::from(&recorded::kind(kind))
+}
 
 fn handle(text: &str) -> TrackerHandle {
     serde_json::from_value(json!(text)).unwrap()
@@ -736,5 +752,66 @@ fn r52_every_repeated_entry_is_reported_in_one_pass_with_the_other_errors_of_the
                 "/policy/skips/0/steps/0".into()
             ),
         ]
+    );
+}
+
+#[test]
+fn r53_the_tiers_and_categories_of_an_override_given_out_of_order_are_recorded_sorted() {
+    // #537, decided by the maintainer on 2026-12-27: the nested lists of an override are sets
+    // too, sorted by the engine.
+    let c = with_policy_members(&json!({
+        "kept_gates": [
+            {"kind": "question", "categories": ["security_sensitive_action", "decision"]},
+            {"kind": "merge", "tiers": ["substantial", "contract"]}
+        ]
+    }));
+    let g = run(&c).unwrap();
+    assert_eq!(
+        payload(&g, 2)["kept_gates"],
+        json!([
+            {"kind": "merge", "tiers": ["contract", "substantial"]},
+            {"kind": "question", "categories": ["decision", "security_sensitive_action"]}
+        ])
+    );
+}
+
+#[test]
+fn r52_a_tier_or_a_category_given_twice_in_an_override_is_refused_with_policy_entry_duplicate() {
+    // #537: a repeated tier or category is refused at its pointer, the first in `pointers`.
+    let c = with_policy_members(&json!({
+        "kept_gates": [
+            {"kind": "merge", "tiers": ["contract", "substantial", "contract"]},
+            {"kind": "question", "categories": ["decision", "decision"]}
+        ]
+    }));
+    let errors = report_of(run(&c));
+    let found: Vec<(Value, Value, Value)> = errors
+        .iter()
+        .map(|e| {
+            (
+                e["code"].clone(),
+                e["pointer"].clone(),
+                e["pointers"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                json!("policy_entry_duplicate"),
+                json!("/policy/kept_gates/0/tiers/2"),
+                json!(["/policy/kept_gates/0/tiers/0"])
+            ),
+            (
+                json!("policy_entry_duplicate"),
+                json!("/policy/kept_gates/1/categories/1"),
+                json!(["/policy/kept_gates/1/categories/0"])
+            ),
+        ]
+    );
+    assert!(
+        errors.iter().all(|e| e["reason"] == "duplicate"),
+        "{errors:?}"
     );
 }

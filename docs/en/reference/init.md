@@ -53,8 +53,9 @@ without them, the first policy records the types of the default policy (`build`,
 type: an empty list is refused with `policy_types_empty`.
 
 Every list of the policy except `path_tiers` is a set: write it in any order, and the policy
-records it sorted. An entry given twice, such as one type, one check or one path written twice,
-or two areas with one name, is refused with `policy_entry_duplicate` at the later entry.
+records it sorted, as it does the `tiers` and `categories` of an override. An entry given twice,
+such as one type, one check, one path or one tier written twice, or two areas with one name, is
+refused with `policy_entry_duplicate` at the later entry.
 
 ## What it creates
 

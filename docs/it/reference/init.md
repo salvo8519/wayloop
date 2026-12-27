@@ -59,9 +59,9 @@ predefinita (`build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, 
 `policy_types_empty`.
 
 Ogni lista della policy tranne `path_tiers` è un insieme: si scrive in qualsiasi ordine, e la
-policy la registra ordinata. Una voce data due volte, come lo stesso tipo, controllo o percorso
-scritto due volte, o due aree con lo stesso nome, è rifiutata con `policy_entry_duplicate` alla
-voce successiva.
+policy la registra ordinata, come fa con i `tiers` e le `categories` di un override. Una voce
+data due volte, come lo stesso tipo, controllo, percorso o tier scritto due volte, o due aree
+con lo stesso nome, è rifiutata con `policy_entry_duplicate` alla voce successiva.
 
 ## Cosa crea
 

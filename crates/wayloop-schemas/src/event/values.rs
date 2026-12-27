@@ -271,36 +271,30 @@ impl<T: SortKey> SortedSet<T> {
     }
 
     /// The set of the list `items` given in any order, sorted by key, the order of a set
-    /// carrying no meaning (#537, decided by the maintainer on 2026-12-27); otherwise every
-    /// entry whose key an earlier entry holds, in the order given. One stable sort, then one
-    /// scan: the work is that of the sort.
-    ///
-    /// # Errors
-    ///
-    /// Every [`Repeat`] of `items`, when a key is given twice.
-    pub fn sorted(items: Vec<T>) -> Result<Self, Vec<Repeat>> {
+    /// carrying no meaning (#537, decided by the maintainer on 2026-12-27), with the first entry
+    /// of each key; and every later entry of a key, a [`Repeat`], in the order given, which the
+    /// caller refuses. One stable sort, then one scan: the work is that of the sort.
+    #[must_use]
+    pub fn sorted(items: Vec<T>) -> (Self, Vec<Repeat>) {
         let mut indexed: Vec<(usize, T)> = items.into_iter().enumerate().collect();
         // Stable: the entries of one key keep the order given, so the first is the earliest.
         indexed.sort_by(|(_, a), (_, b)| a.sort_key().cmp(&b.sort_key()));
         let mut repeats = Vec::new();
-        let mut first: Option<(usize, &T)> = None;
-        for (index, item) in &indexed {
-            match first {
-                Some((at, earlier)) if earlier.sort_key() == item.sort_key() => {
-                    repeats.push(Repeat {
-                        index: *index,
-                        first: at,
-                    });
+        let mut kept: Vec<T> = Vec::with_capacity(indexed.len());
+        let mut first = 0;
+        for (index, item) in indexed {
+            match kept.last() {
+                Some(earlier) if earlier.sort_key() == item.sort_key() => {
+                    repeats.push(Repeat { index, first });
                 }
-                _ => first = Some((*index, item)),
+                _ => {
+                    first = index;
+                    kept.push(item);
+                }
             }
         }
-        if repeats.is_empty() {
-            Ok(Self(indexed.into_iter().map(|(_, item)| item).collect()))
-        } else {
-            repeats.sort_unstable_by_key(|r| r.index);
-            Err(repeats)
-        }
+        repeats.sort_unstable_by_key(|r| r.index);
+        (Self(kept), repeats)
     }
 
     /// The elements, in order.

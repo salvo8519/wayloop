@@ -24,7 +24,8 @@ use crate::contract::{ContractError, Direction, schema_for};
 use crate::event::machine::{
     BudgetsChange, GateOverride, LedgerBudgetsChange, LimitsChange, PathTier, PolicyArea, TierSkip,
 };
-use crate::state::AutonomyProfile;
+use crate::event::values::SortedSet;
+use crate::state::{AutonomyProfile, GateKind, QuestionCategory, RiskTier};
 use crate::tokens::SizeTokens;
 use crate::validate::{FreeDocument, Lines, ParseError, Policy};
 use crate::value::{PathPrefix, PolicyName, ToolName, TrackerHandle};
@@ -159,7 +160,7 @@ pub struct PolicySection {
     pub autonomy_profile: Option<AutonomyProfile>,
     /// The overrides that add gate classes to the person gates of the profile.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub kept_gates: Option<Vec<GateOverride>>,
+    pub kept_gates: Option<Vec<GivenOverride>>,
     /// The tiers of the paths that match each pattern.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path_tiers: Option<Vec<PathTier>>,
@@ -185,7 +186,65 @@ pub struct PolicySection {
     pub verify_checks: Option<Vec<ToolName>>,
     /// The overrides that remove gate classes from the person gates of the profile.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub waived_gates: Option<Vec<GateOverride>>,
+    pub waived_gates: Option<Vec<GivenOverride>>,
+}
+
+/// An entry of `waived_gates` or `kept_gates` as a person writes it: a [`GateOverride`] whose
+/// `tiers` and `categories` are plain lists, in any order, that `wayloop init` sorts and checks
+/// for a repeated entry (`policy_entry_duplicate`; SPEC-0002 R52; #537, decided by the
+/// maintainer on 2026-12-27).
+// A deliberate copy of the members of `GateOverride` with plain lists: the recorded override
+// holds sorted sets, which refuse a list out of order on read. Its schema is the schema of
+// `GateOverride`, under the same name, since a sorted set has the schema of its list; the test
+// `a_given_override_has_the_schema_of_the_recorded_override` keeps them equal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GivenOverride {
+    /// The gate kind of the gate classes the entry names.
+    pub kind: GateKind,
+    /// The risk tiers of the merge gates the entry names, in any order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tiers: Option<Vec<RiskTier>>,
+    /// The categories of the questions the entry names, in any order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<QuestionCategory>>,
+}
+
+/// The recorded override of a given one: its lists sorted, each key once, the later entries of
+/// a key left out; `wayloop init` refuses those with `policy_entry_duplicate` before it records
+/// anything (#537).
+impl From<&GivenOverride> for GateOverride {
+    fn from(given: &GivenOverride) -> Self {
+        Self {
+            kind: given.kind,
+            tiers: given.tiers.clone().map(|t| SortedSet::sorted(t).0),
+            categories: given.categories.clone().map(|c| SortedSet::sorted(c).0),
+        }
+    }
+}
+
+/// The given form of a recorded override, its lists in their recorded order.
+impl From<&GateOverride> for GivenOverride {
+    fn from(recorded: &GateOverride) -> Self {
+        Self {
+            kind: recorded.kind,
+            tiers: recorded.tiers.as_ref().map(|t| t.items().to_vec()),
+            categories: recorded.categories.as_ref().map(|c| c.items().to_vec()),
+        }
+    }
+}
+
+impl JsonSchema for GivenOverride {
+    fn inline_schema() -> bool {
+        GateOverride::inline_schema()
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        GateOverride::schema_name()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        GateOverride::json_schema(generator)
+    }
 }
 
 /// A section of limits or budgets whose schema states no lower bound: the schema of `T`, inline,
@@ -496,6 +555,18 @@ mod tests {
         let mut expected = members(&recorded);
         expected.retain(|m| m != "project_name");
         assert_eq!(members(&section), expected);
+    }
+
+    #[test]
+    fn a_given_override_has_the_schema_of_the_recorded_override() {
+        // #537: the override of the section policy differs from the recorded one only by the
+        // order of its lists, which no schema states.
+        use crate::event::machine::GateOverride;
+        let given = schema_for::<super::GivenOverride>(Direction::Input).unwrap();
+        let recorded = schema_for::<GateOverride>(Direction::Input).unwrap();
+        assert_eq!(given, recorded);
+        let section = schema_for::<super::PolicySection>(Direction::Input).unwrap();
+        assert!(section["$defs"]["GateOverride"].is_object(), "{section}");
     }
 
     #[test]

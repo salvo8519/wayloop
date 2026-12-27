@@ -388,25 +388,24 @@ fn a_sorted_set_reads_only_a_list_sorted_by_code_point_without_duplicates() {
 #[test]
 fn a_list_in_any_order_is_sorted_into_a_set_or_gives_each_repeated_entry_once() {
     // #537, decided by the maintainer on 2026-12-27: the order of a list of the policy carries
-    // no meaning, so the set is sorted from it; each later entry of a key is a repeat, named by
-    // its index with the index of the first entry of that key, in the order given.
+    // no meaning, so the set is sorted from it, with the first entry of each key; each later entry
+    // of a key is a repeat, named by its index with the index of the first entry of that key, in
+    // the order given.
     use super::values::{Repeat, SortedSet};
     use crate::value::ToolName;
     let names = |list: &[&str]| list.iter().map(|n| ToolName::new(*n)).collect::<Vec<_>>();
-    let sorted = SortedSet::sorted(names(&["rust", "docs", "Zeta"])).unwrap();
+    let (sorted, repeats) = SortedSet::sorted(names(&["rust", "docs", "Zeta"]));
+    assert!(repeats.is_empty());
     assert_eq!(
         serde_json::to_value(&sorted).unwrap(),
         json!(["Zeta", "docs", "rust"])
     );
-    assert_eq!(
-        SortedSet::<ToolName>::sorted(Vec::new()).map(|s| s.items().len()),
-        Ok(0)
-    );
+    let (empty, repeats) = SortedSet::<ToolName>::sorted(Vec::new());
+    assert_eq!((empty.items().len(), repeats.len()), (0, 0));
     let repeat = |index, first| Repeat { index, first };
-    assert_eq!(
-        SortedSet::sorted(names(&["b", "a", "b", "c", "a", "b"])),
-        Err(vec![repeat(2, 0), repeat(4, 1), repeat(5, 0)])
-    );
+    let (kept, repeats) = SortedSet::sorted(names(&["b", "a", "b", "c", "a", "b"]));
+    assert_eq!(serde_json::to_value(&kept).unwrap(), json!(["a", "b", "c"]));
+    assert_eq!(repeats, [repeat(2, 0), repeat(4, 1), repeat(5, 0)]);
 }
 
 #[test]
