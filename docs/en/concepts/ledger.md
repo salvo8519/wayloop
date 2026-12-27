@@ -9,9 +9,9 @@ gives the same state.
     [ADR 0003](../project/adr/0003-deterministic-ledger.md). Today the core encodes the events,
     chains their hashes and verifies a ledger line by line; the runtime writes it through one
     locked writer and loads it into the state; [`wayloop init`](../reference/init.md) writes
-    its first events. The core renders a JSON document in the YAML form of the projection; the
-    JSON form of the state and the writing of `state.yaml` are not built, nor are the
-    summaries, the snapshots and the index. What comes next is in the
+    its first events. After every append the writer rewrites the projection `state.yaml` from
+    the state, and reports `projection_mismatch` when the stored file differed from it. The
+    summaries, the snapshots and the index are not built. What comes next is in the
     [roadmap](../project/roadmap.md).
 
 | Element | Format | Rule |

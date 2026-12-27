@@ -62,6 +62,17 @@ pub fn open_regular(path: &Path, link: FinalLink) -> io::Result<File> {
     Ok(file)
 }
 
+/// Whether `error`, from [`open_regular`], says that the path is not a regular file: a folder,
+/// a pipe or a device, or with [`FinalLink::Refuse`] a final symbolic link on Unix (`ELOOP`).
+#[must_use]
+pub fn not_regular(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::ELOOP) {
+        return true;
+    }
+    error.kind() == io::ErrorKind::InvalidInput
+}
+
 #[cfg(test)]
 mod tests {
     use super::{FinalLink, open_regular};

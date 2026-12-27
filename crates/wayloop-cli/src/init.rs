@@ -16,7 +16,7 @@ use wayloop_core::ledger::verify::EventSchemas;
 use wayloop_core::{Envelope, ErrorReport, Input};
 use wayloop_runtime::init::{Found, apply, found};
 use wayloop_runtime::ledger::Files;
-use wayloop_runtime::ledger::writer::Created;
+use wayloop_runtime::ledger::writer::{Created, Genesis};
 
 use super::{Call, Failure, Ran, World, print, read_input, unreadable};
 
@@ -183,13 +183,17 @@ fn applied(
         // A ledger created by another process between what was found and the write: the writer
         // wrote nothing under its lock, and the core decides again with the ledger present, so
         // that the envelope reports the files of this run and no event.
-        Ok(Created::Exists) if plan.creates_ledger() => {
+        Ok(Genesis {
+            created: Created::Exists,
+            ..
+        }) if plan.creates_ledger() => {
             if let Some(members) = value.as_object_mut() {
                 members.insert("ledger".to_owned(), json!("present"));
             }
             wayloop_core::run(at.command, Input::Value(&value), &at.context, at.layers)
         }
-        Ok(_) => envelope,
+        // The ledger is recorded; a projection the storage refused is reported, not a failure.
+        Ok(genesis) => wayloop_core::warned(&envelope, genesis.warnings),
     }
 }
 

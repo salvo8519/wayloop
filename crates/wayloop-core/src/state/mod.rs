@@ -56,6 +56,7 @@ pub mod document;
 #[cfg(test)]
 mod explore;
 pub mod failure;
+pub mod fold;
 pub mod guards;
 pub mod holds;
 pub mod invariants;

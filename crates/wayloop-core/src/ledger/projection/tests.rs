@@ -4,7 +4,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::render;
+use super::{mismatch, not_current, render, text};
+use crate::state::model::State;
+use wayloop_schemas::Reason;
 
 fn object(value: Value) -> Map<String, Value> {
     match value {
@@ -121,5 +123,44 @@ fn a_document_of_any_depth_is_written_without_exhausting_the_stack() {
     let mut value = document.remove("a").unwrap_or(Value::Null);
     while let Value::Array(mut items) = value {
         value = items.pop().unwrap_or(Value::Null);
+    }
+}
+
+#[test]
+fn no_projection_exists_before_the_genesis_event_and_a_mismatch_is_a_warning_of_conflict() {
+    assert_eq!(text(&State::default()).unwrap(), None);
+    let warning = mismatch();
+    assert_eq!(warning.code().id(), "projection_mismatch");
+    assert_eq!(warning.reason(), Reason::Conflict);
+    assert!(
+        warning.message().contains("wayloop/state.yaml"),
+        "{}",
+        warning.message()
+    );
+}
+
+#[test]
+fn a_projection_the_storage_refused_is_a_warning_of_state_naming_the_operation() {
+    let renamed = not_current("flush", "", "disk full", true);
+    assert_eq!(renamed.code().id(), "projection_not_current");
+    assert!(
+        renamed.message().contains("holds the projection"),
+        "{}",
+        renamed.message()
+    );
+    let warning = not_current("rename", "state.yaml", "disk full", false);
+    assert_eq!(warning.code().id(), "projection_not_current");
+    assert_eq!(warning.reason(), Reason::State);
+    for part in [
+        "rename",
+        "wayloop/state.yaml",
+        "disk full",
+        "previous projection",
+    ] {
+        assert!(
+            warning.message().contains(part),
+            "{part}: {}",
+            warning.message()
+        );
     }
 }

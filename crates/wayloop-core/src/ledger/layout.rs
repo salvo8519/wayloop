@@ -23,6 +23,9 @@ pub const LOCK: &str = "ledger.lock";
 /// The folder of the quarantine: torn tails (R20), broken lines and regressed files (R34).
 pub const QUARANTINE: &str = "quarantine";
 
+/// The projection of the state, rewritten by the writer after every append (R25).
+pub const PROJECTION: &str = "state.yaml";
+
 /// The digits of the `seq` that names a segment, a snapshot or a torn tail, with leading zeros.
 pub const SEQ_DIGITS: usize = 12;
 

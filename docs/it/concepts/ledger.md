@@ -1,6 +1,6 @@
 ---
 source: concepts/ledger.md
-source_hash: a948d7ded6d6
+source_hash: e81c577043c6
 ---
 # Ledger
 
@@ -13,9 +13,10 @@ ottiene sempre lo stesso stato.
     nell'[ADR 0003](https://salvo8519.github.io/wayloop/project/adr/0003-deterministic-ledger/). Oggi il core codifica gli
     eventi, concatena i loro hash e verifica un ledger riga per riga; il runtime lo scrive
     attraverso un unico scrittore con lock e lo carica nello stato;
-    [`wayloop init`](../reference/init.md) ne scrive i primi eventi. Il core rende un documento
-    JSON nella forma YAML della proiezione; la forma JSON dello stato e la scrittura di
-    `state.yaml` non sono costruite, né lo sono i riassunti, gli snapshot e l'indice. Ciò che
+    [`wayloop init`](../reference/init.md) ne scrive i primi eventi. Dopo ogni aggiunta lo
+    scrittore riscrive la proiezione `state.yaml` dallo stato e segnala `projection_mismatch`
+    quando il file conservato ne differiva. I riassunti, gli snapshot e l'indice non sono
+    costruiti. Ciò che
     viene dopo è nella [roadmap](https://salvo8519.github.io/wayloop/project/roadmap/).
 
 | Elemento | Formato | Regola |

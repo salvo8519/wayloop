@@ -358,6 +358,26 @@ pub fn not_applied(envelope: &Envelope<Value>, report: ErrorReport) -> Envelope<
     )
 }
 
+/// The envelope `envelope` with `warnings` added after its own: what the runtime reports after it
+/// applied the result, such as a projection of the ledger that the storage refused to rewrite
+/// once the events were recorded (SPEC-0003 R25; #528, decided by the maintainer on 2026-12-27).
+#[must_use]
+pub fn warned(envelope: &Envelope<Value>, warnings: Vec<Error>) -> Envelope<Value> {
+    let diagnostics = envelope.diagnostics();
+    let mut all = diagnostics.warnings().to_vec();
+    all.extend(warnings);
+    Envelope::new(
+        envelope.command(),
+        envelope.outcome().clone(),
+        Diagnostics::new(
+            all,
+            diagnostics.not_done().to_vec(),
+            diagnostics.checks().to_vec(),
+        ),
+        envelope.meta().clone(),
+    )
+}
+
 /// The envelope of a command stopped before it ran, with no input received, or a failure when
 /// `outcome` is none.
 fn stopped(command: &str, outcome: Option<Outcome<Value>>) -> Envelope<Value> {
@@ -401,6 +421,38 @@ mod tests {
         let input = serde_json::json!({"documents": [], "x": zeros});
         assert!(serde_json::to_vec(&input).unwrap().len() < MAX_INPUT_BYTES / 32);
         input
+    }
+
+    #[test]
+    fn warnings_of_the_runtime_follow_those_of_the_envelope_and_nothing_else_changes() {
+        use core::num::NonZeroU32;
+        use wayloop_schemas::{Check, Diagnostics, Envelope, NotDone, NotDoneReason, Outcome};
+        let first = Error::new(COMMAND_INPUT, "First.", Pointer::root(), Reason::Type);
+        let later = Error::new(COMMAND_INPUT, "Later.", Pointer::root(), Reason::State);
+        let check = Check::new("document_kind");
+        let envelope = Envelope::new(
+            "init",
+            Outcome::success(serde_json::json!({"changes": []})).unwrap(),
+            Diagnostics::new(
+                vec![first.clone()],
+                vec![NotDone::new(check.clone(), NotDoneReason::NotBuilt)],
+                vec![check],
+            ),
+            crate::envelope::meta_of_bytes(NonZeroU32::MIN, b"{}", false, Vec::new()),
+        );
+        let warned = super::warned(&envelope, vec![later.clone()]);
+        assert_eq!(warned.diagnostics().warnings(), [first, later]);
+        assert_eq!(
+            warned.diagnostics().not_done(),
+            envelope.diagnostics().not_done()
+        );
+        assert_eq!(
+            warned.diagnostics().checks(),
+            envelope.diagnostics().checks()
+        );
+        assert_eq!(warned.outcome(), envelope.outcome());
+        assert_eq!(warned.meta(), envelope.meta());
+        assert_eq!(warned.command(), envelope.command());
     }
 
     #[test]

@@ -280,7 +280,8 @@ jobs:
 
   ledger-writer:
     # SPEC-0003 AC13: two processes of a test binary in two worktrees of one clone write the
-    # ledger through the one writer and its lock of the operating system, on Linux and Windows.
+    # ledger through the one writer and its lock of the operating system, on Linux and Windows;
+    # AC21: the golden ledger replays to its reviewed projection, byte for byte, on both.
     # macOS runs the same test before a release only (maintenance.yml, ledger-writer-macos): a
     # macOS runner is often not acquired, which would turn CI red with no defect (#507, decided
     # by the maintainer on 2026-12-22).
@@ -304,3 +305,7 @@ jobs:
       - name: Two writers in two worktrees (AC13)
         if: steps.changes.outputs.code == 'true'
         run: cargo test --locked -p wayloop-runtime --test two_writers
+      # SPEC-0003 AC21: the golden ledger replays to the same projection on every platform.
+      - name: Golden ledger replayed to its reviewed projection (AC21)
+        if: steps.changes.outputs.code == 'true'
+        run: cargo test --locked -p wayloop-runtime --test golden_ledger

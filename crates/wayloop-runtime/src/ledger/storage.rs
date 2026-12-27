@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::lock;
+use crate::regular::{FinalLink, open_regular};
 
 /// An operation of the storage, named in a failure (R62).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +80,17 @@ pub trait Storage {
     ///
     /// The error of the file system, `NotFound` for a file that does not exist.
     fn read(&self, path: &str, from: u64) -> io::Result<Vec<u8>>;
+
+    /// At most `limit` bytes of the derived file `path`, from its start, when it is a regular
+    /// file, so that a file that grew or was replaced by a device is never read past what the
+    /// caller compares (section Storage, R25).
+    ///
+    /// # Errors
+    ///
+    /// The error of the file system: `NotFound` for a file that does not exist,
+    /// `InvalidInput` for a path that is not a regular file, and on Unix the refusal of a path
+    /// whose last component is a symbolic link.
+    fn read_derived(&self, path: &str, limit: u64) -> io::Result<Vec<u8>>;
 
     /// Creates `path` empty, or empties it when it exists, with the folders above it.
     ///
@@ -195,6 +207,13 @@ impl Storage for Files {
         file.seek(SeekFrom::Start(from))?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn read_derived(&self, path: &str, limit: u64) -> io::Result<Vec<u8>> {
+        let file = open_regular(&self.at(path), FinalLink::Refuse)?;
+        let mut bytes = Vec::new();
+        file.take(limit).read_to_end(&mut bytes)?;
         Ok(bytes)
     }
 

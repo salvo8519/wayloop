@@ -17,7 +17,48 @@
 
 use serde_json::{Map, Value};
 
+use wayloop_schemas::{Error, Pointer, Reason};
+
+use super::{PROJECTION_MISMATCH, PROJECTION_NOT_CURRENT, layout};
+use crate::ErrorReport;
 use crate::canonical::{key_order, write_escaped, write_number};
+use crate::state::document::projection;
+use crate::state::model::State;
+
+/// The text of the projection `state.yaml` of `state`: the object `{revision, seq, state}` of
+/// [`projection`], rendered by [`render`] (R25); none before the genesis event.
+///
+/// # Errors
+///
+/// A failure of the engine when the state holds a fact the contract cannot hold, or when its
+/// document is not a JSON object.
+pub fn text(state: &State) -> Result<Option<String>, Box<ErrorReport>> {
+    let Some(document) = projection(state)? else {
+        return Ok(None);
+    };
+    match serde_json::to_value(document) {
+        Ok(Value::Object(members)) => Ok(Some(render(&members))),
+        Ok(_) | Err(_) => Err(Box::new(ErrorReport::single(Error::internal(
+            "The projection of the state is not a JSON object.",
+        )))),
+    }
+}
+
+/// The warning of a stored projection that differs from the projection of the state, which the
+/// writer rewrites (R25, AC22).
+#[must_use]
+pub fn mismatch() -> Error {
+    Error::new(
+        PROJECTION_MISMATCH,
+        format!(
+            "The file {} differed from the projection of the state, as after an edit by hand or \
+             an interrupted write; it is written again from the ledger, the source of truth.",
+            layout::common_dir_path(layout::PROJECTION).as_str()
+        ),
+        Pointer::root(),
+        Reason::Conflict,
+    )
+}
 
 /// The YAML text of `document`, under the rule of section Storage.
 #[must_use]
@@ -169,6 +210,41 @@ fn write_inline(out: &mut String, value: &Value) {
 /// Writes `indent` spaces.
 fn pad(out: &mut String, indent: usize) {
     out.extend(core::iter::repeat_n(' ', indent));
+}
+
+/// The warning of a projection that the storage refused to rewrite, at the `operation` on
+/// `path`, relative to the folder `wayloop`, with `detail`, after the events of the write were
+/// flushed (R25; #528, decided by the maintainer on 2026-12-27). When `renamed`, the operation
+/// failed after the new projection was renamed into place, the flush of its folder: the file
+/// holds the projection, which may not be on stable storage; otherwise the file is the previous
+/// one, or none (#528, wording corrected after review on 2026-12-27).
+#[must_use]
+pub fn not_current(operation: &str, path: &str, detail: &str, renamed: bool) -> Error {
+    let file = layout::common_dir_path(layout::PROJECTION);
+    let failed = layout::common_dir_path(path);
+    let message = if renamed {
+        format!(
+            "The events are recorded and {} holds the projection of the state, but the storage \
+             refused the operation {operation} on {} after the file was renamed into place: \
+             {detail}. The file may not be on stable storage; the next append rewrites it.",
+            file.as_str(),
+            failed.as_str()
+        )
+    } else {
+        format!(
+            "The events are recorded, but the storage refused the operation {operation} on {} \
+             while {} was rewritten: {detail}. The file is the previous projection, or none; the \
+             next append rebuilds it from the ledger.",
+            failed.as_str(),
+            file.as_str()
+        )
+    };
+    Error::new(
+        PROJECTION_NOT_CURRENT,
+        message,
+        Pointer::root(),
+        Reason::State,
+    )
 }
 
 #[cfg(test)]
