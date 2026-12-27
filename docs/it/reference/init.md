@@ -1,6 +1,6 @@
 ---
 source: reference/init.md
-source_hash: 82553c851cb6
+source_hash: 280f16872fac
 ---
 # wayloop init
 
