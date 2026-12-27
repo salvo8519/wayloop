@@ -312,12 +312,18 @@ fn nested_set<T: SortKey + Clone>(
     })
 }
 
-/// What an entry of `waived_gates` or `kept_gates` was refused for, if anything, so that it
-/// gives one kind of error (R52; #537, #545).
+/// The set of the list `items` of an entry already refused, sorted without a check for repeats:
+/// that entry gives one kind of error (#545).
+fn unchecked_set<T: SortKey + Clone>(items: Option<&Vec<T>>) -> Option<SortedSet<T>> {
+    items.map(|items| SortedSet::sorted(items.clone()).0)
+}
+
+/// What an entry of `waived_gates` or `kept_gates` was refused for, so that it gives one kind
+/// of error (R52; #537, #545).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fault {
-    /// Nothing.
-    None,
+    /// The entry is not refused for its shape or a repeat; the checks of its list read it.
+    Clean,
     /// A tier or a category of the entry repeats, or the entry repeats the kind of an earlier
     /// one: `policy_entry_duplicate`.
     Repeat,
@@ -330,9 +336,9 @@ enum Fault {
 /// categories made sets (#537): one for each entry given, at its index, with its fault. A
 /// member that the kind does not take, `tiers` for a kind other than `merge` or `categories`
 /// for a kind other than `question`, is refused with `policy_override_member_unexpected` at the
-/// member, the kind in `pointers`, and is not recorded; the other lists of that entry are then
-/// not checked for repeats, so that the entry gives one kind of error (#545, decided by the
-/// maintainer on 2026-12-27).
+/// member, the kind in `pointers`, `tiers` before `categories`, and is not recorded; the other
+/// lists of that entry are then not checked for repeats, so that the entry gives one kind of
+/// error (#545, decided by the maintainer on 2026-12-27).
 fn recorded_overrides(
     given: &[GivenOverride],
     list: &Pointer,
@@ -350,53 +356,44 @@ fn recorded_overrides(
                 entry.categories.is_some() && !takes_categories,
             ),
         ];
-        if unexpected.iter().any(|(_, u)| *u) {
-            for (member, _) in unexpected.iter().filter(|(_, u)| *u) {
-                errors.push(
-                    Error::new(
-                        codes::POLICY_OVERRIDE_MEMBER_UNEXPECTED,
-                        format!(
-                            "An override of the kind {} does not take {member}.",
-                            entry.kind.id()
-                        ),
-                        entry_at.join(member),
-                        Reason::Conflict,
-                    )
-                    .with_pointers([entry_at.join("kind")]),
-                );
-            }
-            let item = GateOverride {
-                kind: entry.kind,
-                tiers: entry
-                    .tiers
-                    .clone()
-                    .filter(|_| takes_tiers)
-                    .map(|t| SortedSet::sorted(t).0),
-                categories: entry
-                    .categories
-                    .clone()
-                    .filter(|_| takes_categories)
-                    .map(|c| SortedSet::sorted(c).0),
-            };
-            recorded.push((item, Fault::Unexpected));
-            continue;
+        for (member, _) in unexpected.iter().filter(|(_, u)| *u) {
+            errors.push(
+                Error::new(
+                    codes::POLICY_OVERRIDE_MEMBER_UNEXPECTED,
+                    format!(
+                        "An override of the kind {} does not take {member}.",
+                        entry.kind.id()
+                    ),
+                    entry_at.join(member),
+                    Reason::Conflict,
+                )
+                .with_pointers([entry_at.join("kind")]),
+            );
         }
-        let (tiers, tiers_repeat) =
-            nested_set(entry.tiers.as_ref(), &entry_at.join("tiers"), errors);
-        let (categories, categories_repeat) = nested_set(
-            entry.categories.as_ref(),
-            &entry_at.join("categories"),
-            errors,
-        );
+        // The members the kind takes; a member it does not take is not recorded.
+        let tiers = entry.tiers.as_ref().filter(|_| takes_tiers);
+        let categories = entry.categories.as_ref().filter(|_| takes_categories);
+        let (tiers, categories, fault) = if unexpected.iter().any(|(_, u)| *u) {
+            (
+                unchecked_set(tiers),
+                unchecked_set(categories),
+                Fault::Unexpected,
+            )
+        } else {
+            let (tiers, tiers_repeat) = nested_set(tiers, &entry_at.join("tiers"), errors);
+            let (categories, categories_repeat) =
+                nested_set(categories, &entry_at.join("categories"), errors);
+            let fault = if tiers_repeat || categories_repeat {
+                Fault::Repeat
+            } else {
+                Fault::Clean
+            };
+            (tiers, categories, fault)
+        };
         let item = GateOverride {
             kind: entry.kind,
             tiers,
             categories,
-        };
-        let fault = if tiers_repeat || categories_repeat {
-            Fault::Repeat
-        } else {
-            Fault::None
         };
         recorded.push((item, fault));
     }
@@ -609,8 +606,10 @@ fn waivable(enabled: &[AutonomyProfile], question: bool) -> Vec<Value> {
 /// and whose `types` are resolved, checked under R52 and R53 with the enabled profiles
 /// `enabled`, in one pass: the lists made sets in the order of R52, each nested list of an entry
 /// just before its list, every repeated entry refused with `policy_entry_duplicate` (#537,
-/// decided by the maintainer on 2026-12-27); then the skips, each entry of `waived_gates` that
-/// repeats nothing with only its first failing check (floor, R65, conflict with `kept_gates`),
+/// decided by the maintainer on 2026-12-27), and every member of an override that its kind does
+/// not take refused with `policy_override_member_unexpected` at the place of its entry (#545,
+/// decided by the maintainer on 2026-12-27); then the skips, each entry of `waived_gates` refused
+/// for neither with only its first failing check (floor, R65, conflict with `kept_gates`),
 /// the profile, the project file, `verify_checks`, the order of the merge tiers over the entries
 /// that passed, and the types. Pointers are written from `/policy`, to the lists as given. The one
 /// function of these rules, which `genesis` calls and the decision of `run_start_requested`
@@ -711,14 +710,16 @@ pub fn checked_policy(
 struct Overrides {
     /// The entries of `waived_gates`.
     waived: Vec<GateOverride>,
-    /// For each entry of `waived_gates`, whether it repeats a kind, a tier or a category.
+    /// For each entry of `waived_gates`, whether it is already refused: it repeats a kind, a
+    /// tier or a category (#537), or gives a member its kind does not take (#545).
     skipped: Vec<bool>,
     /// The entries of `kept_gates`.
     kept: Vec<GateOverride>,
 }
 
 /// The lists of the policy made sets, in the order of R52, each nested list of an entry just
-/// before its list, every repeated entry refused with `policy_entry_duplicate` (#537); and the
+/// before its list, every repeated entry refused with `policy_entry_duplicate` (#537) and every
+/// member an override does not take with `policy_override_member_unexpected` (#545); and the
 /// overrides entry by entry.
 fn lists_of(
     policy: &PolicySection,
@@ -752,7 +753,7 @@ fn lists_of(
     let waived_at = list(WAIVED_GATES);
     let waived_recorded = recorded_overrides(waived, &waived_at, errors);
     let (waived_gates, waived_entries, faults) = override_set(waived_recorded, &waived_at, errors);
-    let skipped: Vec<bool> = faults.iter().map(|f| *f != Fault::None).collect();
+    let skipped: Vec<bool> = faults.iter().map(|f| *f != Fault::Clean).collect();
     let kept_at = list(KEPT_GATES);
     let kept_recorded = recorded_overrides(kept, &kept_at, errors);
     let (kept_gates, kept_entries, _) = override_set(kept_recorded, &kept_at, errors);
@@ -838,8 +839,9 @@ fn overlapping_areas(areas: &[PolicyArea]) -> Vec<Error> {
 /// The checks of R52 on each entry of `waived_gates`, in order, each entry reporting only its
 /// first failing check (floor, R65, conflict with `kept_gates`); the entries that passed. `given`
 /// names the tokens where the person wrote them, `recorded` holds the same entries with their
-/// lists made sets, and an entry marked in `skipped`, one that repeats a kind, a tier or a
-/// category, has its errors `policy_entry_duplicate` only (#537).
+/// lists made sets, and an entry marked in `skipped` has its earlier errors only: one that
+/// repeats a kind, a tier or a category, `policy_entry_duplicate` (#537), or one that gives a
+/// member its kind does not take, `policy_override_member_unexpected` (#545).
 fn entry_errors(
     given: &[GivenOverride],
     recorded: &[GateOverride],

@@ -984,3 +984,97 @@ fn r52_an_override_with_a_member_its_kind_does_not_take_gets_only_that_error() {
         ]
     );
 }
+
+#[test]
+fn r52_the_combinations_of_an_unexpected_member_with_the_other_errors_of_its_list() {
+    // Review of #549, S1: the combinations that R52 declares for an entry refused for a member
+    // its kind does not take (#545, decided by the maintainer on 2026-12-27).
+    let unexpected = |pointer: &str, kind: &str| {
+        (
+            json!("policy_override_member_unexpected"),
+            json!(pointer),
+            json!([kind]),
+        )
+    };
+    let duplicate = |pointer: &str, first: &str| {
+        (
+            json!("policy_entry_duplicate"),
+            json!(pointer),
+            json!([first]),
+        )
+    };
+    // Two members that the kind does not take: two errors, `tiers` then `categories`.
+    let c = with_policy_members(&json!({
+        "kept_gates": [{"kind": "specification", "tiers": ["small"], "categories": ["decision"]}]
+    }));
+    assert_eq!(
+        located(&report_of(run(&c))),
+        [
+            unexpected("/policy/kept_gates/0/tiers", "/policy/kept_gates/0/kind"),
+            unexpected(
+                "/policy/kept_gates/0/categories",
+                "/policy/kept_gates/0/kind"
+            ),
+        ]
+    );
+    // The refused entry is the first of its kind: a later entry of that kind is still a
+    // repeat, which points to the refused one; the member error, at the place of its entry,
+    // comes before the repeats of the list.
+    let c = with_policy_members(&json!({
+        "kept_gates": [
+            {"kind": "specification", "tiers": ["small"]},
+            {"kind": "specification"}
+        ]
+    }));
+    assert_eq!(
+        located(&report_of(run(&c))),
+        [
+            unexpected("/policy/kept_gates/0/tiers", "/policy/kept_gates/0/kind"),
+            duplicate("/policy/kept_gates/1", "/policy/kept_gates/0"),
+        ]
+    );
+    // A repeat in `kept_gates` before a refused entry of the same kind: the refused entry
+    // gets its member error only, the repeat is not reported on it.
+    let c = with_policy_members(&json!({
+        "kept_gates": [
+            {"kind": "configuration"},
+            {"kind": "specification"},
+            {"kind": "specification", "categories": ["decision"]},
+            {"kind": "configuration"}
+        ]
+    }));
+    assert_eq!(
+        located(&report_of(run(&c))),
+        [
+            unexpected(
+                "/policy/kept_gates/2/categories",
+                "/policy/kept_gates/2/kind"
+            ),
+            duplicate("/policy/kept_gates/3", "/policy/kept_gates/0"),
+        ]
+    );
+}
+
+#[test]
+fn r52_a_kept_override_refused_for_a_member_still_counts_without_it() {
+    // Review of #549, N3: an entry of `kept_gates` refused for a member its kind does not take
+    // still counts, without that member, in the conflict with `waived_gates`.
+    let c = with_policy_members(&json!({
+        "kept_gates": [{"kind": "merge", "tiers": ["small"], "categories": ["decision"]}]
+    }));
+    assert_eq!(
+        refused(run(&c)),
+        [
+            (
+                "policy_override_member_unexpected".into(),
+                "conflict".into(),
+                "/policy/kept_gates/0/categories".into()
+            ),
+            (
+                "policy_override_conflict".into(),
+                "conflict".into(),
+                "/policy/waived_gates/0".into()
+            ),
+        ]
+    );
+}
