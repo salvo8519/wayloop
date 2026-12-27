@@ -1176,10 +1176,9 @@ mod projection {
                 .collect();
             let planned = state.plan.units.get(&cited.spec);
             for unit in planned.into_iter().flat_map(SortedSet::items) {
-                let unit = unit.as_str();
-                let requirement = unit.rsplit_once('/').map_or(unit, |(r, _)| r);
+                let requirement = unit.requirement();
                 if explicit.is_empty() || explicit.contains(requirement) {
-                    out.units.insert(unit.to_owned());
+                    out.units.insert(unit.as_str().to_owned());
                     out.requirements.insert(requirement.to_owned());
                     out.with_units.insert(requirement.to_owned());
                 }
