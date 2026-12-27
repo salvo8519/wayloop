@@ -155,7 +155,7 @@ pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut Inp
 ///   overlap that lane at a pair not accepted (R85) is read by the selector of I53. With no other
 ///   lane occupied no overlap is possible.
 ///
-/// The scan builds the lanes once ([`lanes`]: those of the sprint, or one for each area of the
+/// The scan builds the lanes once (`view::lanes`: those of the sprint, or one for each area of the
 /// policy with the tasks of the plan in it) and reads the issues of each: bounded by the lanes
 /// and the tasks of the plan, never by the paths of the observation.
 #[must_use]
