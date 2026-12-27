@@ -246,10 +246,9 @@ fn pull_request_seeds() -> Vec<Seed> {
     // At `review` of the tier `small` with no dispatch, waiting for the changed paths at
     // `verified_head`, the head `a`, which is pushed and not yet observed on the pull request
     // recorded at the head `c`: the paths skip `review` (I48).
-    let mut waiting = at_review(wayloop_schemas::state::RiskTier::Small, &[]);
-    if let Some(issue) = waiting.state.issues.get_mut(&number(ISSUE)) {
-        issue.changed_paths = None;
-    }
+    let mut waiting = super::super::decide::tests::branch_changes::waiting_for_paths(
+        wayloop_schemas::state::RiskTier::Small,
+    );
     super::super::decide::tests::pull_request::pull_request_at(&mut waiting, &['c']);
     [
         reviewed,
@@ -452,18 +451,11 @@ fn realise_changes(
     id: &str,
     head: &wayloop_schemas::hash::CommitSha,
 ) -> Option<Input> {
-    use super::super::decide::tests::pull_request::observation;
+    use super::super::decide::tests::branch_changes::changes_part;
     if view.status_change_unapproved || view.lane_overlap {
         return None;
     }
-    let payload = EventPayload::BranchChangesObserved(
-        serde_json::from_value(
-            serde_json::json!({"branch": "feat/12-record-a-time-entry", "head_sha": head,
-                "part": 1, "parts": 1, "paths": ["src/lib.rs"], "status_changes": []}),
-        )
-        .ok()?,
-    );
-    let input = observation(view.input, id, payload);
+    let input = changes_part(id, head, (1, 1), &["src/lib.rs"], &serde_json::json!([]));
     let issue = ledger.state.issues.get(&number(ISSUE))?;
     let realised = project_input(&ledger.state, &input, issue);
     (realised.tier_small == view.tier_small).then_some(input)
@@ -1707,7 +1699,8 @@ fn drops_the_observed_event(
 fn drops_the_skip(state: &State, input: &Input, at: &Timestamp) -> Decision<Event<EventPayload>> {
     let mut decision = decide(state, input, at);
     if super::super::transitions::class(input.name) == InputClass::Observation {
-        decision.events.retain(|e| e.kind.id() != "step_completed");
+        let skip = <wayloop_schemas::event::machine::StepCompleted as wayloop_schemas::event::Payload>::KIND;
+        decision.events.retain(|e| e.kind != skip);
     }
     decision
 }

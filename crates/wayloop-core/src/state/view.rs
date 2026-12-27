@@ -294,7 +294,7 @@ pub struct IssueView {
     /// The tier computed at the recorded head (R25), which the merge waiver reads.
     pub tier: RiskTier,
     /// The tier of the issue, computed with the changed paths recorded, when any, skips
-    /// `review`: it is `small` (R11), or the recorded policy skips `review` for it (R25). With
+    /// `review`: it is `small` (R11, R25; the policy skips `review` for no tier, Q11). With
     /// the changed paths at `verified_head`, it is the tier of R25 for the skip of `review`: the
     /// selector that reads it (`review_skipped`) requires the paths at the head its result
     /// names, so the fact itself does not depend on whether paths are recorded, and recording
@@ -931,7 +931,7 @@ impl Coverage {
 
 pub(super) use projection::{
     coverage, entry_checklist_missing, lane_occupied, lanes, occupies_lane, reserve_at_limit,
-    tier_with, tiers, view_of,
+    skips_review, tier_with, tiers, view_of,
 };
 
 /// The computations of the projection.
@@ -974,13 +974,15 @@ mod projection {
             .get(&number)
             .and_then(|id| state.plan.items.get(id));
         let (area_tier, tier) = tiers(state, number, issue);
-        let skips = |tier: RiskTier, step: IssueStep| {
+        // R25: `small` skips `counter_review`, and so does a tier for which the policy lists
+        // it, the only step a policy may skip (Q11).
+        let skips_counter_review = |tier: RiskTier| {
             tier == RiskTier::Small
                 || rules.is_some_and(|r| {
                     r.skips
                         .items()
                         .iter()
-                        .any(|s| s.tier == tier && s.steps.contains(&step))
+                        .any(|s| s.tier == tier && s.steps.contains(&IssueStep::CounterReview))
                 })
         };
         let questions: BTreeSet<HeldQuestion> = issue
@@ -1019,7 +1021,7 @@ mod projection {
                 )
             }),
             tier,
-            review_skipped_by_tier: skips(tier, IssueStep::Review),
+            review_skipped_by_tier: skips_review(tier),
             security_sensitive_change: security_sensitive(rules, issue),
             // shortcut: no event records waiver labels, revisit with SPEC-0021 R13.
             unapproved_rule_waiver: false,
@@ -1036,7 +1038,7 @@ mod projection {
                 .any(|h| h.code == Some(ReconciliationCode::StatusChangeUnapproved)),
             base_moved: issue.base_moved,
             awaited_lane: issue.awaited_lane.is_some(),
-            counter_review_skipped: skips(area_tier, IssueStep::CounterReview),
+            counter_review_skipped: skips_counter_review(area_tier),
             counters: counters(state, issue, tier),
             budget_available: budget_available(state, task),
             readiness: readiness(state, number, task),
@@ -1085,6 +1087,15 @@ mod projection {
         let area = area_of(state, number);
         let recorded = issue.changed_paths.iter().flat_map(|c| &c.paths);
         (area, changed_tier(rules_of(state), recorded, area))
+    }
+
+    /// Whether `tier` skips `review` (R11, R25): it is `small`. `review` follows the tier for
+    /// every tier and the policy may skip only `counter_review` (Q11, decided by the maintainer
+    /// on 2026-11-22), so no skip of the policy is read here. The one rule that the fact
+    /// `review_skipped_by_tier` of an issue (I10) and the tier of the paths of an observation
+    /// (I48) read; R72 is read by their selectors.
+    pub(in super::super) fn skips_review(tier: RiskTier) -> bool {
+        tier == RiskTier::Small
     }
 
     /// The tier of the issue `number` computed with the changed paths `paths` (R11, R25): the

@@ -482,24 +482,17 @@ fn awaiting_votes(found: &Outcome) -> Option<Box<ErrorReport>> {
     })
 }
 
-/// The rows that take the changed paths of the branch of an issue (`branch_changes_observed`),
-/// which an observation not decided yet is refused before
-/// ([`changes_awaited`](super::pull_request::changes_awaited)).
-const CHANGED_PATHS_ROWS: [TransitionId; 3] =
-    [TransitionId::I43, TransitionId::I48, TransitionId::I50];
-
-/// The failure of the engine for a `branch_changes_observed` that a row of [`CHANGED_PATHS_ROWS`]
-/// takes and that is not decided yet ([`changes_awaited`](super::pull_request::changes_awaited));
-/// none for any other outcome.
+/// The failure of the engine for a `branch_changes_observed` that a row decides on its payload
+/// and that is not decided yet ([`changes_awaited`](super::pull_request::changes_awaited), which
+/// gives none for any other payload); none for any other outcome, and for an observation already
+/// recorded (I0), which decides nothing and reads no payload.
 fn awaiting_changes(state: &State, input: &Input, found: &Outcome) -> Option<Box<ErrorReport>> {
-    let Outcome::Row(id) = found else {
-        return None;
-    };
-    CHANGED_PATHS_ROWS
-        .contains(id)
-        .then(|| super::pull_request::changes_awaited(state, input))
-        .flatten()
-        .map(internal)
+    if let Outcome::Row(id) = found
+        && *id != TransitionId::I0
+    {
+        return super::pull_request::changes_awaited(state, input).map(internal);
+    }
+    None
 }
 
 /// The failure of the engine for an input whose outcome is not decided yet, never decided by a
@@ -1040,21 +1033,18 @@ fn record(
             )?;
         } else if let Record::ChainOneOf(rows) = entry {
             chain_checks(context, rows, at, sink)?;
-        } else if *entry == Record::Chain(TransitionId::I39)
-            && (taken.id == TransitionId::I44 || taken.id == TransitionId::I48)
-        {
-            // The shared move of I39 at the close of the dispatch (I44), or when the skip of
-            // `review` reaches `pull_request` (I48), is the step of `apply` that follows every
-            // event of the issue (section The functions of the core): at `pull_request`, I39
-            // applied at once records nothing beyond the events of its row.
-        } else if *entry == Record::Chain(TransitionId::I39) && taken.id == TransitionId::I10 {
-            // The shared move of I39 never applies after I10, so it records nothing here: it
+        } else if *entry == Record::Chain(TransitionId::I39) && taken.id != TransitionId::I13 {
+            // The shared move of I39 that a row chains is the step of `apply` that follows every
+            // event of the issue (section The functions of the core), so it records nothing
+            // beyond the events of its row: at the close of the dispatch (I44), and when the
+            // skip of `review` reaches `pull_request` (I48). After I10 it never applies: it
             // needs `moved_after_verify` after the row, the verified head `h` in `heads` and not
             // the recorded head; I10 sets the verified head to the head `h` its result names and
-            // changes neither `heads` nor the recorded head, and its guard `result_head_mismatch`
-            // refuses exactly that `h` (`stale_head(h)`: `h` in `heads`, not the recorded head).
-            // The conformance compares this with the model on every explored world. The other
-            // row that chains I39 (I13) comes with its task.
+            // changes neither `heads` nor the recorded head, and its guard
+            // `result_head_mismatch` refuses exactly that `h` (`stale_head(h)`: `h` in `heads`,
+            // not the recorded head). The conformance compares this with the model on every
+            // explored world. I13 stays apart: its row reads the votes of SPEC-0008 (Q73) and
+            // is refused below until its task builds it.
         } else {
             return Err(internal(&format!(
                 "The record {entry:?} of the row {} is built by a later task.",
@@ -1291,33 +1281,19 @@ fn merge_gate_withdrawn(
 }
 
 /// `gate_withdrawn` of the row `taken`: of the question of I46, which a move out of `review`
-/// withdraws with `review_left` (I43, I48; the effect `no_unit_question_withdrawn`, under the
-/// clause of the row), or of the merge gate ([`merge_gate_withdrawn`]). None for a row of
-/// another withdrawal; an internal error when the issue holds no question of I46, which the
-/// clause excludes.
+/// withdraws with `review_left` (I43, I48; [`no_unit_gate`]), or of the merge gate
+/// ([`merge_gate_withdrawn`]). None for a row of another withdrawal.
 fn gate_withdrawn(
     context: &Context<'_>,
     taken: &Transition,
 ) -> Result<Option<GateWithdrawn>, Box<ErrorReport>> {
-    if !effects_flat(taken.effects).contains(&Effect::NoUnitQuestionWithdrawn) {
-        return merge_gate_withdrawn(context, taken.id);
+    match no_unit_gate(context, taken) {
+        Some(gate) => Ok(Some(GateWithdrawn {
+            gate: gate.clone(),
+            reason: WithdrawalReason::ReviewLeft,
+        })),
+        None => merge_gate_withdrawn(context, taken.id),
     }
-    let asked = context
-        .issue
-        .holds
-        .keys()
-        .filter_map(|(_, gate)| gate.as_ref())
-        .find(|gate| asks_no_coverage_unit(context.state, gate));
-    let Some(gate) = asked else {
-        return Err(internal(&format!(
-            "The row {} withdraws the question of I46, which holds no hold of the issue.",
-            taken.id.id()
-        )));
-    };
-    Ok(Some(GateWithdrawn {
-        gate: gate.clone(),
-        reason: WithdrawalReason::ReviewLeft,
-    }))
 }
 
 /// R31 (#48, decided by the maintainer on 2026-12-19): one `hold_removed` for each hold that the
@@ -1347,10 +1323,7 @@ fn unblocked(
     // final state the rows that build it name, so that the issue is taken where it is.
     // A row that chains the shared move of I39 ends where that step of `apply` left the issue
     // after its events so far: the final state of the input (R31; I48).
-    let moved = row
-        .taken
-        .records
-        .contains(&Record::Chain(TransitionId::I39))
+    let moved = chains_the_shared_move(row.taken)
         .then(|| sink.state.issues.get(&context.number).map(Issue::state))
         .flatten();
     let target = moved
@@ -1388,6 +1361,32 @@ fn unblocked(
         .collect()
 }
 
+/// Whether the row `taken` chains the shared move of I39 (section The functions of the core),
+/// which `apply` applies after its events.
+fn chains_the_shared_move(taken: &Transition) -> bool {
+    taken.records.contains(&Record::Chain(TransitionId::I39))
+}
+
+/// The gate of the question of I46 (R49) that holds the issue, when the effects of `taken`
+/// withdraw it under a clause that holds (`no_unit_question_withdrawn`: I43, I48); none
+/// otherwise. The one reading for its `gate_withdrawn` and for its `hold_removed`.
+fn no_unit_gate<'c>(
+    context: &'c Context<'_>,
+    taken: &Transition,
+) -> Option<&'c wayloop_schemas::hash::GateRef> {
+    if !effect_holds(context, taken.effects, Effect::NoUnitQuestionWithdrawn) {
+        return None;
+    }
+    context
+        .issue
+        .holds
+        .keys()
+        .filter_map(|(_, gate)| gate.as_ref())
+        .find(|gate| {
+            context.state.question_of(gate) == Some(super::view::HeldQuestion::NoCoverageUnit)
+        })
+}
+
 /// The holds of the issue that the effects of `taken` remove under the clauses that hold, and
 /// that no event of the row removes but their `hold_removed` (R31): the hold of a reason that an
 /// effect names (`reconciliation_required` of the code `status_change_unapproved`, by the clause
@@ -1395,25 +1394,17 @@ fn unblocked(
 /// withdraws (I43, I48). A hold that an event of the row removes is among them too and is
 /// counted once. Bounded by the holds of the issue.
 fn removed_by_effects(context: &Context<'_>, taken: &Transition) -> Vec<super::model::HoldKey> {
-    let no_unit = effect_holds(context, taken.effects, Effect::NoUnitQuestionWithdrawn);
+    let no_unit = no_unit_gate(context, taken);
     context
         .issue
         .holds
         .keys()
         .filter(|(reason, gate)| {
             effect_holds(context, taken.effects, Effect::HoldRemoved(*reason))
-                || (no_unit
-                    && gate
-                        .as_ref()
-                        .is_some_and(|g| asks_no_coverage_unit(context.state, g)))
+                || (no_unit.is_some() && gate.as_ref() == no_unit)
         })
         .cloned()
         .collect()
-}
-
-/// Whether `gate` is the gate of the question of I46 (R49).
-fn asks_no_coverage_unit(state: &State, gate: &wayloop_schemas::hash::GateRef) -> bool {
-    state.question_of(gate) == Some(super::view::HeldQuestion::NoCoverageUnit)
 }
 
 /// The draft of the observed event of an observation, by the actor of the observation: the
