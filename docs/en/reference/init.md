@@ -61,7 +61,7 @@ each once, and hold at least one type: an empty list is refused with `policy_typ
 | `plan/items/README.md` | What the folder of plan items holds |
 | `specs/constitution.md` | A constitution to adapt |
 | `specs/_templates/spec.md`, `plan.md`, `tasks.md` | The templates of a specification, its plan and its tasks |
-| The ledger under `<git common dir>/wayloop/` | `ledger_created`, the first `limits_set` and the first `policy_set`, written together, then the projection `state.yaml` of their state ([Ledger](../concepts/ledger.md)) |
+| The ledger under `<git common dir>/wayloop/` | `ledger_created`, the first `limits_set` and the first `policy_set`, written together, then the projection `state.yaml` of their state ([Ledger](../concepts/ledger.md)); a projection the storage refuses is reported with the warning `projection_not_current`, and the ledger stays created |
 
 `wayloop validate` reads none of these files as an artifact, so a project after `wayloop init`
 passes it.

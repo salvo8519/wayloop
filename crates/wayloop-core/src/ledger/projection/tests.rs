@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{mismatch, render, text};
+use super::{mismatch, not_current, render, text};
 use crate::state::model::State;
 use wayloop_schemas::Reason;
 
@@ -137,4 +137,18 @@ fn no_projection_exists_before_the_genesis_event_and_a_mismatch_is_a_warning_of_
         "{}",
         warning.message()
     );
+}
+
+#[test]
+fn a_projection_the_storage_refused_is_a_warning_of_state_naming_the_operation() {
+    let warning = not_current("rename", "state.yaml", "disk full");
+    assert_eq!(warning.code().id(), "projection_not_current");
+    assert_eq!(warning.reason(), Reason::State);
+    for part in ["rename", "wayloop/state.yaml", "disk full", "next append"] {
+        assert!(
+            warning.message().contains(part),
+            "{part}: {}",
+            warning.message()
+        );
+    }
 }

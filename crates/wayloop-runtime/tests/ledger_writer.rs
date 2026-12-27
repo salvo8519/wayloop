@@ -542,11 +542,27 @@ fn ac48_a_failure_at_every_operation_leaves_every_event_once_after_its_retry() {
             assert!(at > 3, "the write has several operations");
             break;
         }
-        assert!(first.is_err(), "{at}");
+        assert!(failed_or_unprojected(&first), "{at}");
         memory.revive();
         writer(&memory).write(&ts(NOW), &end(1, None)).unwrap();
         assert_eq!(caused_by(&memory, 1), 1, "{at}");
         assert!(valid_chain(&memory), "{at}");
+    }
+}
+
+/// Whether a write interrupted by a failure of the storage failed, or recorded its events and
+/// warns that the projection is not current: a failure after the events were flushed is not a
+/// failure of the write (SPEC-0003 R25; #528, decided by the maintainer on 2026-12-27).
+fn failed_or_unprojected(written: &Result<Written, Failure>) -> bool {
+    match written {
+        Err(_) => true,
+        Ok(written) => {
+            matches!(written.outcome, Outcome::Appended(_))
+                && written
+                    .warnings
+                    .iter()
+                    .any(|w| w.code().id() == "projection_not_current")
+        }
     }
 }
 
@@ -571,7 +587,9 @@ fn ac63_every_file_operation_of_the_writer_goes_through_the_storage() {
         draft.remove(name);
     }
     assert_eq!(
-        create(&memory, schemas(), vec![draft], Duration::ZERO).unwrap(),
+        create(&memory, schemas(), vec![draft], Duration::ZERO)
+            .unwrap()
+            .created,
         Created::Created
     );
     let torn = Memory::new();
@@ -656,7 +674,7 @@ fn ac64_an_interrupted_genesis_leaves_no_segment_and_a_second_one_succeeds() {
         memory.inject(Fault::Fail(at));
         let first = create(&memory, schemas(), vec![genesis()], Duration::ZERO);
         if !memory.died() {
-            assert_eq!(first.unwrap(), Created::Created);
+            assert_eq!(first.unwrap().created, Created::Created);
             break;
         }
         memory.revive();
@@ -671,7 +689,9 @@ fn ac64_an_interrupted_genesis_leaves_no_segment_and_a_second_one_succeeds() {
         if segments == 0 {
             assert!(load(&memory, schemas()).is_err(), "{at}");
         }
-        let second = create(&memory, schemas(), vec![genesis()], Duration::ZERO).unwrap();
+        let second = create(&memory, schemas(), vec![genesis()], Duration::ZERO)
+            .unwrap()
+            .created;
         assert_eq!(
             second,
             if segments == 0 {
@@ -703,14 +723,18 @@ fn the_genesis_and_the_first_configuration_are_written_in_one_segment() {
         })
         .collect();
     let memory = Memory::new();
-    let created = create(&memory, schemas(), drafts.clone(), Duration::ZERO).unwrap();
+    let created = create(&memory, schemas(), drafts.clone(), Duration::ZERO)
+        .unwrap()
+        .created;
     assert_eq!(created, Created::Created);
     let written = memory.file(SEGMENT).unwrap();
     let three: Vec<&[u8]> = VALID.split_inclusive(|b| *b == b'\n').take(3).collect();
     assert_eq!(written, three.concat());
     let loader = load(&memory, schemas()).unwrap();
     assert_eq!(loader.loaded().chain().last().unwrap().seq, Seq::new(2));
-    let again = create(&memory, schemas(), drafts, Duration::ZERO).unwrap();
+    let again = create(&memory, schemas(), drafts, Duration::ZERO)
+        .unwrap()
+        .created;
     assert_eq!(again, Created::Exists);
 }
 
@@ -1238,7 +1262,7 @@ fn ac22_a_failed_rewrite_leaves_the_previous_or_the_new_projection() {
             assert_eq!(file, new);
             break;
         }
-        assert!(outcome.is_err(), "{at}");
+        assert!(failed_or_unprojected(&outcome), "{at}");
     }
 }
 
@@ -1292,4 +1316,87 @@ fn measure_the_rewrite_of_the_projection_on_a_ledger_of_10000_events() {
          bytes: rendered in {render:?}, rendered and written to the file system with its flushes \
          in {rewrite:?}"
     );
+}
+
+/// The index, among the operations of `calls` from `from`, of the rename that puts the
+/// projection in place.
+fn projection_rename(calls: &[(Operation, String)], from: usize) -> usize {
+    calls[from..]
+        .iter()
+        .position(|(operation, path)| *operation == Operation::Rename && path == layout::PROJECTION)
+        .unwrap()
+}
+
+/// The codes and reasons of `warnings`.
+fn warned(warnings: &[wayloop_core::Error]) -> Vec<(&str, Reason)> {
+    warnings
+        .iter()
+        .map(|w| (w.code().id(), w.reason()))
+        .collect()
+}
+
+#[test]
+fn r25_a_failed_rewrite_after_the_append_keeps_the_events_and_warns_that_the_projection_is_not_current()
+ {
+    // #528, decided by the maintainer on 2026-12-27: the ledger is the source of truth, so the
+    // command succeeds; the next write rebuilds the projection with `projection_mismatch`.
+    let probe = valid();
+    writer(&probe).write(&ts(NOW), &end(1, None)).unwrap();
+    let from = probe.calls().len();
+    writer(&probe).write(&ts(NOW), &end(2, None)).unwrap();
+    let at = projection_rename(&probe.calls(), from);
+
+    let memory = valid();
+    writer(&memory).write(&ts(NOW), &end(1, None)).unwrap();
+    let previous = memory.file(layout::PROJECTION).unwrap();
+    memory.inject(Fault::Fail(at));
+    let written = writer(&memory).write(&ts(NOW), &end(2, None)).unwrap();
+    assert!(memory.died());
+    memory.revive();
+    assert!(
+        matches!(written.outcome, Outcome::Appended(_)),
+        "{written:?}"
+    );
+    assert_eq!(
+        warned(&written.warnings),
+        [("projection_not_current", Reason::State)]
+    );
+    assert_eq!(caused_by(&memory, 2), 1);
+    assert_eq!(memory.file(layout::PROJECTION).unwrap(), previous);
+    let next = writer(&memory).write(&ts(NOW), &end(3, None)).unwrap();
+    assert_eq!(
+        warned(&next.warnings),
+        [("projection_mismatch", Reason::Conflict)]
+    );
+    assert_eq!(memory.file(layout::PROJECTION).unwrap(), projected(&memory));
+}
+
+#[test]
+fn r25_a_genesis_whose_projection_cannot_be_written_is_created_with_the_warning() {
+    let genesis = || {
+        let mut draft = object(events(&valid()).remove(0));
+        for name in ["seq", "prev_hash", "hash"] {
+            draft.remove(name);
+        }
+        draft
+    };
+    let probe = Memory::new();
+    create(&probe, schemas(), vec![genesis()], Duration::ZERO).unwrap();
+    let at = projection_rename(&probe.calls(), 0);
+
+    let memory = Memory::new();
+    memory.inject(Fault::Fail(at));
+    let created = create(&memory, schemas(), vec![genesis()], Duration::ZERO).unwrap();
+    memory.revive();
+    assert_eq!(created.created, Created::Created);
+    assert_eq!(
+        warned(&created.warnings),
+        [("projection_not_current", Reason::State)]
+    );
+    assert!(memory.file(layout::PROJECTION).is_none());
+    // The next write finds no projection and writes it without a warning (#528, decided by the
+    // maintainer on 2026-12-27).
+    let written = writer(&memory).write(&ts(NOW), &end(1, None)).unwrap();
+    assert!(written.warnings.is_empty(), "{written:?}");
+    assert_eq!(memory.file(layout::PROJECTION).unwrap(), projected(&memory));
 }

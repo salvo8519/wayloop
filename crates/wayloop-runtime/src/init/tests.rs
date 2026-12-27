@@ -40,7 +40,7 @@ fn nothing_is_found_in_an_empty_project_and_every_file_once_written() {
     assert_eq!(before.ledger, LedgerFound::Absent);
     assert!(before.refused.is_none());
     let created = apply(project.root(), &every_file(), &storage, schemas()).unwrap();
-    assert_eq!(created, Created::Exists, "no genesis in the plan");
+    assert_eq!(created.created, Created::Exists, "no genesis in the plan");
     let after = found(project.root(), &storage, schemas());
     assert_eq!(after.files.len(), structure().len());
     for (file, expected) in after.files.iter().zip(structure()) {

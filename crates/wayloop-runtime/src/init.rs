@@ -37,7 +37,7 @@ use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::ProjectPath;
 
 use crate::ledger::loader::load;
-use crate::ledger::writer::{Created, Options, create};
+use crate::ledger::writer::{Created, Genesis, Options, create};
 use crate::ledger::{Failure, Storage};
 use crate::regular::{FinalLink, open_regular};
 
@@ -159,7 +159,7 @@ pub fn apply<S: Storage>(
     plan: &Plan,
     storage: &S,
     schemas: &EventSchemas,
-) -> Result<Created, Box<ErrorReport>> {
+) -> Result<Genesis, Box<ErrorReport>> {
     let guide = plan.guide.iter().map(|g| (&g.path, g.content.as_str()));
     let files = plan.create.iter().map(|f| (&f.path, f.content));
     for (path, content) in guide.chain(files) {
@@ -172,7 +172,10 @@ pub fn apply<S: Storage>(
         })?;
     }
     if !plan.creates_ledger() {
-        return Ok(Created::Exists);
+        return Ok(Genesis {
+            created: Created::Exists,
+            warnings: Vec::new(),
+        });
     }
     let timeout = Options::default().lock_timeout;
     create(storage, schemas, plan.genesis.clone(), timeout)

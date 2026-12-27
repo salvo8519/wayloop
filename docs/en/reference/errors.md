@@ -102,6 +102,7 @@ recorded.
 | `clock_behind` | `range` | refusal | 3 | The time given to the writer is earlier than the last event by more than the lease of a session, 120 minutes before the first `limits_set` (R27) |
 | `ledger_torn_tail` | `syntax` | warning | None | The last line of the ledger had no line feed: its bytes are kept in `quarantine/torn-<seq>-<sha256>.bin` and `torn_tail_discarded` records them (R20) |
 | `projection_mismatch` | `conflict` | warning | None | The projection `state.yaml` differed from the projection of the state when an event was appended, as after an edit by hand or an interrupted write: it is written again from the ledger. A missing `state.yaml` is written again without the warning (R25) |
+| `projection_not_current` | `state` | warning | None | The events of the write are recorded, but the storage refused to rewrite `state.yaml`, named in `message` with the operation: the command succeeds, since the ledger is the source of truth, and the next append rebuilds the file with `projection_mismatch` (R25) |
 
 When the loader of the ledger stops on a ledger that is broken or unsupported, every code it
 reports has exit code 3: `ledger_line_malformed`, `ledger_hash_mismatch`,

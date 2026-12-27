@@ -358,6 +358,26 @@ pub fn not_applied(envelope: &Envelope<Value>, report: ErrorReport) -> Envelope<
     )
 }
 
+/// The envelope `envelope` with `warnings` added after its own: what the runtime reports after it
+/// applied the result, such as a projection of the ledger that the storage refused to rewrite
+/// once the events were recorded (SPEC-0003 R25; #528, decided by the maintainer on 2026-12-27).
+#[must_use]
+pub fn warned(envelope: &Envelope<Value>, warnings: Vec<Error>) -> Envelope<Value> {
+    let diagnostics = envelope.diagnostics();
+    let mut all = diagnostics.warnings().to_vec();
+    all.extend(warnings);
+    Envelope::new(
+        envelope.command(),
+        envelope.outcome().clone(),
+        Diagnostics::new(
+            all,
+            diagnostics.not_done().to_vec(),
+            diagnostics.checks().to_vec(),
+        ),
+        envelope.meta().clone(),
+    )
+}
+
 /// The envelope of a command stopped before it ran, with no input received, or a failure when
 /// `outcome` is none.
 fn stopped(command: &str, outcome: Option<Outcome<Value>>) -> Envelope<Value> {

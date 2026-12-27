@@ -54,6 +54,13 @@ pub const LEDGER_TORN_TAIL: Code = Code::new("ledger_torn_tail");
 /// state, which the writer rewrites, with the reason `conflict` (SPEC-0003 R25, Errors).
 pub const PROJECTION_MISMATCH: Code = Code::new("projection_mismatch");
 
+/// The code of the warning of a projection `state.yaml` that could not be rewritten after the
+/// events of a write were flushed, with the reason `state`: the write succeeds, since the ledger
+/// is the source of truth, and the next append rebuilds the projection (SPEC-0003 R25; #528,
+/// decided by the maintainer on 2026-12-27; code proposed by the orchestrator on 2026-12-27,
+/// submitted to the maintainer with the merge).
+pub const PROJECTION_NOT_CURRENT: Code = Code::new("projection_not_current");
+
 /// The seconds a writer waits for the lock of the ledger before it fails with
 /// [`LEDGER_LOCKED`], unless `lock_timeout_seconds` of `[ledger]` in `wayloop.toml` says
 /// otherwise (SPEC-0003, Budgets).

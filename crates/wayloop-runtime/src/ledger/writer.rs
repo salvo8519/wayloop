@@ -165,6 +165,16 @@ pub struct Written {
     pub warnings: Vec<Error>,
 }
 
+/// What the creation of a ledger did, and its warnings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Genesis {
+    /// Whether the genesis event was written.
+    pub created: Created,
+    /// The warnings of the creation: `projection_not_current` when the storage refused the
+    /// projection of the events written (R25).
+    pub warnings: Vec<Error>,
+}
+
 /// Whether the genesis event was written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Created {
@@ -229,8 +239,10 @@ impl<'s, S: Storage> Writer<'s, S> {
     /// [`Failure::Refused`] with `ledger_locked` or `ledger_missing`; [`Failure::Stopped`] when the
     /// ledger is broken or unsupported, which refuses every append (R4, R22, R23);
     /// [`Failure::Storage`] when an operation fails, after which the events not flushed are not
-    /// acknowledged; when the rewrite of the projection fails, the events are flushed and the
-    /// projection is the previous one, which the next append reports and rewrites (R25, AC22).
+    /// acknowledged. A rewrite of the projection that the storage refuses after the events were
+    /// flushed is not a failure: the write succeeds with the warning `projection_not_current`,
+    /// and the next append reports the stale file and rebuilds it (R25, AC22; #528, decided by
+    /// the maintainer on 2026-12-27).
     pub fn write(&mut self, now: &Timestamp, engine: &dyn Engine) -> Result<Written, Failure> {
         // A command that finds no ledger is refused before it takes the lock, which would
         // create the folder of the ledger (R63); under the lock the loader checks again.
@@ -247,10 +259,12 @@ impl<'s, S: Storage> Writer<'s, S> {
         self.projection = Projected::default();
         let mut written = self.write_locked(now, engine)?;
         if self.projection.appended {
-            let state = self.loader.loaded().state();
-            replace(&self.storage, layout::PROJECTION, &projected(state)?)?;
             if self.projection.differed {
                 written.warnings.push(projection::mismatch());
+            }
+            let state = self.loader.loaded().state();
+            if let Some(warning) = rewrite(&self.storage, state)? {
+                written.warnings.push(warning);
             }
         }
         Ok(written)
@@ -458,19 +472,24 @@ impl<'s, S: Storage> Writer<'s, S> {
 /// # Errors
 ///
 /// [`Failure::Refused`] with `ledger_locked`, or with the refusal of an event;
-/// [`Failure::Storage`] when an operation fails, after which no segment exists.
+/// [`Failure::Storage`] when an operation fails before the segment is in place, after which no
+/// segment exists. A projection the storage refuses afterwards is the warning
+/// `projection_not_current` of a ledger created.
 pub fn create<S: Storage>(
     storage: &S,
     schemas: &EventSchemas,
     genesis: Vec<Map<String, Value>>,
     lock_timeout: Duration,
-) -> Result<Created, Failure> {
+) -> Result<Genesis, Failure> {
     let _lock = hold(storage, lock_timeout)?;
     let names = storage
         .list(layout::LEDGER)
         .map_err(Failure::storage(Operation::List, layout::LEDGER))?;
     if names.iter().any(|name| layout::segment_seq(name).is_some()) {
-        return Ok(Created::Exists);
+        return Ok(Genesis {
+            created: Created::Exists,
+            warnings: Vec::new(),
+        });
     }
     // The events of the genesis are measured against the least line limit of any ledger, which
     // the genesis event records; the limit given here is not read for them
@@ -484,12 +503,37 @@ pub fn create<S: Storage>(
         .map_err(|stopped| Failure::refused(stopped.drafted()))?;
     replace(storage, &target, line.as_bytes())?;
     let loader = super::loader::load(storage, schemas)?;
-    replace(
-        storage,
-        layout::PROJECTION,
-        &projected(loader.loaded().state())?,
-    )?;
-    Ok(Created::Created)
+    let warnings = rewrite(storage, loader.loaded().state())?
+        .into_iter()
+        .collect();
+    Ok(Genesis {
+        created: Created::Created,
+        warnings,
+    })
+}
+
+/// Rewrites the projection `state.yaml` from `state`, after its events were flushed (R25): the
+/// warning `projection_not_current` when the storage refuses an operation, since the events are
+/// recorded and the next append rebuilds the file (#528, decided by the maintainer on
+/// 2026-12-27).
+///
+/// # Errors
+///
+/// [`Failure::Refused`] with a failure of the engine when the state has no projection.
+fn rewrite<S: Storage>(storage: &S, state: &State) -> Result<Option<Error>, Failure> {
+    match replace(storage, layout::PROJECTION, &projected(state)?) {
+        Ok(()) => Ok(None),
+        Err(Failure::Storage {
+            operation,
+            path,
+            error,
+        }) => Ok(Some(projection::not_current(
+            operation.id(),
+            &path,
+            &error.to_string(),
+        ))),
+        Err(other) => Err(other),
+    }
 }
 
 /// The bytes of the projection `state.yaml` of `state`, a state folded from at least the genesis

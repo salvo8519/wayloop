@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 
 use wayloop_schemas::{Error, Pointer, Reason};
 
-use super::{PROJECTION_MISMATCH, layout};
+use super::{PROJECTION_MISMATCH, PROJECTION_NOT_CURRENT, layout};
 use crate::ErrorReport;
 use crate::canonical::{key_order, write_escaped, write_number};
 use crate::state::document::projection;
@@ -210,6 +210,25 @@ fn write_inline(out: &mut String, value: &Value) {
 /// Writes `indent` spaces.
 fn pad(out: &mut String, indent: usize) {
     out.extend(core::iter::repeat_n(' ', indent));
+}
+
+/// The warning of a projection that the storage refused to rewrite, at the `operation` on
+/// `path`, relative to the folder `wayloop`, with `detail`, after the events of the write were
+/// flushed (R25; #528, decided by the maintainer on 2026-12-27).
+#[must_use]
+pub fn not_current(operation: &str, path: &str, detail: &str) -> Error {
+    Error::new(
+        PROJECTION_NOT_CURRENT,
+        format!(
+            "The events are recorded, but the storage refused the operation {operation} on {} \
+             while {} was rewritten: {detail}. The file is not the projection of the state; the \
+             next append rebuilds it from the ledger.",
+            layout::common_dir_path(path).as_str(),
+            layout::common_dir_path(layout::PROJECTION).as_str()
+        ),
+        Pointer::root(),
+        Reason::State,
+    )
 }
 
 #[cfg(test)]
