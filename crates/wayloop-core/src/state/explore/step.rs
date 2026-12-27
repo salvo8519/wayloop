@@ -57,7 +57,7 @@ use super::super::rules::{Cycle, Gap};
 use super::super::selection::{Outcome, Selected, outcome, select};
 use super::super::selectors::{Select, SelectorId};
 use super::super::transitions::{
-    Asked, Before, Effect, GatePhase, InputKind, Record, Source, Target, Transition, TransitionId,
+    Asked, Effect, GatePhase, InputKind, Record, Source, Target, Transition, TransitionId,
     effects_flat, records_flat, row, unblocks,
 };
 use super::super::view::{
@@ -416,10 +416,7 @@ fn observed(name: InputName) -> Option<EventKind> {
 /// The rows of which I53 applies the one that the observation selects without its conflict: the
 /// rows it is evaluated before, read from the table.
 fn selected_by_i53() -> &'static [TransitionId] {
-    match row(TransitionId::I53).map(|r| r.before) {
-        Some(Before::Rows(rows)) => rows,
-        Some(Before::None | Before::All) | None => &[],
-    }
+    row(TransitionId::I53).map_or(&[], Transition::evaluated_before)
 }
 
 /// Whether `r` applies the checklist part of its result: its column Recorded records the

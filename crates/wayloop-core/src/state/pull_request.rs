@@ -8,21 +8,24 @@
 //! check run the conclusion of each required check of the recorded policy, in its order. Every
 //! scan is bounded by the required checks of the policy, each found by a binary search in the
 //! sorted checks of the run. The changed paths of the branch of an issue (`branch_changes_observed`;
-//! R25, I43, I48, I50) are read here too: the tier computed with the paths of the observation.
+//! R25, I43, I48, I50, I53) are read here too: the tier computed with the paths of the
+//! observation, and its conflicts (R79, R85), read by [`conflicts`].
 
 use serde_json::Value;
 use wayloop_schemas::event::EventPayload;
 use wayloop_schemas::event::kinds::{CheckRun, ReviewState};
 use wayloop_schemas::event::machine::InputIgnored;
 use wayloop_schemas::hash::CommitSha;
+use wayloop_schemas::state::{HoldReason, ReconciliationCode};
 use wayloop_schemas::value::ToolName;
 
 use super::codes;
 use super::conditions::fails;
+use super::conflicts;
 use super::decide::Input;
 use super::model::{Issue, State};
 use super::verification::{passes, same_failure_at_limit};
-use super::view::{InputView, lane_occupied, lanes, skips_review, tier_with};
+use super::view::{InputView, skips_review, tier_with};
 use crate::{Code, Pointer};
 
 /// The defect of the form of an observation that the runtime built: a payload that is not the
@@ -137,10 +140,15 @@ pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut Inp
         out.tier_small = input
             .issue
             .is_some_and(|n| skips_review(tier_with(state, n, observed.paths.items())));
+        // R79, R85, I53: the conflicts of the head, by their one reading.
+        out.status_change_unapproved = conflicts::unapproved(state, observed).next().is_some();
+        out.lane_overlap = input.issue.is_some_and(|n| {
+            !conflicts::lane_overlaps(state, n, issue, observed.paths.items()).is_empty()
+        });
     }
 }
 
-/// Why a `branch_changes_observed` that a row decides on its payload (I43, I48, I50) is not
+/// Why a `branch_changes_observed` that a row decides on its payload (I43, I48, I50, I53) is not
 /// decided yet; none when it is, and for any other input. Each is refused as a failure of the
 /// engine, never decided by a guess:
 ///
@@ -149,17 +157,21 @@ pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut Inp
 ///   2026-12-23); the member of the state that keeps them is a change of its contract, built in
 ///   T7b ((u) of T7a, answered: #515, decided by the maintainer on 2026-12-27), and without it a
 ///   tier would read half the paths of a head;
-/// - an observation that carries a status change: whether R79 allows it is read by the selector
-///   of I53, and the row taken without it would remove the hold of an unapproved status change;
-/// - an observation of an issue beside another lane that an issue occupies: whether its paths
-///   overlap that lane at a pair not accepted (R85) is read by the selector of I53. With no other
-///   lane occupied no overlap is possible.
+/// - a status change that R79 cannot compare with the ledger yet (question (x) of T7a): of an
+///   artifact that the plan does not hold, or of a specification to `approved` while a gate of
+///   kind `specification` is pending, whose subject the state does not keep;
+/// - an observation that R79 and R85 both hold (question (v)): the row records `issue_blocked`
+///   once, and one `issue_blocked` names one hold;
+/// - changed paths that overlap more than one other occupied lane (question (w)): the question
+///   `lane_overlap` names one lane;
+/// - an unapproved status change while the issue is held with `reconciliation_required` of
+///   another code (question (y)): a hold is keyed by its reason, so the new hold would replace
+///   that code, and a later head would remove it.
 ///
-/// The scan builds the lanes once (`view::lanes`: those of the sprint, or one for each area of the
-/// policy with the tasks of the plan in it) and reads the issues of each: bounded by the lanes
-/// and the tasks of the plan, never by the paths of the observation.
+/// The scans are those of [`conflicts`]: bounded by the status changes of the observation, and
+/// by its paths times the path patterns of the lanes.
 #[must_use]
-pub fn changes_awaited(state: &State, input: &Input) -> Option<&'static str> {
+pub fn changes_awaited(state: &State, input: &Input, issue: &Issue) -> Option<&'static str> {
     let Some(EventPayload::BranchChangesObserved(observed)) = &input.payload else {
         return None;
     };
@@ -170,19 +182,40 @@ pub fn changes_awaited(state: &State, input: &Input) -> Option<&'static str> {
              an observation in parts is not decided before it.",
         );
     }
-    if !observed.status_changes.items().is_empty() {
+    if conflicts::status_undecided(state, observed) {
         return Some(
-            "The status changes of a branch_changes_observed are judged by the selector of I53 \
-             (R79), which a later part of T7a builds: the observation is not decided before it.",
+            "A status change of the branch_changes_observed cannot be compared with the ledger \
+             yet (R79; question (x) of T7a): the plan does not hold its artifact, or it approves \
+             a specification while a gate of kind specification is pending, whose subject the \
+             state does not keep.",
         );
     }
-    let beside_an_occupied_lane = lanes(state).iter().any(|lane| {
-        input.issue.is_some_and(|n| !lane.issues.contains(&n)) && lane_occupied(state, lane, None)
+    let unapproved = conflicts::unapproved(state, observed).next().is_some();
+    let overlaps = input.issue.map_or_else(Vec::new, |n| {
+        conflicts::lane_overlaps(state, n, issue, observed.paths.items())
     });
-    beside_an_occupied_lane.then_some(
-        "The paths of a branch_changes_observed beside another occupied lane are judged by the \
-         selector of I53 (R85), which a later part of T7a builds: the observation is not decided \
-         before it.",
+    if unapproved && !overlaps.is_empty() {
+        return Some(
+            "The branch_changes_observed holds both an unapproved status change (R79) and an \
+             overlap of another lane (R85): one issue_blocked names one hold (question (v) of \
+             T7a), so the observation is not decided before its answer.",
+        );
+    }
+    if overlaps.len() > 1 {
+        return Some(
+            "The changed paths overlap more than one other occupied lane (R85), and the question \
+             lane_overlap names one lane (question (w) of T7a): the observation is not decided \
+             before its answer.",
+        );
+    }
+    let other_code = issue
+        .holds
+        .get(&(HoldReason::ReconciliationRequired, None))
+        .is_some_and(|hold| hold.code != Some(ReconciliationCode::StatusChangeUnapproved));
+    (unapproved && other_code).then_some(
+        "The issue is held with reconciliation_required of another code, which the hold of an \
+         unapproved status change (R79) would replace (question (y) of T7a): the observation is \
+         not decided before its answer.",
     )
 }
 

@@ -51,6 +51,7 @@ pub mod checklist;
 pub mod codes;
 pub mod conditions;
 pub mod config;
+pub mod conflicts;
 pub mod decide;
 pub mod document;
 #[cfg(test)]

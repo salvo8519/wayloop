@@ -830,6 +830,16 @@ impl Transition {
         out
     }
 
+    /// The rows that this row is evaluated before (column Guard): for I53, the rows of which it
+    /// applies the one that the observation selects without its conflict.
+    #[must_use]
+    pub const fn evaluated_before(&self) -> &'static [TransitionId] {
+        match self.before {
+            Before::Rows(rows) => rows,
+            Before::None | Before::All => &[],
+        }
+    }
+
     /// The issue state that the column To of the row reaches for `input` taken as `on` in
     /// `source`, read on the views before the row: the state of the first target whose clause
     /// holds, otherwise its one other target, the source for [`Target::Same`]; none for a target

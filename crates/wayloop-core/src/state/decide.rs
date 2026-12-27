@@ -65,6 +65,7 @@ use crate::naming::branch::branch_name;
 use crate::{Error, ErrorReport, Pointer, Reason};
 use wayloop_schemas::result::VerifyResult;
 
+mod conflicts;
 mod merge;
 
 /// The rows that `decide` builds (tasks T6a, T6b and the first part of T7a); the others come
@@ -105,6 +106,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I50,
     TransitionId::I51,
     TransitionId::I52,
+    TransitionId::I53,
     TransitionId::I54,
     TransitionId::I56,
 ];
@@ -389,7 +391,7 @@ fn decided(
         &context.view,
         &context.input_view,
     );
-    if let Some(waiting) = not_decided_yet(state, input, &found) {
+    if let Some(waiting) = not_decided_yet(state, input, &issue, &found) {
         return Err(waiting);
     }
     match found {
@@ -486,11 +488,16 @@ fn awaiting_votes(found: &Outcome) -> Option<Box<ErrorReport>> {
 /// and that is not decided yet ([`changes_awaited`](super::pull_request::changes_awaited), which
 /// gives none for any other payload); none for any other outcome, and for an observation already
 /// recorded (I0), which decides nothing and reads no payload.
-fn awaiting_changes(state: &State, input: &Input, found: &Outcome) -> Option<Box<ErrorReport>> {
+fn awaiting_changes(
+    state: &State,
+    input: &Input,
+    issue: &Issue,
+    found: &Outcome,
+) -> Option<Box<ErrorReport>> {
     if let Outcome::Row(id) = found
         && *id != TransitionId::I0
     {
-        return super::pull_request::changes_awaited(state, input).map(internal);
+        return super::pull_request::changes_awaited(state, input, issue).map(internal);
     }
     None
 }
@@ -498,8 +505,13 @@ fn awaiting_changes(state: &State, input: &Input, found: &Outcome) -> Option<Box
 /// The failure of the engine for an input whose outcome is not decided yet, never decided by a
 /// guess: a result judged by the votes of its lens ([`awaiting_votes`]), or the changed paths of
 /// a branch that are not decided yet ([`awaiting_changes`]).
-fn not_decided_yet(state: &State, input: &Input, found: &Outcome) -> Option<Box<ErrorReport>> {
-    awaiting_votes(found).or_else(|| awaiting_changes(state, input, found))
+fn not_decided_yet(
+    state: &State,
+    input: &Input,
+    issue: &Issue,
+    found: &Outcome,
+) -> Option<Box<ErrorReport>> {
+    awaiting_votes(found).or_else(|| awaiting_changes(state, input, issue, found))
 }
 
 /// I12 in place of `taken` when its effects count an attempt at the limits of R27 under a clause
@@ -1033,6 +1045,17 @@ fn record(
             )?;
         } else if let Record::ChainOneOf(rows) = entry {
             chain_checks(context, rows, at, sink)?;
+        } else if *entry == Record::SelectedRow {
+            // I53: the events of the row that the observation selects without its conflict,
+            // other than its observed event, which I53 recorded.
+            let selected = conflicts::selected_row(context, taken)?;
+            let chained = Row {
+                taken: selected,
+                on: row.on,
+                rejection: row.rejection,
+                chained: true,
+            };
+            record(context, &chained, selected.records, at, sink)?;
         } else if *entry == Record::Chain(TransitionId::I39) && taken.id != TransitionId::I13 {
             // The shared move of I39 that a row chains is the step of `apply` that follows every
             // event of the issue (section The functions of the core), so it records nothing
@@ -1176,6 +1199,9 @@ fn event_of(
     if let Some(drafts) = merge::merge_event(context, row, kind, at, sink)? {
         return Ok(drafts);
     }
+    if let Some(drafts) = conflicts::conflict_event(context, row, kind, at, sink)? {
+        return Ok(drafts);
+    }
     if *kind == HoldRemoved::KIND || *kind == IssueUnblocked::KIND {
         return Ok(unblocked(context, row, kind, at, sink));
     }
@@ -1209,7 +1235,11 @@ fn event_of(
         return Ok(vec![draft(context, &input.actor, at, &started)]);
     }
     if *kind == IssueBlocked::KIND {
-        let reason = taken.effects.iter().find_map(|e| e.entered_hold());
+        // The hold that the effects of the row enter, under the clauses that hold.
+        let reason = effects_flat(taken.effects)
+            .into_iter()
+            .filter(|e| effect_holds(context, taken.effects, *e))
+            .find_map(Effect::entered_hold);
         let Some(reason) = reason else {
             return Err(internal("A row records issue_blocked without a hold."));
         };
@@ -1314,7 +1344,7 @@ fn unblocked(
     let now = sink.state.issues.get(&context.number).map(|i| &i.holds);
     // A hold that an event of the row removed already, or that its effects remove under a
     // clause that holds, by this `hold_removed` itself.
-    let by_effects = removed_by_effects(context, row.taken);
+    let by_effects = conflicts::removed_with_the_selected_row(context, row.taken);
     let held = |key: &super::model::HoldKey| {
         now.is_some_and(|h| h.contains_key(key)) && !by_effects.contains(key)
     };
@@ -1322,10 +1352,15 @@ fn unblocked(
     // target that the effects of the row compute (I32, I52, I53) or of another machine, whose
     // final state the rows that build it name, so that the issue is taken where it is.
     // A row that chains the shared move of I39 ends where that step of `apply` left the issue
-    // after its events so far: the final state of the input (R31; I48).
-    let moved = chains_the_shared_move(row.taken)
-        .then(|| sink.state.issues.get(&context.number).map(Issue::state))
-        .flatten();
+    // after its events so far, and a row that applies the row its observation selects ends
+    // where that row left it: the final state of the input (R31; I48, I53).
+    let moved = (chains_the_shared_move(row.taken)
+        || row
+            .taken
+            .to
+            .contains(&super::transitions::Target::SelectedRow))
+    .then(|| sink.state.issues.get(&context.number).map(Issue::state))
+    .flatten();
     let target = moved
         .or_else(|| {
             row.taken
