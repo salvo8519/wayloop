@@ -1241,3 +1241,55 @@ fn ac22_a_failed_rewrite_leaves_the_previous_or_the_new_projection() {
         assert!(outcome.is_err(), "{at}");
     }
 }
+
+/// The measure of the rewrite of `state.yaml` on a ledger of 10,000 events (SPEC-0002 T10b-3;
+/// SPEC-0003 Q16, counter-review item 75), run on demand with
+/// `cargo test --release -p wayloop-runtime --test ledger_writer -- --ignored --nocapture`: the
+/// ledger is written in memory through the writer, one event per write, then the projection of
+/// its state is rendered and written through the storage of the file system.
+#[test]
+#[ignore = "a measure reported in the pull request, not a check"]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a measure of time reads the clock of the machine; it decides nothing"
+)]
+fn measure_the_rewrite_of_the_projection_on_a_ledger_of_10000_events() {
+    const EVENTS: u32 = 10_000;
+    const ROUNDS: u32 = 100;
+    let memory = valid();
+    let mut w = writer(&memory);
+    let start = std::time::Instant::now();
+    for n in 0..EVENTS {
+        let mut digest = [0_u8; 32];
+        digest[..4].copy_from_slice(&n.to_be_bytes());
+        let input = Sha256::from_digest(&digest);
+        let engine = Fake {
+            command: Some(command(InputName::SessionEndRequested, &input, None)),
+            events: vec![ended(&input)],
+            ..Fake::default()
+        };
+        w.write(&ts(NOW), &engine).unwrap();
+    }
+    let writes = start.elapsed();
+    let state = w.loader().loaded().state().clone();
+    let project = TempProject::new("projection-measure", &[]);
+    let files = Files::new(project.root());
+    let start = std::time::Instant::now();
+    let mut size = 0;
+    for _ in 0..ROUNDS {
+        let bytes = text(&state).unwrap().unwrap().into_bytes();
+        size = bytes.len();
+        replace(&files, layout::PROJECTION, &bytes).unwrap();
+    }
+    let rewrite = start.elapsed() / ROUNDS;
+    let start = std::time::Instant::now();
+    for _ in 0..ROUNDS {
+        std::hint::black_box(text(&state).unwrap());
+    }
+    let render = start.elapsed() / ROUNDS;
+    println!(
+        "{EVENTS} writes in memory, each with its projection: {writes:?}; projection of {size} \
+         bytes: rendered in {render:?}, rendered and written to the file system with its flushes \
+         in {rewrite:?}"
+    );
+}
