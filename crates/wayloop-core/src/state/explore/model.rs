@@ -548,7 +548,8 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
             &[Dim::MergeGate]
         }
         SelectorId::ClosedByPullRequest => &[Dim::ByPullRequest],
-        SelectorId::TierSmall => &[Dim::TierSmall],
+        // R72: the skip of `review` waits on the items that only `review` confirms (I48).
+        SelectorId::TierSmall => &[Dim::TierSmall, Dim::Items],
         SelectorId::RefutesItem => &[Dim::Refutes],
         SelectorId::StatusOrLaneConflict | SelectorId::StatusChangeUnapproved => &[Dim::Conflict],
         SelectorId::RequiredChecksListed => &[Dim::Checks],

@@ -331,8 +331,9 @@ fn realise_one(ledger: &mut Ledger, session: &str, action: &Action) -> Option<In
 /// `pull_request_synchronized` at the head of the action, from the recorded head or, at the
 /// recorded head, from a commit the issue never met; a `pull_request_checks_completed` at its head
 /// with the conclusion of each required check the action reports; a review at its head that asks
-/// for changes. Each with an `external_id` not recorded; none for another observation, whose rows
-/// come later (I15, I48, I50, I53 and the merge, T7b).
+/// for changes; the changed paths of the branch at its head ([`realise_changes`]). Each with an
+/// `external_id` not recorded; none for another observation, whose rows come later (I15, I53 and
+/// the merge, T7b).
 fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) -> Option<Input> {
     use super::super::decide::tests::pull_request::observation;
     use serde_json::json;
@@ -376,6 +377,9 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
         );
         return Some(observation(view.input, &id, payload));
     }
+    if view.input == InputName::BranchChangesObserved {
+        return realise_changes(ledger, view, &id, &head);
+    }
     let pr = issue.pull_request.as_ref()?;
     let recorded = commit_of(issue, pr.head)?;
     let payload = if view.input == InputName::PullRequestSynchronized {
@@ -418,6 +422,35 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
         return None;
     };
     Some(observation(view.input, &id, payload))
+}
+
+/// The `branch_changes_observed` that means the action `view` of the explorer in `ledger`, at the
+/// commit `head`, with the `external_id` `id` (I43, I48, I50): one part, the path `src/lib.rs` of
+/// the area of the task and no status change. None for an action whose facts the selectors of I53
+/// read (R79, R85), which a later part of T7a realises with its row, and for an action whose tier
+/// the policy of the ledger does not give to that path: the tier of the action is a fact of the
+/// policy, read here by the projection of the realised input.
+fn realise_changes(
+    ledger: &Ledger,
+    view: &super::super::view::InputView,
+    id: &str,
+    head: &wayloop_schemas::hash::CommitSha,
+) -> Option<Input> {
+    use super::super::decide::tests::pull_request::observation;
+    if view.status_change_unapproved || view.lane_overlap {
+        return None;
+    }
+    let payload = EventPayload::BranchChangesObserved(
+        serde_json::from_value(
+            serde_json::json!({"branch": "feat/12-record-a-time-entry", "head_sha": head,
+                "part": 1, "parts": 1, "paths": ["src/lib.rs"], "status_changes": []}),
+        )
+        .ok()?,
+    );
+    let input = observation(view.input, id, payload);
+    let issue = ledger.state.issues.get(&number(ISSUE))?;
+    let realised = project_input(&ledger.state, &input, issue);
+    (realised.tier_small == view.tier_small).then_some(input)
 }
 
 /// The concrete result of a result action of the explorer for the open dispatch of the issue in
@@ -1373,7 +1406,10 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // gate (I16, I54; T7a, third part, #515), whose `command` items of `review` and merge gate
     // the projection now compares: 3 states, 101 inputs and 6 refusals more; on 2026-12-26,
     // the seed of a task whose `branch_type` the policy does not hold (I56, #529): 2 states,
-    // 10 inputs and 1 refusal more, the claim refused while the issue is held.
+    // 10 inputs and 1 refusal more, the claim refused while the issue is held; on 2026-12-27,
+    // the changed paths of the branch recorded from the seeds with a pull request (I50; T7a,
+    // pull request 3c of #515), which reach the states with the paths at a head: 417 states,
+    // 11,937 inputs, 559 refusals and 365 ignored observations more.
     assert_eq!(
         (
             report.states,
@@ -1381,7 +1417,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored
         ),
-        (829, 19_984, 1_231, 598)
+        (1_246, 31_921, 1_790, 963)
     );
 }
 
@@ -1697,7 +1733,7 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     };
     let dropped = failing(drops_the_observed_event);
     for row in [
-        "I20", "I21", "I22", "I23", "I39", "I41", "I42", "I47", "I49", "I51",
+        "I20", "I21", "I22", "I23", "I39", "I41", "I42", "I47", "I49", "I50", "I51",
     ] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
@@ -2486,15 +2522,19 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // `pull_request`, as R70 leaves them (976 worlds and 10,288 inputs fewer): 122 seconds, on
         // 2026-12-26; with the world of a task whose type of branch the policy does not hold, at
         // depth 2 (I56, #529; 384 worlds, 1,584 inputs and 160 refusals more): 146 seconds for
-        // the conformance tests together on a shared machine, on 2026-12-26.
+        // the conformance tests together on a shared machine, on 2026-12-26; with the changed
+        // paths of the branch recorded (I50; T7a, pull request 3c of #515) and the skip of
+        // `review` by I48 only while R72 allows it, read by the selector `tier_small` (one world
+        // fewer in each configuration; 81,726 inputs more): 159 seconds for the conformance
+        // tests together, on 2026-12-27.
         (
             32,
-            180_356,
-            180_356,
-            1_975_714,
-            244_390,
+            180_324,
+            180_324,
+            2_057_440,
+            244_374,
             8_576,
-            86_058,
+            86_042,
             "{}".to_owned()
         ),
     );

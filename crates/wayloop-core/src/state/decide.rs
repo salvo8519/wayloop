@@ -100,6 +100,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I46,
     TransitionId::I47,
     TransitionId::I49,
+    TransitionId::I50,
     TransitionId::I51,
     TransitionId::I52,
     TransitionId::I54,
@@ -386,7 +387,7 @@ fn decided(
         &context.view,
         &context.input_view,
     );
-    if let Some(waiting) = awaiting_votes(&found) {
+    if let Some(waiting) = not_decided_yet(state, input, &found) {
         return Err(waiting);
     }
     match found {
@@ -477,6 +478,33 @@ fn awaiting_votes(found: &Outcome) -> Option<Box<ErrorReport>> {
             waiting.join(", ")
         ))
     })
+}
+
+/// The rows that take the changed paths of the branch of an issue (`branch_changes_observed`),
+/// which an observation not decided yet is refused before
+/// ([`changes_awaited`](super::pull_request::changes_awaited)).
+const CHANGED_PATHS_ROWS: [TransitionId; 3] =
+    [TransitionId::I43, TransitionId::I48, TransitionId::I50];
+
+/// The failure of the engine for a `branch_changes_observed` that a row of [`CHANGED_PATHS_ROWS`]
+/// takes and that is not decided yet ([`changes_awaited`](super::pull_request::changes_awaited));
+/// none for any other outcome.
+fn awaiting_changes(state: &State, input: &Input, found: &Outcome) -> Option<Box<ErrorReport>> {
+    let Outcome::Row(id) = found else {
+        return None;
+    };
+    CHANGED_PATHS_ROWS
+        .contains(id)
+        .then(|| super::pull_request::changes_awaited(state, input))
+        .flatten()
+        .map(internal)
+}
+
+/// The failure of the engine for an input whose outcome is not decided yet, never decided by a
+/// guess: a result judged by the votes of its lens ([`awaiting_votes`]), or the changed paths of
+/// a branch that are not decided yet ([`awaiting_changes`]).
+fn not_decided_yet(state: &State, input: &Input, found: &Outcome) -> Option<Box<ErrorReport>> {
+    awaiting_votes(found).or_else(|| awaiting_changes(state, input, found))
 }
 
 /// I12 in place of `taken` when its effects count an attempt at the limits of R27 under a clause
@@ -1273,7 +1301,12 @@ fn unblocked(
         return Vec::new();
     }
     let now = sink.state.issues.get(&context.number).map(|i| &i.holds);
-    let held = |key: &super::model::HoldKey| now.is_some_and(|h| h.contains_key(key));
+    // A hold that an event of the row removed already, or that its effects remove under a
+    // clause that holds, by this `hold_removed` itself.
+    let by_effects = removed_by_effects(context, row.taken);
+    let held = |key: &super::model::HoldKey| {
+        now.is_some_and(|h| h.contains_key(key)) && !by_effects.contains(key)
+    };
     // The state the column To of the row reaches (the source for a target `same`); none for a
     // target that the effects of the row compute (I32, I52, I53) or of another machine, whose
     // final state the rows that build it name, so that the issue is taken where it is.
@@ -1308,6 +1341,34 @@ fn unblocked(
             draft(context, &engine_actor(), at, &removed)
         })
         .collect()
+}
+
+/// The holds of the issue that the effects of `taken` remove under the clauses that hold, and
+/// that no event of the row removes but their `hold_removed` (R31): the hold of a reason that an
+/// effect names (`reconciliation_required` of the code `status_change_unapproved`, by the clause
+/// of I43, I48 and I50, R79), and the hold of the question of I46 that a move out of `review`
+/// withdraws (I43, I48). A hold that an event of the row removes is among them too and is
+/// counted once. Bounded by the holds of the issue.
+fn removed_by_effects(context: &Context<'_>, taken: &Transition) -> Vec<super::model::HoldKey> {
+    let no_unit = effect_holds(context, taken.effects, Effect::NoUnitQuestionWithdrawn);
+    context
+        .issue
+        .holds
+        .keys()
+        .filter(|(reason, gate)| {
+            effect_holds(context, taken.effects, Effect::HoldRemoved(*reason))
+                || (no_unit
+                    && gate
+                        .as_ref()
+                        .is_some_and(|g| asks_no_coverage_unit(context.state, g)))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Whether `gate` is the gate of the question of I46 (R49).
+fn asks_no_coverage_unit(state: &State, gate: &wayloop_schemas::hash::GateRef) -> bool {
+    state.question_of(gate) == Some(super::view::HeldQuestion::NoCoverageUnit)
 }
 
 /// The draft of the observed event of an observation, by the actor of the observation: the

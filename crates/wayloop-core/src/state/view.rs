@@ -293,9 +293,12 @@ pub struct IssueView {
     pub person_gates: BTreeSet<GateClass>,
     /// The tier computed at the recorded head (R25), which the merge waiver reads.
     pub tier: RiskTier,
-    /// The tier computed with the changed paths, at the head they are recorded at, skips `review`:
-    /// it is `small` (R11), or the recorded policy skips `review` for it (R25). With the changed
-    /// paths at `verified_head`, it is the tier of R25 for the skip of `review`.
+    /// The tier of the issue, computed with the changed paths recorded, when any, skips
+    /// `review`: it is `small` (R11), or the recorded policy skips `review` for it (R25). With
+    /// the changed paths at `verified_head`, it is the tier of R25 for the skip of `review`: the
+    /// selector that reads it (`review_skipped`) requires the paths at the head its result
+    /// names, so the fact itself does not depend on whether paths are recorded, and recording
+    /// paths that leave the tier as it is leaves it as it is (I50).
     pub review_skipped_by_tier: bool,
     /// A changed path at the recorded head matches a security-sensitive path of the recorded
     /// policy (R66).
@@ -928,7 +931,7 @@ impl Coverage {
 
 pub(super) use projection::{
     coverage, entry_checklist_missing, lane_occupied, lanes, occupies_lane, reserve_at_limit,
-    tiers, view_of,
+    tier_with, tiers, view_of,
 };
 
 /// The computations of the projection.
@@ -940,7 +943,7 @@ mod projection {
     use wayloop_schemas::event::values::SortedSet;
     use wayloop_schemas::state::{HoldReason, IssueState, ReconciliationCode, RiskTier};
     use wayloop_schemas::validate::Status;
-    use wayloop_schemas::value::{IssueNumber, ScopeId, ToolName};
+    use wayloop_schemas::value::{IssueNumber, ProjectPath, ScopeId, ToolName};
 
     use super::super::model::{Checks, Issue, MergeGate, PullRequest, State};
     use super::super::profiles::effective_set;
@@ -1016,7 +1019,7 @@ mod projection {
                 )
             }),
             tier,
-            review_skipped_by_tier: issue.changed_paths.is_some() && skips(tier, IssueStep::Review),
+            review_skipped_by_tier: skips(tier, IssueStep::Review),
             security_sensitive_change: security_sensitive(rules, issue),
             // shortcut: no event records waiver labels, revisit with SPEC-0021 R13.
             unapproved_rule_waiver: false,
@@ -1079,14 +1082,34 @@ mod projection {
         number: IssueNumber,
         issue: &Issue,
     ) -> (RiskTier, RiskTier) {
-        let rules = state.policy.as_ref().map(|p| &p.rules);
+        let area = area_of(state, number);
+        let recorded = issue.changed_paths.iter().flat_map(|c| &c.paths);
+        (area, changed_tier(rules_of(state), recorded, area))
+    }
+
+    /// The tier of the issue `number` computed with the changed paths `paths` (R11, R25): the
+    /// paths of an observation, before they are recorded (I48). The one rule of [`tiers`].
+    pub(in super::super) fn tier_with(
+        state: &State,
+        number: IssueNumber,
+        paths: &[ProjectPath],
+    ) -> RiskTier {
+        changed_tier(rules_of(state), paths, area_of(state, number))
+    }
+
+    /// The rules of the recorded policy.
+    fn rules_of(state: &State) -> Option<&PolicyRules> {
+        state.policy.as_ref().map(|p| &p.rules)
+    }
+
+    /// The tier of the area of the task of the issue `number` ([`area_tier`]).
+    fn area_of(state: &State, number: IssueNumber) -> RiskTier {
         let task = state
             .plan
             .tasks
             .get(&number)
             .and_then(|id| state.plan.items.get(id));
-        let area = area_tier(rules, task);
-        (area, changed_tier(rules, issue, area))
+        area_tier(rules_of(state), task)
     }
 
     /// The tier of the area of the task in the recorded policy; the highest tier while the area
@@ -1100,16 +1123,19 @@ mod projection {
             .map_or(RiskTier::Contract, |a| a.tier)
     }
 
-    /// The tier of the issue (section Risk tier): the highest of the tier of its area and the
-    /// tiers of the changed paths at the head they are recorded at, as `path_tiers` maps them,
-    /// each pattern a prefix in M1 (section Ready work and lanes).
-    fn changed_tier(rules: Option<&PolicyRules>, issue: &Issue, area: RiskTier) -> RiskTier {
-        let (Some(rules), Some(changed)) = (rules, issue.changed_paths.as_ref()) else {
+    /// The tier of an issue (section Risk tier): the highest of the tier of its area and the
+    /// tiers of the changed paths `paths` at the head they are observed at, as `path_tiers` maps
+    /// them, each pattern a prefix in M1 (section Ready work and lanes).
+    fn changed_tier<'p>(
+        rules: Option<&PolicyRules>,
+        paths: impl IntoIterator<Item = &'p ProjectPath>,
+        area: RiskTier,
+    ) -> RiskTier {
+        let Some(rules) = rules else {
             return area;
         };
-        changed
-            .paths
-            .iter()
+        paths
+            .into_iter()
             .flat_map(|path| {
                 rules
                     .path_tiers

@@ -1,0 +1,302 @@
+//! The tests of `decide` for the observations of the branch of an issue (task T7a, pull request
+//! 3c of #515, Tests first): the cases of AC1 for the rows I43, I48 and I50, the tier computed
+//! with the paths of the observation (R11, R25) and the skip of `review` that R72 prevents, the
+//! removal of the hold of an unapproved status change (R79) and of the question of I46 with
+//! `review_left` (R31), the dispatch that I43 closes kept in `cancelled_dispatches` (R75), and
+//! the observations that are not decided yet, each refused as a failure of the engine and never
+//! decided by a guess: an observation in parts ((l) of T6b; question (u) of T7a), and one whose
+//! status changes or whose lanes the selectors of I53 read (R79, R85).
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use wayloop_schemas::IssueStep;
+use wayloop_schemas::event::machine::InputName;
+use wayloop_schemas::event::{ActorKind, EventPayload};
+use wayloop_schemas::state::{HoldReason, IssueState, ReconciliationCode, RiskTier};
+use wayloop_schemas::value::ProjectPath;
+
+use super::super::super::model::{ChangedPaths, Hold};
+use super::super::super::rules::Cycle;
+use super::super::super::transitions::TransitionId;
+use super::super::super::view::project_input;
+use super::super::{Input, decide};
+use super::pull_request::{commit, observation};
+use super::reports::{at_step, sha};
+use super::steps::at_review;
+use super::{ISSUE, Ledger, accepted, at, issue_state, kinds, number, payload, selected};
+
+/// One part of a `branch_changes_observed` of the branch of the issue at the head `c`: the part
+/// `part` of `parts`, with the paths `paths` and the status changes `status_changes`.
+pub(crate) fn changes_part(
+    id: &str,
+    c: char,
+    (part, parts): (u64, u64),
+    paths: &[&str],
+    status_changes: &Value,
+) -> Input {
+    let payload = serde_json::from_value(json!({"branch": "feat/12-record-a-time-entry",
+        "head_sha": sha(c), "part": part, "parts": parts, "paths": paths,
+        "status_changes": status_changes}))
+    .unwrap();
+    observation(
+        InputName::BranchChangesObserved,
+        id,
+        EventPayload::BranchChangesObserved(payload),
+    )
+}
+
+/// A `branch_changes_observed` of the branch of the issue at the head `c`, in one part, with the
+/// paths `paths` and no status change.
+pub(crate) fn changes_at(id: &str, c: char, paths: &[&str]) -> Input {
+    changes_part(id, c, (1, 1), paths, &json!([]))
+}
+
+/// Holds the issue of the tests with `reconciliation_required` and the code `code`.
+pub(crate) fn held_for_reconciliation(ledger: &mut Ledger, code: ReconciliationCode) {
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    let _before = issue.holds.insert(
+        (HoldReason::ReconciliationRequired, None),
+        Hold { code: Some(code) },
+    );
+}
+
+/// The changed paths of the issue of the tests, as `(head, paths)`.
+fn changed_paths(ledger: &Ledger) -> Option<ChangedPaths> {
+    ledger.state.issues[&number(ISSUE)].changed_paths.clone()
+}
+
+/// The paths `paths` at the head of the commit `c`, as the state holds them.
+fn paths_at(ledger: &Ledger, c: char, paths: &[&str]) -> ChangedPaths {
+    ChangedPaths {
+        head: ledger.state.issues[&number(ISSUE)].head_index[&commit(c)],
+        paths: paths.iter().map(|p| ProjectPath::new(*p)).collect(),
+    }
+}
+
+/// The code of the refusal of `input`, which records nothing.
+fn refused_alone(ledger: &Ledger, input: &Input) -> String {
+    let decision = decide(&ledger.state, input, &at());
+    assert_eq!(decision.events, Vec::new());
+    let refusal = serde_json::to_value(&*decision.refusal.expect("the input is refused")).unwrap();
+    refusal["errors"][0]["code"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn ac1_i50_the_changed_paths_of_a_branch_are_recorded_with_their_head() {
+    // I50: outside the cases of I43 and I48, the changed paths are recorded with their head and
+    // nothing else changes; the observed event is by the actor of the observation.
+    let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
+    let before = ledger.state.issues[&number(ISSUE)].clone();
+    let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs", "src/main.rs"]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I50]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["branch_changes_observed"]);
+    assert_eq!(events[0].actor.kind, ActorKind::Tracker);
+    assert_eq!(payload(&events[0])["head_sha"], sha('a'));
+    assert_eq!(
+        changed_paths(&ledger),
+        Some(paths_at(&ledger, 'a', &["src/lib.rs", "src/main.rs"]))
+    );
+    let after = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(after.state(), before.state());
+    assert_eq!(after.holds, before.holds);
+    assert_eq!(after.attempt, before.attempt);
+    // A later observation replaces the paths and their head.
+    let later = changes_at("branch:feat:b:1", 'b', &["docs/index.md"]);
+    assert_eq!(selected(&ledger, &later), [TransitionId::I50]);
+    accepted(&mut ledger, &later);
+    assert_eq!(
+        changed_paths(&ledger),
+        Some(paths_at(&ledger, 'b', &["docs/index.md"]))
+    );
+}
+
+#[test]
+fn ac1_i50_removes_the_hold_of_an_unapproved_status_change() {
+    // I50, R79, R31: a later head that holds no unapproved status change removes the hold
+    // `reconciliation_required` of the code `status_change_unapproved`, with `hold_removed` at
+    // the state the issue is in and `issue_unblocked` last, when it removed the last hold.
+    let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
+    held_for_reconciliation(&mut ledger, ReconciliationCode::StatusChangeUnapproved);
+    let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I50]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        ["branch_changes_observed", "hold_removed", "issue_unblocked"]
+    );
+    let removed = payload(&events[1]);
+    assert_eq!(removed["reason"], "reconciliation_required");
+    assert_eq!(removed.get("gate"), None);
+    assert_eq!(removed["issue_state"], "build");
+    assert_eq!(events[1].actor.kind, ActorKind::Engine);
+    assert_eq!(payload(&events[2])["resumed_at"], "build");
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.holds, BTreeMap::new());
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::Build));
+}
+
+#[test]
+fn r31_i50_records_no_issue_unblocked_while_another_hold_remains() {
+    // R31: `issue_unblocked` is recorded only when the input removed the last hold.
+    let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
+    held_for_reconciliation(&mut ledger, ReconciliationCode::StatusChangeUnapproved);
+    let stopped = (HoldReason::StoppedByPerson, None);
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    let _before = issue.holds.insert(stopped.clone(), Hold { code: None });
+    let events = accepted(
+        &mut ledger,
+        &changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]),
+    );
+    assert_eq!(kinds(&events), ["branch_changes_observed", "hold_removed"]);
+    let holds = &ledger.state.issues[&number(ISSUE)].holds;
+    assert_eq!(holds.keys().collect::<Vec<_>>(), [&stopped]);
+}
+
+#[test]
+fn r79_i50_keeps_a_hold_of_reconciliation_of_another_code() {
+    // R79: only the hold of the code `status_change_unapproved` is removed by a later head; a
+    // hold `reconciliation_required` of another code waits for a person.
+    let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
+    held_for_reconciliation(&mut ledger, ReconciliationCode::ObservationInconsistent);
+    let before = ledger.state.issues[&number(ISSUE)].holds.clone();
+    let events = accepted(
+        &mut ledger,
+        &changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]),
+    );
+    assert_eq!(kinds(&events), ["branch_changes_observed"]);
+    assert_eq!(ledger.state.issues[&number(ISSUE)].holds, before);
+}
+
+/// The ledger of [`at_review`] with the paths under `docs/` of the tier `tier`.
+fn at_review_with_docs(area: RiskTier, docs: RiskTier) -> Ledger {
+    let mut ledger = at_review(area, &[]);
+    if let Some(policy) = ledger.state.policy.as_mut() {
+        policy.rules.path_tiers =
+            vec![serde_json::from_value(json!({"pattern": "docs/", "tier": docs})).unwrap()];
+    }
+    ledger
+}
+
+#[test]
+fn r25_the_tier_of_an_observation_is_computed_with_its_paths() {
+    // R11, R25, I48: the tier is the highest of the tier of the area and of the tiers that
+    // `path_tiers` gives the paths of the observation, never those recorded before it.
+    let small = |ledger: &Ledger, paths: &[&str]| {
+        let input = changes_at("branch:feat:a:1", 'a', paths);
+        let issue = &ledger.state.issues[&number(ISSUE)];
+        project_input(&ledger.state, &input, issue).tier_small
+    };
+    let ledger = at_review_with_docs(RiskTier::Small, RiskTier::Substantial);
+    assert!(small(&ledger, &["src/lib.rs"]));
+    assert!(!small(&ledger, &["docs/index.md", "src/lib.rs"]));
+    // The paths recorded at `review` are under `src/`: only those of the observation count.
+    let ledger = at_review_with_docs(RiskTier::Substantial, RiskTier::Small);
+    assert!(!small(&ledger, &["docs/index.md"]));
+    assert!(!small(&ledger, &["src/lib.rs"]));
+}
+
+#[test]
+fn ac1_i50_at_review_at_the_verified_head_records_the_paths_of_a_tier_that_runs_review() {
+    // I48, "otherwise I50": at `review` at `verified_head`, a tier other than `small` keeps the
+    // issue at `review` with the changed paths recorded.
+    for (area, docs, paths) in [
+        (RiskTier::Substantial, RiskTier::Small, "src/lib.rs"),
+        (RiskTier::Small, RiskTier::Contract, "docs/index.md"),
+    ] {
+        let mut ledger = at_review_with_docs(area, docs);
+        let input = changes_at("branch:feat:a:2", 'a', &[paths]);
+        assert_eq!(selected(&ledger, &input), [TransitionId::I50], "{area:?}");
+        let events = accepted(&mut ledger, &input);
+        assert_eq!(kinds(&events), ["branch_changes_observed"], "{area:?}");
+        assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Review));
+        assert_eq!(
+            changed_paths(&ledger),
+            Some(paths_at(&ledger, 'a', &[paths]))
+        );
+    }
+}
+
+#[test]
+fn r72_i50_at_review_while_an_item_only_review_confirms_is_checked_and_not_confirmed() {
+    // R11, R25, R72 (section Checklists, Skips: "The skip of `review` (I10, I48) waits on R72"):
+    // the tier is `small`, and an item of the kind `requirement` is checked and not confirmed,
+    // which only a verifier of `review` can confirm: the paths are recorded by I50 and `review`
+    // runs.
+    use super::super::super::view::{ItemState, ItemView};
+    use wayloop_schemas::state::{CyclePhase, EvidenceKind};
+    let mut ledger = at_review(RiskTier::Small, &[]);
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    issue.items.push(ItemView {
+        phase: CyclePhase::Development,
+        kind: EvidenceKind::Requirement,
+        state: ItemState::Checked,
+        checked_by: None,
+        checked_at: Some(IssueStep::Build),
+    });
+    let input = changes_at("branch:feat:a:2", 'a', &["src/lib.rs"]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I50]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["branch_changes_observed"]);
+    assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Review));
+}
+
+#[test]
+fn l_an_observation_in_parts_is_not_decided_before_the_state_keeps_its_parts() {
+    // (l) of T6b (decided by the maintainer on 2026-12-23): the parts other than the last are
+    // kept apart in the state and the last is selected with the paths of every part. The member
+    // of the state that keeps them is a change of its contract (question (u) of T7a): until
+    // then no part of an observation in parts is decided, so that no tier reads half the paths
+    // of a head; each is refused as a failure of the engine and records nothing.
+    let ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
+    for part in [1, 2] {
+        let input = changes_part(
+            &format!("branch:feat:a:{part}"),
+            'a',
+            (part, 2),
+            &["src/lib.rs"],
+            &json!([]),
+        );
+        assert_eq!(refused_alone(&ledger, &input), "internal_error", "{part}");
+    }
+}
+
+#[test]
+fn r79_an_observation_with_status_changes_is_not_decided_before_i53() {
+    // R79: whether a status change is a person transition that no approval of the ledger allows
+    // is read by the selector of I53 (pull request 3d of #515). Until then an observation that
+    // carries a status change is refused as a failure of the engine: I50 would remove the hold
+    // of an unapproved status change on a head that may hold one.
+    let ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
+    let changes = json!([{"artifact": "SPEC-0003", "from": "draft", "to": "approved"}]);
+    let input = changes_part("branch:feat:a:1", 'a', (1, 1), &["src/lib.rs"], &changes);
+    assert_eq!(refused_alone(&ledger, &input), "internal_error");
+}
+
+#[test]
+fn r85_an_observation_beside_another_occupied_lane_is_not_decided_before_i53() {
+    // R85: whether a changed path overlaps a path of another lane that an issue occupies is
+    // read by the selector of I53 (pull request 3d of #515). Until then an observation of an
+    // issue beside another occupied lane is refused as a failure of the engine; with no other
+    // lane occupied, no overlap is possible and the observation is decided.
+    let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
+    ledger.state.plan.sprint = Some(
+        serde_json::from_value(json!({"id": "S01", "lanes": [
+            {"name": "core", "paths": ["src/"], "issues": [ISSUE]},
+            {"name": "docs", "paths": ["docs/"], "issues": [13]}]}))
+        .unwrap(),
+    );
+    let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
+    let free = decide(&ledger.state, &input, &at());
+    assert!(free.refusal.is_none(), "{:?}", free.refusal);
+    // The issue 13 is checked out: it occupies the lane `docs`.
+    let holder = ledger.state.issues[&number(ISSUE)]
+        .stage
+        .checkout()
+        .cloned();
+    let other = ledger.state.issues.get_mut(&number(13)).unwrap();
+    other.enter(IssueState::Step(IssueStep::Build));
+    other.stage.set_checkout(holder);
+    assert_eq!(refused_alone(&ledger, &input), "internal_error");
+}
