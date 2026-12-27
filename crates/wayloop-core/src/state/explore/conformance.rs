@@ -212,7 +212,9 @@ fn seeds() -> Vec<Seed> {
 /// a head not yet observed (I47); at `build` with an earlier head in `heads`, for a run at a stale
 /// head (I23); at `pull_request` with its dispatch open and `verified_head` pushed and not yet
 /// observed (I21, I49); at `pull_request` with no dispatch while `verified_head` is not in
-/// `heads` (I51).
+/// `heads` (I51); at `review` at `verified_head`, for the changed paths and a push of another
+/// head (I43); at `review` of the tier `small`, waiting for the changed paths at `verified_head`
+/// (I48).
 fn pull_request_seeds() -> Vec<Seed> {
     use super::super::decide::tests::pull_request::with_pull_request_limited;
     use super::super::decide::tests::pull_request::{
@@ -237,7 +239,20 @@ fn pull_request_seeds() -> Vec<Seed> {
     let mut at_limit =
         with_pull_request_limited(IssueStep::PullRequest, &['a'], &[(LimitKey::Attempts, 1)]);
     verified_at(&mut at_limit, 'a');
+    // At `review` at `verified_head`, so that the changed paths and a push of another head
+    // return the issue to `verify` (I43).
+    let mut reviewed = with_pull_request(IssueStep::Review, &['a']);
+    verified_at(&mut reviewed, 'a');
+    // At `review` of the tier `small` with no dispatch, waiting for the changed paths at
+    // `verified_head`, the head `a`, which is pushed and not yet observed on the pull request
+    // recorded at the head `c`: the paths skip `review` (I48).
+    let mut waiting = super::super::decide::tests::branch_changes::waiting_for_paths(
+        wayloop_schemas::state::RiskTier::Small,
+    );
+    super::super::decide::tests::pull_request::pull_request_at(&mut waiting, &['c']);
     [
+        reviewed,
+        waiting,
         with_pull_request(IssueStep::Build, &['a']),
         with_pull_request(IssueStep::Build, &['a', 'b']),
         pull_request_dispatched(&['a'], 'b'),
@@ -331,8 +346,9 @@ fn realise_one(ledger: &mut Ledger, session: &str, action: &Action) -> Option<In
 /// `pull_request_synchronized` at the head of the action, from the recorded head or, at the
 /// recorded head, from a commit the issue never met; a `pull_request_checks_completed` at its head
 /// with the conclusion of each required check the action reports; a review at its head that asks
-/// for changes. Each with an `external_id` not recorded; none for another observation, whose rows
-/// come later (I15, I48, I50, I53 and the merge, T7b).
+/// for changes; the changed paths of the branch at its head ([`realise_changes`]). Each with an
+/// `external_id` not recorded; none for another observation, whose rows come later (I15, I53 and
+/// the merge, T7b).
 fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) -> Option<Input> {
     use super::super::decide::tests::pull_request::observation;
     use serde_json::json;
@@ -376,6 +392,9 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
         );
         return Some(observation(view.input, &id, payload));
     }
+    if view.input == InputName::BranchChangesObserved {
+        return realise_changes(ledger, view, &id, &head);
+    }
     let pr = issue.pull_request.as_ref()?;
     let recorded = commit_of(issue, pr.head)?;
     let payload = if view.input == InputName::PullRequestSynchronized {
@@ -418,6 +437,28 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
         return None;
     };
     Some(observation(view.input, &id, payload))
+}
+
+/// The `branch_changes_observed` that means the action `view` of the explorer in `ledger`, at the
+/// commit `head`, with the `external_id` `id` (I43, I48, I50): one part, the path `src/lib.rs` of
+/// the area of the task and no status change. None for an action whose facts the selectors of I53
+/// read (R79, R85), which a later part of T7a realises with its row, and for an action whose tier
+/// the policy of the ledger does not give to that path: the tier of the action is a fact of the
+/// policy, read here by the projection of the realised input.
+fn realise_changes(
+    ledger: &Ledger,
+    view: &super::super::view::InputView,
+    id: &str,
+    head: &wayloop_schemas::hash::CommitSha,
+) -> Option<Input> {
+    use super::super::decide::tests::branch_changes::changes_part;
+    if view.status_change_unapproved || view.lane_overlap {
+        return None;
+    }
+    let input = changes_part(id, head, (1, 1), &["src/lib.rs"], &serde_json::json!([]));
+    let issue = ledger.state.issues.get(&number(ISSUE))?;
+    let realised = project_input(&ledger.state, &input, issue);
+    (realised.tier_small == view.tier_small).then_some(input)
 }
 
 /// The concrete result of a result action of the explorer for the open dispatch of the issue in
@@ -1373,7 +1414,14 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // gate (I16, I54; T7a, third part, #515), whose `command` items of `review` and merge gate
     // the projection now compares: 3 states, 101 inputs and 6 refusals more; on 2026-12-26,
     // the seed of a task whose `branch_type` the policy does not hold (I56, #529): 2 states,
-    // 10 inputs and 1 refusal more, the claim refused while the issue is held.
+    // 10 inputs and 1 refusal more, the claim refused while the issue is held; on 2026-12-27,
+    // the changed paths of the branch recorded from the seeds with a pull request (I50; T7a,
+    // pull request 3c of #515), which reach the states with the paths at a head: 417 states,
+    // 11,937 inputs, 559 refusals and 365 ignored observations more; the seed at `review` with
+    // a pull request, whose changed paths and whose push of another head return it to `verify`
+    // (I43): 80 states, 1,831 inputs, 148 refusals and 61 ignored observations more; the seed
+    // at `review` of the tier `small` that waits for the changed paths at `verified_head`
+    // (I48): 37 states, 770 inputs, 58 refusals and 27 ignored observations more.
     assert_eq!(
         (
             report.states,
@@ -1381,7 +1429,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored
         ),
-        (829, 19_984, 1_231, 598)
+        (1_363, 34_522, 1_996, 1_051)
     );
 }
 
@@ -1647,6 +1695,16 @@ fn drops_the_observed_event(
     decision
 }
 
+/// `decide` with a planted defect: an observation that skips a step does not record the skip.
+fn drops_the_skip(state: &State, input: &Input, at: &Timestamp) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    if super::super::transitions::class(input.name) == InputClass::Observation {
+        let skip = <wayloop_schemas::event::machine::StepCompleted as wayloop_schemas::event::Payload>::KIND;
+        decision.events.retain(|e| e.kind != skip);
+    }
+    decision
+}
+
 /// `decide` with a planted defect: no `input_ignored` is recorded.
 fn drops_input_ignored(
     state: &State,
@@ -1697,7 +1755,7 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     };
     let dropped = failing(drops_the_observed_event);
     for row in [
-        "I20", "I21", "I22", "I23", "I39", "I41", "I42", "I47", "I49", "I51",
+        "I20", "I21", "I22", "I23", "I39", "I41", "I42", "I43", "I47", "I48", "I49", "I50", "I51",
     ] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
@@ -1707,6 +1765,10 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     for row in ["I23", "I42", "I47", "I49", "I51"] {
         assert!(green.contains(row), "{row}: {green:?}");
     }
+    // I48 records the skip of `review` as `step_completed`, which moves the issue to
+    // `pull_request`.
+    let unskipped = failing(drops_the_skip);
+    assert!(unskipped.contains("I48"), "{unskipped:?}");
     // I23 records `input_ignored` after the run, and an ignored observation records it alone.
     let unignored = conform(drops_input_ignored, DEPTH).failures;
     assert!(
@@ -2170,6 +2232,7 @@ fn breadth(depth: u32, later_depth: u32) -> Breadth {
             pull_request_worlds(configuration)
                 .into_iter()
                 .chain(merge_world(configuration))
+                .chain(skip_world(configuration))
                 .map(|w| (w, PULL_REQUEST_DEPTH)),
         );
         // The initial world of a task whose type of branch the policy does not hold, so that its
@@ -2283,6 +2346,23 @@ fn pull_request_worlds(configuration: super::search::Configuration) -> Vec<World
         at(IssueStep::Build, true),
         pushed,
     ]
+}
+
+/// The world of `configuration` at `review` that waits for the changed paths at `verified_head`
+/// (I3, Q17), as the explorer reaches it in a later pass: every item confirmed by an earlier
+/// pass, so that R72 allows the skip of `review`, `verify` passed at H1 and the paths of H1 not
+/// yet observed nor reported. Under the tier `small` the paths skip `review` (I48); the worlds
+/// of the first pass never do, since their `requirement` item is checked and not confirmed.
+fn skip_world(configuration: super::search::Configuration) -> Option<World> {
+    let mut world = later_seeds(configuration)
+        .into_iter()
+        .find(|w| w.model.state == wayloop_schemas::state::IssueState::Step(IssueStep::Review))?;
+    world.model.changed_paths_at = None;
+    for item in &mut world.model.items {
+        item.state = super::super::view::ItemState::Confirmed;
+    }
+    world.reported = [None; 2];
+    Some(world)
 }
 
 /// The world of `configuration` at `merge` (T7a, (p), decided by the maintainer on 2026-12-23),
@@ -2486,15 +2566,24 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // `pull_request`, as R70 leaves them (976 worlds and 10,288 inputs fewer): 122 seconds, on
         // 2026-12-26; with the world of a task whose type of branch the policy does not hold, at
         // depth 2 (I56, #529; 384 worlds, 1,584 inputs and 160 refusals more): 146 seconds for
-        // the conformance tests together on a shared machine, on 2026-12-26.
+        // the conformance tests together on a shared machine, on 2026-12-26; with the changed
+        // paths of the branch recorded (I50; T7a, pull request 3c of #515) and the skip of
+        // `review` by I48 only while R72 allows it, read by the selector `tier_small` (one world
+        // fewer in each configuration; 81,726 inputs more): 159 seconds for the conformance
+        // tests together, on 2026-12-27; with the return of `review` to `verify` by the changed
+        // paths and by a push of another head (I43; 784 inputs more): 203 seconds for the
+        // conformance tests together on a shared machine, on 2026-12-27; with the world of a
+        // later pass at `review` that waits for the changed paths at `verified_head`, whose
+        // paths skip `review` under the tier `small` (I48; 2,000 worlds, 21,304 inputs, 2,512
+        // refusals and 128 ignored observations more): 140 seconds, on 2026-12-27.
         (
             32,
-            180_356,
-            180_356,
-            1_975_714,
-            244_390,
-            8_576,
-            86_058,
+            182_324,
+            182_324,
+            2_079_528,
+            246_886,
+            8_704,
+            87_018,
             "{}".to_owned()
         ),
     );

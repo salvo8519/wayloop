@@ -120,7 +120,8 @@ wayloop_schemas::closed_enum! {
         MergedAtRecordedHead = "merged_at_recorded_head",
         /// The `issue_closed` is marked as caused by the closing pull request (I35, I45).
         ClosedByPullRequest = "closed_by_pull_request",
-        /// The tier computed with the changed paths is `small` (R11, R25, I48).
+        /// The tier computed with the changed paths of the observation is `small`, and R72
+        /// allows the skip of `review` (R11, R25; section Checklists, Skips; I48).
         TierSmall = "tier_small",
         /// The result refutes at least one item (R71, I52).
         RefutesItem = "refutes_item",
@@ -398,7 +399,7 @@ impl SelectorId {
             Self::PullRequestStepDone => pull_request_step_done(issue),
             Self::MergeGateApprovedOrWaived => issue.merge_gate_passed,
             Self::ClosedByPullRequest => input.by_pull_request,
-            Self::TierSmall => input.tier_small,
+            Self::TierSmall => input.tier_small && checklist::review_skip_allowed(issue),
             Self::RefutesItem => checklist::refutes_an_item(input),
             Self::StatusOrLaneConflict => input.status_change_unapproved || input.lane_overlap,
             Self::HandoverCarried => input.handover_carried,

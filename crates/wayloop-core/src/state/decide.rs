@@ -96,10 +96,13 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I39,
     TransitionId::I41,
     TransitionId::I42,
+    TransitionId::I43,
     TransitionId::I44,
     TransitionId::I46,
     TransitionId::I47,
+    TransitionId::I48,
     TransitionId::I49,
+    TransitionId::I50,
     TransitionId::I51,
     TransitionId::I52,
     TransitionId::I54,
@@ -386,7 +389,7 @@ fn decided(
         &context.view,
         &context.input_view,
     );
-    if let Some(waiting) = awaiting_votes(&found) {
+    if let Some(waiting) = not_decided_yet(state, input, &found) {
         return Err(waiting);
     }
     match found {
@@ -477,6 +480,26 @@ fn awaiting_votes(found: &Outcome) -> Option<Box<ErrorReport>> {
             waiting.join(", ")
         ))
     })
+}
+
+/// The failure of the engine for a `branch_changes_observed` that a row decides on its payload
+/// and that is not decided yet ([`changes_awaited`](super::pull_request::changes_awaited), which
+/// gives none for any other payload); none for any other outcome, and for an observation already
+/// recorded (I0), which decides nothing and reads no payload.
+fn awaiting_changes(state: &State, input: &Input, found: &Outcome) -> Option<Box<ErrorReport>> {
+    if let Outcome::Row(id) = found
+        && *id != TransitionId::I0
+    {
+        return super::pull_request::changes_awaited(state, input).map(internal);
+    }
+    None
+}
+
+/// The failure of the engine for an input whose outcome is not decided yet, never decided by a
+/// guess: a result judged by the votes of its lens ([`awaiting_votes`]), or the changed paths of
+/// a branch that are not decided yet ([`awaiting_changes`]).
+fn not_decided_yet(state: &State, input: &Input, found: &Outcome) -> Option<Box<ErrorReport>> {
+    awaiting_votes(found).or_else(|| awaiting_changes(state, input, found))
 }
 
 /// I12 in place of `taken` when its effects count an attempt at the limits of R27 under a clause
@@ -1010,18 +1033,18 @@ fn record(
             )?;
         } else if let Record::ChainOneOf(rows) = entry {
             chain_checks(context, rows, at, sink)?;
-        } else if *entry == Record::Chain(TransitionId::I39) && taken.id == TransitionId::I44 {
-            // The shared move of I39 at the close of the dispatch is the step of `apply` that
-            // follows every event of the issue (section The functions of the core): at
-            // `pull_request`, I39 applied at once records nothing beyond the events of I44.
-        } else if *entry == Record::Chain(TransitionId::I39) && taken.id == TransitionId::I10 {
-            // The shared move of I39 never applies after I10, so it records nothing here: it
+        } else if *entry == Record::Chain(TransitionId::I39) && taken.id != TransitionId::I13 {
+            // The shared move of I39 that a row chains is the step of `apply` that follows every
+            // event of the issue (section The functions of the core), so it records nothing
+            // beyond the events of its row: at the close of the dispatch (I44), and when the
+            // skip of `review` reaches `pull_request` (I48). After I10 it never applies: it
             // needs `moved_after_verify` after the row, the verified head `h` in `heads` and not
             // the recorded head; I10 sets the verified head to the head `h` its result names and
-            // changes neither `heads` nor the recorded head, and its guard `result_head_mismatch`
-            // refuses exactly that `h` (`stale_head(h)`: `h` in `heads`, not the recorded head).
-            // The conformance compares this with the model on every explored world. The other
-            // rows that chain I39 (I13, I48) come with their tasks.
+            // changes neither `heads` nor the recorded head, and its guard
+            // `result_head_mismatch` refuses exactly that `h` (`stale_head(h)`: `h` in `heads`,
+            // not the recorded head). The conformance compares this with the model on every
+            // explored world. I13 stays apart: its row reads the votes of SPEC-0008 (Q73) and
+            // is refused below until its task builds it.
         } else {
             return Err(internal(&format!(
                 "The record {entry:?} of the row {} is built by a later task.",
@@ -1207,7 +1230,7 @@ fn event_of(
         return Ok(vec![draft(context, &engine_actor(), at, &opened)]);
     }
     if *kind == GateWithdrawn::KIND
-        && let Some(withdrawn) = merge_gate_withdrawn(context, taken.id)?
+        && let Some(withdrawn) = gate_withdrawn(context, taken)?
     {
         return Ok(vec![draft(context, &engine_actor(), at, &withdrawn)]);
     }
@@ -1257,6 +1280,22 @@ fn merge_gate_withdrawn(
     }))
 }
 
+/// `gate_withdrawn` of the row `taken`: of the question of I46, which a move out of `review`
+/// withdraws with `review_left` (I43, I48; [`no_unit_gate`]), or of the merge gate
+/// ([`merge_gate_withdrawn`]). None for a row of another withdrawal.
+fn gate_withdrawn(
+    context: &Context<'_>,
+    taken: &Transition,
+) -> Result<Option<GateWithdrawn>, Box<ErrorReport>> {
+    match no_unit_gate(context, taken) {
+        Some(gate) => Ok(Some(GateWithdrawn {
+            gate: gate.clone(),
+            reason: WithdrawalReason::ReviewLeft,
+        })),
+        None => merge_gate_withdrawn(context, taken.id),
+    }
+}
+
 /// R31 (#48, decided by the maintainer on 2026-12-19): one `hold_removed` for each hold that the
 /// events of the row so far removed, by the row of the input and never by a row it chains, each
 /// naming the final state of the input, which its column To reaches; and `issue_unblocked` last,
@@ -1273,13 +1312,25 @@ fn unblocked(
         return Vec::new();
     }
     let now = sink.state.issues.get(&context.number).map(|i| &i.holds);
-    let held = |key: &super::model::HoldKey| now.is_some_and(|h| h.contains_key(key));
+    // A hold that an event of the row removed already, or that its effects remove under a
+    // clause that holds, by this `hold_removed` itself.
+    let by_effects = removed_by_effects(context, row.taken);
+    let held = |key: &super::model::HoldKey| {
+        now.is_some_and(|h| h.contains_key(key)) && !by_effects.contains(key)
+    };
     // The state the column To of the row reaches (the source for a target `same`); none for a
     // target that the effects of the row compute (I32, I52, I53) or of another machine, whose
     // final state the rows that build it name, so that the issue is taken where it is.
-    let target = row
-        .taken
-        .reached(context.source, row.on, &context.view, &context.input_view)
+    // A row that chains the shared move of I39 ends where that step of `apply` left the issue
+    // after its events so far: the final state of the input (R31; I48).
+    let moved = chains_the_shared_move(row.taken)
+        .then(|| sink.state.issues.get(&context.number).map(Issue::state))
+        .flatten();
+    let target = moved
+        .or_else(|| {
+            row.taken
+                .reached(context.source, row.on, &context.view, &context.input_view)
+        })
         .unwrap_or(context.view.state);
     if *kind == IssueUnblocked::KIND {
         let none_left = now.is_none_or(std::collections::BTreeMap::is_empty);
@@ -1310,6 +1361,52 @@ fn unblocked(
         .collect()
 }
 
+/// Whether the row `taken` chains the shared move of I39 (section The functions of the core),
+/// which `apply` applies after its events.
+fn chains_the_shared_move(taken: &Transition) -> bool {
+    taken.records.contains(&Record::Chain(TransitionId::I39))
+}
+
+/// The gate of the question of I46 (R49) that holds the issue, when the effects of `taken`
+/// withdraw it under a clause that holds (`no_unit_question_withdrawn`: I43, I48); none
+/// otherwise. The one reading for its `gate_withdrawn` and for its `hold_removed`.
+fn no_unit_gate<'c>(
+    context: &'c Context<'_>,
+    taken: &Transition,
+) -> Option<&'c wayloop_schemas::hash::GateRef> {
+    if !effect_holds(context, taken.effects, Effect::NoUnitQuestionWithdrawn) {
+        return None;
+    }
+    context
+        .issue
+        .holds
+        .keys()
+        .filter_map(|(_, gate)| gate.as_ref())
+        .find(|gate| {
+            context.state.question_of(gate) == Some(super::view::HeldQuestion::NoCoverageUnit)
+        })
+}
+
+/// The holds of the issue that the effects of `taken` remove under the clauses that hold, and
+/// that no event of the row removes but their `hold_removed` (R31): the hold of a reason that an
+/// effect names (`reconciliation_required` of the code `status_change_unapproved`, by the clause
+/// of I43, I48 and I50, R79), and the hold of the question of I46 that a move out of `review`
+/// withdraws (I43, I48). A hold that an event of the row removes is among them too and is
+/// counted once. Bounded by the holds of the issue.
+fn removed_by_effects(context: &Context<'_>, taken: &Transition) -> Vec<super::model::HoldKey> {
+    let no_unit = no_unit_gate(context, taken);
+    context
+        .issue
+        .holds
+        .keys()
+        .filter(|(reason, gate)| {
+            effect_holds(context, taken.effects, Effect::HoldRemoved(*reason))
+                || (no_unit.is_some() && gate.as_ref() == no_unit)
+        })
+        .cloned()
+        .collect()
+}
+
 /// The draft of the observed event of an observation, by the actor of the observation: the
 /// payload it carries, as the event of its name records it (section Input classes).
 fn observed(
@@ -1334,8 +1431,9 @@ fn observed(
 }
 
 /// The drafts of an event of an observation that its row records: the observed event, an event
-/// of the kind of its name, and `input_ignored` with the code the row names (`head_stale`, I23);
-/// none for an event of another kind.
+/// of the kind of its name, the `step_completed` of a step that the observation skips (I48), and
+/// `input_ignored` with the code the row names (`head_stale`, I23); none for an event of another
+/// kind.
 fn observation_event(
     context: &Context<'_>,
     row: &Row<'_>,
@@ -1347,6 +1445,20 @@ fn observation_event(
     }
     if kind.id() == context.input.name.id() {
         return Ok(Some(vec![observed(context, at)?]));
+    }
+    // I48 (Q17): the skip of the step the issue is at, `review`, decided by the engine on the
+    // observation: `completed`, the step itself skipped, with no output and no head.
+    if *kind == StepCompleted::KIND
+        && let Some(step) = context.view.step()
+    {
+        let skipped = StepCompleted {
+            step: Step::Issue(step),
+            outcome: StepOutcome::Completed,
+            skipped: vec![step],
+            output: None,
+            head_sha: None,
+        };
+        return Ok(Some(vec![draft(context, &engine_actor(), at, &skipped)]));
     }
     if *kind == wayloop_schemas::event::machine::InputIgnored::KIND {
         let code = super::guards::RuleId::ignored_code(row.taken.id)
