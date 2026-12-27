@@ -236,6 +236,8 @@ jobs:
       # rustup installs the channel of rust-toolchain.toml on the first cargo.
       - name: Two writers in two worktrees (AC13)
         run: cargo test --locked -p wayloop-runtime --test two_writers
+      - name: Golden ledger replayed to its reviewed projection (AC21)
+        run: cargo test --locked -p wayloop-runtime --test golden_ledger
 
   report:
     name: Open, update or close the maintenance issue

@@ -1,0 +1,159 @@
+"revision": "fb7172e392f1e7917465c8232b60ef26c1be060025e2f93fd588883ce9114e69"
+"seq": "5"
+"state":
+  "exhausted": []
+  "external_ids_count": "1"
+  "gates": {}
+  "input_hashes_count": "3"
+  "issue_touched":
+    - "issue": "12"
+      "seq": "5"
+  "issues":
+    - "accepted_overlaps": []
+      "agent_questions": "0"
+      "attempt": "1"
+      "base_moved": "false"
+      "cancelled_dispatches": []
+      "checklist": []
+      "checkout":
+        "branch": "feat/12-record-time-entry"
+        "executor": "claude_code"
+        "holder": "agent-lane-1"
+        "session": "session-5b0c7a1e-2027-01-15-01"
+        "worktree": "wayloop-12"
+      "failures": {}
+      "holds": []
+      "issue_state": "claim"
+      "lane_yielded": "false"
+      "lenses_completed": "0"
+      "names":
+        "branch": "feat/12-record-time-entry"
+        "worktree": "wayloop-12"
+      "no_unit_acknowledged": "false"
+      "number": "12"
+      "panel_repeated": "false"
+      "pending_checks": {}
+      "provider_tokens": "0"
+      "pull_request_pass_completed": "false"
+      "pull_request_step_completed": "false"
+      "ran": []
+      "retries": "0"
+      "review_dispatches": "0"
+      "turns": "0"
+      "verifiers": []
+  "plan":
+    "items":
+      "EPIC-0001":
+        "area": "core"
+        "id": "EPIC-0001"
+        "milestone": "M1"
+        "status": "approved"
+        "type": "epic"
+      "M1":
+        "id": "M1"
+        "status": "approved"
+        "type": "milestone"
+      "TASK-0001":
+        "area": "core"
+        "depends_on": []
+        "epic": "EPIC-0001"
+        "id": "TASK-0001"
+        "issue": "12"
+        "milestone": "M1"
+        "specification":
+          - "requirements":
+              - "R1"
+            "spec": "SPEC-0001"
+        "status": "approved"
+        "title": "Record a time entry"
+        "type": "task"
+    "units": {}
+  "policy":
+    "approved_by": "@salvo8519"
+    "revision": "575b989a505a5a845d3b2bf84003d910e724895dcb9ee59113cfd45c4a012aba"
+    "rules":
+      "areas":
+        - "name": "core"
+          "paths":
+            - "src/**"
+            - "tests/**"
+          "tier": "substantial"
+      "autonomy_profile": "supervised"
+      "kept_gates": []
+      "path_tiers": []
+      "project_name": "wayloop"
+      "required_checks":
+        - "docs"
+        - "rust"
+      "security_sensitive_paths":
+        - ".agents/"
+        - ".github/"
+        - ".pre-commit-config.yaml"
+        - "AGENTS.md"
+        - "CLAUDE.md"
+        - "Cargo.toml"
+        - "Justfile"
+        - "Makefile"
+        - "Taskfile.yml"
+        - "clippy.toml"
+        - "deny.toml"
+        - "justfile"
+        - "package.json"
+        - "pyproject.toml"
+        - "ruff.toml"
+        - "rustfmt.toml"
+        - "scripts/"
+        - "wayloop.toml"
+      "skips": []
+      "types":
+        - "build"
+        - "chore"
+        - "ci"
+        - "docs"
+        - "feat"
+        - "fix"
+        - "perf"
+        - "refactor"
+        - "revert"
+        - "test"
+      "verify_checks":
+        - "rust"
+      "waived_gates":
+        - "kind": "merge"
+          "tiers":
+            - "small"
+  "project_touched": "3"
+  "segment_count": "6"
+  "session_touched":
+    "session-5b0c7a1e-2027-01-15-01": "5"
+  "sessions":
+    "session-5b0c7a1e-2027-01-15-01":
+      "executor": "claude_code"
+      "holder": "agent-lane-1"
+      "lease_from": "2027-01-15T09:00:05Z"
+      "open": "true"
+  "settings":
+    "approvers":
+      - "@salvo8519"
+    "budgets":
+      "council": "1000000"
+      "issue": "2000000"
+      "milestone": "10000000"
+      "planning": "500000"
+      "sprint": "3000000"
+    "ledger_budgets":
+      "handover": "1200"
+      "issue": "2000"
+      "milestone": "4000"
+      "session": "1500"
+    "limits":
+      "attempts": "3"
+      "checks_wait_minutes": "60"
+      "executor_retries": "2"
+      "lease_minutes": "120"
+      "question_min_redo_turns": "3"
+      "questions_per_issue": "3"
+      "same_failure": "2"
+      "turns_per_issue": "20"
+      "waived_roadmap_changes": "3"
+  "unassigned_provider_tokens": "0"
