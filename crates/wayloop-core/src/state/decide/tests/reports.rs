@@ -235,7 +235,7 @@ fn ac98_a_reanalysis_that_declares_and_checks_its_items_moves_to_counter_review(
     // by the agent of the dispatch.
     let (mut ledger, started) = dispatched(IssueStep::Reanalysis, RiskTier::Substantial, &[]);
     let document = json!({"declared": [
-        {"phase": "exploration", "kind": "requirement", "requirement": "SPEC-0003/R1",
+        {"phase": "exploration", "kind": "requirement", "requirement": "0003/R1",
          "evidence": evidence("requirement")},
         {"phase": "exploration", "kind": "file", "path": "src/lib.rs",
          "evidence": evidence("file")},
@@ -284,7 +284,7 @@ fn ac98_an_item_of_exploration_declared_without_its_check_is_rejected() {
     // AC98, AC126: `missing` at the pointer of the item; the issue stays and one retry counts.
     let (mut ledger, started) = dispatched(IssueStep::Reanalysis, RiskTier::Substantial, &[]);
     let document = json!({"declared": [
-        {"phase": "exploration", "kind": "requirement", "requirement": "SPEC-0003/R1",
+        {"phase": "exploration", "kind": "requirement", "requirement": "0003/R1",
          "evidence": evidence("requirement")},
         {"phase": "exploration", "kind": "file", "path": "src/lib.rs"},
     ]});
@@ -327,7 +327,7 @@ fn ac102_a_small_tier_skips_counter_review_after_reanalysis() {
     // so a checked `requirement` item does not prevent it.
     let (mut ledger, started) = dispatched(IssueStep::Reanalysis, RiskTier::Small, &[]);
     let document = json!({"declared": [
-        {"phase": "exploration", "kind": "requirement", "requirement": "SPEC-0003/R1",
+        {"phase": "exploration", "kind": "requirement", "requirement": "0003/R1",
          "evidence": evidence("requirement")},
     ]});
     let input = result(&started, ResultOutcome::Completed, &document, None);
@@ -348,10 +348,10 @@ fn ac110_the_rulings_follow_the_call_in_order_and_precede_the_checklist_events()
         &[(
             "development",
             "test",
-            test_target(&["SPEC-0001/R2/AC1", "SPEC-0003/R1/AC1"]),
+            test_target(&["0001/R2/AC1", "0003/R1/AC1"]),
         )],
     );
-    let mut declared = test_target(&["SPEC-0003/R1/AC1"]);
+    let mut declared = test_target(&["0003/R1/AC1"]);
     declared["phase"] = json!("development");
     declared["kind"] = json!("test");
     declared["evidence"] = evidence("test");
@@ -395,7 +395,7 @@ fn ac98_a_build_that_leaves_an_item_of_development_unchecked_is_rejected() {
             (
                 "development",
                 "test",
-                test_target(&["SPEC-0001/R2/AC1", "SPEC-0003/R1/AC1"]),
+                test_target(&["0001/R2/AC1", "0003/R1/AC1"]),
             ),
             ("development", "file", json!({"path": "src/entries.rs"})),
         ],
@@ -424,7 +424,7 @@ fn ac126_evidence_of_another_form_and_the_bound_of_the_items_are_refused() {
         &[(
             "development",
             "test",
-            test_target(&["SPEC-0001/R2/AC1", "SPEC-0003/R1/AC1"]),
+            test_target(&["0001/R2/AC1", "0003/R1/AC1"]),
         )],
     );
     let document =
@@ -506,7 +506,7 @@ fn ac118_the_entries_that_section_checklists_does_not_admit_name_their_reason() 
         &[(
             "development",
             "test",
-            test_target(&["SPEC-0001/R2/AC1", "SPEC-0003/R1/AC1"]),
+            test_target(&["0001/R2/AC1", "0003/R1/AC1"]),
         )],
     );
     let confirm = result(
@@ -530,7 +530,7 @@ fn ac118_the_entries_that_section_checklists_does_not_admit_name_their_reason() 
     assert_eq!(error["pointer"], "/marks/0/item");
 }
 
-/// The ledger at `checklist` with the task citing also SPEC-0003/R4, which has no planned unit.
+/// The ledger at `checklist` with the task citing also 0003/R4, which has no planned unit.
 fn checklist_with_a_bare_requirement() -> (Ledger, Event<EventPayload>) {
     let (mut ledger, started) = dispatched(IssueStep::Checklist, RiskTier::Substantial, &[]);
     let task = ledger
@@ -552,7 +552,7 @@ fn ac129_a_checklist_completes_only_when_it_covers_the_task() {
     // requirements without acceptance criteria that no `requirement` item of `development`
     // targets.
     let (mut ledger, started) = checklist_with_a_bare_requirement();
-    let mut first = test_target(&["SPEC-0003/R1/AC1"]);
+    let mut first = test_target(&["0003/R1/AC1"]);
     first["phase"] = json!("development");
     first["kind"] = json!("test");
     let partial = result(
@@ -565,15 +565,12 @@ fn ac129_a_checklist_completes_only_when_it_covers_the_task() {
     let error = first_error(&events);
     assert_eq!(error["code"], "checklist_incomplete");
     assert_eq!(error["reason"], "missing");
-    assert_eq!(
-        error["expected"],
-        json!(["SPEC-0001/R2/AC1", "SPEC-0003/R4"])
-    );
-    let mut second = test_target(&["SPEC-0001/R2/AC1"]);
+    assert_eq!(error["expected"], json!(["0001/R2/AC1", "0003/R4"]));
+    let mut second = test_target(&["0001/R2/AC1"]);
     second["phase"] = json!("development");
     second["kind"] = json!("test");
     let requirement = json!({"phase": "development", "kind": "requirement",
-        "requirement": "SPEC-0003/R4"});
+        "requirement": "0003/R4"});
     let complete = result(
         &started,
         ResultOutcome::Completed,
@@ -606,7 +603,7 @@ fn ac118_ac129_a_target_the_task_or_the_policy_does_not_admit_is_refused_with_re
         );
         first_error(&decide(&ledger.state, &input, &at()).events)
     };
-    let mut foreign = test_target(&["SPEC-0003/R1/AC1", "SPEC-0009/R1/AC1"]);
+    let mut foreign = test_target(&["0003/R1/AC1", "0009/R1/AC1"]);
     foreign["phase"] = json!("development");
     foreign["kind"] = json!("test");
     let error = declare(foreign);
@@ -617,7 +614,7 @@ fn ac118_ac129_a_target_the_task_or_the_policy_does_not_admit_is_refused_with_re
     assert_eq!(error["reason"], "requires");
     assert_eq!(error["pointer"], "/declared/0/check");
     let error = declare(json!({"phase": "development", "kind": "requirement",
-        "requirement": "SPEC-0009/R1"}));
+        "requirement": "0009/R1"}));
     assert_eq!(error["reason"], "requires");
     assert_eq!(error["pointer"], "/declared/0/requirement");
 }
@@ -923,7 +920,7 @@ fn r70_a_question_of_review_answers_every_item_due_first() {
         &[(
             "analysis_and_planning",
             "requirement",
-            json!({"requirement": "SPEC-0003/R1"}),
+            json!({"requirement": "0003/R1"}),
         )],
     );
     ledger.push(
@@ -957,7 +954,7 @@ fn r92_a_refutation_without_the_agent_of_its_dispatch_is_an_internal_error() {
     let (mut ledger, started) = dispatched(IssueStep::Build, RiskTier::Substantial, &[]);
     define(
         &mut ledger,
-        &[("development", "test", test_target(&["SPEC-0001/R2/AC1"]))],
+        &[("development", "test", test_target(&["0001/R2/AC1"]))],
     );
     let refuting = Reported {
         outcome: ResultOutcome::Completed,

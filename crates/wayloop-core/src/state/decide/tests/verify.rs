@@ -78,7 +78,7 @@ pub(crate) fn at_verify(limits: &[(LimitKey, u64)]) -> Ledger {
     issue.item_targets = vec![
         target(json!({"kind": "file", "path": "src/lib.rs"})),
         target(json!({"kind": "test", "test": {"file": "tests/entries.rs",
-            "name": "records_an_entry"}, "covers": ["SPEC-0003/R1/AC1"]})),
+            "name": "records_an_entry"}, "covers": ["0003/R1/AC1"]})),
         target(json!({"kind": "command", "check": "rust"})),
     ];
     ledger

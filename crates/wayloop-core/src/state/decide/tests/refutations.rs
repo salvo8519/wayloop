@@ -49,14 +49,14 @@ pub(crate) fn with_c1(step: IssueStep, limits: &[(LimitKey, u64)], by: (&str, &s
             "development",
             "test",
             json!({"test": {"file": "tests/entries.rs", "name": "records_an_entry"},
-                "covers": ["SPEC-0003/R1/AC1"]}),
+                "covers": ["0003/R1/AC1"]}),
             "build",
         )
     } else {
         (
             "exploration",
             "requirement",
-            json!({"requirement": "SPEC-0003/R1"}),
+            json!({"requirement": "0003/R1"}),
             "reanalysis",
         )
     };
@@ -149,7 +149,7 @@ fn ac101_a_refutation_returns_the_issue_to_the_step_that_checked_the_item() {
         &[(
             "analysis_and_planning",
             "requirement",
-            json!({"requirement": "SPEC-0003/R1"}),
+            json!({"requirement": "0003/R1"}),
         )],
     );
     checked(
@@ -321,7 +321,7 @@ pub(crate) fn review_with_c1() -> Ledger {
         &[(
             "analysis_and_planning",
             "requirement",
-            json!({"requirement": "SPEC-0003/R1"}),
+            json!({"requirement": "0003/R1"}),
         )],
     );
     checked(
@@ -340,7 +340,7 @@ pub(crate) fn review_with_c1() -> Ledger {
 /// C1 and C3 are due at the dispatch (R70).
 fn review_with_items() -> (Ledger, Started) {
     let mut ledger = super::steps::at_review(RiskTier::Substantial, &[]);
-    let requirement = json!({"requirement": "SPEC-0003/R1"});
+    let requirement = json!({"requirement": "0003/R1"});
     define(
         &mut ledger,
         &[
@@ -349,7 +349,7 @@ fn review_with_items() -> (Ledger, Started) {
                 "development",
                 "test",
                 json!({"test": {"file": "tests/entries.rs", "name": "records_an_entry"},
-                    "covers": ["SPEC-0003/R1/AC1"]}),
+                    "covers": ["0003/R1/AC1"]}),
             ),
             ("review", "requirement", requirement),
         ],

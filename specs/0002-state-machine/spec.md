@@ -358,9 +358,10 @@ its issue (#528, decided by the maintainer on 2026-12-26). The issue of a task t
 held with `task_left_plan`, waiting for a person, who may remove the hold, or for the task to return
 to the plan, whose `plan_observed` removes it; no cycle is closed and no work is lost (#528, decided
 by the maintainer on 2026-12-26). The two holds of this paragraph, their rows of the table Holds and
-the replacement of the plan are built with task T10b-2c of the tasks of this specification; until
-then `apply` applies each part of a plan as it arrives, and the first of two tasks of one
-observation that name a free issue takes it.
+the replacement of the plan are built with the project row of `plan_observed` (section
+Configuration in the state), in task T7b of the tasks of this specification (#528, decided by the
+maintainer on 2026-12-27); until then `apply` applies each part of a plan as it arrives, and the
+first of two tasks of one observation that name a free issue takes it.
 
 The issue-cycle state is not the status of the task artifact (SPEC-0001 R5). A task in status
 `implementing` may be at any non-terminal issue-cycle state, checked out or not, held or not.
@@ -624,7 +625,21 @@ on the configuration of the machine that replays.
 - Later observations follow three rules (decided by the maintainer on 2026-11-25, counter-review
   items 16, 17 and 18). A plan is applied only when its last part has arrived, so that readiness
   never reads half a plan; the parts are kept apart in the state until then, and parts of two
-  plans never mix, because each part names its plan. A new item is taken in `draft`, or in the
+  plans never mix, because each part names its plan. Each case of a part has one outcome (#528,
+  decided by the maintainer on 2026-12-27): a part of another plan, another `plan_sha256`,
+  replaces the parts kept, since the tracker sends the latest plan and an older one will not
+  complete; a repeated part is ignored as a duplicate by its external identifier (SPEC-0003,
+  Plan observation); a `part` above `parts` is refused by the check of the observation
+  (SPEC-0003 R59); a part whose `parts` differs from the `parts` of the parts kept of its plan,
+  and a part whose `previous_plan_sha256` is not the `plan_sha256` of the plan held, are recorded
+  as `input_ignored` with the code `plan_part_mismatch`, whose `expected` is the `plan_sha256`
+  of the plan held and whose reason is `conflict` (code proposed by the orchestrator on
+  2026-12-27, submitted to the maintainer with the merge; its row of the table of the codes, and
+  of the copy of the tables, is written with task T7b, which builds it). The parts kept are a new member of the contract of the state (`ledger/state`,
+  `ledger/projection`), reviewed by the contract-auditor before it is written. A later plan is
+  decided by one project row for `plan_observed`, which records the observation and then, issue
+  by issue in ascending number, the `issue_blocked`, `hold_removed` and `issue_unblocked` of the
+  holds it enters and removes (#528, decided by the maintainer on 2026-12-27). A new item is taken in `draft`, or in the
   status the ledger already recorded for its identifier, as when a roadmap gate approved it
   before its tracker item existed (SPEC-0001 R25). A status that differs from the state is not
   taken: the ledger is the authority on statuses (SPEC-0001 R17); `decide` records
@@ -1801,7 +1816,7 @@ Inputs:
 | `verification_result` | Result | Runtime: the head it verified (`head_sha`); `checks`, the conclusion of each check listed in `checks` of its dispatch, sorted by name, each once; `items`, the facts of each item listed in `items_due` of its dispatch (R96); `first_error`, optional, the first error of the failure as the runtime saw it, the one part of the failure note of `attempt_failed` that the runtime supplies, at most 1,000 characters, `FIRST_ERROR_MAX_CHARS`, the one bound of every `first_error` (#426, decided by the maintainer on 2026-12-21) (R70, R78; #376, critic finding 18; the facts in place of the outcomes of the items, #426, decided by the maintainer on 2026-12-21, Q66, Q67 and Q75) | I10 to I12, I28, I29 (#357, decided by the maintainer on 2026-12-06, review of #435) |
 | `executor_failure` | Result | Runtime: `error` or `timeout`, with the executor call record when one exists | I28, I29 |
 | `council_report`, `plan_proposal`, `roadmap_change_proposal`, `counter_review_report` | Result | Runtime, for a project dispatch; `counter_review_report` holds the subject, the SHA-256 of the content reviewed and the findings, each with `blocking` (R82; #376) | P4, P6, P12, P17 |
-| `plan_observed` | Observation | Plan adapter: the items of the kinds of section Configuration in the state and the active sprint, in parts when larger than the line limit | Readiness, lanes, phase |
+| `plan_observed` | Observation | Plan adapter: the items of the kinds of section Configuration in the state and the active sprint, in parts when larger than the line limit | Readiness, lanes, phase; a later plan, one project row that records the observation and then, issue by issue in ascending number, the holds it enters and removes (section Configuration in the state; #528, decided by the maintainer on 2026-12-27) |
 | `branch_changes_observed` | Observation | Git adapter: branch, head, changed paths; at least for every head named by a passing `verification_result`, so that `review` never waits for an observation that is not coming (I3); in parts when larger than the line limit (SPEC-0003 R59); the status changes of the artifacts whose files the head changes, against the default branch (R79; #376) | R25, R79, R85, I43, I48, I50, I53 |
 | `brief_submitted` | Observation | Tracker: a brief submitted on its gate issue | P1 |
 | `approval` | Observation | Tracker: person, gate, decision `approve` or `reject`; for a `roadmap` or `roadmap_change` gate, the content of the proposal | G2, G3, G6, P2, P5, P7, P8, I19 (#357, decided by the maintainer on 2026-12-06, review of #435) |

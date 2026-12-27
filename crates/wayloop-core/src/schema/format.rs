@@ -412,6 +412,20 @@ pub(crate) fn hyphenated_words_fix(text: &str) -> Option<String> {
     Some(words.join("-"))
 }
 
+/// The requirement `<spec>/R<k>` of the requirement `requirement` of the specification `spec`,
+/// the form of the formats `requirement-ref` and `coverage-unit`: the sequence of the
+/// specification without its prefix `SPEC-`, as `0003/R1` for `R1` of `SPEC-0003` (SPEC-0003,
+/// Coverage and verification). The one place that writes it, so that the requirements a task
+/// cites and the coverage units planned for it are compared in one form. A specification
+/// identifier out of its form, which the schema of its event refuses before it reaches the
+/// state, keeps its text and matches no unit.
+pub(crate) fn requirement_ref(spec: &str, requirement: &str) -> String {
+    let sequence = sequence_prefix(Format::SpecId)
+        .and_then(|prefix| sequence_digits(prefix, spec))
+        .unwrap_or(spec);
+    format!("{sequence}/{requirement}")
+}
+
 /// The requirement written in its one form: the sequence of the specification padded to four
 /// digits, without a prefix `SPEC-`; `R` and `AC` in upper case with their numbers without
 /// leading zeros. None when a part is not a number, or when there are not two or three parts.
@@ -570,8 +584,19 @@ fn is_language_tag(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Shape, accepts, part_prefix, shape};
+    use super::{Shape, accepts, part_prefix, requirement_ref, shape};
     use wayloop_schemas::Format;
+
+    #[test]
+    fn a_requirement_is_named_by_the_sequence_of_its_specification() {
+        let written = requirement_ref("SPEC-0003", "R1");
+        assert_eq!(written, "0003/R1");
+        assert!(accepts(Format::RequirementRef, &written), "{written}");
+        assert!(
+            accepts(Format::CoverageUnit, &format!("{written}/AC1")),
+            "{written}"
+        );
+    }
 
     #[test]
     fn every_identifier_format_checks_its_own_prefix() {

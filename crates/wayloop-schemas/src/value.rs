@@ -656,11 +656,25 @@ impl CoverageUnit {
     /// (ADR 0030).
     #[must_use]
     pub fn accepts(text: &str) -> bool {
-        text.rsplit_once('/')
-            .is_some_and(|(requirement, criterion)| {
-                is_requirement(requirement) && criterion.strip_prefix("AC").is_some_and(is_counter)
-            })
+        split_unit(text).is_some_and(|(requirement, criterion)| {
+            is_requirement(requirement) && criterion.strip_prefix("AC").is_some_and(is_counter)
+        })
     }
+
+    /// The requirement `<spec>/R<k>` of the unit, the text before its criterion, as `0009/R6`
+    /// for `0009/R6/AC3`: split where [`CoverageUnit::accepts`] splits it, so that the coverage
+    /// of a task groups its units by requirement under the same rule. A text without `/`, which
+    /// the schema of its event refuses before it reaches the state, is its own requirement.
+    #[must_use]
+    pub fn requirement(&self) -> &str {
+        let text = self.as_str();
+        split_unit(text).map_or(text, |(requirement, _)| requirement)
+    }
+}
+
+/// A coverage unit split into its requirement and its criterion, at its last `/`.
+fn split_unit(text: &str) -> Option<(&str, &str)> {
+    text.rsplit_once('/')
 }
 
 /// Whether `text` is a requirement of a specification, `<spec>/R<k>`: the sequence of the
@@ -918,12 +932,21 @@ pub fn free_object_schema(description: &str) -> Schema {
 #[cfg(test)]
 mod tests {
     use super::{
-        BriefId, EXTERNAL_ID_MAX_CHARS, ExternalId, IssueNumber, Line, PolicyName, ProjectPath,
-        Text, ToolName,
+        BriefId, CoverageUnit, EXTERNAL_ID_MAX_CHARS, ExternalId, IssueNumber, Line, PolicyName,
+        ProjectPath, RequirementRef, Text, ToolName,
     };
     use core::num::NonZeroU64;
     use schemars::JsonSchema;
     use serde_json::json;
+
+    #[test]
+    fn a_coverage_unit_names_the_requirement_it_belongs_to() {
+        let unit = CoverageUnit::new("0009/R6/AC3");
+        assert!(CoverageUnit::accepts(unit.as_str()));
+        assert_eq!(unit.requirement(), "0009/R6");
+        assert!(RequirementRef::accepts(unit.requirement()));
+        assert_eq!(CoverageUnit::new("0009").requirement(), "0009");
+    }
 
     #[test]
     fn a_positive_integer_is_read_by_value_and_written_as_a_number() {
