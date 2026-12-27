@@ -501,3 +501,159 @@ fn ac85_i43_moves_an_issue_held_with_pull_request_closed_and_keeps_its_hold() {
     assert_eq!(issue.state(), IssueState::Step(IssueStep::Verify));
     assert_eq!(issue.holds.keys().collect::<Vec<_>>(), [&closed]);
 }
+
+/// The ledger of [`at_review`] of the tier `small` while the changed paths at `verified_head`,
+/// the head `a`, are not recorded yet: the state in which `review` waits for them (I3, Q17).
+fn small_waiting_for_paths() -> Ledger {
+    let mut ledger = at_review(RiskTier::Small, &[]);
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    issue.changed_paths = None;
+    issue.pull_request_pass_completed = true;
+    ledger
+}
+
+#[test]
+fn ac1_i48_the_paths_of_a_small_tier_at_the_verified_head_skip_review() {
+    // I48, R11, R25, Q17: at `review` with no dispatch, the changed paths at `verified_head`
+    // give the tier `small`: the paths are recorded, the skip of `review` is recorded by the
+    // engine as `step_completed` (`review`, `completed`, `skipped` `[review]`), and the issue
+    // moves to `pull_request` with `pull_request_pass_completed` cleared.
+    let mut ledger = small_waiting_for_paths();
+    let attempt = ledger.state.issues[&number(ISSUE)].attempt;
+    let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I48]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        ["branch_changes_observed", "step_completed"]
+    );
+    assert_eq!(events[0].actor.kind, ActorKind::Tracker);
+    assert_eq!(events[1].actor.kind, ActorKind::Engine);
+    assert_eq!(
+        payload(&events[1]),
+        json!({"step": "review", "outcome": "completed", "skipped": ["review"]})
+    );
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::PullRequest));
+    assert!(!issue.pull_request_pass_completed);
+    assert_eq!(issue.attempt, attempt);
+    assert_eq!(issue.verified_head, Some(issue.head_index[&commit('a')]));
+    assert_eq!(
+        changed_paths(&ledger),
+        Some(paths_at(&ledger, 'a', &["src/lib.rs"]))
+    );
+}
+
+#[test]
+fn ac1_i48_withdraws_the_question_of_i46_with_review_left() {
+    // I48, R31, G5: the skip of `review` is a move out of `review`, which withdraws the pending
+    // question of I46 with `review_left`; its hold is removed at `pull_request`, the final
+    // state, and `issue_unblocked` is last. The question is asked with the paths at
+    // `verified_head` recorded (its guard `head_not_observed`); a later observation at that
+    // head, of the tier `small`, skips `review`.
+    let mut ledger = at_review(RiskTier::Small, &[]);
+    let opened = no_unit_question_asked(&mut ledger);
+    let gate = json!(opened.hash);
+    let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I48]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        [
+            "branch_changes_observed",
+            "step_completed",
+            "gate_withdrawn",
+            "hold_removed",
+            "issue_unblocked"
+        ]
+    );
+    assert_eq!(payload(&events[2])["reason"], "review_left");
+    assert_eq!(payload(&events[2])["gate"], gate);
+    let removed = payload(&events[3]);
+    assert_eq!(removed["reason"], "question");
+    assert_eq!(removed["gate"], gate);
+    assert_eq!(removed["issue_state"], "pull_request");
+    assert_eq!(payload(&events[4])["resumed_at"], "pull_request");
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.holds, BTreeMap::new());
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::PullRequest));
+}
+
+#[test]
+fn r79_i48_removes_the_hold_of_an_unapproved_status_change() {
+    // I48, R79: the hold of an unapproved status change is removed as in I50, at the final
+    // state `pull_request`.
+    let mut ledger = small_waiting_for_paths();
+    held_for_reconciliation(&mut ledger, ReconciliationCode::StatusChangeUnapproved);
+    let events = accepted(
+        &mut ledger,
+        &changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]),
+    );
+    assert_eq!(
+        kinds(&events),
+        [
+            "branch_changes_observed",
+            "step_completed",
+            "hold_removed",
+            "issue_unblocked"
+        ]
+    );
+    assert_eq!(payload(&events[2])["reason"], "reconciliation_required");
+    assert_eq!(payload(&events[2])["issue_state"], "pull_request");
+    assert_eq!(payload(&events[3])["resumed_at"], "pull_request");
+}
+
+#[test]
+fn ac1_i50_takes_the_paths_at_the_verified_head_while_review_is_dispatched() {
+    // I48 needs no dispatch: while a dispatch of `review` is open, the paths at `verified_head`
+    // are recorded by I50 and the dispatch stays open.
+    let mut ledger = at_review(RiskTier::Small, &[]);
+    let started = super::reports::review_dispatched(&mut ledger);
+    assert_eq!(started.kind.id(), "step_started");
+    let input = changes_at("branch:feat:a:2", 'a', &["src/lib.rs"]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I50]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(kinds(&events), ["branch_changes_observed"]);
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::Review));
+    assert!(issue.stage.dispatch().is_some());
+}
+
+#[test]
+fn i48_under_moved_after_verify_ends_at_verify_by_the_shared_move_of_i39() {
+    // I48, "then the shared move of I39" (section The functions of the core): the pull request
+    // moved after `verify` (`verified_head` `a` in `heads`, the recorded head `b`), so the issue
+    // that I48 moves to `pull_request` is returned to `verify` by the shared step of `apply`,
+    // with no event beyond those of I48; a hold removed names `verify`, the final state (R31).
+    let mut ledger = small_waiting_for_paths();
+    held_for_reconciliation(&mut ledger, ReconciliationCode::StatusChangeUnapproved);
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    let (a, b) = (issue.head_of(&commit('a')), issue.head_of(&commit('b')));
+    issue.pull_request = Some(super::super::super::model::PullRequest {
+        number: wayloop_schemas::value::PullRequestNumber::new(
+            core::num::NonZeroU64::new(31).unwrap(),
+        ),
+        head: b,
+        heads: [a, b].into_iter().collect(),
+        head_pending: false,
+        seen_checks: BTreeMap::new(),
+    });
+    let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I48]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        [
+            "branch_changes_observed",
+            "step_completed",
+            "hold_removed",
+            "issue_unblocked"
+        ]
+    );
+    assert_eq!(payload(&events[2])["issue_state"], "verify");
+    assert_eq!(payload(&events[3])["resumed_at"], "verify");
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::Verify));
+    assert_eq!(issue.verified_head, None);
+    assert_eq!(issue.holds, BTreeMap::new());
+}

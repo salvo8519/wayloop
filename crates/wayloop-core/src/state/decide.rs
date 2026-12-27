@@ -100,6 +100,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I44,
     TransitionId::I46,
     TransitionId::I47,
+    TransitionId::I48,
     TransitionId::I49,
     TransitionId::I50,
     TransitionId::I51,
@@ -1039,10 +1040,13 @@ fn record(
             )?;
         } else if let Record::ChainOneOf(rows) = entry {
             chain_checks(context, rows, at, sink)?;
-        } else if *entry == Record::Chain(TransitionId::I39) && taken.id == TransitionId::I44 {
-            // The shared move of I39 at the close of the dispatch is the step of `apply` that
-            // follows every event of the issue (section The functions of the core): at
-            // `pull_request`, I39 applied at once records nothing beyond the events of I44.
+        } else if *entry == Record::Chain(TransitionId::I39)
+            && (taken.id == TransitionId::I44 || taken.id == TransitionId::I48)
+        {
+            // The shared move of I39 at the close of the dispatch (I44), or when the skip of
+            // `review` reaches `pull_request` (I48), is the step of `apply` that follows every
+            // event of the issue (section The functions of the core): at `pull_request`, I39
+            // applied at once records nothing beyond the events of its row.
         } else if *entry == Record::Chain(TransitionId::I39) && taken.id == TransitionId::I10 {
             // The shared move of I39 never applies after I10, so it records nothing here: it
             // needs `moved_after_verify` after the row, the verified head `h` in `heads` and not
@@ -1050,7 +1054,7 @@ fn record(
             // changes neither `heads` nor the recorded head, and its guard `result_head_mismatch`
             // refuses exactly that `h` (`stale_head(h)`: `h` in `heads`, not the recorded head).
             // The conformance compares this with the model on every explored world. The other
-            // rows that chain I39 (I13, I48) come with their tasks.
+            // row that chains I39 (I13) comes with its task.
         } else {
             return Err(internal(&format!(
                 "The record {entry:?} of the row {} is built by a later task.",
@@ -1341,9 +1345,19 @@ fn unblocked(
     // The state the column To of the row reaches (the source for a target `same`); none for a
     // target that the effects of the row compute (I32, I52, I53) or of another machine, whose
     // final state the rows that build it name, so that the issue is taken where it is.
-    let target = row
+    // A row that chains the shared move of I39 ends where that step of `apply` left the issue
+    // after its events so far: the final state of the input (R31; I48).
+    let moved = row
         .taken
-        .reached(context.source, row.on, &context.view, &context.input_view)
+        .records
+        .contains(&Record::Chain(TransitionId::I39))
+        .then(|| sink.state.issues.get(&context.number).map(Issue::state))
+        .flatten();
+    let target = moved
+        .or_else(|| {
+            row.taken
+                .reached(context.source, row.on, &context.view, &context.input_view)
+        })
         .unwrap_or(context.view.state);
     if *kind == IssueUnblocked::KIND {
         let none_left = now.is_none_or(std::collections::BTreeMap::is_empty);
@@ -1426,8 +1440,9 @@ fn observed(
 }
 
 /// The drafts of an event of an observation that its row records: the observed event, an event
-/// of the kind of its name, and `input_ignored` with the code the row names (`head_stale`, I23);
-/// none for an event of another kind.
+/// of the kind of its name, the `step_completed` of a step that the observation skips (I48), and
+/// `input_ignored` with the code the row names (`head_stale`, I23); none for an event of another
+/// kind.
 fn observation_event(
     context: &Context<'_>,
     row: &Row<'_>,
@@ -1439,6 +1454,20 @@ fn observation_event(
     }
     if kind.id() == context.input.name.id() {
         return Ok(Some(vec![observed(context, at)?]));
+    }
+    // I48 (Q17): the skip of the step the issue is at, `review`, decided by the engine on the
+    // observation: `completed`, the step itself skipped, with no output and no head.
+    if *kind == StepCompleted::KIND
+        && let Some(step) = context.view.step()
+    {
+        let skipped = StepCompleted {
+            step: Step::Issue(step),
+            outcome: StepOutcome::Completed,
+            skipped: vec![step],
+            output: None,
+            head_sha: None,
+        };
+        return Ok(Some(vec![draft(context, &engine_actor(), at, &skipped)]));
     }
     if *kind == wayloop_schemas::event::machine::InputIgnored::KIND {
         let code = super::guards::RuleId::ignored_code(row.taken.id)
