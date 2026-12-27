@@ -249,17 +249,8 @@ fn pull_request_seeds() -> Vec<Seed> {
     let mut waiting = at_review(wayloop_schemas::state::RiskTier::Small, &[]);
     if let Some(issue) = waiting.state.issues.get_mut(&number(ISSUE)) {
         issue.changed_paths = None;
-        let head = issue.head_of(&super::super::decide::tests::pull_request::commit('c'));
-        issue.pull_request = Some(super::super::model::PullRequest {
-            number: wayloop_schemas::value::PullRequestNumber::new(
-                core::num::NonZeroU64::MIN.saturating_add(30),
-            ),
-            head,
-            heads: std::iter::once(head).collect(),
-            head_pending: false,
-            seen_checks: std::collections::BTreeMap::new(),
-        });
     }
+    super::super::decide::tests::pull_request::pull_request_at(&mut waiting, &['c']);
     [
         reviewed,
         waiting,

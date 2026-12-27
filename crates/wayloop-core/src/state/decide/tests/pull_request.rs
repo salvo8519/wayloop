@@ -55,6 +55,13 @@ pub(crate) fn with_pull_request_limited(
         policy.rules.required_checks =
             SortedSet::new(vec![ToolName::new("docs"), ToolName::new("rust")]).unwrap();
     }
+    pull_request_at(&mut ledger, heads);
+    ledger
+}
+
+/// Records the pull request of the tests on the issue with the heads `heads` in order, the last
+/// the recorded head, each met now when the issue has not met it.
+pub(crate) fn pull_request_at(ledger: &mut Ledger, heads: &[char]) {
     let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
     let heads: Vec<Head> = heads.iter().map(|c| issue.head_of(&commit(*c))).collect();
     issue.pull_request = Some(PullRequest {
@@ -66,7 +73,6 @@ pub(crate) fn with_pull_request_limited(
         head_pending: false,
         seen_checks: BTreeMap::new(),
     });
-    ledger
 }
 
 /// The merge gate of the issue of the tests, as the view holds it ((p) of T7a, decided by the
