@@ -22,7 +22,7 @@ use wayloop_schemas::event::kinds::{Canonicalization, HashAlgorithm, LedgerCreat
 use wayloop_schemas::event::machine::{
     GateOverride, LimitsSet, PolicyArea, PolicyRules, PolicySet,
 };
-use wayloop_schemas::event::values::{FormatVersion, SortedSet};
+use wayloop_schemas::event::values::{FormatVersion, SortKey, SortedSet};
 use wayloop_schemas::event::{Actor, ActorKind, Cause, Event, EventPayload, Payload};
 use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::state::{AutonomyProfile, GateKind, RiskTier};
@@ -40,7 +40,7 @@ use crate::ledger::{FORMAT_VERSION, LINE_LIMIT};
 use crate::naming::branch::{EMPTY_SLUG, SLUG_MAX_WORDS, slug};
 use crate::schema::format::accepts;
 use crate::sha256::sha256;
-use crate::{Error, ErrorReport, Pointer, Reason};
+use crate::{Code, Error, ErrorReport, Pointer, Reason};
 use wayloop_schemas::Format;
 
 /// The profiles the engine accepts (R65): only `supervised` until the pull request that completes
@@ -215,6 +215,44 @@ pub(crate) fn set(object: &mut Value, key: &str, value: Value) {
 /// The members of `list`, empty when it is not given: the policy records every list.
 fn listed<T: serde::Serialize>(list: Option<&Vec<T>>) -> Value {
     list.map_or_else(|| json!([]), |items| json!(items))
+}
+
+/// The set of the list `items`, given at `list` in any order, sorted by key: one helper for every
+/// list that the configuration records as a set (R44, R52; #537, decided by the maintainer on
+/// 2026-12-27). Each entry whose key an earlier entry holds gives one error of `code`, the
+/// reason `duplicate`, at its pointer, with the first entry of that key in `pointers`, in the
+/// order given; the set is then empty, since a refused configuration records nothing.
+fn set_of<T: SortKey>(
+    items: Vec<T>,
+    list: &Pointer,
+    code: &Code,
+    message: &str,
+    errors: &mut Vec<Error>,
+) -> SortedSet<T> {
+    SortedSet::sorted(items).unwrap_or_else(|repeats| {
+        errors.extend(repeats.into_iter().map(|r| {
+            Error::new(
+                code.clone(),
+                message,
+                list.join_index(r.index),
+                Reason::Duplicate,
+            )
+            .with_pointers([list.join_index(r.first)])
+        }));
+        SortedSet::default()
+    })
+}
+
+/// The set of the list `member` of the policy, given in any order or not given (empty), and the
+/// errors of its repeated entries, `policy_entry_duplicate` (R52; #537).
+fn policy_list<T: SortKey>(member: &str, items: Vec<T>, errors: &mut Vec<Error>) -> SortedSet<T> {
+    set_of(
+        items,
+        &at(&[POLICY, member]),
+        &codes::POLICY_ENTRY_DUPLICATE,
+        "A list of the policy is a set, and this entry repeats the key of an earlier one.",
+        errors,
+    )
 }
 
 /// The section of the project in the configuration, and its key of the name (SPEC-0002, Names
@@ -691,22 +729,16 @@ fn settings(
     defaults: &mut Vec<DefaultApplied>,
     errors: &mut Vec<Error>,
 ) -> Value {
-    let approvers = configuration.approvers.as_deref().unwrap_or_default();
-    let mut seen: BTreeMap<&TrackerHandle, usize> = BTreeMap::new();
-    for (i, handle) in approvers.iter().enumerate() {
-        if let Some(first) = seen.insert(handle, i) {
-            errors.push(
-                Error::new(
-                    codes::APPROVER_DUPLICATE,
-                    "The approvers hold one handle twice.",
-                    at(&["approvers"]).join_index(i),
-                    Reason::Duplicate,
-                )
-                .with_pointers([at(&["approvers"]).join_index(first)]),
-            );
-        }
-    }
-    if approvers.is_empty() {
+    let given = configuration.approvers.clone().unwrap_or_default();
+    let empty = given.is_empty();
+    let approvers = set_of(
+        given,
+        &at(&["approvers"]),
+        &codes::APPROVER_DUPLICATE,
+        "The approvers hold one handle twice.",
+        errors,
+    );
+    if empty {
         errors.push(Error::new(
             codes::APPROVERS_EMPTY,
             "The configuration names no approver.",
@@ -767,7 +799,7 @@ fn settings(
         }
     }
     json!({
-        "approvers": approvers.iter().collect::<BTreeSet<_>>(),
+        "approvers": approvers,
         "limits": limits,
         (BUDGETS): budgets,
         "ledger_budgets": ledger,
@@ -828,6 +860,25 @@ fn policy(
         default(TYPES, json!(fallback.types));
         fallback.types.clone()
     });
+    // #537: the sets first, each list in the order of R52, one statement each so that the order
+    // of their errors is the order written here; the checks that follow read the lists as given,
+    // so that their pointers name the entries as written.
+    let areas = policy_list("areas", p.areas.clone().unwrap_or_default(), errors);
+    let skips = policy_list("skips", p.skips.clone().unwrap_or_default(), errors);
+    let waived_set = policy_list(WAIVED_GATES, waived.clone(), errors);
+    let kept_set = policy_list(KEPT_GATES, kept.clone(), errors);
+    let sensitive_set = policy_list(SECURITY_SENSITIVE_PATHS, sensitive.clone(), errors);
+    let required = policy_list(
+        "required_checks",
+        p.required_checks.clone().unwrap_or_default(),
+        errors,
+    );
+    let verify = policy_list(
+        VERIFY_CHECKS,
+        p.verify_checks.clone().unwrap_or_default(),
+        errors,
+    );
+    let types_set = policy_list(TYPES, types.clone(), errors);
     errors.extend(policy_errors(
         p, profile, &waived, &kept, &sensitive, enabled,
     ));
@@ -840,13 +891,10 @@ fn policy(
         ));
     }
     json!({
-        "areas": listed(p.areas.as_ref()), "path_tiers": listed(p.path_tiers.as_ref()),
-        "skips": listed(p.skips.as_ref()),
-        (AUTONOMY_PROFILE): profile, (WAIVED_GATES): waived, (KEPT_GATES): kept,
-        (SECURITY_SENSITIVE_PATHS): sensitive,
-        "required_checks": listed(p.required_checks.as_ref()),
-        (VERIFY_CHECKS): listed(p.verify_checks.as_ref()),
-        (TYPES): types,
+        "areas": areas, "path_tiers": listed(p.path_tiers.as_ref()), "skips": skips,
+        (AUTONOMY_PROFILE): profile, (WAIVED_GATES): waived_set, (KEPT_GATES): kept_set,
+        (SECURITY_SENSITIVE_PATHS): sensitive_set, "required_checks": required,
+        (VERIFY_CHECKS): verify, (TYPES): types_set,
     })
 }
 

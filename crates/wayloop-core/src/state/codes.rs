@@ -88,6 +88,9 @@ pub const HEAD_NOT_OBSERVED: Code = Code::new("head_not_observed");
 /// The result of `claim` names a branch or a worktree other than those of the checkout (I5,
 /// R20), recorded by `result_rejected`.
 pub const CHECKOUT_MISMATCH: Code = Code::new("checkout_mismatch");
+/// A list of the policy that holds one entry twice, two entries of one key (R52; #537, decided
+/// by the maintainer on 2026-12-27; the code proposed by the orchestrator on 2026-12-27).
+pub const POLICY_ENTRY_DUPLICATE: Code = Code::new("policy_entry_duplicate");
 /// A policy that skips a step other than `counter_review` (R52).
 pub const POLICY_SKIP_NOT_ALLOWED: Code = Code::new("policy_skip_not_allowed");
 /// A policy whose `types` hold no type (R52, R53; #529, decided by the maintainer on

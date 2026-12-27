@@ -55,8 +55,13 @@ dell'autonomia che il file non dà prende il suo valore predefinito, elencato in
 `meta.defaults_applied` ([Configurazione](configuration.md)). Lo stesso vale per i tipi di
 commit e di branch, `policy.types`: senza di essi, la prima policy registra i tipi della policy
 predefinita (`build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`,
-`test`). Se dati, sono scritti in ordine, ciascuno una volta, e contengono almeno un tipo: una
-lista vuota è rifiutata con `policy_types_empty`.
+`test`). Se dati, contengono almeno un tipo: una lista vuota è rifiutata con
+`policy_types_empty`.
+
+Ogni lista della policy tranne `path_tiers` è un insieme: si scrive in qualsiasi ordine, e la
+policy la registra ordinata. Una voce data due volte, come lo stesso tipo, controllo o percorso
+scritto due volte, o due aree con lo stesso nome, è rifiutata con `policy_entry_duplicate` alla
+voce successiva.
 
 ## Cosa crea
 

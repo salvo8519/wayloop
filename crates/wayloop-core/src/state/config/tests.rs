@@ -575,3 +575,166 @@ fn r19_two_areas_whose_paths_overlap_are_refused_with_area_paths_overlap() {
     });
     assert!(run(&c).is_ok(), "the paths of one area may nest");
 }
+
+/// `valid()` with the members `members` of the policy, given in their JSON form, so that a test
+/// writes each list as a person writes it in the project file.
+fn with_policy_members(members: &Value) -> Configuration {
+    let mut document = json!(valid());
+    let policy = document["policy"].as_object_mut().unwrap();
+    for (key, value) in members.as_object().unwrap() {
+        policy.insert(key.clone(), value.clone());
+    }
+    serde_json::from_value(document).unwrap()
+}
+
+#[test]
+fn r53_every_list_of_the_policy_given_out_of_order_is_recorded_sorted() {
+    // #537, decided by the maintainer on 2026-12-27: the lists of the policy are sets; the
+    // engine sorts them itself, since their order carries no meaning.
+    let c = with_policy_members(&json!({
+        "required_checks": ["rust", "docs"],
+        "verify_checks": ["rust", "docs"],
+        "security_sensitive_paths": ["wayloop.toml", ".github/"],
+        "areas": [
+            {"name": "docs", "paths": ["docs/"], "tier": "small"},
+            {"name": "core", "paths": ["src/"], "tier": "substantial"}
+        ],
+        "skips": [
+            {"tier": "substantial", "steps": ["counter_review"]},
+            {"tier": "small", "steps": ["counter_review"]}
+        ],
+        "waived_gates": [
+            {"kind": "question", "categories": ["needs_validation"]},
+            {"kind": "merge", "tiers": ["small"]}
+        ],
+        "kept_gates": [{"kind": "specification"}, {"kind": "configuration"}],
+        "types": ["fix", "feat"]
+    }));
+    let g = run_with(&c, ALL_PROFILES).unwrap();
+    let policy = payload(&g, 2);
+    assert_eq!(policy["required_checks"], json!(["docs", "rust"]));
+    assert_eq!(policy["verify_checks"], json!(["docs", "rust"]));
+    assert_eq!(
+        policy["security_sensitive_paths"],
+        json!([".github/", "wayloop.toml"])
+    );
+    assert_eq!(
+        policy["areas"],
+        json!([
+            {"name": "core", "paths": ["src/"], "tier": "substantial"},
+            {"name": "docs", "paths": ["docs/"], "tier": "small"}
+        ])
+    );
+    assert_eq!(
+        policy["skips"],
+        json!([
+            {"tier": "small", "steps": ["counter_review"]},
+            {"tier": "substantial", "steps": ["counter_review"]}
+        ])
+    );
+    assert_eq!(
+        policy["waived_gates"],
+        json!([
+            {"kind": "merge", "tiers": ["small"]},
+            {"kind": "question", "categories": ["needs_validation"]}
+        ])
+    );
+    assert_eq!(
+        policy["kept_gates"],
+        json!([{"kind": "configuration"}, {"kind": "specification"}])
+    );
+    assert_eq!(policy["types"], json!(["feat", "fix"]));
+}
+
+#[test]
+fn r52_an_entry_given_twice_in_any_list_of_the_policy_is_refused_with_policy_entry_duplicate() {
+    // #537, decided by the maintainer on 2026-12-27: an entry given twice, two entries of one
+    // key, is refused at the pointer of the later entry, the earlier one in `pointers`, in the
+    // one pass of R52; never `internal_error`.
+    let area = |name: &str, path: &str| json!({"name": name, "paths": [path], "tier": "small"});
+    let skip = |tier: &str| json!({"tier": tier, "steps": ["counter_review"]});
+    let cases = [
+        ("required_checks", json!(["rust", "docs", "rust"])),
+        ("verify_checks", json!(["rust", "docs", "rust"])),
+        (
+            "security_sensitive_paths",
+            json!(["wayloop.toml", ".github/", "wayloop.toml"]),
+        ),
+        (
+            "areas",
+            json!([
+                area("core", "src/"),
+                area("docs", "docs/"),
+                area("core", "lib/")
+            ]),
+        ),
+        (
+            "skips",
+            json!([skip("small"), skip("substantial"), skip("small")]),
+        ),
+        (
+            "waived_gates",
+            json!([
+                {"kind": "merge", "tiers": ["small"]},
+                {"kind": "question", "categories": ["needs_validation"]},
+                {"kind": "merge", "tiers": ["small"]}
+            ]),
+        ),
+        (
+            "kept_gates",
+            json!([
+                {"kind": "specification"},
+                {"kind": "configuration"},
+                {"kind": "specification"}
+            ]),
+        ),
+        ("types", json!(["feat", "fix", "feat"])),
+    ];
+    for (member, list) in cases {
+        let c = with_policy_members(&json!({ member: list }));
+        let errors = report_of(run_with(&c, ALL_PROFILES));
+        assert_eq!(errors.len(), 1, "{member}: {errors:?}");
+        assert_eq!(errors[0]["code"], "policy_entry_duplicate", "{member}");
+        assert_eq!(errors[0]["reason"], "duplicate", "{member}");
+        assert_eq!(
+            errors[0]["pointer"],
+            format!("/policy/{member}/2"),
+            "{member}"
+        );
+        assert_eq!(
+            errors[0]["pointers"],
+            json!([format!("/policy/{member}/0")]),
+            "{member}"
+        );
+    }
+}
+
+#[test]
+fn r52_every_repeated_entry_is_reported_in_one_pass_with_the_other_errors_of_the_policy() {
+    // #537: each later entry of a key gives one error, in the order given, and the checks of
+    // R52 still run in the same pass.
+    let c = with_policy_members(&json!({
+        "types": ["feat", "feat", "fix", "feat"],
+        "skips": [{"tier": "small", "steps": ["review"]}]
+    }));
+    assert_eq!(
+        refused(run(&c)),
+        [
+            (
+                "policy_entry_duplicate".into(),
+                "duplicate".into(),
+                "/policy/types/1".into()
+            ),
+            (
+                "policy_entry_duplicate".into(),
+                "duplicate".into(),
+                "/policy/types/3".into()
+            ),
+            (
+                "policy_skip_not_allowed".into(),
+                "enum".into(),
+                "/policy/skips/0/steps/0".into()
+            ),
+        ]
+    );
+}

@@ -226,7 +226,7 @@ milestones:
           - { issue: 514, title: "Explore the gate machine and two sessions", spec: "0002", status: done }
           - { issue: 516, title: "Explore two issues in one lane and the progress beside a blocked issue", spec: "0002", status: open }
           - { issue: 529, title: "Name the branch of a task from its branch_type", spec: "0002", status: done }
-          - { issue: 537, title: "Refuse a repeated or unsorted list of the policy at wayloop init", spec: "0002", status: open }
+          - { issue: 537, title: "Refuse a repeated or unsorted list of the policy at wayloop init", spec: "0002", status: done }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]

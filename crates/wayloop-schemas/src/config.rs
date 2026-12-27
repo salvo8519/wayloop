@@ -141,10 +141,13 @@ pub struct ChannelSection {
 }
 
 /// The section `policy`: the members of the policy that SPEC-0002 defines, each as a person
-/// writes it, checked by `wayloop init` (SPEC-0002 R52, R53).
+/// writes it, checked by `wayloop init` (SPEC-0002 R52, R53). Each list but `path_tiers` is a
+/// set: it is given in any order and recorded sorted, and an entry given twice is refused with
+/// `policy_entry_duplicate` (#537, decided by the maintainer on 2026-12-27).
 // A deliberate copy of the members of `PolicyRulesChange` without `project_name`: that member is
 // only recorded by the first `policy_set`, never a key of a file (SPEC-0004 Q28), and the
-// recorded lists are sorted sets, while a person writes plain lists that `genesis` checks. The
+// recorded lists are sorted sets, while a person writes plain lists that `genesis` sorts and
+// checks for repeated entries (#537). The
 // test `the_policy_section_has_the_members_of_the_recorded_policy` keeps the members equal.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PolicySection {
@@ -169,10 +172,11 @@ pub struct PolicySection {
     /// The steps skipped for each tier.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skips: Option<Vec<TierSkip>>,
-    /// The types of commits, branches and pull request titles, sorted by code point, each once,
-    /// at most 32 (SPEC-0001, Project policy); `wayloop init` records them in the first
-    /// `policy_set`, or the types of the default policy when they are not given, and refuses an
-    /// empty list with `policy_types_empty` (SPEC-0002 R53; #529).
+    /// The types of commits, branches and pull request titles, each once, at most 32 (SPEC-0001,
+    /// Project policy), in any order; `wayloop init` records them sorted by code point in the
+    /// first `policy_set`, or the types of the default policy when they are not given, and refuses
+    /// an empty list with `policy_types_empty` (SPEC-0002 R53; #529) and a type given twice with
+    /// `policy_entry_duplicate` (SPEC-0002 R52; #537).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = Policy::TYPES_MAX))]
     pub types: Option<Vec<PolicyName>>,
