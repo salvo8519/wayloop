@@ -58,10 +58,13 @@ predefinita (`build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, 
 `test`). Se dati, contengono almeno un tipo: una lista vuota è rifiutata con
 `policy_types_empty`.
 
-Ogni lista della policy tranne `path_tiers` è un insieme: si scrive in qualsiasi ordine, e la
-policy la registra ordinata, come fa con i `tiers` e le `categories` di un override. Una voce
-data due volte, come lo stesso tipo, controllo, percorso o tier scritto due volte, o due aree
-con lo stesso nome, è rifiutata con `policy_entry_duplicate` alla voce successiva.
+Queste liste della policy sono insiemi: `areas` con i `paths` di ogni area, `skips` con gli
+`steps` di ogni salto, `waived_gates` e `kept_gates` con i `tiers` e le `categories` di ogni
+voce, `security_sensitive_paths`, `required_checks`, `verify_checks` e `types`. Si scrivono in
+qualsiasi ordine, e la policy le registra ordinate. Una voce data due volte, come lo stesso
+tipo, controllo, percorso o tier scritto due volte, due aree con lo stesso nome o due voci dello
+stesso tipo, è rifiutata con `policy_entry_duplicate` alla voce successiva. `path_tiers` non è
+un insieme: è registrata come data.
 
 ## Cosa crea
 

@@ -8,8 +8,9 @@
 //!
 //! The defaults and minimums of the limits and budgets are one table of the core, [`LimitKey`],
 //! [`BudgetKey`] and [`LedgerBudgetKey`]; SPEC-0004 T2 imports it and writes none of its own
-//! (plan of SPEC-0004, D7). The policy checks of R52 are one function, [`policy_errors`], which
-//! `genesis` calls and the decision of `run_start_requested` (R45) will call. The constant
+//! (plan of SPEC-0004, D7). The policy checks of R52 and R53, the lists made sets with their
+//! repeated entries included (#537), are one function, [`checked_policy`], which `genesis` calls
+//! and the decision of `run_start_requested` (R45) will call. The constant
 //! [`ENABLED_AUTONOMY_PROFILES`] is passed as a parameter only at the entry point
 //! ([`genesis`]), so that the tests cover both sets without changing it (#372, decided by the
 //! maintainer on 2026-11-29, review of #375, item 8).
@@ -20,7 +21,7 @@ use serde_json::{Map, Value, json};
 use wayloop_schemas::config::{Configuration, GivenOverride, PolicySection};
 use wayloop_schemas::event::kinds::{Canonicalization, HashAlgorithm, LedgerCreated};
 use wayloop_schemas::event::machine::{
-    GateOverride, LimitsSet, PolicyArea, PolicyRules, PolicySet,
+    GateOverride, LimitsSet, PolicyArea, PolicyRules, PolicySet, TierSkip,
 };
 use wayloop_schemas::event::values::{FormatVersion, SortKey, SortedSet};
 use wayloop_schemas::event::{Actor, ActorKind, Cause, Event, EventPayload, Payload};
@@ -28,7 +29,7 @@ use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::state::{AutonomyProfile, GateKind, RiskTier};
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::{
-    ActorId, EngineVersion, LedgerId, PathPrefix, PolicyName, ProjectName, TrackerHandle,
+    ActorId, EngineVersion, LedgerId, PathPrefix, PolicyName, ProjectName, ToolName, TrackerHandle,
 };
 use wayloop_schemas::{DefaultApplied, DefaultReason, IssueStep};
 
@@ -221,15 +222,16 @@ fn listed<T: serde::Serialize>(list: Option<&Vec<T>>) -> Value {
 /// entry of each key: one helper for every list that the configuration records as a set (R44,
 /// R52; #537, decided by the maintainer on 2026-12-27). Each later entry of a key gives one error
 /// of `code`, the reason `duplicate`, at its pointer, with the first entry of that key in
-/// `pointers`, in the order given.
+/// `pointers`, in the order given; the indices of those entries are returned with the set.
 fn set_of<T: SortKey>(
     items: Vec<T>,
     list: &Pointer,
     code: &Code,
     message: &str,
     errors: &mut Vec<Error>,
-) -> SortedSet<T> {
+) -> (SortedSet<T>, Vec<usize>) {
     let (set, repeats) = SortedSet::sorted(items);
+    let repeated = repeats.iter().map(|r| r.index).collect();
     errors.extend(repeats.into_iter().map(|r| {
         Error::new(
             code.clone(),
@@ -239,12 +241,16 @@ fn set_of<T: SortKey>(
         )
         .with_pointers([list.join_index(r.first)])
     }));
-    set
+    (set, repeated)
 }
 
-/// The set of a list of the policy given at `list`, and the errors of its repeated entries,
+/// [`set_of`] for a list of the policy given at `list`: its repeated entries are refused with
 /// `policy_entry_duplicate` (R52; #537).
-fn policy_set<T: SortKey>(items: Vec<T>, list: &Pointer, errors: &mut Vec<Error>) -> SortedSet<T> {
+fn policy_set<T: SortKey>(
+    items: Vec<T>,
+    list: &Pointer,
+    errors: &mut Vec<Error>,
+) -> (SortedSet<T>, Vec<usize>) {
     set_of(
         items,
         list,
@@ -254,30 +260,68 @@ fn policy_set<T: SortKey>(items: Vec<T>, list: &Pointer, errors: &mut Vec<Error>
     )
 }
 
-/// [`policy_set`] of the member `member` of the policy.
-fn policy_list<T: SortKey>(member: &str, items: Vec<T>, errors: &mut Vec<Error>) -> SortedSet<T> {
-    policy_set(items, &at(&[POLICY, member]), errors)
+/// The lists of a policy as `policy_set` records them: sets, sorted by key, each key once, the
+/// lists nested in an entry included (SPEC-0002 R52, R53; #537, decided by the maintainer on
+/// 2026-12-27).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyLists {
+    /// The areas, sorted by name, each with its paths sorted.
+    pub areas: SortedSet<PolicyArea>,
+    /// The skips, sorted by tier, each with its steps sorted.
+    pub skips: SortedSet<TierSkip>,
+    /// The overrides that waive gate classes, by kind, each with its tiers or categories sorted.
+    pub waived_gates: SortedSet<GateOverride>,
+    /// The overrides that keep gate classes, by kind, each with its tiers or categories sorted.
+    pub kept_gates: SortedSet<GateOverride>,
+    /// The prefixes of the security-sensitive paths.
+    pub security_sensitive_paths: SortedSet<PathPrefix>,
+    /// The names of the required checks.
+    pub required_checks: SortedSet<ToolName>,
+    /// The names of the checks of `verify`.
+    pub verify_checks: SortedSet<ToolName>,
+    /// The types of commits, branches and pull request titles.
+    pub types: SortedSet<PolicyName>,
 }
 
-/// The overrides `given` of the member `member`, recorded with their tiers and categories
-/// sorted ([`GateOverride::from`]), and the errors of a tier or a category given twice in one of
-/// them, at its pointer (R52; #537): the nested lists of an override are sets too.
-fn recorded_overrides(
-    member: &str,
-    given: &[GivenOverride],
+/// The set of the list `items` nested in an entry, given at `list`, when it is given, and
+/// whether one of its entries repeats (#537).
+fn nested_set<T: SortKey + Clone>(
+    items: Option<&Vec<T>>,
+    list: &Pointer,
     errors: &mut Vec<Error>,
-) -> Vec<GateOverride> {
-    let list = at(&[POLICY, member]);
+) -> (Option<SortedSet<T>>, bool) {
+    items.map_or((None, false), |items| {
+        let (set, repeated) = policy_set(items.clone(), list, errors);
+        (Some(set), !repeated.is_empty())
+    })
+}
+
+/// The overrides `given` at `list` as the policy records them, each with its tiers and
+/// categories made sets (#537): one for each entry given, at its index, with whether a tier or
+/// a category of that entry repeats.
+fn recorded_overrides(
+    given: &[GivenOverride],
+    list: &Pointer,
+    errors: &mut Vec<Error>,
+) -> Vec<(GateOverride, bool)> {
+    let mut recorded = Vec::with_capacity(given.len());
     for (i, entry) in given.iter().enumerate() {
         let entry_at = list.join_index(i);
-        if let Some(tiers) = &entry.tiers {
-            policy_set(tiers.clone(), &entry_at.join("tiers"), errors);
-        }
-        if let Some(categories) = &entry.categories {
-            policy_set(categories.clone(), &entry_at.join("categories"), errors);
-        }
+        let (tiers, tiers_repeat) =
+            nested_set(entry.tiers.as_ref(), &entry_at.join("tiers"), errors);
+        let (categories, categories_repeat) = nested_set(
+            entry.categories.as_ref(),
+            &entry_at.join("categories"),
+            errors,
+        );
+        let item = GateOverride {
+            kind: entry.kind,
+            tiers,
+            categories,
+        };
+        recorded.push((item, tiers_repeat || categories_repeat));
     }
-    given.iter().map(GateOverride::from).collect()
+    recorded
 }
 
 /// The section of the project in the configuration, and its key of the name (SPEC-0002, Names
@@ -306,6 +350,12 @@ pub(crate) const KEPT_GATES: &str = "kept_gates";
 pub(crate) const SECURITY_SENSITIVE_PATHS: &str = "security_sensitive_paths";
 /// The member of the types of commits, branches and pull request titles (#529).
 pub(crate) const TYPES: &str = "types";
+/// The member of the areas of the policy.
+pub(crate) const AREAS: &str = "areas";
+/// The member of the skips of the policy.
+pub(crate) const SKIPS: &str = "skips";
+/// The member of the required checks of the policy.
+pub(crate) const REQUIRED_CHECKS: &str = "required_checks";
 
 /// The section of the policy, the root of the pointers of its members.
 pub(crate) const POLICY: &str = "policy";
@@ -447,23 +497,29 @@ fn waivable(enabled: &[AutonomyProfile], question: bool) -> Vec<Value> {
     out.into_iter().map(Value::from).collect()
 }
 
-/// The errors of R52 for a policy whose autonomy members are resolved (`profile`, `waived`,
-/// `kept`, `sensitive`) under the enabled profiles `enabled`, each in one pass and in the order
-/// of R52: the skips, then each entry of `waived_gates` with only its first failing check (floor,
-/// R65, conflict with `kept_gates`), the profile, the project file, `verify_checks`, and the order
-/// of the merge tiers over the entries that passed. Pointers are written from `/policy`, to the
-/// overrides as given (#537).
+/// The policy whose autonomy members are resolved (`profile`, `waived`, `kept`, `sensitive`)
+/// and whose `types` are resolved, checked under R52 and R53 with the enabled profiles
+/// `enabled`, in one pass: the lists made sets in the order of R52, each nested list of an entry
+/// just before its list, every repeated entry refused with `policy_entry_duplicate` (#537,
+/// decided by the maintainer on 2026-12-27); then the skips, each entry of `waived_gates` that
+/// repeats nothing with only its first failing check (floor, R65, conflict with `kept_gates`),
+/// the profile, the project file, `verify_checks`, the order of the merge tiers over the entries
+/// that passed, and the types. Pointers are written from `/policy`, to the lists as given. The one
+/// function of these rules, which `genesis` calls and the decision of `run_start_requested`
+/// will call (R45); it returns the lists as the policy records them, and the errors.
 #[must_use]
-pub fn policy_errors(
+pub fn checked_policy(
     policy: &PolicySection,
     profile: AutonomyProfile,
     waived: &[GivenOverride],
     kept: &[GivenOverride],
     sensitive: &[PathPrefix],
+    types: &[PolicyName],
     enabled: &[AutonomyProfile],
-) -> Vec<Error> {
+) -> (PolicyLists, Vec<Error>) {
     let mut errors = Vec::new();
-    let kept: Vec<GateOverride> = kept.iter().map(GateOverride::from).collect();
+    let list = |member: &str| at(&[POLICY, member]);
+    let (lists, overrides) = lists_of(policy, waived, kept, sensitive, types, &mut errors);
     for (i, skip) in policy.skips.iter().flatten().enumerate() {
         for (j, step) in skip.steps.iter().enumerate() {
             if *step != IssueStep::CounterReview {
@@ -471,10 +527,7 @@ pub fn policy_errors(
                     Error::new(
                         codes::POLICY_SKIP_NOT_ALLOWED,
                         format!("A policy may skip only counter_review, not {}.", step.id()),
-                        at(&[POLICY, "skips"])
-                            .join_index(i)
-                            .join("steps")
-                            .join_index(j),
+                        list(SKIPS).join_index(i).join("steps").join_index(j),
                         Reason::Enum,
                     )
                     .with_expected([IssueStep::CounterReview.id()]),
@@ -485,9 +538,14 @@ pub fn policy_errors(
     errors.extend(overlapping_areas(
         policy.areas.as_deref().unwrap_or_default(),
     ));
-    let waived_at = at(&[POLICY, WAIVED_GATES]);
-    let kept_at = at(&[POLICY, KEPT_GATES]);
-    let passed = entry_errors(waived, &kept, enabled, &mut errors);
+    let passed = entry_errors(
+        waived,
+        &overrides.waived,
+        &overrides.skipped,
+        &overrides.kept,
+        enabled,
+        &mut errors,
+    );
     if !enabled.contains(&profile) {
         errors.push(
             Error::new(
@@ -496,7 +554,7 @@ pub fn policy_errors(
                     "This version of the engine does not enable the profile {}.",
                     profile.id()
                 ),
-                at(&[POLICY, AUTONOMY_PROFILE]),
+                list(AUTONOMY_PROFILE),
                 Reason::Enum,
             )
             .with_expected(enabled.iter().map(|p| p.id())),
@@ -507,7 +565,7 @@ pub fn policy_errors(
             Error::new(
                 codes::POLICY_FLOOR_NOT_WAIVABLE,
                 "The security-sensitive paths must hold the project file.",
-                at(&[POLICY, SECURITY_SENSITIVE_PATHS]),
+                list(SECURITY_SENSITIVE_PATHS),
                 Reason::Missing,
             )
             .with_expected([PROJECT_FILE]),
@@ -517,15 +575,115 @@ pub fn policy_errors(
         errors.push(Error::new(
             wayloop_schemas::VERIFY_CHECKS_EMPTY,
             "The policy names no check for verify.",
-            at(&[POLICY, VERIFY_CHECKS]),
+            list(VERIFY_CHECKS),
             Reason::Missing,
         ));
     }
-    let waived: Vec<GateOverride> = waived.iter().map(GateOverride::from).collect();
     errors.extend(unordered(
-        profile, &passed, &kept, &waived, &waived_at, &kept_at,
+        profile,
+        &passed,
+        &overrides.kept,
+        &overrides.waived,
+        &list(WAIVED_GATES),
+        &list(KEPT_GATES),
     ));
-    errors
+    if types.is_empty() {
+        errors.push(Error::new(
+            codes::POLICY_TYPES_EMPTY,
+            "The policy names no type of commits and branches.",
+            list(TYPES),
+            Reason::Missing,
+        ));
+    }
+    (lists, errors)
+}
+
+/// The overrides of a policy entry by entry, at the index given, their lists made sets: what
+/// the checks of the entries of R52 read beside the lists as given (#537).
+struct Overrides {
+    /// The entries of `waived_gates`.
+    waived: Vec<GateOverride>,
+    /// For each entry of `waived_gates`, whether it repeats a kind, a tier or a category.
+    skipped: Vec<bool>,
+    /// The entries of `kept_gates`.
+    kept: Vec<GateOverride>,
+}
+
+/// The lists of the policy made sets, in the order of R52, each nested list of an entry just
+/// before its list, every repeated entry refused with `policy_entry_duplicate` (#537); and the
+/// overrides entry by entry.
+fn lists_of(
+    policy: &PolicySection,
+    waived: &[GivenOverride],
+    kept: &[GivenOverride],
+    sensitive: &[PathPrefix],
+    types: &[PolicyName],
+    errors: &mut Vec<Error>,
+) -> (PolicyLists, Overrides) {
+    let list = |member: &str| at(&[POLICY, member]);
+    let mut areas = Vec::new();
+    for (i, area) in policy.areas.iter().flatten().enumerate() {
+        let paths_at = list(AREAS).join_index(i).join("paths");
+        let (paths, _) = policy_set(area.paths.clone(), &paths_at, errors);
+        areas.push(PolicyArea {
+            paths: paths.into_items(),
+            ..area.clone()
+        });
+    }
+    let (areas, _) = policy_set(areas, &list(AREAS), errors);
+    let mut skips = Vec::new();
+    for (i, skip) in policy.skips.iter().flatten().enumerate() {
+        let steps_at = list(SKIPS).join_index(i).join("steps");
+        let (steps, _) = policy_set(skip.steps.clone(), &steps_at, errors);
+        skips.push(TierSkip {
+            tier: skip.tier,
+            steps: steps.into_items(),
+        });
+    }
+    let (skips, _) = policy_set(skips, &list(SKIPS), errors);
+    let waived_recorded = recorded_overrides(waived, &list(WAIVED_GATES), errors);
+    let mut skipped: Vec<bool> = waived_recorded.iter().map(|(_, r)| *r).collect();
+    let waived_entries: Vec<GateOverride> = waived_recorded.into_iter().map(|(o, _)| o).collect();
+    let (waived_gates, repeated) = policy_set(waived_entries.clone(), &list(WAIVED_GATES), errors);
+    for index in repeated {
+        if let Some(entry) = skipped.get_mut(index) {
+            *entry = true;
+        }
+    }
+    let kept_entries: Vec<GateOverride> = recorded_overrides(kept, &list(KEPT_GATES), errors)
+        .into_iter()
+        .map(|(o, _)| o)
+        .collect();
+    let (kept_gates, _) = policy_set(kept_entries.clone(), &list(KEPT_GATES), errors);
+    let (security_sensitive_paths, _) =
+        policy_set(sensitive.to_vec(), &list(SECURITY_SENSITIVE_PATHS), errors);
+    let (required_checks, _) = policy_set(
+        policy.required_checks.clone().unwrap_or_default(),
+        &list(REQUIRED_CHECKS),
+        errors,
+    );
+    let (verify_checks, _) = policy_set(
+        policy.verify_checks.clone().unwrap_or_default(),
+        &list(VERIFY_CHECKS),
+        errors,
+    );
+    let (types_set, _) = policy_set(types.to_vec(), &list(TYPES), errors);
+    let lists = PolicyLists {
+        areas,
+        skips,
+        waived_gates,
+        kept_gates,
+        security_sensitive_paths,
+        required_checks,
+        verify_checks,
+        types: types_set,
+    };
+    let overrides = Overrides {
+        waived: waived_entries,
+        skipped,
+        kept: kept_entries,
+    };
+    (lists, overrides)
 }
 
 /// R19: the paths of two areas that overlap: for each path inside a path of another area, one
@@ -577,9 +735,14 @@ fn overlapping_areas(areas: &[PolicyArea]) -> Vec<Error> {
 }
 
 /// The checks of R52 on each entry of `waived_gates`, in order, each entry reporting only its
-/// first failing check (floor, R65, conflict with `kept_gates`); the entries that passed.
+/// first failing check (floor, R65, conflict with `kept_gates`); the entries that passed. `given`
+/// names the tokens where the person wrote them, `recorded` holds the same entries with their
+/// lists made sets, and an entry marked in `skipped`, one that repeats a kind, a tier or a
+/// category, has its errors `policy_entry_duplicate` only (#537).
 fn entry_errors(
-    waived: &[GivenOverride],
+    given: &[GivenOverride],
+    recorded: &[GateOverride],
+    skipped: &[bool],
     kept: &[GateOverride],
     enabled: &[AutonomyProfile],
     errors: &mut Vec<Error>,
@@ -587,7 +750,11 @@ fn entry_errors(
     let waived_at = at(&[POLICY, WAIVED_GATES]);
     let kept_at = at(&[POLICY, KEPT_GATES]);
     let mut passed: Vec<GateOverride> = Vec::new();
-    for (i, entry) in waived.iter().enumerate() {
+    let entries = given.iter().zip(recorded).zip(skipped).enumerate();
+    for (i, ((entry, recorded), skip)) in entries {
+        if *skip {
+            continue;
+        }
         let entry_at = waived_at.join_index(i);
         let classes = named_classes(entry, &entry_at);
         let question = entry.kind == GateKind::Question;
@@ -640,7 +807,7 @@ fn entry_errors(
             );
             continue;
         }
-        passed.push(GateOverride::from(entry));
+        passed.push(recorded.clone());
     }
     passed
 }
@@ -759,7 +926,7 @@ fn settings(
 ) -> Value {
     let given = configuration.approvers.clone().unwrap_or_default();
     let empty = given.is_empty();
-    let approvers = set_of(
+    let (approvers, _) = set_of(
         given,
         &at(&["approvers"]),
         &codes::APPROVER_DUPLICATE,
@@ -889,43 +1056,15 @@ fn policy(
         default(TYPES, json!(fallback.types));
         fallback.types.clone()
     });
-    // #537: the sets first, each list in the order of R52, one statement each so that the order
-    // of their errors is the order written here; the checks that follow read the lists as given,
-    // so that their pointers name the entries as written.
-    let areas = policy_list("areas", p.areas.clone().unwrap_or_default(), errors);
-    let skips = policy_list("skips", p.skips.clone().unwrap_or_default(), errors);
-    let waived_recorded = recorded_overrides(WAIVED_GATES, &waived, errors);
-    let waived_set = policy_list(WAIVED_GATES, waived_recorded, errors);
-    let kept_recorded = recorded_overrides(KEPT_GATES, &kept, errors);
-    let kept_set = policy_list(KEPT_GATES, kept_recorded, errors);
-    let sensitive_set = policy_list(SECURITY_SENSITIVE_PATHS, sensitive.clone(), errors);
-    let required = policy_list(
-        "required_checks",
-        p.required_checks.clone().unwrap_or_default(),
-        errors,
-    );
-    let verify = policy_list(
-        VERIFY_CHECKS,
-        p.verify_checks.clone().unwrap_or_default(),
-        errors,
-    );
-    let types_set = policy_list(TYPES, types.clone(), errors);
-    errors.extend(policy_errors(
-        p, profile, &waived, &kept, &sensitive, enabled,
-    ));
-    if types.is_empty() {
-        errors.push(Error::new(
-            codes::POLICY_TYPES_EMPTY,
-            "The policy names no type of commits and branches.",
-            at(&[POLICY, TYPES]),
-            Reason::Missing,
-        ));
-    }
+    let (lists, found) = checked_policy(p, profile, &waived, &kept, &sensitive, &types, enabled);
+    errors.extend(found);
     json!({
-        "areas": areas, "path_tiers": listed(p.path_tiers.as_ref()), "skips": skips,
-        (AUTONOMY_PROFILE): profile, (WAIVED_GATES): waived_set, (KEPT_GATES): kept_set,
-        (SECURITY_SENSITIVE_PATHS): sensitive_set, "required_checks": required,
-        (VERIFY_CHECKS): verify, (TYPES): types_set,
+        (AREAS): lists.areas, "path_tiers": listed(p.path_tiers.as_ref()), (SKIPS): lists.skips,
+        (AUTONOMY_PROFILE): profile, (WAIVED_GATES): lists.waived_gates,
+        (KEPT_GATES): lists.kept_gates,
+        (SECURITY_SENSITIVE_PATHS): lists.security_sensitive_paths,
+        (REQUIRED_CHECKS): lists.required_checks, (VERIFY_CHECKS): lists.verify_checks,
+        (TYPES): lists.types,
     })
 }
 

@@ -11,13 +11,13 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::refuse;
-use crate::Reason;
 use crate::hash::Sha256;
 use crate::state::{QuestionCategory, RiskTier};
 use crate::value::{
-    CommonDirPath, CoverageUnit, ExternalId, IssueNumber, PathPrefix, PolicyName, ProjectPath,
-    ToolName, TrackerHandle,
+    CommonDirPath, CoverageUnit, ExternalId, IssueNumber, PathPattern, PathPrefix, PolicyName,
+    ProjectPath, ToolName, TrackerHandle,
 };
+use crate::{IssueStep, Reason};
 
 crate::positive_integer! {
     /// The number of an attempt of an issue, from 1, or a number of attempts (SPEC-0002,
@@ -187,7 +187,8 @@ keyed_by_text!(
     PathPrefix,
     CoverageUnit,
     ExternalId,
-    PolicyName
+    PolicyName,
+    PathPattern
 );
 
 /// [`SortKey`] for the enums of the contracts, whose key is their spelling.
@@ -203,7 +204,7 @@ macro_rules! keyed_by_id {
     };
 }
 
-keyed_by_id!(RiskTier, QuestionCategory);
+keyed_by_id!(RiskTier, QuestionCategory, IssueStep);
 
 /// Issue numbers are ordered by their number, `#9` before `#10` (SPEC-0003, Payloads,
 /// `closing_issues` of `pull_request_opened`).
@@ -295,6 +296,12 @@ impl<T: SortKey> SortedSet<T> {
         }
         repeats.sort_unstable_by_key(|r| r.index);
         (Self(kept), repeats)
+    }
+
+    /// The elements, in order, taken out of the set.
+    #[must_use]
+    pub fn into_items(self) -> Vec<T> {
+        self.0
     }
 
     /// The elements, in order.

@@ -52,10 +52,13 @@ without them, the first policy records the types of the default policy (`build`,
 `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `test`). Given, they hold at least one
 type: an empty list is refused with `policy_types_empty`.
 
-Every list of the policy except `path_tiers` is a set: write it in any order, and the policy
-records it sorted, as it does the `tiers` and `categories` of an override. An entry given twice,
-such as one type, one check, one path or one tier written twice, or two areas with one name, is
-refused with `policy_entry_duplicate` at the later entry.
+These lists of the policy are sets: `areas` with the `paths` of each area, `skips` with the
+`steps` of each skip, `waived_gates` and `kept_gates` with the `tiers` and `categories` of each
+entry, `security_sensitive_paths`, `required_checks`, `verify_checks` and `types`. Write them
+in any order, and the policy records them sorted. An entry given twice, such as one type, one
+check, one path or one tier written twice, two areas with one name or two entries of one kind,
+is refused with `policy_entry_duplicate` at the later entry. `path_tiers` is not a set: it is
+recorded as given.
 
 ## What it creates
 

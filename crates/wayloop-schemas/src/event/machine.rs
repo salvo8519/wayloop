@@ -238,8 +238,9 @@ pub struct GateOverride {
     pub categories: Option<SortedSet<QuestionCategory>>,
 }
 
-/// The rules of an override: the tiers of a merge gate, the categories of a question.
-fn override_rules(schema: &mut Schema) {
+/// The rules of an override: the tiers of a merge gate, the categories of a question; shared
+/// with the override of the section `policy` (#537).
+pub(crate) fn override_rules(schema: &mut Schema) {
     rules::require_if_equals(schema, "kind", GateKind::Merge.id(), &["tiers"]);
     rules::require_if_equals(schema, "kind", GateKind::Question.id(), &["categories"]);
 }

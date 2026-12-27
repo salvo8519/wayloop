@@ -815,3 +815,113 @@ fn r52_a_tier_or_a_category_given_twice_in_an_override_is_refused_with_policy_en
         "{errors:?}"
     );
 }
+
+#[test]
+fn r52_the_checks_of_an_override_point_to_its_entries_as_written() {
+    // Review of #543, S5: the lists are sorted for the record, but every pointer of R52 names
+    // the entry and the token where the person wrote them.
+    let c = with_policy_members(&json!({
+        "waived_gates": [{"kind": "merge", "tiers": ["small"]}, {"kind": "configuration"}]
+    }));
+    assert_eq!(
+        refused(run(&c)),
+        [(
+            "policy_floor_not_waivable".into(),
+            "enum".into(),
+            "/policy/waived_gates/1/kind".into()
+        )]
+    );
+    let c = with_policy_members(&json!({
+        "waived_gates": [
+            {"kind": "question", "categories": ["security_sensitive_action", "decision"]}
+        ]
+    }));
+    let pointers: Vec<String> = refused(run_with(&c, ALL_PROFILES))
+        .into_iter()
+        .map(|e| e.2)
+        .collect();
+    assert_eq!(pointers, ["/policy/waived_gates/0/categories/0"]);
+}
+
+#[test]
+fn r52_the_paths_of_an_area_and_the_steps_of_a_skip_are_sets() {
+    // #537, decided by the maintainer on 2026-12-27 (review of #543, S6): `areas[].paths` and
+    // `skips[].steps` are sorted by the engine, and a repeated entry is refused at its pointer.
+    let c = with_policy_members(&json!({
+        "areas": [{"name": "core", "paths": ["tests/", "src/"], "tier": "small"}]
+    }));
+    let g = run(&c).unwrap();
+    assert_eq!(
+        payload(&g, 2)["areas"],
+        json!([{"name": "core", "paths": ["src/", "tests/"], "tier": "small"}])
+    );
+    let c = with_policy_members(&json!({
+        "areas": [{"name": "core", "paths": ["src/", "docs/", "src/"], "tier": "small"}],
+        "skips": [{"tier": "small", "steps": ["counter_review", "counter_review"]}]
+    }));
+    let errors = report_of(run(&c));
+    let found: Vec<(Value, Value, Value)> = errors
+        .iter()
+        .map(|e| {
+            (
+                e["code"].clone(),
+                e["pointer"].clone(),
+                e["pointers"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                json!("policy_entry_duplicate"),
+                json!("/policy/areas/0/paths/2"),
+                json!(["/policy/areas/0/paths/0"])
+            ),
+            (
+                json!("policy_entry_duplicate"),
+                json!("/policy/skips/0/steps/1"),
+                json!(["/policy/skips/0/steps/0"])
+            ),
+        ]
+    );
+}
+
+#[test]
+fn r52_an_override_with_a_repeat_gets_only_its_duplicate_errors() {
+    // Review of #543, N8: one error per entry of `waived_gates`; an entry that repeats a kind, or
+    // holds a repeated tier or category, gets only `policy_entry_duplicate`, and the checks
+    // that follow read the other entries (proposed by the orchestrator on 2026-12-27).
+    let c = with_policy_members(&json!({
+        "waived_gates": [{"kind": "configuration"}, {"kind": "configuration"}]
+    }));
+    assert_eq!(
+        refused(run(&c)),
+        [
+            (
+                "policy_entry_duplicate".into(),
+                "duplicate".into(),
+                "/policy/waived_gates/1".into()
+            ),
+            (
+                "policy_floor_not_waivable".into(),
+                "enum".into(),
+                "/policy/waived_gates/0/kind".into()
+            ),
+        ]
+    );
+    let c = with_policy_members(&json!({
+        "waived_gates": [{
+            "kind": "question",
+            "categories": ["security_sensitive_action", "security_sensitive_action"]
+        }]
+    }));
+    assert_eq!(
+        refused(run(&c)),
+        [(
+            "policy_entry_duplicate".into(),
+            "duplicate".into(),
+            "/policy/waived_gates/0/categories/1".into()
+        )]
+    );
+}
