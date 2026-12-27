@@ -123,6 +123,7 @@ code objection_unruled | recorded
 code option_unknown | recorded
 code plan_changed | recorded
 code plan_not_approved | readiness
+code policy_entry_duplicate | refusal
 code policy_floor_not_waivable | refusal
 code policy_merge_gates_unordered | refusal
 code policy_override_conflict | refusal

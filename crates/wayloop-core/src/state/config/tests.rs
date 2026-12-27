@@ -9,7 +9,8 @@ use wayloop_schemas::state::{AutonomyProfile, GateKind, QuestionCategory, RiskTi
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::{LedgerId, PathPrefix, PolicyName, ToolName, TrackerHandle};
 
-use super::super::profiles::tests::{kind, merge, question};
+use super::super::profiles::tests as recorded;
+use wayloop_schemas::config::GivenOverride;
 use wayloop_schemas::config::{Configuration, PolicySection};
 
 use super::{
@@ -25,6 +26,21 @@ const ALL_PROFILES: &[AutonomyProfile] = &[
     AutonomyProfile::Critical,
     AutonomyProfile::Delegated,
 ];
+
+/// The override of `merge` with `tiers`, as a person writes it in the section policy (#537).
+fn merge(tiers: &[RiskTier]) -> GivenOverride {
+    GivenOverride::from(&recorded::merge(tiers))
+}
+
+/// The override of `question` with `categories`, as a person writes it.
+fn question(categories: &[QuestionCategory]) -> GivenOverride {
+    GivenOverride::from(&recorded::question(categories))
+}
+
+/// The override of `kind` alone, as a person writes it.
+fn kind(kind: GateKind) -> GivenOverride {
+    GivenOverride::from(&recorded::kind(kind))
+}
 
 fn handle(text: &str) -> TrackerHandle {
     serde_json::from_value(json!(text)).unwrap()
@@ -98,6 +114,20 @@ fn refused(result: Result<Genesis, Box<ErrorReport>>) -> Vec<(String, String, St
                 e["code"].as_str().unwrap().to_owned(),
                 e["reason"].as_str().unwrap().to_owned(),
                 e["pointer"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The code, the pointer and the pointers of each error of a refusal.
+fn located(errors: &[Value]) -> Vec<(Value, Value, Value)> {
+    errors
+        .iter()
+        .map(|e| {
+            (
+                e["code"].clone(),
+                e["pointer"].clone(),
+                e["pointers"].clone(),
             )
         })
         .collect()
@@ -574,4 +604,320 @@ fn r19_two_areas_whose_paths_overlap_are_refused_with_area_paths_overlap() {
         ]);
     });
     assert!(run(&c).is_ok(), "the paths of one area may nest");
+}
+
+/// `valid()` with the members `members` of the policy, given in their JSON form, so that a test
+/// writes each list as a person writes it in the project file.
+fn with_policy_members(members: &Value) -> Configuration {
+    let mut document = json!(valid());
+    let policy = document["policy"].as_object_mut().unwrap();
+    for (key, value) in members.as_object().unwrap() {
+        policy.insert(key.clone(), value.clone());
+    }
+    serde_json::from_value(document).unwrap()
+}
+
+#[test]
+fn r53_every_list_of_the_policy_given_out_of_order_is_recorded_sorted() {
+    // #537, decided by the maintainer on 2026-12-27: the lists of the policy are sets; the
+    // engine sorts them itself, since their order carries no meaning.
+    let c = with_policy_members(&json!({
+        "required_checks": ["rust", "docs"],
+        "verify_checks": ["rust", "docs"],
+        "security_sensitive_paths": ["wayloop.toml", ".github/"],
+        "areas": [
+            {"name": "docs", "paths": ["docs/"], "tier": "small"},
+            {"name": "core", "paths": ["src/"], "tier": "substantial"}
+        ],
+        "skips": [
+            {"tier": "substantial", "steps": ["counter_review"]},
+            {"tier": "small", "steps": ["counter_review"]}
+        ],
+        "waived_gates": [
+            {"kind": "question", "categories": ["needs_validation"]},
+            {"kind": "merge", "tiers": ["small"]}
+        ],
+        "kept_gates": [{"kind": "specification"}, {"kind": "configuration"}],
+        "types": ["fix", "feat"]
+    }));
+    let g = run_with(&c, ALL_PROFILES).unwrap();
+    let policy = payload(&g, 2);
+    assert_eq!(policy["required_checks"], json!(["docs", "rust"]));
+    assert_eq!(policy["verify_checks"], json!(["docs", "rust"]));
+    assert_eq!(
+        policy["security_sensitive_paths"],
+        json!([".github/", "wayloop.toml"])
+    );
+    assert_eq!(
+        policy["areas"],
+        json!([
+            {"name": "core", "paths": ["src/"], "tier": "substantial"},
+            {"name": "docs", "paths": ["docs/"], "tier": "small"}
+        ])
+    );
+    assert_eq!(
+        policy["skips"],
+        json!([
+            {"tier": "small", "steps": ["counter_review"]},
+            {"tier": "substantial", "steps": ["counter_review"]}
+        ])
+    );
+    assert_eq!(
+        policy["waived_gates"],
+        json!([
+            {"kind": "merge", "tiers": ["small"]},
+            {"kind": "question", "categories": ["needs_validation"]}
+        ])
+    );
+    assert_eq!(
+        policy["kept_gates"],
+        json!([{"kind": "configuration"}, {"kind": "specification"}])
+    );
+    assert_eq!(policy["types"], json!(["feat", "fix"]));
+}
+
+#[test]
+fn r52_an_entry_given_twice_in_any_list_of_the_policy_is_refused_with_policy_entry_duplicate() {
+    // #537, decided by the maintainer on 2026-12-27: an entry given twice, two entries of one
+    // key, is refused at the pointer of the later entry, the earlier one in `pointers`, in the
+    // one pass of R52; never `internal_error`.
+    let area = |name: &str, path: &str| json!({"name": name, "paths": [path], "tier": "small"});
+    let skip = |tier: &str| json!({"tier": tier, "steps": ["counter_review"]});
+    let cases = [
+        ("required_checks", json!(["rust", "docs", "rust"])),
+        ("verify_checks", json!(["rust", "docs", "rust"])),
+        (
+            "security_sensitive_paths",
+            json!(["wayloop.toml", ".github/", "wayloop.toml"]),
+        ),
+        (
+            "areas",
+            json!([
+                area("core", "src/"),
+                area("docs", "docs/"),
+                area("core", "lib/")
+            ]),
+        ),
+        (
+            "skips",
+            json!([skip("small"), skip("substantial"), skip("small")]),
+        ),
+        (
+            "waived_gates",
+            json!([
+                {"kind": "merge", "tiers": ["small"]},
+                {"kind": "question", "categories": ["needs_validation"]},
+                {"kind": "merge", "tiers": ["small"]}
+            ]),
+        ),
+        (
+            "kept_gates",
+            json!([
+                {"kind": "specification"},
+                {"kind": "configuration"},
+                {"kind": "specification"}
+            ]),
+        ),
+        ("types", json!(["feat", "fix", "feat"])),
+    ];
+    for (member, list) in cases {
+        let c = with_policy_members(&json!({ member: list }));
+        let errors = report_of(run_with(&c, ALL_PROFILES));
+        assert_eq!(errors.len(), 1, "{member}: {errors:?}");
+        assert_eq!(errors[0]["code"], "policy_entry_duplicate", "{member}");
+        assert_eq!(errors[0]["reason"], "duplicate", "{member}");
+        assert_eq!(
+            errors[0]["pointer"],
+            format!("/policy/{member}/2"),
+            "{member}"
+        );
+        assert_eq!(
+            errors[0]["pointers"],
+            json!([format!("/policy/{member}/0")]),
+            "{member}"
+        );
+    }
+}
+
+#[test]
+fn r52_every_repeated_entry_is_reported_in_one_pass_with_the_other_errors_of_the_policy() {
+    // #537: each later entry of a key gives one error, in the order given, and the checks of
+    // R52 still run in the same pass.
+    let c = with_policy_members(&json!({
+        "types": ["feat", "feat", "fix", "feat"],
+        "skips": [{"tier": "small", "steps": ["review"]}]
+    }));
+    assert_eq!(
+        refused(run(&c)),
+        [
+            (
+                "policy_entry_duplicate".into(),
+                "duplicate".into(),
+                "/policy/types/1".into()
+            ),
+            (
+                "policy_entry_duplicate".into(),
+                "duplicate".into(),
+                "/policy/types/3".into()
+            ),
+            (
+                "policy_skip_not_allowed".into(),
+                "enum".into(),
+                "/policy/skips/0/steps/0".into()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn r53_the_tiers_and_categories_of_an_override_given_out_of_order_are_recorded_sorted() {
+    // #537, decided by the maintainer on 2026-12-27: the nested lists of an override are sets
+    // too, sorted by the engine.
+    let c = with_policy_members(&json!({
+        "kept_gates": [
+            {"kind": "question", "categories": ["security_sensitive_action", "decision"]},
+            {"kind": "merge", "tiers": ["substantial", "contract"]}
+        ]
+    }));
+    let g = run(&c).unwrap();
+    assert_eq!(
+        payload(&g, 2)["kept_gates"],
+        json!([
+            {"kind": "merge", "tiers": ["contract", "substantial"]},
+            {"kind": "question", "categories": ["decision", "security_sensitive_action"]}
+        ])
+    );
+}
+
+#[test]
+fn r52_a_tier_or_a_category_given_twice_in_an_override_is_refused_with_policy_entry_duplicate() {
+    // #537: a repeated tier or category is refused at its pointer, the first in `pointers`.
+    let c = with_policy_members(&json!({
+        "kept_gates": [
+            {"kind": "merge", "tiers": ["contract", "substantial", "contract"]},
+            {"kind": "question", "categories": ["decision", "decision"]}
+        ]
+    }));
+    let errors = report_of(run(&c));
+    let found = located(&errors);
+    assert_eq!(
+        found,
+        [
+            (
+                json!("policy_entry_duplicate"),
+                json!("/policy/kept_gates/0/tiers/2"),
+                json!(["/policy/kept_gates/0/tiers/0"])
+            ),
+            (
+                json!("policy_entry_duplicate"),
+                json!("/policy/kept_gates/1/categories/1"),
+                json!(["/policy/kept_gates/1/categories/0"])
+            ),
+        ]
+    );
+    assert!(
+        errors.iter().all(|e| e["reason"] == "duplicate"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn r52_the_checks_of_an_override_point_to_its_entries_as_written() {
+    // Review of #543, S5: the lists are sorted for the record, but every pointer of R52 names
+    // the entry and the token where the person wrote them.
+    let c = with_policy_members(&json!({
+        "waived_gates": [{"kind": "merge", "tiers": ["small"]}, {"kind": "configuration"}]
+    }));
+    assert_eq!(
+        refused(run(&c)),
+        [(
+            "policy_floor_not_waivable".into(),
+            "enum".into(),
+            "/policy/waived_gates/1/kind".into()
+        )]
+    );
+    let c = with_policy_members(&json!({
+        "waived_gates": [
+            {"kind": "question", "categories": ["security_sensitive_action", "decision"]}
+        ]
+    }));
+    let pointers: Vec<String> = refused(run_with(&c, ALL_PROFILES))
+        .into_iter()
+        .map(|e| e.2)
+        .collect();
+    assert_eq!(pointers, ["/policy/waived_gates/0/categories/0"]);
+}
+
+#[test]
+fn r52_the_paths_of_an_area_and_the_steps_of_a_skip_are_sets() {
+    // #537, decided by the maintainer on 2026-12-27 (review of #543, S6): `areas[].paths` and
+    // `skips[].steps` are sorted by the engine, and a repeated entry is refused at its pointer.
+    let c = with_policy_members(&json!({
+        "areas": [{"name": "core", "paths": ["tests/", "src/"], "tier": "small"}]
+    }));
+    let g = run(&c).unwrap();
+    assert_eq!(
+        payload(&g, 2)["areas"],
+        json!([{"name": "core", "paths": ["src/", "tests/"], "tier": "small"}])
+    );
+    let c = with_policy_members(&json!({
+        "areas": [{"name": "core", "paths": ["src/", "docs/", "src/"], "tier": "small"}],
+        "skips": [{"tier": "small", "steps": ["counter_review", "counter_review"]}]
+    }));
+    let errors = report_of(run(&c));
+    let found = located(&errors);
+    assert_eq!(
+        found,
+        [
+            (
+                json!("policy_entry_duplicate"),
+                json!("/policy/areas/0/paths/2"),
+                json!(["/policy/areas/0/paths/0"])
+            ),
+            (
+                json!("policy_entry_duplicate"),
+                json!("/policy/skips/0/steps/1"),
+                json!(["/policy/skips/0/steps/0"])
+            ),
+        ]
+    );
+}
+
+#[test]
+fn r52_an_override_with_a_repeat_gets_only_its_duplicate_errors() {
+    // Review of #543, N8: one error per entry of `waived_gates`; an entry that repeats a kind, or
+    // holds a repeated tier or category, gets only `policy_entry_duplicate`, and the checks
+    // that follow read the other entries (proposed by the orchestrator on 2026-12-27).
+    let c = with_policy_members(&json!({
+        "waived_gates": [{"kind": "configuration"}, {"kind": "configuration"}]
+    }));
+    assert_eq!(
+        refused(run(&c)),
+        [
+            (
+                "policy_entry_duplicate".into(),
+                "duplicate".into(),
+                "/policy/waived_gates/1".into()
+            ),
+            (
+                "policy_floor_not_waivable".into(),
+                "enum".into(),
+                "/policy/waived_gates/0/kind".into()
+            ),
+        ]
+    );
+    let c = with_policy_members(&json!({
+        "waived_gates": [{
+            "kind": "question",
+            "categories": ["security_sensitive_action", "security_sensitive_action"]
+        }]
+    }));
+    assert_eq!(
+        refused(run(&c)),
+        [(
+            "policy_entry_duplicate".into(),
+            "duplicate".into(),
+            "/policy/waived_gates/0/categories/1".into()
+        )]
+    );
 }

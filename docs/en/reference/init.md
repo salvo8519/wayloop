@@ -49,8 +49,16 @@ refused and nothing is written. Every limit, budget of the ledger and member of 
 that the file does not give takes its default, listed in `meta.defaults_applied`
 ([Configuration](configuration.md)). So do the types of commits and branches, `policy.types`:
 without them, the first policy records the types of the default policy (`build`, `chore`, `ci`,
-`docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `test`). Given, they are written sorted,
-each once, and hold at least one type: an empty list is refused with `policy_types_empty`.
+`docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `test`). Given, they hold at least one
+type: an empty list is refused with `policy_types_empty`.
+
+These lists of the policy are sets: `areas` with the `paths` of each area, `skips` with the
+`steps` of each skip, `waived_gates` and `kept_gates` with the `tiers` and `categories` of each
+entry, `security_sensitive_paths`, `required_checks`, `verify_checks` and `types`. Write them
+in any order, and the policy records them sorted. An entry given twice, such as one type, one
+check, one path or one tier written twice, two areas with one name or two entries of one kind,
+is refused with `policy_entry_duplicate` at the later entry. `path_tiers` is not a set: it is
+recorded as given.
 
 ## What it creates
 

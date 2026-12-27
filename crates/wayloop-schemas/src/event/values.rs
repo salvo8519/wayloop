@@ -11,13 +11,13 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::refuse;
-use crate::Reason;
 use crate::hash::Sha256;
 use crate::state::{QuestionCategory, RiskTier};
 use crate::value::{
-    CommonDirPath, CoverageUnit, ExternalId, IssueNumber, PathPrefix, PolicyName, ProjectPath,
-    ToolName, TrackerHandle,
+    CommonDirPath, CoverageUnit, ExternalId, IssueNumber, PathPattern, PathPrefix, PolicyName,
+    ProjectPath, ToolName, TrackerHandle,
 };
+use crate::{IssueStep, Reason};
 
 crate::positive_integer! {
     /// The number of an attempt of an issue, from 1, or a number of attempts (SPEC-0002,
@@ -187,7 +187,8 @@ keyed_by_text!(
     PathPrefix,
     CoverageUnit,
     ExternalId,
-    PolicyName
+    PolicyName,
+    PathPattern
 );
 
 /// [`SortKey`] for the enums of the contracts, whose key is their spelling.
@@ -203,7 +204,7 @@ macro_rules! keyed_by_id {
     };
 }
 
-keyed_by_id!(RiskTier, QuestionCategory);
+keyed_by_id!(RiskTier, QuestionCategory, IssueStep);
 
 /// Issue numbers are ordered by their number, `#9` before `#10` (SPEC-0003, Payloads,
 /// `closing_issues` of `pull_request_opened`).
@@ -220,6 +221,15 @@ const REPEATED: &str = "a list sorted by its key holds each key once";
 
 /// Why a list out of order is not read as a [`SortedSet`].
 const NOT_SORTED: &str = "a list must be sorted by its key";
+
+/// An entry of a list given to [`SortedSet::sorted`] whose key an earlier entry holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Repeat {
+    /// The index of the entry, in the list as given.
+    pub index: usize,
+    /// The index of the first entry of the same key, in the list as given.
+    pub first: usize,
+}
 
 /// A list sorted by the key of its elements, without two elements of one key, as the
 /// specifications require of approvers, check names, coverage units, paths, path prefixes,
@@ -259,6 +269,39 @@ impl<T: SortKey> SortedSet<T> {
         } else {
             Err(Reason::Syntax)
         }
+    }
+
+    /// The set of the list `items` given in any order, sorted by key, the order of a set
+    /// carrying no meaning (#537, decided by the maintainer on 2026-12-27), with the first entry
+    /// of each key; and every later entry of a key, a [`Repeat`], in the order given, which the
+    /// caller refuses. One stable sort, then one scan: the work is that of the sort.
+    #[must_use]
+    pub fn sorted(items: Vec<T>) -> (Self, Vec<Repeat>) {
+        let mut indexed: Vec<(usize, T)> = items.into_iter().enumerate().collect();
+        // Stable: the entries of one key keep the order given, so the first is the earliest.
+        indexed.sort_by(|(_, a), (_, b)| a.sort_key().cmp(&b.sort_key()));
+        let mut repeats = Vec::new();
+        let mut kept: Vec<T> = Vec::with_capacity(indexed.len());
+        let mut first = 0;
+        for (index, item) in indexed {
+            match kept.last() {
+                Some(earlier) if earlier.sort_key() == item.sort_key() => {
+                    repeats.push(Repeat { index, first });
+                }
+                _ => {
+                    first = index;
+                    kept.push(item);
+                }
+            }
+        }
+        repeats.sort_unstable_by_key(|r| r.index);
+        (Self(kept), repeats)
+    }
+
+    /// The elements, in order, taken out of the set.
+    #[must_use]
+    pub fn into_items(self) -> Vec<T> {
+        self.0
     }
 
     /// The elements, in order.

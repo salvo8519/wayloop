@@ -83,10 +83,10 @@
           }
         }
       ],
-      "description": "An override of the autonomy profile of the policy, for the gate classes of one kind: an entry of `waived_gates`, which removes them from the person gates, or of `kept_gates`, which adds them (SPEC-0002 R17, R52, R60; ADR 0032 D1). A gate class is a gate kind, refined by tier for `merge` and by category for `question`. The policy is flat, so that the profile and its overrides sit at its root within the four levels of objects of ADR 0009 C4 (#356 and #372, decided by the maintainer on 2026-11-28). While the constant `ENABLED_AUTONOMY_PROFILES` of `wayloop-core` enables only `supervised` (R65), the only entry of `waived_gates` accepted is `merge` of the tier `small`; the engine refuses any other with `policy_waiver_not_allowed`, and an entry that names a gate class of the floor (R61) with `policy_floor_not_waivable` (R52).",
+      "description": "An override of the autonomy profile for the gate classes of one kind, as a person writes it: an entry of `waived_gates`, which removes them from the person gates, or of `kept_gates`, which adds them (SPEC-0002 R17, R52, R60; ADR 0032 D1). Its `tiers` and `categories` come in any order; `wayloop init` records them sorted and refuses a repeated entry with `policy_entry_duplicate` (SPEC-0002 R52; #537, decided by the maintainer on 2026-12-27).",
       "properties": {
         "categories": {
-          "description": "The categories of the questions the entry names, sorted by code point, each once; required when `kind` is `question`, absent otherwise.",
+          "description": "The categories of the questions the entry names, in any order, each once; required when `kind` is `question`, absent otherwise.",
           "items": {
             "$ref": "#/$defs/QuestionCategory"
           },
@@ -97,7 +97,7 @@
           "description": "The gate kind of the gate classes the entry names; refined by `tiers` for `merge` and by `categories` for `question`."
         },
         "tiers": {
-          "description": "The risk tiers of the merge gates the entry names, sorted by code point, each once; required when `kind` is `merge`, absent otherwise.",
+          "description": "The risk tiers of the merge gates the entry names, in any order, each once; required when `kind` is `merge`, absent otherwise.",
           "items": {
             "$ref": "#/$defs/RiskTier"
           },
@@ -177,7 +177,7 @@
     },
     "PolicySection": {
       "additionalProperties": false,
-      "description": "The section `policy`: the members of the policy that SPEC-0002 defines, each as a person writes it, checked by `wayloop init` (SPEC-0002 R52, R53).",
+      "description": "The section `policy`: the members of the policy that SPEC-0002 defines, each as a person writes it, checked by `wayloop init` (SPEC-0002 R52, R53). These lists are sets: `areas` with the `paths` of each area, `skips` with the `steps` of each skip, `waived_gates` and `kept_gates` with the `tiers` and `categories` of each entry, `security_sensitive_paths`, `required_checks`, `verify_checks` and `types`; each is given in any order and recorded sorted, and an entry given twice is refused with `policy_entry_duplicate` (#537, decided by the maintainer on 2026-12-27). `path_tiers` is recorded as given.",
       "properties": {
         "areas": {
           "description": "The areas of the project, with their paths and tiers.",
@@ -230,7 +230,7 @@
           "type": "array"
         },
         "types": {
-          "description": "The types of commits, branches and pull request titles, sorted by code point, each once, at most 32 (SPEC-0001, Project policy); `wayloop init` records them in the first `policy_set`, or the types of the default policy when they are not given, and refuses an empty list with `policy_types_empty` (SPEC-0002 R53; #529).",
+          "description": "The types of commits, branches and pull request titles, each once, at most 32 (SPEC-0001, Project policy), in any order; `wayloop init` records them sorted by code point in the first `policy_set`, or the types of the default policy when they are not given, and refuses an empty list with `policy_types_empty` (SPEC-0002 R53; #529) and a type given twice with `policy_entry_duplicate` (SPEC-0002 R52; #537).",
           "items": {
             "description": "A name of the project policy, an identifier rather than prose: a type of commits, a scope or an area, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters, for example `feat` or `area-2` (SPEC-0001, Project policy).",
             "format": "policy-name",

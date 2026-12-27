@@ -490,6 +490,8 @@ pub enum RuleId {
     PairAbsent,
     /// A policy whose areas overlap (R19, section Ready work and lanes).
     AreaPathsOverlap,
+    /// A list of the policy that holds one entry twice (R52; #537).
+    PolicyEntryDuplicate,
     /// A policy that skips a step other than `counter_review` (R52).
     SkipNotAllowed,
     /// A policy with a profile or waiver that R65 does not enable (R52, R65).
@@ -541,6 +543,7 @@ impl RuleId {
         Self::LimitRange,
         Self::PairAbsent,
         Self::AreaPathsOverlap,
+        Self::PolicyEntryDuplicate,
         Self::SkipNotAllowed,
         Self::WaiverNotAllowed,
         Self::FloorNotWaivable,
@@ -570,6 +573,7 @@ impl RuleId {
             Self::LimitRange => codes::LIMIT_RANGE.code().clone(),
             Self::PairAbsent => codes::TRANSITION_NOT_ALLOWED,
             Self::AreaPathsOverlap => codes::AREA_PATHS_OVERLAP,
+            Self::PolicyEntryDuplicate => codes::POLICY_ENTRY_DUPLICATE,
             Self::SkipNotAllowed => codes::POLICY_SKIP_NOT_ALLOWED,
             Self::WaiverNotAllowed => codes::POLICY_WAIVER_NOT_ALLOWED,
             Self::FloorNotWaivable => codes::POLICY_FLOOR_NOT_WAIVABLE,
@@ -609,6 +613,7 @@ impl RuleId {
             | Self::LimitRange
             | Self::PairAbsent
             | Self::AreaPathsOverlap
+            | Self::PolicyEntryDuplicate
             | Self::SkipNotAllowed
             | Self::WaiverNotAllowed
             | Self::FloorNotWaivable

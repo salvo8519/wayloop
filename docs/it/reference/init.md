@@ -1,6 +1,6 @@
 ---
 source: reference/init.md
-source_hash: 82553c851cb6
+source_hash: 280f16872fac
 ---
 # wayloop init
 
@@ -55,8 +55,16 @@ dell'autonomia che il file non dà prende il suo valore predefinito, elencato in
 `meta.defaults_applied` ([Configurazione](configuration.md)). Lo stesso vale per i tipi di
 commit e di branch, `policy.types`: senza di essi, la prima policy registra i tipi della policy
 predefinita (`build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`,
-`test`). Se dati, sono scritti in ordine, ciascuno una volta, e contengono almeno un tipo: una
-lista vuota è rifiutata con `policy_types_empty`.
+`test`). Se dati, contengono almeno un tipo: una lista vuota è rifiutata con
+`policy_types_empty`.
+
+Queste liste della policy sono insiemi: `areas` con i `paths` di ogni area, `skips` con gli
+`steps` di ogni salto, `waived_gates` e `kept_gates` con i `tiers` e le `categories` di ogni
+voce, `security_sensitive_paths`, `required_checks`, `verify_checks` e `types`. Si scrivono in
+qualsiasi ordine, e la policy le registra ordinate. Una voce data due volte, come lo stesso
+tipo, controllo, percorso o tier scritto due volte, due aree con lo stesso nome o due voci dello
+stesso tipo, è rifiutata con `policy_entry_duplicate` alla voce successiva. `path_tiers` non è
+un insieme: è registrata come data.
 
 ## Cosa crea
 

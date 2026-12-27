@@ -21,10 +21,11 @@ use serde_json::Value;
 
 use crate::contract::rules;
 use crate::contract::{ContractError, Direction, schema_for};
+use crate::event::machine::override_rules;
 use crate::event::machine::{
     BudgetsChange, GateOverride, LedgerBudgetsChange, LimitsChange, PathTier, PolicyArea, TierSkip,
 };
-use crate::state::AutonomyProfile;
+use crate::state::{AutonomyProfile, GateKind, QuestionCategory, RiskTier};
 use crate::tokens::SizeTokens;
 use crate::validate::{FreeDocument, Lines, ParseError, Policy};
 use crate::value::{PathPrefix, PolicyName, ToolName, TrackerHandle};
@@ -141,10 +142,16 @@ pub struct ChannelSection {
 }
 
 /// The section `policy`: the members of the policy that SPEC-0002 defines, each as a person
-/// writes it, checked by `wayloop init` (SPEC-0002 R52, R53).
+/// writes it, checked by `wayloop init` (SPEC-0002 R52, R53). These lists are sets: `areas` with
+/// the `paths` of each area, `skips` with the `steps` of each skip, `waived_gates` and
+/// `kept_gates` with the `tiers` and `categories` of each entry, `security_sensitive_paths`,
+/// `required_checks`, `verify_checks` and `types`; each is given in any order and recorded
+/// sorted, and an entry given twice is refused with `policy_entry_duplicate` (#537, decided by
+/// the maintainer on 2026-12-27). `path_tiers` is recorded as given.
 // A deliberate copy of the members of `PolicyRulesChange` without `project_name`: that member is
 // only recorded by the first `policy_set`, never a key of a file (SPEC-0004 Q28), and the
-// recorded lists are sorted sets, while a person writes plain lists that `genesis` checks. The
+// recorded lists are sorted sets, while a person writes plain lists that `genesis` sorts and
+// checks for repeated entries (#537). The
 // test `the_policy_section_has_the_members_of_the_recorded_policy` keeps the members equal.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PolicySection {
@@ -156,7 +163,7 @@ pub struct PolicySection {
     pub autonomy_profile: Option<AutonomyProfile>,
     /// The overrides that add gate classes to the person gates of the profile.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub kept_gates: Option<Vec<GateOverride>>,
+    pub kept_gates: Option<Vec<GivenOverride>>,
     /// The tiers of the paths that match each pattern.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path_tiers: Option<Vec<PathTier>>,
@@ -169,10 +176,11 @@ pub struct PolicySection {
     /// The steps skipped for each tier.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skips: Option<Vec<TierSkip>>,
-    /// The types of commits, branches and pull request titles, sorted by code point, each once,
-    /// at most 32 (SPEC-0001, Project policy); `wayloop init` records them in the first
-    /// `policy_set`, or the types of the default policy when they are not given, and refuses an
-    /// empty list with `policy_types_empty` (SPEC-0002 R53; #529).
+    /// The types of commits, branches and pull request titles, each once, at most 32 (SPEC-0001,
+    /// Project policy), in any order; `wayloop init` records them sorted by code point in the
+    /// first `policy_set`, or the types of the default policy when they are not given, and refuses
+    /// an empty list with `policy_types_empty` (SPEC-0002 R53; #529) and a type given twice with
+    /// `policy_entry_duplicate` (SPEC-0002 R52; #537).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = Policy::TYPES_MAX))]
     pub types: Option<Vec<PolicyName>>,
@@ -181,7 +189,51 @@ pub struct PolicySection {
     pub verify_checks: Option<Vec<ToolName>>,
     /// The overrides that remove gate classes from the person gates of the profile.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub waived_gates: Option<Vec<GateOverride>>,
+    pub waived_gates: Option<Vec<GivenOverride>>,
+}
+
+/// An override of the autonomy profile for the gate classes of one kind, as a person writes it:
+/// an entry of `waived_gates`, which removes them from the person gates, or of `kept_gates`,
+/// which adds them (SPEC-0002 R17, R52, R60; ADR 0032 D1). Its `tiers` and `categories` come in
+/// any order; `wayloop init` records them sorted and refuses a repeated entry with
+/// `policy_entry_duplicate` (SPEC-0002 R52; #537, decided by the maintainer on 2026-12-27).
+// A deliberate copy of the members of `GateOverride` with plain lists: the recorded override
+// holds sorted sets, which refuse a list out of order on read. Its schema keeps the name and the
+// rules of `GateOverride`, its descriptions say that the lists come in any order; the tests
+// `a_given_override_has_the_schema_of_the_recorded_override_but_its_descriptions` and
+// `a_given_override_keeps_every_member_of_the_recorded_override` keep the two equal, and the
+// conversion below names every member, so that a new member does not compile until it is here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "GateOverride", transform = override_rules)]
+pub struct GivenOverride {
+    /// The gate kind of the gate classes the entry names; refined by `tiers` for `merge` and by
+    /// `categories` for `question`.
+    pub kind: GateKind,
+    /// The risk tiers of the merge gates the entry names, in any order, each once; required
+    /// when `kind` is `merge`, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tiers: Option<Vec<RiskTier>>,
+    /// The categories of the questions the entry names, in any order, each once; required when
+    /// `kind` is `question`, absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<QuestionCategory>>,
+}
+
+/// The given form of a recorded override, its lists in their recorded order: the defaults of
+/// the policy, which are recorded overrides, checked as a person would give them.
+impl From<&GateOverride> for GivenOverride {
+    fn from(recorded: &GateOverride) -> Self {
+        let GateOverride {
+            kind,
+            tiers,
+            categories,
+        } = recorded;
+        Self {
+            kind: *kind,
+            tiers: tiers.as_ref().map(|t| t.items().to_vec()),
+            categories: categories.as_ref().map(|c| c.items().to_vec()),
+        }
+    }
 }
 
 /// A section of limits or budgets whose schema states no lower bound: the schema of `T`, inline,
@@ -492,6 +544,59 @@ mod tests {
         let mut expected = members(&recorded);
         expected.retain(|m| m != "project_name");
         assert_eq!(members(&section), expected);
+    }
+
+    /// `value` without its members `description`, at any depth.
+    fn without_descriptions(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(members) => {
+                members.remove("description");
+                members.values_mut().for_each(without_descriptions);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(without_descriptions),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn a_given_override_has_the_schema_of_the_recorded_override_but_its_descriptions() {
+        // #537, review of #543 (B1, S2): the override of the section policy has its own schema,
+        // under the name of the recorded override, equal to it but for the descriptions, which
+        // say that its lists are given in any order.
+        use crate::event::machine::GateOverride;
+        let mut given = schema_for::<super::GivenOverride>(Direction::Input).unwrap();
+        let mut recorded = schema_for::<GateOverride>(Direction::Input).unwrap();
+        let tiers = given["properties"]["tiers"]["description"].clone();
+        assert!(tiers.as_str().unwrap().contains("in any order"), "{tiers}");
+        let categories = given["properties"]["categories"]["description"].clone();
+        assert!(
+            categories.as_str().unwrap().contains("in any order"),
+            "{categories}"
+        );
+        without_descriptions(&mut given);
+        without_descriptions(&mut recorded);
+        assert_eq!(given, recorded);
+        let section = schema_for::<super::PolicySection>(Direction::Input).unwrap();
+        let text = section["$defs"]["GateOverride"].to_string();
+        assert!(text.contains("in any order"), "{text}");
+    }
+
+    #[test]
+    fn a_given_override_keeps_every_member_of_the_recorded_override() {
+        // Review of #543, B1: every member of a recorded override, all of them set, survives the
+        // given form and back, so that no member is dropped by one of the two types.
+        use crate::event::machine::GateOverride;
+        let full = serde_json::json!({
+            "kind": "question",
+            "tiers": ["small"],
+            "categories": ["decision"]
+        });
+        let given: super::GivenOverride = serde_json::from_value(full.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&given).unwrap(), full);
+        let recorded: GateOverride = serde_json::from_value(full.clone()).unwrap();
+        let round = super::GivenOverride::from(&recorded);
+        assert_eq!(serde_json::to_value(&round).unwrap(), full);
+        assert_eq!(round, given);
     }
 
     #[test]
