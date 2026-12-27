@@ -91,6 +91,10 @@ pub const CHECKOUT_MISMATCH: Code = Code::new("checkout_mismatch");
 /// A list of the policy that holds one entry twice, two entries of one key (R52; #537, decided
 /// by the maintainer on 2026-12-27; the code proposed by the orchestrator on 2026-12-27).
 pub const POLICY_ENTRY_DUPLICATE: Code = Code::new("policy_entry_duplicate");
+/// An override that gives a member its kind does not take: `tiers` for a kind other than
+/// `merge`, `categories` for a kind other than `question` (R52; #545, decided by the maintainer
+/// on 2026-12-27).
+pub const POLICY_OVERRIDE_MEMBER_UNEXPECTED: Code = Code::new("policy_override_member_unexpected");
 /// A policy that skips a step other than `counter_review` (R52).
 pub const POLICY_SKIP_NOT_ALLOWED: Code = Code::new("policy_skip_not_allowed");
 /// A policy whose `types` hold no type (R52, R53; #529, decided by the maintainer on

@@ -492,6 +492,8 @@ pub enum RuleId {
     AreaPathsOverlap,
     /// A list of the policy that holds one entry twice (R52; #537).
     PolicyEntryDuplicate,
+    /// An override with a member its kind does not take (R52; #545).
+    OverrideMemberUnexpected,
     /// A policy that skips a step other than `counter_review` (R52).
     SkipNotAllowed,
     /// A policy with a profile or waiver that R65 does not enable (R52, R65).
@@ -544,6 +546,7 @@ impl RuleId {
         Self::PairAbsent,
         Self::AreaPathsOverlap,
         Self::PolicyEntryDuplicate,
+        Self::OverrideMemberUnexpected,
         Self::SkipNotAllowed,
         Self::WaiverNotAllowed,
         Self::FloorNotWaivable,
@@ -574,6 +577,7 @@ impl RuleId {
             Self::PairAbsent => codes::TRANSITION_NOT_ALLOWED,
             Self::AreaPathsOverlap => codes::AREA_PATHS_OVERLAP,
             Self::PolicyEntryDuplicate => codes::POLICY_ENTRY_DUPLICATE,
+            Self::OverrideMemberUnexpected => codes::POLICY_OVERRIDE_MEMBER_UNEXPECTED,
             Self::SkipNotAllowed => codes::POLICY_SKIP_NOT_ALLOWED,
             Self::WaiverNotAllowed => codes::POLICY_WAIVER_NOT_ALLOWED,
             Self::FloorNotWaivable => codes::POLICY_FLOOR_NOT_WAIVABLE,
@@ -614,6 +618,7 @@ impl RuleId {
             | Self::PairAbsent
             | Self::AreaPathsOverlap
             | Self::PolicyEntryDuplicate
+            | Self::OverrideMemberUnexpected
             | Self::SkipNotAllowed
             | Self::WaiverNotAllowed
             | Self::FloorNotWaivable
