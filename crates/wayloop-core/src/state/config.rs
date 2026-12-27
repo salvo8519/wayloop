@@ -23,7 +23,7 @@ use wayloop_schemas::event::kinds::{Canonicalization, HashAlgorithm, LedgerCreat
 use wayloop_schemas::event::machine::{
     GateOverride, LimitsSet, PolicyArea, PolicyRules, PolicySet, TierSkip,
 };
-use wayloop_schemas::event::values::{FormatVersion, SortKey, SortedSet};
+use wayloop_schemas::event::values::{FormatVersion, Repeat, SortKey, SortedSet};
 use wayloop_schemas::event::{Actor, ActorKind, Cause, Event, EventPayload, Payload};
 use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::state::{AutonomyProfile, GateKind, RiskTier};
@@ -231,6 +231,18 @@ fn set_of<T: SortKey>(
     errors: &mut Vec<Error>,
 ) -> (SortedSet<T>, Vec<usize>) {
     let (set, repeats) = SortedSet::sorted(items);
+    (set, reported(repeats, list, code, message, errors))
+}
+
+/// The errors of `repeats`, entries of the list at `list`, each of `code` with the reason
+/// `duplicate` at its pointer and the first entry of its key in `pointers`; their indices.
+fn reported(
+    repeats: Vec<Repeat>,
+    list: &Pointer,
+    code: &Code,
+    message: &str,
+    errors: &mut Vec<Error>,
+) -> Vec<usize> {
     let repeated = repeats.iter().map(|r| r.index).collect();
     errors.extend(repeats.into_iter().map(|r| {
         Error::new(
@@ -241,8 +253,12 @@ fn set_of<T: SortKey>(
         )
         .with_pointers([list.join_index(r.first)])
     }));
-    (set, repeated)
+    repeated
 }
+
+/// Why a repeated entry of a list of the policy is refused, one text for every list.
+const ENTRY_DUPLICATE: &str =
+    "A list of the policy is a set, and this entry repeats the key of an earlier one.";
 
 /// [`set_of`] for a list of the policy given at `list`: its repeated entries are refused with
 /// `policy_entry_duplicate` (R52; #537).
@@ -255,7 +271,7 @@ fn policy_set<T: SortKey>(
         items,
         list,
         &codes::POLICY_ENTRY_DUPLICATE,
-        "A list of the policy is a set, and this entry repeats the key of an earlier one.",
+        ENTRY_DUPLICATE,
         errors,
     )
 }
@@ -296,17 +312,75 @@ fn nested_set<T: SortKey + Clone>(
     })
 }
 
+/// What an entry of `waived_gates` or `kept_gates` was refused for, if anything, so that it
+/// gives one kind of error (R52; #537, #545).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    /// Nothing.
+    None,
+    /// A tier or a category of the entry repeats, or the entry repeats the kind of an earlier
+    /// one: `policy_entry_duplicate`.
+    Repeat,
+    /// The entry gives a member that its kind does not take:
+    /// `policy_override_member_unexpected`.
+    Unexpected,
+}
+
 /// The overrides `given` at `list` as the policy records them, each with its tiers and
-/// categories made sets (#537): one for each entry given, at its index, with whether a tier or
-/// a category of that entry repeats.
+/// categories made sets (#537): one for each entry given, at its index, with its fault. A
+/// member that the kind does not take, `tiers` for a kind other than `merge` or `categories`
+/// for a kind other than `question`, is refused with `policy_override_member_unexpected` at the
+/// member, the kind in `pointers`, and is not recorded; the other lists of that entry are then
+/// not checked for repeats, so that the entry gives one kind of error (#545, decided by the
+/// maintainer on 2026-12-27).
 fn recorded_overrides(
     given: &[GivenOverride],
     list: &Pointer,
     errors: &mut Vec<Error>,
-) -> Vec<(GateOverride, bool)> {
+) -> Vec<(GateOverride, Fault)> {
     let mut recorded = Vec::with_capacity(given.len());
     for (i, entry) in given.iter().enumerate() {
         let entry_at = list.join_index(i);
+        let takes_tiers = entry.kind == GateKind::Merge;
+        let takes_categories = entry.kind == GateKind::Question;
+        let unexpected = [
+            ("tiers", entry.tiers.is_some() && !takes_tiers),
+            (
+                "categories",
+                entry.categories.is_some() && !takes_categories,
+            ),
+        ];
+        if unexpected.iter().any(|(_, u)| *u) {
+            for (member, _) in unexpected.iter().filter(|(_, u)| *u) {
+                errors.push(
+                    Error::new(
+                        codes::POLICY_OVERRIDE_MEMBER_UNEXPECTED,
+                        format!(
+                            "An override of the kind {} does not take {member}.",
+                            entry.kind.id()
+                        ),
+                        entry_at.join(member),
+                        Reason::Conflict,
+                    )
+                    .with_pointers([entry_at.join("kind")]),
+                );
+            }
+            let item = GateOverride {
+                kind: entry.kind,
+                tiers: entry
+                    .tiers
+                    .clone()
+                    .filter(|_| takes_tiers)
+                    .map(|t| SortedSet::sorted(t).0),
+                categories: entry
+                    .categories
+                    .clone()
+                    .filter(|_| takes_categories)
+                    .map(|c| SortedSet::sorted(c).0),
+            };
+            recorded.push((item, Fault::Unexpected));
+            continue;
+        }
         let (tiers, tiers_repeat) =
             nested_set(entry.tiers.as_ref(), &entry_at.join("tiers"), errors);
         let (categories, categories_repeat) = nested_set(
@@ -319,9 +393,43 @@ fn recorded_overrides(
             tiers,
             categories,
         };
-        recorded.push((item, tiers_repeat || categories_repeat));
+        let fault = if tiers_repeat || categories_repeat {
+            Fault::Repeat
+        } else {
+            Fault::None
+        };
+        recorded.push((item, fault));
     }
     recorded
+}
+
+/// The set of the overrides `recorded` of the list at `list`, by kind, and their faults: a
+/// repeat of a kind is refused with `policy_entry_duplicate`, except on an entry already refused
+/// with `policy_override_member_unexpected` (#545).
+fn override_set(
+    recorded: Vec<(GateOverride, Fault)>,
+    list: &Pointer,
+    errors: &mut Vec<Error>,
+) -> (SortedSet<GateOverride>, Vec<GateOverride>, Vec<Fault>) {
+    let (entries, mut faults): (Vec<GateOverride>, Vec<Fault>) = recorded.into_iter().unzip();
+    let (set, repeats) = SortedSet::sorted(entries.clone());
+    let repeats: Vec<Repeat> = repeats
+        .into_iter()
+        .filter(|r| faults.get(r.index) != Some(&Fault::Unexpected))
+        .collect();
+    let repeated = reported(
+        repeats,
+        list,
+        &codes::POLICY_ENTRY_DUPLICATE,
+        ENTRY_DUPLICATE,
+        errors,
+    );
+    for index in repeated {
+        if let Some(fault) = faults.get_mut(index) {
+            *fault = Fault::Repeat;
+        }
+    }
+    (set, entries, faults)
 }
 
 /// The section of the project in the configuration, and its key of the name (SPEC-0002, Names
@@ -641,20 +749,13 @@ fn lists_of(
         });
     }
     let (skips, _) = policy_set(skips, &list(SKIPS), errors);
-    let waived_recorded = recorded_overrides(waived, &list(WAIVED_GATES), errors);
-    let mut skipped: Vec<bool> = waived_recorded.iter().map(|(_, r)| *r).collect();
-    let waived_entries: Vec<GateOverride> = waived_recorded.into_iter().map(|(o, _)| o).collect();
-    let (waived_gates, repeated) = policy_set(waived_entries.clone(), &list(WAIVED_GATES), errors);
-    for index in repeated {
-        if let Some(entry) = skipped.get_mut(index) {
-            *entry = true;
-        }
-    }
-    let kept_entries: Vec<GateOverride> = recorded_overrides(kept, &list(KEPT_GATES), errors)
-        .into_iter()
-        .map(|(o, _)| o)
-        .collect();
-    let (kept_gates, _) = policy_set(kept_entries.clone(), &list(KEPT_GATES), errors);
+    let waived_at = list(WAIVED_GATES);
+    let waived_recorded = recorded_overrides(waived, &waived_at, errors);
+    let (waived_gates, waived_entries, faults) = override_set(waived_recorded, &waived_at, errors);
+    let skipped: Vec<bool> = faults.iter().map(|f| *f != Fault::None).collect();
+    let kept_at = list(KEPT_GATES);
+    let kept_recorded = recorded_overrides(kept, &kept_at, errors);
+    let (kept_gates, kept_entries, _) = override_set(kept_recorded, &kept_at, errors);
     let (security_sensitive_paths, _) =
         policy_set(sensitive.to_vec(), &list(SECURITY_SENSITIVE_PATHS), errors);
     let (required_checks, _) = policy_set(

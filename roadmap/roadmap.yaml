@@ -227,7 +227,7 @@ milestones:
           - { issue: 516, title: "Explore two issues in one lane and the progress beside a blocked issue", spec: "0002", status: open }
           - { issue: 529, title: "Name the branch of a task from its branch_type", spec: "0002", status: done }
           - { issue: 537, title: "Sort the lists of the policy and refuse a repeated entry at wayloop init", spec: "0002", status: done }
-          - { issue: 545, title: "Refuse tiers or categories on an override of another kind at wayloop init", spec: "0002", status: open }
+          - { issue: 545, title: "Refuse tiers or categories on an override of another kind at wayloop init", spec: "0002", status: done }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]

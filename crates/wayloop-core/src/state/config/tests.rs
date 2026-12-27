@@ -921,3 +921,66 @@ fn r52_an_override_with_a_repeat_gets_only_its_duplicate_errors() {
         )]
     );
 }
+
+#[test]
+fn r52_a_member_that_the_kind_of_an_override_does_not_take_is_refused() {
+    // #545, decided by the maintainer on 2026-12-27: `tiers` on a kind other than `merge`, or
+    // `categories` on a kind other than `question`, is refused with
+    // `policy_override_member_unexpected` at the member, the reason `conflict` and the kind in
+    // `pointers`, never `internal_error`.
+    let c = with_policy_members(&json!({
+        "kept_gates": [
+            {"kind": "specification", "tiers": ["small"]},
+            {"kind": "merge", "tiers": ["contract"], "categories": ["decision"]}
+        ]
+    }));
+    let errors = report_of(run(&c));
+    assert_eq!(
+        located(&errors),
+        [
+            (
+                json!("policy_override_member_unexpected"),
+                json!("/policy/kept_gates/0/tiers"),
+                json!(["/policy/kept_gates/0/kind"])
+            ),
+            (
+                json!("policy_override_member_unexpected"),
+                json!("/policy/kept_gates/1/categories"),
+                json!(["/policy/kept_gates/1/kind"])
+            ),
+        ]
+    );
+    assert!(
+        errors.iter().all(|e| e["reason"] == "conflict"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn r52_an_override_with_a_member_its_kind_does_not_take_gets_only_that_error() {
+    // #545: one kind of error per entry. The entry is reported only with
+    // `policy_override_member_unexpected`: its lists are not checked for repeats, a repeat of its
+    // kind is not reported on it, and the checks of the entries of `waived_gates` skip it.
+    let c = with_policy_members(&json!({
+        "waived_gates": [
+            {"kind": "merge", "tiers": ["small"]},
+            {"kind": "merge", "tiers": ["small", "small"], "categories": ["decision"]},
+            {"kind": "configuration", "tiers": ["small"]}
+        ]
+    }));
+    assert_eq!(
+        refused(run(&c)),
+        [
+            (
+                "policy_override_member_unexpected".into(),
+                "conflict".into(),
+                "/policy/waived_gates/1/categories".into()
+            ),
+            (
+                "policy_override_member_unexpected".into(),
+                "conflict".into(),
+                "/policy/waived_gates/2/tiers".into()
+            ),
+        ]
+    );
+}
