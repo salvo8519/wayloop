@@ -50,6 +50,10 @@ pub mod verify;
 /// (SPEC-0003 R20, Errors).
 pub const LEDGER_TORN_TAIL: Code = Code::new("ledger_torn_tail");
 
+/// The code of the warning of a projection `state.yaml` that differs from the projection of the
+/// state, which the writer rewrites, with the reason `conflict` (SPEC-0003 R25, Errors).
+pub const PROJECTION_MISMATCH: Code = Code::new("projection_mismatch");
+
 /// The seconds a writer waits for the lock of the ledger before it fails with
 /// [`LEDGER_LOCKED`], unless `lock_timeout_seconds` of `[ledger]` in `wayloop.toml` says
 /// otherwise (SPEC-0003, Budgets).

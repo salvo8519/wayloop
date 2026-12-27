@@ -4,7 +4,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::render;
+use super::{mismatch, render, text};
+use crate::state::model::State;
+use wayloop_schemas::Reason;
 
 fn object(value: Value) -> Map<String, Value> {
     match value {
@@ -122,4 +124,17 @@ fn a_document_of_any_depth_is_written_without_exhausting_the_stack() {
     while let Value::Array(mut items) = value {
         value = items.pop().unwrap_or(Value::Null);
     }
+}
+
+#[test]
+fn no_projection_exists_before_the_genesis_event_and_a_mismatch_is_a_warning_of_conflict() {
+    assert_eq!(text(&State::default()).unwrap(), None);
+    let warning = mismatch();
+    assert_eq!(warning.code().id(), "projection_mismatch");
+    assert_eq!(warning.reason(), Reason::Conflict);
+    assert!(
+        warning.message().contains("wayloop/state.yaml"),
+        "{}",
+        warning.message()
+    );
 }

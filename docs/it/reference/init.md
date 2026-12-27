@@ -1,6 +1,6 @@
 ---
 source: reference/init.md
-source_hash: ec5baed182d2
+source_hash: bc1810d85a86
 ---
 # wayloop init
 
@@ -67,7 +67,7 @@ lista vuota è rifiutata con `policy_types_empty`.
 | `plan/items/README.md` | Che cosa contiene la cartella degli elementi del piano |
 | `specs/constitution.md` | Una costituzione da adattare |
 | `specs/_templates/spec.md`, `plan.md`, `tasks.md` | I modelli di una specifica, del suo piano e dei suoi task |
-| Il ledger sotto `<git common dir>/wayloop/` | `ledger_created`, il primo `limits_set` e il primo `policy_set`, scritti insieme |
+| Il ledger sotto `<git common dir>/wayloop/` | `ledger_created`, il primo `limits_set` e il primo `policy_set`, scritti insieme, poi la proiezione `state.yaml` del loro stato ([Ledger](../concepts/ledger.md)) |
 
 `wayloop validate` non legge nessuno di questi file come un artefatto, quindi un progetto dopo
 `wayloop init` lo supera.

@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 0a81c99128c2
+source_hash: e9a382e5f407
 ---
 # Codici di errore del ledger, della macchina a stati, del canale e della configurazione
 
@@ -105,6 +105,7 @@ svuotato su disco viene registrato.
 | `storage_failed` | `state` | rifiuto | 3 | Il file system ha rifiutato un'operazione dello storage del ledger (lock, elenco, lettura, creazione, aggiunta, svuotamento su disco, troncamento o rinomina), indicata in `message` con il suo file; un comando rimandato dopo aver rimosso la causa viene registrato una volta sola (R62; #50, deciso dal maintainer il 2026-12-20); anche un'operazione su un file della struttura che `wayloop init` scrive, indicato in `message` con il suo percorso ([wayloop init](init.md)) |
 | `clock_behind` | `range` | rifiuto | 3 | L'ora data allo scrittore è precedente all'ultimo evento di più del lease di una sessione, 120 minuti prima del primo `limits_set` (R27) |
 | `ledger_torn_tail` | `syntax` | avviso | Nessuno | L'ultima riga del ledger non aveva il line feed: i suoi byte sono conservati in `quarantine/torn-<seq>-<sha256>.bin` e `torn_tail_discarded` li registra (R20) |
+| `projection_mismatch` | `conflict` | avviso | Nessuno | La proiezione `state.yaml` era diversa dalla proiezione dello stato quando è stato aggiunto un evento, come dopo una modifica a mano o una scrittura interrotta: viene riscritta dal ledger. Uno `state.yaml` mancante viene riscritto senza l'avviso (R25) |
 
 Quando il loader del ledger si ferma su un ledger rotto o non supportato, ogni codice che
 segnala ha exit code 3: `ledger_line_malformed`, `ledger_hash_mismatch`,

@@ -6,7 +6,9 @@
 //! asks the core for the time of the events (R27); repairs a torn tail (R20); appends the events
 //! due at that time (R28); answers a retried command from its recorded events (R52); checks the
 //! expected revision of a command (R19, R41); appends the events of the input; and flushes each
-//! append to stable storage before it acknowledges it. It releases the lock when the write ends,
+//! append to stable storage before it acknowledges it; when the write appended an event, it
+//! rewrites the projection `state.yaml` from the state, after it compared the stored file with
+//! the projection of the state it read (R25). It releases the lock when the write ends,
 //! and the operating system releases it when the process ends. Every file operation goes through
 //! the [`Storage`] it is given (R62).
 //!
@@ -22,6 +24,7 @@ use serde_json::{Map, Value};
 use wayloop_core::ledger::encode::{Finished, finish};
 use wayloop_core::ledger::layout;
 use wayloop_core::ledger::load::repair;
+use wayloop_core::ledger::projection;
 use wayloop_core::ledger::verify::{Chain, EventSchemas, TornTail};
 use wayloop_core::ledger::{LINE_LIMIT, LOCK_TIMEOUT_SECONDS, clock, locked, missing, retry};
 use wayloop_core::state::decide::Decision;
@@ -177,6 +180,20 @@ pub struct Writer<'s, S: Storage> {
     storage: S,
     loader: Loader<'s>,
     options: Options,
+    /// The projection of the write in progress: whether the stored file was compared, whether it
+    /// differed, and whether an event was appended (R25).
+    projection: Projected,
+}
+
+/// What a write did with the projection `state.yaml` (R25).
+#[derive(Debug, Default, Clone, Copy)]
+struct Projected {
+    /// The stored file was compared with the projection of the state before the first append.
+    compared: bool,
+    /// The stored file differed from that projection.
+    differed: bool,
+    /// The write appended at least one event.
+    appended: bool,
 }
 
 impl<'s, S: Storage> Writer<'s, S> {
@@ -188,6 +205,7 @@ impl<'s, S: Storage> Writer<'s, S> {
             storage,
             loader: Loader::new(schemas),
             options,
+            projection: Projected::default(),
         }
     }
 
@@ -211,7 +229,8 @@ impl<'s, S: Storage> Writer<'s, S> {
     /// [`Failure::Refused`] with `ledger_locked` or `ledger_missing`; [`Failure::Stopped`] when the
     /// ledger is broken or unsupported, which refuses every append (R4, R22, R23);
     /// [`Failure::Storage`] when an operation fails, after which the events not flushed are not
-    /// acknowledged.
+    /// acknowledged; when the rewrite of the projection fails, the events are flushed and the
+    /// projection is the previous one, which the next append reports and rewrites (R25, AC22).
     pub fn write(&mut self, now: &Timestamp, engine: &dyn Engine) -> Result<Written, Failure> {
         // A command that finds no ledger is refused before it takes the lock, which would
         // create the folder of the ledger (R63); under the lock the loader checks again.
@@ -225,6 +244,20 @@ impl<'s, S: Storage> Writer<'s, S> {
             }
         }
         let _lock = hold(&self.storage, self.options.lock_timeout)?;
+        self.projection = Projected::default();
+        let mut written = self.write_locked(now, engine)?;
+        if self.projection.appended {
+            let state = self.loader.loaded().state();
+            replace(&self.storage, layout::PROJECTION, &projected(state)?)?;
+            if self.projection.differed {
+                written.warnings.push(projection::mismatch());
+            }
+        }
+        Ok(written)
+    }
+
+    /// The write of [`Writer::write`] under the lock, but the projection.
+    fn write_locked(&mut self, now: &Timestamp, engine: &dyn Engine) -> Result<Written, Failure> {
         let mut warnings = Vec::new();
         let torn = self.loader.catch_up(&self.storage)?;
         let loaded = self.loader.loaded();
@@ -317,6 +350,11 @@ impl<'s, S: Storage> Writer<'s, S> {
         // event its contract refuses never enters the ledger; once flushed they are adopted
         // without being verified again.
         let (segment, checked) = self.loader.check(lines.as_bytes())?;
+        if !self.projection.compared {
+            self.projection.differed = self.stored_differs()?;
+            self.projection.compared = true;
+        }
+        self.projection.appended = true;
         self.storage
             .append(&segment, lines.as_bytes())
             .map_err(Failure::storage(Operation::Append, &segment))?;
@@ -325,6 +363,18 @@ impl<'s, S: Storage> Writer<'s, S> {
             .map_err(Failure::storage(Operation::Flush, &segment))?;
         self.loader.appended(lines.as_bytes(), checked);
         Ok(Ok(appended))
+    }
+
+    /// Whether the stored projection differs from the projection of the state read so far, the
+    /// state that the writer which appended last projected (R25). A missing file differs from
+    /// nothing: it is written again without a warning, as any derived file.
+    fn stored_differs(&self) -> Result<bool, Failure> {
+        let stored = match self.storage.read(layout::PROJECTION, 0) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(Failure::storage(Operation::Read, layout::PROJECTION)(error)),
+        };
+        Ok(stored != projected(self.loader.loaded().state())?)
     }
 
     /// Repairs the torn tail `torn` at `at` (R20), in this order, each step flushed before the
@@ -402,7 +452,8 @@ impl<'s, S: Storage> Writer<'s, S> {
 /// the genesis event, as the first segment of the ledger in `storage`, under its lock (R57, R63):
 /// to a temporary file, flushed and renamed to the first segment, so that neither a torn genesis
 /// nor a ledger with the genesis event and without the configuration that `wayloop init`
-/// records with it (SPEC-0002 R53) ever exists. Nothing is written when a segment exists.
+/// records with it (SPEC-0002 R53) ever exists; then the projection `state.yaml` of those events
+/// (R25). Nothing is written when a segment exists.
 ///
 /// # Errors
 ///
@@ -432,7 +483,22 @@ pub fn create<S: Storage>(
         .segment(&layout::common_dir_path(&target), line.as_bytes(), true)
         .map_err(|stopped| Failure::refused(stopped.drafted()))?;
     replace(storage, &target, line.as_bytes())?;
+    let loader = super::loader::load(storage, schemas)?;
+    replace(
+        storage,
+        layout::PROJECTION,
+        &projected(loader.loaded().state())?,
+    )?;
     Ok(Created::Created)
+}
+
+/// The bytes of the projection `state.yaml` of `state`, a state folded from at least the genesis
+/// event (R25).
+fn projected(state: &State) -> Result<Vec<u8>, Failure> {
+    projection::text(state)
+        .map_err(Failure::Refused)?
+        .map(String::into_bytes)
+        .ok_or_else(|| Failure::refused(Error::internal("A projection before the genesis event.")))
 }
 
 /// Writes `bytes` as the derived file `path` (section Storage): to a temporary file in the same
