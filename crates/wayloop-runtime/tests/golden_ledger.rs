@@ -6,6 +6,10 @@
 //! projection was reviewed.
 // A test stops at the line that failed: the restriction lints of the shipped code do not apply.
 #![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "the test reads the golden files of the repository"
+)]
 
 use std::path::PathBuf;
 
@@ -16,7 +20,7 @@ use wayloop_runtime::ledger::loader::load;
 use wayloop_runtime::test_support::ledger::{Memory, schemas};
 use wayloop_schemas::event::Seq;
 
-/// The folder of the golden ledger.
+/// The file `name` of the golden ledger, `tests/golden/ledger/` of the repository.
 fn golden(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/golden/ledger")
