@@ -15,7 +15,7 @@ use super::super::super::view::ItemState;
 use super::super::decide;
 use super::reports::{define, evidence, first_error, rejected, result, ruling};
 use super::{
-    ISSUE, Ledger, SESSION_A, accepted, at, issue_state, kinds, number, payload, selected,
+    ISSUE, Ledger, SESSION_A, accepted, at, issue_state, kinds, number, payload, selected, taken_by,
 };
 
 /// The agent of the tests that checked an item, other than the agents of the dispatches.
@@ -213,8 +213,7 @@ fn ac101_a_refutation_of_an_item_checked_at_build_counts_an_attempt() {
     // refuted item; the issue is at `build` at the next attempt.
     let (mut ledger, started) = build_with_c1(&[], CHECKER);
     let input = result(&started, ResultOutcome::Completed, &refuting("C1"), None);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I52]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I52);
     assert_eq!(
         kinds(&events),
         [
@@ -248,8 +247,7 @@ fn ac101_a_refutation_at_the_limit_of_the_attempts_takes_i12() {
     let input = result(&started, ResultOutcome::Completed, &refuting("C1"), None);
     // The selection takes I52; its effects count an attempt at the limits, so I12 decides in
     // its place with I52 as its failing row (`Transition::fails_at_the_limits`).
-    assert_eq!(selected(&ledger, &input), [TransitionId::I52]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I52);
     assert_eq!(
         kinds(&events),
         [
@@ -375,8 +373,7 @@ fn ac101_a_question_of_review_that_refutes_returns_the_issue_to_checklist() {
             {"item": "C3", "mark": "confirmed"}],
         "question": super::reports::question("broken_plan", None)});
     let input = result(&started, ResultOutcome::QuestionRaised, &document, None);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I52]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I52);
     assert_eq!(
         kinds(&events),
         [

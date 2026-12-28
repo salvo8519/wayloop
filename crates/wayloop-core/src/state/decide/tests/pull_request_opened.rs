@@ -23,7 +23,9 @@ use super::super::Input;
 use super::branch_changes::held_for_reconciliation;
 use super::pull_request::{close_pull_request, observation, pull_request_at, verified_at};
 use super::reports::{at_step, sha};
-use super::{BRANCH, ISSUE, Ledger, accepted, issue_state, kinds, number, payload, selected};
+use super::{
+    BRANCH, ISSUE, Ledger, accepted, issue_state, kinds, number, payload, selected, taken_by,
+};
 
 /// The `pull_request_opened` of the pull request 32 at the head `c`, with the external identifier
 /// `pull_request:32:opened`, on the branch `branch`, whose body closes the issues `closes`.
@@ -69,8 +71,7 @@ fn ac75_i15_with_no_required_check_opens_the_merge_gate() {
     // chains (I16) moves the issue to `merge` and opens the merge gate.
     let mut ledger = verified_without_a_pull_request(RiskTier::Substantial, &[]);
     let input = opened('a', BRANCH, &[ISSUE]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I15]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I15);
     assert_eq!(events[0].kind.id(), "pull_request_opened");
     assert_eq!(events[0].actor.kind, ActorKind::Tracker);
     assert_eq!(only(&events, "gate_opened")["kind"], "merge");
@@ -110,8 +111,7 @@ fn ac1_i15_records_the_pull_request_and_waits_for_its_required_checks() {
     // the issue waits at `pull_request`.
     let mut ledger = verified_without_a_pull_request(RiskTier::Substantial, &["rust"]);
     let input = opened('a', BRANCH, &[ISSUE]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I15]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I15);
     assert_eq!(kinds(&events), ["pull_request_opened"]);
     let issue = &ledger.state.issues[&number(ISSUE)];
     assert_eq!(issue.state(), IssueState::Step(IssueStep::PullRequest));
@@ -195,8 +195,7 @@ fn r31_i15_at_merge_records_the_new_pull_request_and_removes_the_hold_of_the_clo
     // last, at the final state.
     let mut ledger = closed_at_merge();
     let input = opened('a', BRANCH, &[ISSUE]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I15]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I15);
     assert_eq!(
         kinds(&events),
         ["pull_request_opened", "hold_removed", "issue_unblocked"]

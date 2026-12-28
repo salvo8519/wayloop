@@ -1649,17 +1649,24 @@ fn plan_item_rule_cases() -> impl Iterator<Item = RuleCase> {
     })
 }
 
-#[test]
-fn a_task_item_of_the_plan_carries_its_title() {
-    // #48, decided by the maintainer on 2026-12-19: the branch of a claim derives from the plan.
-    let item = json!({"id": "TASK-0001", "type": "task", "status": "approved", "issue": 12,
-        "title": "Record a time entry", "specification": [], "depends_on": []});
+/// The contract of `plan_observed` and an event of it with one part holding `item`, after checking
+/// that the schema accepts the event and that it is read again.
+fn accepted_plan_of(item: &Value) -> (Contract, Value) {
     let payload = json!({"plan_sha256": HASH, "part": 1, "parts": 1, "items": [item]});
     let document = event_of_no_issue("plan_observed", payload);
     let contract = contract("plan_observed");
     assert_eq!(errors(&contract, &document), [], "{document}");
     let read = (contract.files[0].registered.reread)(&document);
     assert!(read.is_ok(), "{read:?}");
+    (contract, document)
+}
+
+#[test]
+fn a_task_item_of_the_plan_carries_its_title() {
+    // #48, decided by the maintainer on 2026-12-19: the branch of a claim derives from the plan.
+    let item = json!({"id": "TASK-0001", "type": "task", "status": "approved", "issue": 12,
+        "title": "Record a time entry", "specification": [], "depends_on": []});
+    let (contract, document) = accepted_plan_of(&item);
     // The title is required for a task (#48, decided by the orchestrator on 2026-12-20, approved by the maintainer on 2026-12-20, pending
     // the maintainer's approval of the pull request): a tracker task always has one.
     let mut untitled = document.clone();
@@ -1678,12 +1685,7 @@ fn a_task_item_of_the_plan_carries_its_branch_type_beside_its_artifact_type() {
     let item = json!({"id": "TASK-0001", "type": "task", "status": "approved", "issue": 12,
         "title": "Record a time entry", "specification": [], "depends_on": [],
         "branch_type": "fix"});
-    let payload = json!({"plan_sha256": HASH, "part": 1, "parts": 1, "items": [item]});
-    let document = event_of_no_issue("plan_observed", payload);
-    let contract = contract("plan_observed");
-    assert_eq!(errors(&contract, &document), [], "{document}");
-    let read = (contract.files[0].registered.reread)(&document);
-    assert!(read.is_ok(), "{read:?}");
+    let (contract, document) = accepted_plan_of(&item);
     let read: wayloop_schemas::event::machine::PlanObserved =
         serde_json::from_value(document["payload"].clone()).unwrap();
     let task = &read.items[0];

@@ -229,6 +229,7 @@ milestones:
           - { issue: 529, title: "Name the branch of a task from its branch_type", spec: "0002", status: done }
           - { issue: 537, title: "Sort the lists of the policy and refuse a repeated entry at wayloop init", spec: "0002", status: done }
           - { issue: 545, title: "Refuse tiers or categories on an override of another kind at wayloop init", spec: "0002", status: done }
+          - { issue: 560, title: "Remove the clones of eight lines that jscpd 5.4.4 finds in the core", status: done }
       - title: "Ledger"
         issue: 22
         labels: ["area:core"]
