@@ -13,7 +13,7 @@
 
 use serde_json::Value;
 use wayloop_schemas::event::EventPayload;
-use wayloop_schemas::event::kinds::{CheckRun, ReviewState};
+use wayloop_schemas::event::kinds::{CheckRun, PullRequestOpened, ReviewState};
 use wayloop_schemas::event::machine::InputIgnored;
 use wayloop_schemas::hash::CommitSha;
 use wayloop_schemas::value::ToolName;
@@ -131,6 +131,8 @@ pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut Inp
         // the other limit besides the attempt number, read as for a verification.
         let failing = read_run(state, runs).failing;
         out.same_failure_at_limit = same_failure_at_limit(state, issue, &failing);
+    } else if let EventPayload::PullRequestOpened(opened) = payload {
+        out.closes_issue = closes_its_issue(input, issue, opened);
     } else if let EventPayload::PullRequestReviewSubmitted(review) = payload {
         out.changes_requested = review.state == ReviewState::ChangesRequested;
     } else if let EventPayload::BranchChangesObserved(observed) = payload {
@@ -181,6 +183,21 @@ pub fn changes_awaited(state: &State, input: &Input) -> Option<&'static str> {
          does not hold its artifact, or it approves a specification while a gate of kind \
          specification is pending, whose subject the state does not keep yet.",
     )
+}
+
+/// Whether the pull request `opened` is the pull request of the issue of `input` (I15; SPEC-0001
+/// R10; (o) of T7a, decided by the maintainer on 2026-12-23): it is on the branch of the issue,
+/// the one its first claim derived, and its body closes exactly that issue, read from
+/// `closing_issues`, which holds at most two issues (Q1 of #515).
+fn closes_its_issue(input: &Input, issue: &Issue, opened: &PullRequestOpened) -> bool {
+    let on_its_branch = issue
+        .names
+        .as_ref()
+        .is_some_and(|(branch, _)| *branch == opened.branch);
+    let closes_it_alone = input
+        .issue
+        .is_some_and(|number| opened.closing_issues.items() == [number]);
+    on_its_branch && closes_it_alone
 }
 
 /// The checks of a run of the required checks that `attempt_failed` names (R27, I20), as for a

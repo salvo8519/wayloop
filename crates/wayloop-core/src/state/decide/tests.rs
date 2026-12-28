@@ -1215,6 +1215,7 @@ pub(crate) mod conflicts;
 mod merge_checks;
 pub(crate) mod pull_request;
 mod pull_request_heads;
+pub(crate) mod pull_request_opened;
 mod pull_request_step;
 pub(crate) mod refutations;
 pub(crate) mod reports;

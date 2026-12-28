@@ -57,6 +57,14 @@ pub(super) fn merge_event(
             &merge_waived(context)?,
         )]));
     }
+    if id == TransitionId::I15 && *kind == ReconciliationRequired::KIND {
+        return Ok(Some(vec![draft(
+            context,
+            &engine_actor(),
+            at,
+            &unlinked(context),
+        )]));
+    }
     if id == TransitionId::I54 && *kind == ReconciliationRequired::KIND {
         return Ok(Some(vec![draft(
             context,
@@ -194,6 +202,38 @@ fn merge_waived(context: &Context<'_>) -> Result<GateWaived, Box<ErrorReport>> {
         policy_revision: policy.revision.clone(),
         policy_approved_by: policy.approved_by.clone(),
     })
+}
+
+/// `reconciliation_required` of I15 (SPEC-0001 R10): the code `pull_request_unlinked`, about the
+/// issue of the header, naming the pull request, its branch and the issues its body closes.
+fn unlinked(context: &Context<'_>) -> ReconciliationRequired {
+    let detail = match &context.input.payload {
+        Some(wayloop_schemas::event::EventPayload::PullRequestOpened(opened)) => {
+            let closes: Vec<String> = opened
+                .closing_issues
+                .items()
+                .iter()
+                .map(|n| format!("#{n}"))
+                .collect();
+            format!(
+                "The pull request {} on the branch {} does not close this issue alone on its \
+                 branch: its body closes {}.",
+                opened.number,
+                opened.branch.as_str(),
+                if closes.is_empty() {
+                    "no issue".to_owned()
+                } else {
+                    closes.join(", ")
+                }
+            )
+        }
+        _other => "The pull request does not close this issue on its branch.".to_owned(),
+    };
+    ReconciliationRequired {
+        subject: None,
+        code: ReconciliationCode::PullRequestUnlinked,
+        detail: Some(Text::new(detail)),
+    }
 }
 
 /// `reconciliation_required` of I54 (R70, critic finding 15): the code `checklist_unconfirmed`,
