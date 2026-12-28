@@ -1323,7 +1323,10 @@ const LINKED: Select = Select::Is(SelectorId::PullRequestClosesIssue);
 
 /// The effect I15 applies when the pull request does not close its issue: the hold
 /// `reconciliation_required`, entered only by an issue not held with it yet, under the same
-/// clauses as its `issue_blocked`. Named constants, for the minimum supported Rust version.
+/// clauses as its `issue_blocked`, nested as its record is ([`UNLINKED_RECORDS`]): the hold
+/// under `unlinked_enters_hold` alone would be entered in a case where its `issue_blocked`,
+/// under `not:pull_request_closes_issue` first, is not recorded (review of #552). Named
+/// constants, for the minimum supported Rust version.
 const UNLINKED_HOLD: &[Effect] = &[Effect::If(
     UNLINKED_ENTERS,
     &[Effect::Hold(HoldReason::ReconciliationRequired)],

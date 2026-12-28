@@ -190,14 +190,20 @@ pub fn changes_awaited(state: &State, input: &Input) -> Option<&'static str> {
 /// the one its first claim derived, and its body closes exactly that issue, read from
 /// `closing_issues`, which holds at most two issues (Q1 of #515).
 fn closes_its_issue(input: &Input, issue: &Issue, opened: &PullRequestOpened) -> bool {
-    let on_its_branch = issue
-        .names
-        .as_ref()
-        .is_some_and(|(branch, _)| *branch == opened.branch);
     let closes_it_alone = input
         .issue
         .is_some_and(|number| opened.closing_issues.items() == [number]);
-    on_its_branch && closes_it_alone
+    is_on_its_branch(issue, opened) && closes_it_alone
+}
+
+/// Whether the pull request `opened` is on the branch of `issue`, the one its first claim
+/// derived (I15): the one reading of the branch, for the selector and for the text of
+/// `reconciliation_required`.
+pub(super) fn is_on_its_branch(issue: &Issue, opened: &PullRequestOpened) -> bool {
+    issue
+        .names
+        .as_ref()
+        .is_some_and(|(branch, _)| *branch == opened.branch)
 }
 
 /// The checks of a run of the required checks that `attempt_failed` names (R27, I20), as for a

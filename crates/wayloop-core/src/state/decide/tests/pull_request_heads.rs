@@ -12,39 +12,26 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 use wayloop_schemas::IssueStep;
-use wayloop_schemas::event::EventPayload;
 use wayloop_schemas::event::kinds::CheckConclusion;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{HoldReason, IssueState};
 
-use super::super::super::model::{ClosedPullRequest, Hold, MergeGate};
+use super::super::super::model::MergeGate;
 use super::super::super::results::Body;
 use super::super::super::transitions::TransitionId;
 use super::super::decide;
 use super::pull_request::{
-    GateAt, closed_at, conclusions, head, merge_gate_at, merge_gate_ref, observation,
+    GateAt, close_pull_request, closed_at, conclusions, head, merge_gate_at, merge_gate_ref,
     pull_request_dispatched, synchronized, verified_at, with_pull_request,
 };
+use super::pull_request_opened::opened;
 use super::reports::sha;
 use super::steps::{call, result_of};
-use super::{ISSUE, Ledger, accepted, at, kinds, number, payload, selected};
+use super::{BRANCH, ISSUE, Ledger, accepted, at, kinds, number, payload, selected};
 
 /// The issue of the tests.
 fn issue(ledger: &Ledger) -> &super::super::super::model::Issue {
     &ledger.state.issues[&number(ISSUE)]
-}
-
-/// A `pull_request_opened` of the pull request 32 at the head `c`.
-fn opened_at(id: &str, c: char) -> super::super::Input {
-    let payload = serde_json::from_value(json!({"number": 32,
-        "branch": "feat/12-record-a-time-entry", "head_sha": sha(c), "title": "Record a time entry",
-        "closing_issues": [12]}))
-    .unwrap();
-    observation(
-        InputName::PullRequestOpened,
-        id,
-        EventPayload::PullRequestOpened(payload),
-    )
 }
 
 #[test]
@@ -155,7 +142,7 @@ fn ac68_i39_a_pull_request_opened_at_another_head_returns_to_verify() {
         .get_mut(&number(ISSUE))
         .unwrap()
         .pull_request = None;
-    let input = opened_at("opened:2", '2');
+    let input = opened('2', BRANCH, &[ISSUE]);
     assert_eq!(selected(&ledger, &input), [TransitionId::I39]);
     let events = accepted(&mut ledger, &input);
     assert_eq!(kinds(&events), ["pull_request_opened"]);
@@ -172,15 +159,8 @@ fn r31_i39_a_new_pull_request_removes_the_hold_of_the_closed_one() {
     // since it was the last hold.
     let mut ledger = with_pull_request(IssueStep::PullRequest, &['1']);
     verified_at(&mut ledger, '1');
-    let i = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
-    let closed = i.pull_request.take().unwrap();
-    i.closed_pull_request = Some(ClosedPullRequest {
-        pull_request: closed,
-        checks: BTreeMap::new(),
-    });
-    i.holds
-        .insert((HoldReason::PullRequestClosed, None), Hold { code: None });
-    let input = opened_at("opened:2", '2');
+    close_pull_request(&mut ledger);
+    let input = opened('2', BRANCH, &[ISSUE]);
     assert_eq!(selected(&ledger, &input), [TransitionId::I39]);
     let events = accepted(&mut ledger, &input);
     assert_eq!(
@@ -309,7 +289,7 @@ fn r36_a_new_pull_request_after_a_close_at_merge_withdraws_no_gate_again() {
         merge_gate_at(&mut ledger.state, gate);
         let _closed = accepted(&mut ledger, &closed_at("closed", '1'));
         assert_eq!(issue(&ledger).merge_gate, MergeGate::None, "{gate:?}");
-        let input = opened_at("opened:2", '2');
+        let input = opened('2', BRANCH, &[ISSUE]);
         assert_eq!(selected(&ledger, &input), [TransitionId::I39], "{gate:?}");
         let events = accepted(&mut ledger, &input);
         assert_eq!(

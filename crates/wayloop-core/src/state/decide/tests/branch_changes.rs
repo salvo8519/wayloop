@@ -25,7 +25,7 @@ use super::pull_request::{head, observation, pull_request_at};
 use super::reports::{at_step, sha};
 use super::steps::at_review;
 use super::{
-    ISSUE, Ledger, accepted, issue_state, kinds, number, payload, refused_report, selected,
+    BRANCH, ISSUE, Ledger, accepted, issue_state, kinds, number, payload, refused_report, selected,
 };
 
 /// One part of a `branch_changes_observed` of the branch of the issue at the commit `head`: the
@@ -38,7 +38,7 @@ pub(crate) fn changes_part(
     paths: &[&str],
     status_changes: &Value,
 ) -> Input {
-    let payload = serde_json::from_value(json!({"branch": "feat/12-record-a-time-entry",
+    let payload = serde_json::from_value(json!({"branch": BRANCH,
         "head_sha": head, "part": part, "parts": parts, "paths": paths,
         "status_changes": status_changes}))
     .unwrap();
@@ -57,7 +57,7 @@ pub(crate) fn changes_at(id: &str, c: char, paths: &[&str]) -> Input {
 
 /// Holds the issue of the tests with the hold `reason`, with no gate, and the code `code`; the
 /// key of the hold.
-fn held(
+pub(super) fn held(
     ledger: &mut Ledger,
     reason: HoldReason,
     code: Option<ReconciliationCode>,
@@ -69,7 +69,7 @@ fn held(
 }
 
 /// Holds the issue of the tests with `reconciliation_required` and the code `code`.
-fn held_for_reconciliation(ledger: &mut Ledger, code: ReconciliationCode) {
+pub(super) fn held_for_reconciliation(ledger: &mut Ledger, code: ReconciliationCode) {
     let _key = held(ledger, HoldReason::ReconciliationRequired, Some(code));
 }
 

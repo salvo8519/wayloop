@@ -39,8 +39,8 @@ use super::super::decide::tests::refutations::{CHECKER, review_with_c1, with_c1}
 use super::super::decide::tests::reports::at_step;
 use super::super::decide::tests::steps::at_review;
 use super::super::decide::tests::{
-    ISSUE, Ledger, SESSION_A, SESSION_B, at, at_counter_review, claim, command, configuration,
-    items, ledger_of, number, ready, recorded_observation, release,
+    BRANCH, ISSUE, Ledger, SESSION_A, SESSION_B, WORKTREE, at, at_counter_review, claim, command,
+    configuration, items, ledger_of, number, ready, recorded_observation, release,
 };
 use super::super::decide::{BUILT, Decision, Input, Request, decide, is_built};
 use super::super::model::State;
@@ -376,7 +376,7 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
         let recorded = commit_of(issue, pr.head)?;
         let payload = EventPayload::PullRequestClosed(
             serde_json::from_value(json!({"number": pr.number,
-                "branch": "feat/12-record-a-time-entry", "head_sha": recorded,
+                "branch": BRANCH, "head_sha": recorded,
                 "closed_at": "2027-01-15T17:41:00Z", "occurrence": 1}))
             .ok()?,
         );
@@ -396,10 +396,8 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
     if view.input == InputName::PullRequestOpened {
         let closes: &[u64] = if view.closes_issue { &[ISSUE] } else { &[] };
         let payload = EventPayload::PullRequestOpened(
-            serde_json::from_value(
-                json!({"number": 32, "branch": "feat/12-record-a-time-entry",
-                "head_sha": head, "title": "Record a time entry", "closing_issues": closes}),
-            )
+            serde_json::from_value(json!({"number": 32, "branch": BRANCH,
+                "head_sha": head, "title": "Record a time entry", "closing_issues": closes}))
             .ok()?,
         );
         return Some(observation(view.input, &id, payload));
@@ -417,7 +415,7 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
         };
         EventPayload::PullRequestSynchronized(
             serde_json::from_value(json!({"number": pr.number,
-                "branch": "feat/12-record-a-time-entry", "head_sha": head,
+                "branch": BRANCH, "head_sha": head,
                 "previous_head_sha": previous}))
             .ok()?,
         )
@@ -2209,8 +2207,8 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
             holder: ActorId::new("agent-1"),
             session: Some(wayloop_schemas::value::SessionId::new(SESSION_A)),
             executor: wayloop_schemas::value::ExecutorName::new("claude"),
-            branch: wayloop_schemas::value::ToolName::new("feat/12-record-a-time-entry"),
-            worktree: wayloop_schemas::value::ToolName::new("wayloop-12"),
+            branch: ToolName::new(BRANCH),
+            worktree: ToolName::new(WORKTREE),
         }));
     }
     for reason in &v.holds {
@@ -2283,10 +2281,7 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
 /// a pull request of the issue is read against (I15) and its worktree.
 fn realise_names(issue: &mut super::super::model::Issue, v: &IssueView) {
     if v.state != wayloop_schemas::state::IssueState::Open {
-        issue.names = Some((
-            wayloop_schemas::value::ToolName::new("feat/12-record-a-time-entry"),
-            wayloop_schemas::value::ToolName::new("wayloop-12"),
-        ));
+        issue.names = Some((ToolName::new(BRANCH), ToolName::new(WORKTREE)));
     }
 }
 
