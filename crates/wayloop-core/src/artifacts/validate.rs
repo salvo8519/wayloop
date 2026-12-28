@@ -5,10 +5,10 @@
 //! gives the same [`Validation`] for the same input. It is reached only through the entry point of
 //! the crate (ADR 0028). Errors come in the order of the documents, then of the stages (kind,
 //! version and schema; identifier; links; parts; titles; areas; branch types; commit scopes;
-//! names and links of inputs), then within a stage in the order of the schema pass: the members of an object
-//! in the byte order of their keys, absent members after present ones. Each error of a document
-//! carries the index of the document. A check this version does not run is listed in [`Validation::not_done`], never
-//! skipped silently.
+//! names and links of inputs), then within a stage in the order of the schema pass: the members
+//! of an object in the byte order of their keys, absent members after present ones. Each error
+//! of a document carries the index of the document. A check this version does not run is listed
+//! in [`Validation::not_done`], never skipped silently.
 //!
 //! A document the interpreter has accepted, migrated to the current version of its type, is
 //! read into its contract type (ADR 0030 G1); a failure there is a defect of the engine.
@@ -840,7 +840,10 @@ pub(crate) fn run_with(
         Ok(None) => {}
     }
     let mut rules = input::rules(input);
-    rules.extend(input::policy_rules(input, project.is_some()));
+    match input::policy_rules(input, project.is_some()) {
+        Ok(errors) => rules.extend(errors),
+        Err(failure) => return alone(failed(*failure)),
+    }
     if let Some(report) = ErrorReport::from_errors(rules) {
         return alone(refused(report));
     }
@@ -849,7 +852,7 @@ pub(crate) fn run_with(
         Err(failure) => return alone(failed(*failure)),
     };
     let read = project.map(|(section, places)| {
-        crate::policy::of_project(section)
+        crate::state::config::of_project(section)
             .map_err(|errors| errors.into_iter().map(|e| places.placed(e)))
     });
     input.project = match read.transpose() {

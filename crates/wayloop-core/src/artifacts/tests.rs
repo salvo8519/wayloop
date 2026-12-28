@@ -3438,7 +3438,7 @@ fn a_policy_of_the_input_beside_a_project_policy_is_one_conflict_and_null_is_not
     // beside it; a policy set to null is not given.
     let repeated = json!({"documents": [],
         "policy": {"types": ["feat", "feat"], "scopes": [], "areas": []}});
-    let errors = input::policy_rules(&repeated, true);
+    let errors = input::policy_rules(&repeated, true).unwrap();
     assert_eq!(
         found(&errors),
         [(COMMAND_INPUT, "/policy".into(), Reason::Conflict)]
@@ -3448,19 +3448,20 @@ fn a_policy_of_the_input_beside_a_project_policy_is_one_conflict_and_null_is_not
         json!({"documents": []}),
         json!({"documents": [], "policy": null}),
     ] {
-        assert_eq!(input::policy_rules(&input, true), [], "{input}");
-        assert_eq!(input::policy_rules(&input, false), [], "{input}");
+        assert_eq!(input::policy_rules(&input, true).unwrap(), [], "{input}");
+        assert_eq!(input::policy_rules(&input, false).unwrap(), [], "{input}");
     }
     // Without a project policy, the lists of the input are sets, in the order areas, scopes,
     // types, then the types must hold a type (AC46, decided by the maintainer on 2026-12-28).
     let code = wayloop_schemas::Code::new("policy_entry_duplicate");
     assert_eq!(
-        found(&input::policy_rules(&repeated, false)),
+        found(&input::policy_rules(&repeated, false).unwrap()),
         [(code, "/policy/types/1".into(), Reason::Duplicate)]
     );
     let empty = json!({"documents": [],
         "policy": {"types": [], "scopes": ["a", "a"], "areas": ["b", "c", "b"]}});
     let pointers: Vec<String> = input::policy_rules(&empty, false)
+        .unwrap()
         .iter()
         .map(|e| e.pointer().as_str().to_owned())
         .collect();

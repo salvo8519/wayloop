@@ -341,7 +341,7 @@ fn only_the_schema_of_a_living_specification_gives_a_commit_scope() {
 fn with_project(documents: Vec<Value>, section: Value) -> Validation {
     let mut input = read(linked(documents));
     let section = serde_json::from_value(section).unwrap();
-    input.project = Some(crate::policy::of_project(&section).unwrap());
+    input.project = Some(crate::state::config::of_project(&section).unwrap());
     validate(&input)
 }
 

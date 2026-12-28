@@ -9,8 +9,8 @@
 //! given a second time in `base` (`duplicate`, #6), and a `line` of `roadmap_unreadable` beside
 //! a fault other than `syntax` (`conflict`, SPEC-0001 R28). [`policy_rules`] refuses a `policy`
 //! given beside the policy of the project (`conflict`), and a policy whose lists are not sets
-//! or whose types are empty, with the codes of `wayloop init` (SPEC-0001 R21; #540). The keys and the lines of `lines` are rules
-//! of the schema (#307).
+//! or whose types are empty, with the codes of `wayloop init` (SPEC-0001 R21; #540). The keys
+//! and the lines of `lines` are rules of the schema (#307).
 //!
 //! The schema and these rules are two stages: the rules run only on an input the schema
 //! accepts, each stage finding all its errors in one pass, entry by entry. An input the schema
@@ -35,8 +35,8 @@ use wayloop_schemas::value::{IssueNumber, Line, MilestoneId, MilestoneNumber, Pr
 use crate::artifacts::locations::MAX_NESTING;
 use crate::command::COMMAND_INPUT;
 use crate::envelope::without_nulls;
-use crate::policy::{POLICY, ProjectPolicy};
-use crate::state::config::given_policy_errors;
+use crate::policy::POLICY;
+use crate::state::config::{ProjectPolicy, given_policy_errors};
 use crate::{Error, Pointer, Reason, Source};
 
 /// The set of `validate`, as the checks read it.
@@ -139,21 +139,33 @@ pub(crate) fn rules(input: &Value) -> Vec<Error> {
 /// lists follow the rules of a set, with the codes and the helper of `wayloop init`:
 /// `policy_entry_duplicate` and `policy_types_empty` (#540, decided by the maintainer on
 /// 2026-12-28). A member set to null is not given (ADR 0009 C2).
-pub(crate) fn policy_rules(input: &Value, project_policy: bool) -> Vec<Error> {
+///
+/// # Errors
+///
+/// A failure of the engine when a policy the schema accepts does not read as its type (ADR
+/// 0030 G1), never a policy read as empty.
+pub(crate) fn policy_rules(input: &Value, project_policy: bool) -> Result<Vec<Error>, Box<Error>> {
     let Some(given) = input.get(POLICY).filter(|policy| !policy.is_null()) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if project_policy {
         let message = "The project has a policy, in the section `policy` of its configuration, \
                        and the input gives one: remove the member `policy` of the input, or \
                        change a layer of the configuration, which `wayloop config show` lists.";
         let at = Pointer::root().join(POLICY);
-        return vec![Error::new(COMMAND_INPUT, message, at, Reason::Conflict)];
+        return Ok(vec![Error::new(
+            COMMAND_INPUT,
+            message,
+            at,
+            Reason::Conflict,
+        )]);
     }
-    // A policy that does not read as its type is a defect that `read` reports as a failure.
-    Policy::deserialize(without_nulls(given))
-        .map(|policy| given_policy_errors(&policy))
-        .unwrap_or_default()
+    let policy = Policy::deserialize(without_nulls(given)).map_err(|e| {
+        defect(format!(
+            "A policy the schema accepts does not read into its type: {e}."
+        ))
+    })?;
+    Ok(given_policy_errors(&policy))
 }
 
 /// The rule of `roadmap_unreadable` the schema cannot state: only the fault `syntax` has a

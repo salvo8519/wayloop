@@ -1121,7 +1121,7 @@ fn the_lists_validate_reads_are_those_genesis_records_for_the_same_section() {
     for members in sections {
         let c = with_policy_members(&members);
         let recorded = payload(&run(&c).unwrap(), 2);
-        let read = crate::policy::of_project(c.policy.as_ref().unwrap()).unwrap();
+        let read = crate::state::config::of_project(c.policy.as_ref().unwrap()).unwrap();
         assert_eq!(json!(read.policy.types), recorded["types"], "{members}");
         let names: Vec<&Value> = recorded["areas"]
             .as_array()
@@ -1149,11 +1149,52 @@ fn the_lists_validate_reads_are_those_genesis_records_for_the_same_section() {
         "types": ["feat", "feat"],
     }));
     let of_init: Vec<Value> = report_of(run(&c));
-    let of_validate: Vec<Value> = crate::policy::of_project(c.policy.as_ref().unwrap())
+    let of_validate: Vec<Value> = crate::state::config::of_project(c.policy.as_ref().unwrap())
         .unwrap_err()
         .iter()
         .map(|e| serde_json::to_value(e).unwrap())
         .collect();
     assert_eq!(of_validate.len(), 4);
     assert_eq!(of_validate, of_init);
+}
+
+#[test]
+fn a_project_policy_takes_the_default_of_each_list_it_does_not_give_and_no_area() {
+    // SPEC-0001 R21, AC42 (#540, decided by the maintainer on 2026-12-27): `scopes` and
+    // `types` take their default list on their own, sorted by code point and reported at
+    // `/policy/<member>`, `scopes` first; the areas have no default.
+    let section = |members: serde_json::Value| -> wayloop_schemas::config::PolicySection {
+        serde_json::from_value(members).unwrap()
+    };
+    let read = super::of_project(&section(json!({"verify_checks": ["unit"]}))).unwrap();
+    let (mut types, mut scopes) = (
+        crate::policy::TYPES.to_vec(),
+        crate::policy::SCOPES.to_vec(),
+    );
+    types.sort_unstable();
+    scopes.sort_unstable();
+    assert_eq!(json!(read.policy.types), json!(types));
+    assert_eq!(json!(read.policy.scopes), json!(scopes));
+    assert_eq!(read.policy.areas, []);
+    let listed: Vec<serde_json::Value> = read.defaults.iter().map(|d| json!(d)).collect();
+    assert_eq!(
+        listed,
+        [
+            json!({"pointer": "/policy/scopes", "value": scopes, "reason": "engine_default"}),
+            json!({"pointer": "/policy/types", "value": types, "reason": "engine_default"}),
+        ]
+    );
+    // A list given is read sorted and is not a default; an empty list of scopes is kept.
+    let given = json!({"types": ["fix", "feat"], "scopes": []});
+    let read = super::of_project(&section(given)).unwrap();
+    assert_eq!(json!(read.policy.types), json!(["feat", "fix"]));
+    assert_eq!(read.policy.scopes, []);
+    assert_eq!(read.defaults, []);
+    // No type is refused as `wayloop init` refuses it.
+    let errors = super::of_project(&section(json!({"types": []}))).unwrap_err();
+    let [error] = &errors[..] else {
+        panic!("{errors:?}");
+    };
+    assert_eq!(error.code().id(), "policy_types_empty");
+    assert_eq!(error.pointer().as_str(), "/policy/types");
 }
