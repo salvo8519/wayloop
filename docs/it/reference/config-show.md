@@ -1,6 +1,6 @@
 ---
 source: reference/config-show.md
-source_hash: c4245c9d00cb
+source_hash: 42545ce6da9f
 ---
 # wayloop config show
 
@@ -56,6 +56,11 @@ così che non dipenda dai valori, segreti compresi; dipende dai loro nomi.
 | `unset` | Le chiavi senza valore, ordinate; una chiave senza valore qui non è un errore |
 
 Una chiave `<name>_env` mostra il nome della sua variabile, mai il contenuto di quella variabile.
+
+`policy.types` e `policy.scopes` sono elencate con la fonte `default` e le liste della policy
+predefinita, ordinate per code point, quando nessun livello le dà: le liste che
+[`wayloop validate`](validate.md#la-policy-del-progetto) applica a un progetto la cui policy
+non le dà. `policy.areas` non ha un valore predefinito ed è elencata in `unset`.
 
 ```console
 $ WAYLOOP_LIMITS_ATTEMPTS=4 wayloop config show --set limits.turns_per_issue=30

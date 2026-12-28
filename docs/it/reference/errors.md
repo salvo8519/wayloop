@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 070a7d9f43cf
+source_hash: b2b79f7c9e85
 ---
 # Codici di errore del ledger, della macchina a stati, del canale e della configurazione
 
@@ -84,10 +84,10 @@ un solo significato:
 | `budget_missing` | `missing` | rifiuto | Le chiavi di budget non fornite | Nessuno | Una configurazione senza uno dei suoi budget di token |
 | `limit_range` | `range` | rifiuto | Nessuno; il minimo in `message` | Il valore fornito, un intero | Un limite o un budget sotto il suo minimo |
 | `project_name_invalid` | `missing`, `syntax` | rifiuto | Nessuno; per `syntax`, lo slug che il produttore dà per il nome in `fix`, omesso quando è il ripiego `work` | Nessuno | Il nome del progetto è assente, o non è uno slug da una a cinque parole |
-| `policy_entry_duplicate` | `duplicate` | rifiuto | Nessuno; la prima voce della chiave in `pointers` | Nessuno | Una lista della policy, un insieme, che contiene due volte la stessa voce: due aree con lo stesso nome, lo stesso percorso due volte in un'area, due salti dello stesso tier, lo stesso passo due volte in un salto, due override dello stesso tipo, o lo stesso tier o la stessa categoria due volte in un override, o lo stesso percorso, controllo o tipo due volte; segnalato alla voce successiva |
+| `policy_entry_duplicate` | `duplicate` | rifiuto | Nessuno; la prima voce della chiave in `pointers` | Nessuno | Una lista della policy, un insieme, che contiene due volte la stessa voce: due aree con lo stesso nome, lo stesso percorso due volte in un'area, due salti dello stesso tier, lo stesso passo due volte in un salto, due override dello stesso tipo, o lo stesso tier o la stessa categoria due volte in un override, o lo stesso percorso, controllo, scope o tipo due volte; segnalato alla voce successiva. Lo riporta anche `wayloop validate`, per le liste `types`, `scopes` e `areas` della policy che legge, del progetto o del suo input ([validate](validate.md#la-policy-del-progetto)) |
 | `policy_override_member_unexpected` | `conflict` | rifiuto | Nessuno; il `kind` della voce in `pointers` | Nessuno | Una voce di `waived_gates` o `kept_gates` che indica `tiers` per un tipo diverso da `merge`, o `categories` per un tipo diverso da `question`; segnalato al membro, e la voce non riceve altri errori |
 | `policy_skip_not_allowed` | `enum` | rifiuto | `counter_review` | Nessuno | Una policy che salta un passo diverso da `counter_review` |
-| `policy_types_empty` | `missing` | rifiuto | Nessuno | Nessuno | Una policy i cui `types` non contengono alcun tipo di commit e di branch |
+| `policy_types_empty` | `missing` | rifiuto | Nessuno | Nessuno | Una policy i cui `types` non contengono alcun tipo di commit e di branch; lo riporta anche `wayloop validate`, per la policy che legge |
 | `policy_waiver_not_allowed` | `enum` | rifiuto | Finché è abilitato solo il profilo `supervised` (SPEC-0002 R65): `small` per un tier di `merge`, `merge` per un altro tipo; per un profilo, i profili abilitati | Nessuno | Una policy che rinuncia a una classe di gate, o nomina un profilo, che i profili abilitati non consentono |
 | `policy_floor_not_waivable` | `enum`, `missing` | rifiuto | Per una voce di `waived_gates` (`enum`): i tipi, o le categorie di `question`, a cui si può rinunciare e che sono abilitati, un elenco che può essere vuoto; per `security_sensitive_paths` (`missing`): `wayloop.toml` | Nessuno | Una policy che toglie una protezione del livello minimo |
 | `policy_override_conflict` | `conflict` | rifiuto | Nessuno; le due voci in `pointers` | Nessuno | Una classe di gate a cui `waived_gates` rinuncia e che `kept_gates` mantiene |
@@ -179,6 +179,13 @@ minimo assoluto è controllato su ogni livello che fornisce un valore, anche se 
 superiore lo sostituisce, così che un file revisionato dia lo stesso risultato su ogni macchina;
 il minimo di un budget del ledger che dipende da un altro budget è controllato sul valore in
 vigore.
+
+Un comando che rifiuta più tardi un valore in vigore punta allo stesso posto: `wayloop validate`
+rifiuta una lista della policy del progetto con `policy_entry_duplicate` o `policy_types_empty`
+in `/project/document/policy/...`, con `source`, oppure alla variabile o al flag che dà la
+lista, senza `pointers` (SPEC-0001 R21). `wayloop init` scrive gli errori della configurazione
+che registra dalla radice di un documento della configurazione, come `/policy/types`: la
+chiave, non un membro del suo input.
 
 | Codice | Motivo | Gravità | Puntatore | Significato |
 | --- | --- | --- | --- | --- |

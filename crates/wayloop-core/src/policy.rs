@@ -1,5 +1,9 @@
-//! The default policy (SPEC-0021 R1, SPEC-0001 R21): the policy that applies when the input of a
-//! command gives none, equal to the policy of this repository.
+//! The default policy (SPEC-0021 R1, SPEC-0001 R21): the policy that applies when neither the
+//! project nor the input of a command gives one, equal to the policy of this repository. The
+//! policy of a project, read from the section `policy` of its effective configuration, is read
+//! by `crate::state::config` with these lists as its defaults (SPEC-0001, Project policy,
+//! Source of the policy; #540); this module imports nothing of the crate, so that it stays a
+//! leaf (review of #551, N1).
 //!
 //! The types and the scopes are those of `scripts/conventions.py`, and the areas those of the
 //! `area:` labels of `roadmap/roadmap.yaml`. The crate embeds no file outside itself, so these
@@ -75,9 +79,34 @@ pub(crate) const AREAS: [&str; 14] = [
     "benchmark",
 ];
 
+/// `list` as names of the policy, in its order: the one conversion of these lists.
+fn names(list: &[&str]) -> Vec<PolicyName> {
+    list.iter().map(|n| PolicyName::new(*n)).collect()
+}
+
+/// `list` as names of the policy, sorted by code point: the order of a list that the
+/// configuration gives or a default fills (SPEC-0002 R53; SPEC-0001, Project policy).
+fn sorted(list: &[&str]) -> Vec<PolicyName> {
+    let mut names = names(list);
+    names.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+    names
+}
+
+/// The default of `policy.types`, the types of the default policy sorted by code point: one
+/// source for `wayloop init`, `config show` and `wayloop validate` (#529, #540).
+pub(crate) fn default_types() -> Vec<PolicyName> {
+    sorted(&TYPES)
+}
+
+/// The default of `policy.scopes`, the scopes of the default policy sorted by code point: one
+/// source for `config show` and `wayloop validate`; `wayloop init` records no scope (#540,
+/// decided by the maintainer on 2026-12-27).
+pub(crate) fn default_scopes() -> Vec<PolicyName> {
+    sorted(&SCOPES)
+}
+
 /// The default policy.
 pub(crate) fn default_policy() -> Policy {
-    let names = |list: &[&str]| list.iter().map(|n| PolicyName::new(*n)).collect();
     Policy {
         types: names(&TYPES),
         scopes: names(&SCOPES),
@@ -97,8 +126,8 @@ pub(crate) fn applied() -> Result<DefaultApplied, Box<Error>> {
     let default = DefaultApplied::new(pointer, value, DEFAULT_POLICY)
         .ok_or_else(|| Box::new(Error::internal("The default policy is written as null.")))?;
     Ok(default.with_message(
-        "The input gives no policy: the default policy applies, the policy of the Wayloop \
-         repository.",
+        "Neither the project nor the input gives a policy: the default policy applies, the \
+         policy of the Wayloop repository.",
     ))
 }
 

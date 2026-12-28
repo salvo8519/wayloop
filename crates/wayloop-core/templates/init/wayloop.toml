@@ -19,3 +19,17 @@ approvers = [{approvers}]
 [policy]
 # TO FILL: the names of the checks that the step verify runs, such as ["test", "lint"].
 # verify_checks = []
+
+# The names that `wayloop validate` accepts in commits, branches, pull request titles, living
+# specifications, epics and tasks. Remove the comment mark of a line to set its list.
+# The types; without the line, those of the default policy.
+# types = ["feat", "fix", "docs", "test", "chore", "revert"]
+# The scopes; without the line, those of the default policy.
+# scopes = ["api", "web"]
+# The areas of epics and tasks, each with its paths and its risk tier: small, substantial or
+# contract. They have no default: while this section gives no area, `wayloop validate` refuses
+# every epic and task. Keep the areas after the other keys of the section.
+# [[policy.areas]]
+# name = "api"
+# paths = ["src/api/"]
+# tier = "small"

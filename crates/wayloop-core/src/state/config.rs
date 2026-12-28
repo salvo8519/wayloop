@@ -10,7 +10,9 @@
 //! [`BudgetKey`] and [`LedgerBudgetKey`]; SPEC-0004 T2 imports it and writes none of its own
 //! (plan of SPEC-0004, D7). The policy checks of R52 and R53, the lists made sets with their
 //! repeated entries included (#537), are one function, [`checked_policy`], which `genesis` calls
-//! and the decision of `run_start_requested` (R45) will call. The constant
+//! and the decision of `run_start_requested` (R45) will call. `wayloop validate` reads the lists
+//! `types`, `scopes` and `areas` of the same section with the same functions, through
+//! `name_lists`, and applies no other rule of the policy (SPEC-0001 R21; #540). The constant
 //! [`ENABLED_AUTONOMY_PROFILES`] is passed as a parameter only at the entry point
 //! ([`genesis`]), so that the tests cover both sets without changing it (#372, decided by the
 //! maintainer on 2026-11-29, review of #375, item 8).
@@ -28,6 +30,7 @@ use wayloop_schemas::event::{Actor, ActorKind, Cause, Event, EventPayload, Paylo
 use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::state::{AutonomyProfile, GateKind, RiskTier};
 use wayloop_schemas::time::Timestamp;
+use wayloop_schemas::validate::Policy;
 use wayloop_schemas::value::{
     ActorId, EngineVersion, LedgerId, PathPrefix, PolicyName, ProjectName, ToolName, TrackerHandle,
 };
@@ -295,6 +298,10 @@ pub struct PolicyLists {
     pub required_checks: SortedSet<ToolName>,
     /// The names of the checks of `verify`.
     pub verify_checks: SortedSet<ToolName>,
+    /// The scopes of commits and pull request titles, which `wayloop validate` reads and
+    /// `policy_set` does not record (SPEC-0001 R21; #540, decided by the maintainer on
+    /// 2026-12-27).
+    pub scopes: SortedSet<PolicyName>,
     /// The types of commits, branches and pull request titles.
     pub types: SortedSet<PolicyName>,
 }
@@ -455,6 +462,8 @@ pub(crate) const KEPT_GATES: &str = "kept_gates";
 pub(crate) const SECURITY_SENSITIVE_PATHS: &str = "security_sensitive_paths";
 /// The member of the types of commits, branches and pull request titles (#529).
 pub(crate) const TYPES: &str = "types";
+/// The member of the scopes of commits and pull request titles (#540).
+pub(crate) const SCOPES: &str = "scopes";
 /// The member of the areas of the policy.
 pub(crate) const AREAS: &str = "areas";
 /// The member of the skips of the policy.
@@ -465,9 +474,11 @@ pub(crate) const REQUIRED_CHECKS: &str = "required_checks";
 /// The section of the policy, the root of the pointers of its members.
 pub(crate) const POLICY: &str = "policy";
 
-/// The members of the policy that `genesis` sets when the person gives none, with their
-/// defaults under `enabled` (R53): the one source of those defaults, read by `genesis` and by
-/// `config show`, which lists them with the source `default` (SPEC-0004 R33; review of #56, S5).
+/// The members of the policy that have a default, with their defaults under `enabled` (R53):
+/// the one source of those defaults, read by `genesis` and by `config show`, which lists them
+/// with the source `default` (SPEC-0004 R33; review of #56, S5). `scopes` is the one member that
+/// `genesis` neither records nor lists: `config show` lists it and `wayloop validate` applies
+/// it (SPEC-0001 R21; #540, decided by the maintainer on 2026-12-27).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PolicyDefaults {
     /// The autonomy profile.
@@ -482,6 +493,9 @@ pub(crate) struct PolicyDefaults {
     /// policy holds them: the list a `branch_type` is checked against at a claim (#529, decided
     /// by the maintainer on 2026-12-26).
     pub types: Vec<PolicyName>,
+    /// The scopes of the default policy (SPEC-0021 R1), sorted by code point: not a default of
+    /// `genesis` (#540).
+    pub scopes: Vec<PolicyName>,
 }
 
 impl PolicyDefaults {
@@ -496,22 +510,17 @@ impl PolicyDefaults {
                 .iter()
                 .map(|p| PathPrefix::new(*p))
                 .collect(),
-            types: {
-                let mut types: Vec<PolicyName> = crate::policy::TYPES
-                    .iter()
-                    .map(|t| PolicyName::new(*t))
-                    .collect();
-                types.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
-                types
-            },
+            types: crate::policy::default_types(),
+            scopes: crate::policy::default_scopes(),
         }
     }
 
     /// Each default as the member of the policy it fills, in byte order of the members.
-    pub(crate) fn members(&self) -> [(&'static str, Value); 5] {
+    pub(crate) fn members(&self) -> [(&'static str, Value); 6] {
         [
             (AUTONOMY_PROFILE, json!(self.profile)),
             (KEPT_GATES, json!(self.kept)),
+            (SCOPES, json!(self.scopes)),
             (SECURITY_SENSITIVE_PATHS, json!(self.sensitive)),
             (TYPES, json!(self.types)),
             (WAIVED_GATES, json!(self.waived)),
@@ -611,9 +620,11 @@ fn waivable(enabled: &[AutonomyProfile], question: bool) -> Vec<Value> {
 /// decided by the maintainer on 2026-12-27); then the skips, each entry of `waived_gates` refused
 /// for neither with only its first failing check (floor, R65, conflict with `kept_gates`),
 /// the profile, the project file, `verify_checks`, the order of the merge tiers over the entries
-/// that passed, and the types. Pointers are written from `/policy`, to the lists as given. The one
-/// function of these rules, which `genesis` calls and the decision of `run_start_requested`
-/// will call (R45); it returns the lists as the policy records them, and the errors.
+/// that passed, and the types. The scopes are read from `policy` as given, since they have no
+/// default at `genesis`, and are only made a set (#540). Pointers are written from `/policy`,
+/// to the lists as given. The one function of these rules, which `genesis` calls and the
+/// decision of `run_start_requested` will call (R45); it returns the lists as the policy
+/// records them, and the errors.
 #[must_use]
 pub fn checked_policy(
     policy: &PolicySection,
@@ -694,15 +705,122 @@ pub fn checked_policy(
         &list(WAIVED_GATES),
         &list(KEPT_GATES),
     ));
-    if types.is_empty() {
-        errors.push(Error::new(
+    errors.extend(types_empty(types));
+    (lists, errors)
+}
+
+/// The refusal of a policy whose `types` hold no type, at `/policy/types` (R53; #529): one
+/// condition, one code, for `wayloop init` and for the policy that `wayloop validate` reads.
+fn types_empty(types: &[PolicyName]) -> Option<Error> {
+    types.is_empty().then(|| {
+        Error::new(
             codes::POLICY_TYPES_EMPTY,
             "The policy names no type of commits and branches.",
-            list(TYPES),
+            at(&[POLICY, TYPES]),
             Reason::Missing,
-        ));
-    }
+        )
+    })
+}
+
+/// The lists of the policy that `wayloop validate` reads, `areas` with the `paths` of each
+/// area, `scopes` and `types`, made sets by [`lists_of`], the function of `wayloop init`, as it
+/// is, with their errors in the order of R52: `policy_entry_duplicate` for each repeated entry,
+/// then `policy_types_empty` (SPEC-0001 R21, Project policy; #540, decided by the maintainer on
+/// 2026-12-27 and 2026-12-28). `scopes` and `types` are the lists in force, given or filled by
+/// their default. No other rule of `wayloop init` is applied: the other lists are not read.
+#[must_use]
+fn name_lists(
+    areas: Option<&Vec<PolicyArea>>,
+    scopes: &[PolicyName],
+    types: &[PolicyName],
+) -> (PolicyLists, Vec<Error>) {
+    let read = PolicySection {
+        areas: areas.cloned(),
+        scopes: Some(scopes.to_vec()),
+        ..PolicySection::default()
+    };
+    let mut errors = Vec::new();
+    let (lists, _) = lists_of(&read, &[], &[], &[], types, &mut errors);
+    errors.extend(types_empty(types));
     (lists, errors)
+}
+
+/// The errors of the lists of `policy`, the policy of the input of `wayloop validate`, under
+/// the rules of a set: `policy_entry_duplicate` for each repeated area, scope and type, in that
+/// order, with the one helper of R52, then `policy_types_empty`, at the pointers of the input,
+/// `/policy/<member>/<i>` (SPEC-0001 R21, AC46; #540, decided by the maintainer on 2026-12-28).
+/// The lists are not sorted: a policy of the input keeps the order given.
+#[must_use]
+pub(crate) fn given_policy_errors(policy: &Policy) -> Vec<Error> {
+    let mut errors = Vec::new();
+    let lists = [
+        (AREAS, &policy.areas),
+        (SCOPES, &policy.scopes),
+        (TYPES, &policy.types),
+    ];
+    for (member, names) in lists {
+        let _ = policy_set(names.clone(), &at(&[POLICY, member]), &mut errors);
+    }
+    errors.extend(types_empty(&policy.types));
+    errors
+}
+
+/// The entry of `meta.defaults_applied` of the default `value` of the member `member` of the
+/// policy, at `/policy/<member>` with the reason [`ENGINE_DEFAULT`]: the one form of a default
+/// of the policy, for `wayloop init` and `wayloop validate` (R53; SPEC-0001 R21); none for null.
+fn policy_default(member: &str, value: Value) -> Option<DefaultApplied> {
+    DefaultApplied::new(at(&[POLICY, member]), value, ENGINE_DEFAULT)
+}
+
+/// The policy of a project as `wayloop validate` reads it, with the defaults it took (SPEC-0001
+/// R21; #540).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProjectPolicy {
+    /// The types, the scopes and the names of the areas, each sorted by code point.
+    pub(crate) policy: Policy,
+    /// The default of each list the project does not give, `scopes` before `types`, each at
+    /// `/policy/<member>` with the reason `engine_default`; the areas have no default.
+    pub(crate) defaults: Vec<DefaultApplied>,
+}
+
+/// The policy of the project whose effective configuration holds `section`, a section `policy`
+/// with at least one key given by a layer (SPEC-0001 R21; Project policy, The lists of the
+/// project policy; #540, decided by the maintainer on 2026-12-27 and 2026-12-28): `types` and
+/// `scopes` as given, or else their default list, reported; the names of `areas`, none when no
+/// area is given; each list made a set by the functions of `wayloop init`.
+///
+/// # Errors
+///
+/// The errors of the lists, in the order of SPEC-0002 R52: `policy_entry_duplicate` for each
+/// repeated path of an area, area, scope and type, then `policy_types_empty`.
+pub(crate) fn of_project(section: &PolicySection) -> Result<ProjectPolicy, Vec<Error>> {
+    let mut defaults = Vec::new();
+    let mut in_force = |given: Option<&Vec<PolicyName>>, member: &str, default: fn() -> Vec<_>| {
+        given.cloned().unwrap_or_else(|| {
+            let names = default();
+            defaults.extend(policy_default(member, json!(names)));
+            names
+        })
+    };
+    let scopes = in_force(
+        section.scopes.as_ref(),
+        SCOPES,
+        crate::policy::default_scopes,
+    );
+    let types = in_force(section.types.as_ref(), TYPES, crate::policy::default_types);
+    let (lists, errors) = name_lists(section.areas.as_ref(), &scopes, &types);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let areas = lists.areas.into_items().into_iter().map(|a| a.name);
+    Ok(ProjectPolicy {
+        policy: Policy {
+            types: lists.types.into_items(),
+            scopes: lists.scopes.into_items(),
+            areas: areas.collect(),
+        },
+        defaults,
+    })
 }
 
 /// The overrides of a policy entry by entry, at the index given, their lists made sets: what
@@ -769,6 +887,11 @@ fn lists_of(
         &list(VERIFY_CHECKS),
         errors,
     );
+    let (scopes, _) = policy_set(
+        policy.scopes.clone().unwrap_or_default(),
+        &list(SCOPES),
+        errors,
+    );
     let (types_set, _) = policy_set(types.to_vec(), &list(TYPES), errors);
     let lists = PolicyLists {
         areas,
@@ -778,6 +901,7 @@ fn lists_of(
         security_sensitive_paths,
         required_checks,
         verify_checks,
+        scopes,
         types: types_set,
     };
     let overrides = Overrides {
@@ -1131,13 +1255,7 @@ fn policy(
     let p = configuration.policy.clone().unwrap_or_default();
     let p = &p;
     let fallback = PolicyDefaults::of(enabled);
-    let mut default = |key: &str, value: Value| {
-        defaults.extend(DefaultApplied::new(
-            at(&[POLICY, key]),
-            value,
-            ENGINE_DEFAULT,
-        ));
-    };
+    let mut default = |key: &str, value: Value| defaults.extend(policy_default(key, value));
     let profile = p.autonomy_profile.unwrap_or_else(|| {
         default(AUTONOMY_PROFILE, json!(fallback.profile));
         fallback.profile

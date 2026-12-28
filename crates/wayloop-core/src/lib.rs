@@ -211,7 +211,7 @@ fn ran_on(
     input: &Value,
     context: Context,
     mut defaults: Vec<DefaultApplied>,
-    (configuration, project_file): (Option<&wayloop_schemas::commands::ConfigShowData>, bool),
+    (configuration, project_file): (Option<&config::Effective>, bool),
 ) -> (Outcome<Value>, Diagnostics, Meta) {
     let (outcome, diagnostics) = if let Some(beyond) = command::bounds::beyond_bounds(input) {
         (

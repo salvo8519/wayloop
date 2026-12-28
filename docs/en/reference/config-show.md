@@ -53,6 +53,11 @@ that it does not depend on the values, secrets included; it depends on their nam
 
 A key `<name>_env` shows the name of its variable, never the content of that variable.
 
+`policy.types` and `policy.scopes` are listed with the source `default` and the lists of the
+default policy, sorted by code point, when no layer gives them: the lists that
+[`wayloop validate`](validate.md#the-policy-of-the-project) applies to a project whose policy
+does not give them. `policy.areas` has no default and is listed in `unset`.
+
 ```console
 $ WAYLOOP_LIMITS_ATTEMPTS=4 wayloop config show --set limits.turns_per_issue=30
 ```

@@ -445,7 +445,13 @@ pub struct Error {
     /// RFC 6901 pointer to the faulty value: into the document given by `document` for an error
     /// of a document, into the input sent otherwise; empty for the whole document or the whole
     /// input. With the code `command_input` and the reason `enum`, the pointer `""` designates
-    /// the context of the command, its requested version, which has no place in the input.
+    /// the context of the command, its requested version, which has no place in the input. An
+    /// error of the configuration points into its layers, such as `/project/document/...`,
+    /// `/environment/<name>` or `/flags/<i>/value`, whether a layer is refused or a command
+    /// refuses a value in force later, as `wayloop validate` refuses a list of the project
+    /// policy (SPEC-0004 R36); `wayloop init` writes the errors of the configuration it records
+    /// from the root of a document of the configuration, such as `/policy/types`, the key and
+    /// not a member of its input (SPEC-0002 R52, R53; ADR 0009 C3, as amended).
     pointer: Pointer,
     /// Pointers to the other values involved, such as both sides of a conflict, relative to the
     /// same document as `pointer`: the one given by `document`, or the input sent; absent when

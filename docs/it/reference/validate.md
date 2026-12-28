@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: 63f2fa7a0945
+source_hash: bf19128cf5ea
 ---
 # wayloop validate
 
@@ -17,8 +17,8 @@ più sotto). Tra documenti, gli identificativi sono controllati per unicità e r
 percorso del loro file, i collegamenti tra artefatti sono risolti (vedi Collegamenti più sotto),
 le parti degli artefatti e le operazioni delle modifiche a delta sono controllate (vedi Parti
 più sotto), i titoli di epic e task sono controllati per la loro forma e la loro unicità, le aree
-di epic e task e i tipi di branch dei task sono controllati rispetto alla policy (vedi Aree di
-epic e task e Tipi di branch dei task più sotto), i nomi dei branch e le intestazioni dei commit di pull request e commit sono controllati rispetto alla
+di epic e task, i tipi di branch dei task e gli scope di commit delle specifiche vive sono
+controllati rispetto alla policy del progetto (vedi La policy del progetto più sotto), i nomi dei branch e le intestazioni dei commit di pull request e commit sono controllati rispetto alla
 loro grammatica (vedi Branch e intestazioni dei commit più sotto), e la issue collegata da ogni
 pull request è controllata (vedi Collegamenti alle issue delle pull request più sotto), e lo
 stato di ogni artefatto è controllato rispetto al suo stato sul branch predefinito (vedi Stati
@@ -166,6 +166,7 @@ letto; il messaggio per una persona, con il percorso, va sullo standard error.
 | `title_duplicate` | Due titoli di epic e task, in qualunque stato tranne `superseded`, non sono mai uguali dopo la normalizzazione |
 | `areas` | L'`area` di ogni epic e di ogni task è un'area della policy (vedi Aree di epic e task più sotto) |
 | `branch_types` | Il `branch_type` di ogni task che lo indica è un tipo della policy (vedi Tipi di branch dei task più sotto) |
+| `commit_scopes` | Il `commit_scope` di ogni specifica viva è uno scope della policy (vedi Scope di commit delle specifiche vive più sotto) |
 | `branch_name` | Il `branch` di ogni pull request segue la grammatica dei branch, con un tipo della policy (vedi Branch e intestazioni dei commit più sotto) |
 | `commit_header` | L'`header` di ogni commit e il `title` di ogni pull request seguono la grammatica delle intestazioni dei commit, con un tipo e uno scope della policy, e un commit la cui intestazione segnala una modifica incompatibile ha il suo paragrafo |
 | `pull_request_link` | Il `body` di ogni pull request collega esattamente una issue, un task o una issue di gate quando l'insieme contiene quella issue, un task con una parola chiave di chiusura, e la issue che il suo branch nomina; l'etichetta `no-issue` deroga alla regola (vedi Collegamenti alle issue delle pull request più sotto) |
@@ -527,13 +528,93 @@ lettere a larghezza piena, come `Ｅxport`, e lo stesso titolo in lettere normal
 tranne `superseded`. Il case folding è quello completo di Unicode: la s tedesca `ß` equivale a
 `ss`, e il sigma finale al sigma.
 
+### La policy del progetto
+
+I tipi e gli scope dei commit e le aree di epic e task sono tre liste di nomi, la policy. A
+ogni esecuzione `validate` legge una sola policy, da una sola fonte:
+
+1. Il membro `policy` dell'input, quando il progetto non ha una policy. È l'unica fonte di un
+   chiamante che non passa alcuna configurazione, come un SDK.
+2. La policy del progetto, quando il progetto ne ha una: le chiavi `policy.types`,
+   `policy.scopes` e `policy.areas` della sua [configurazione](configuration.md), il file
+   `wayloop.toml` con le variabili e i flag che lo sovrascrivono. `validate` legge la
+   configurazione e mai il ledger, così che un commit dia un solo risultato su ogni macchina.
+3. La policy predefinita, intera, quando non esiste nessuna delle due: la policy del
+   repository di Wayloop.
+
+Un progetto ha una policy quando il suo file di progetto, una variabile o un flag dà almeno una
+chiave della sezione `policy`, qualunque essa sia. Un file di progetto che `wayloop init`
+accetta ne dà sempre una, perché `policy.verify_checks` non ha un valore predefinito. Un file
+di progetto senza alcuna chiave della sezione mantiene l'intera policy predefinita.
+
+```toml
+[policy]
+verify_checks = ["test"]
+types = ["feat", "fix"]
+scopes = ["api", "web"]
+
+[[policy.areas]]
+name = "api"
+paths = ["src/api/"]
+tier = "small"
+```
+
+Con questo file, un commit `fix(api): close the file` passa e `fix(core): close the file` è
+rifiutato con `expected` `["api", "web"]`.
+
+| Lista | Chiave | Non data da un progetto che ha una policy | Data vuota |
+| --- | --- | --- | --- |
+| Tipi | `policy.types`, al massimo 32 nomi | I tipi della policy predefinita, elencati in `meta.defaults_applied` in `/policy/types` | Rifiutata con `policy_types_empty` |
+| Scope | `policy.scopes`, al massimo 256 nomi | Gli scope della policy predefinita, elencati in `meta.defaults_applied` in `/policy/scopes` | Il progetto non ha scope: ogni intestazione che indica uno scope e ogni specifica viva sono rifiutate, con un `expected` vuoto |
+| Aree | il `name` di ogni voce di `policy.areas`, al massimo 256 voci | Il progetto non ha aree, e non si applica alcun valore predefinito | Lo stesso |
+
+Un progetto senza aree non accetta alcuna area: ogni epic e ogni task è rifiutato con
+`area_outside_policy` e un `expected` vuoto, e il messaggio nomina la chiave `policy.areas`; contro una lista vuota
+della policy dell'input, il messaggio nomina il suo membro, come `/policy/areas`. Le
+aree della policy predefinita sono nomi del repository di Wayloop, senza percorsi né tier,
+quindi non si applicano a un progetto che ha una propria policy.
+
+Le liste del progetto sono insiemi, lette con le funzioni di `wayloop init`: ciascuna è
+ordinata per code point, qualunque sia il suo ordine nel file, e quello è l'ordine di
+`expected`. Una voce data due volte, un tipo, uno scope, due aree con lo stesso nome o lo stesso
+percorso due volte in un'area, è rifiutata con `policy_entry_duplicate` alla voce successiva,
+con la prima in `pointers`; gli errori vengono nell'ordine percorsi di ogni area, aree, scope,
+tipi, poi `policy_types_empty`. Ogni errore punta dove la sua lista è data, come fa un errore
+della configurazione sulla stessa lista: nel file di progetto, come
+`/project/document/policy/scopes/1`, con il file e la sua riga in `source`, oppure alla
+variabile o al flag che dà la lista, come `/environment/WAYLOOP_POLICY_TYPES` o
+`/flags/0/value`, senza `pointers`, perché il valore di una variabile o di un flag non viene mai
+citato. Un errore della policy dell'input punta nell'input, da `/policy`, così i due non si
+confondono mai. Una policy rifiutata rifiuta il comando, codice di
+uscita 1, prima che qualsiasi documento sia controllato. `validate` non applica nessun'altra
+regola di `wayloop init`: un file di progetto senza `verify_checks`, o con due aree i cui
+percorsi si sovrappongono, viene comunque letto, così i documenti di un progetto si possono
+controllare prima che sia pronto per `wayloop init`.
+
+Quando il progetto ha una policy e l'input dà `policy`, il comando è rifiutato con
+`command_input`, il motivo `conflict` in `/policy`, che le due siano uguali o no: togli il
+membro dell'input, oppure cambia la configurazione con `--set policy.<key>=<value>` o una
+variabile `WAYLOOP_POLICY_<KEY>`. Un membro `policy` impostato a null non è dato. La policy
+dell'input segue le stesse regole di un insieme, con gli stessi codici ai puntatori
+dell'input, e mantiene l'ordine dato, anche in `expected`.
+
+`meta.input_hash` copre solo l'input: due esecuzioni con lo stesso hash dell'input danno
+risultati diversi quando la configurazione è diversa, e `wayloop config show` mostra la
+configurazione di un'esecuzione.
+
+Limite: il loop decide con la policy registrata nel ledger, che una modifica di
+`wayloop.toml` raggiunge solo al successivo avvio di un'esecuzione, dopo il suo gate quando la
+modifica allarga la policy. Fino ad allora `validate` accetta un task di un tipo aggiunto al
+file, e la presa in carico trattiene la sua issue con `branch_type_outside_policy`.
+
 ### Aree di epic e task
 
 L'`area` di ogni epic e di ogni task che ha superato il suo schema è un'area della policy, in
 ogni stato. Lo schema controlla la forma del nome; il controllo `areas` controlla che la policy
 lo contenga. Un'area fuori dalla policy è rifiutata con `area_outside_policy`, il motivo `enum`
 in `/area` e le aree della policy in `expected`: rispetto alle aree `cli` e `docs`, l'area `core` è
-rifiutata. Senza `policy`, le aree sono quelle della policy predefinita.
+rifiutata. Senza una policy del progetto o dell'input, le aree sono quelle della policy
+predefinita.
 
 ### Tipi di branch dei task
 
@@ -547,7 +628,18 @@ controlla che la policy lo contenga. Un tipo fuori dalla policy è rifiutato con
 `expected`, nell'ordine della policy; l'errore non ha il membro `fix`. Rispetto ai tipi `feat` e
 `docs`, il tipo di branch `fix` è rifiutato; rispetto ai tipi `fix` e `docs`, è rifiutato anche
 un task senza `branch_type`, con un messaggio che nomina `feat` come il tipo che prende. Senza
-`policy`, i tipi sono quelli della policy predefinita.
+una policy del progetto o dell'input, i tipi sono quelli della policy predefinita.
+
+### Scope di commit delle specifiche vive
+
+Il `commit_scope` di ogni specifica viva che ha superato il suo schema è uno scope della
+policy, in ogni stato e in entrambe le forme, YAML e Markdown. Il controllo `commit_scopes`
+rifiuta uno scope fuori dalla policy con `commit_scope_outside_policy`, il motivo `enum` in
+`/commit_scope` e gli scope della policy in `expected`, nell'ordine della policy; l'errore non
+ha il membro `fix`. Per una specifica inviata come Markdown, `source` indica la riga della riga
+di intestazione `Commit scope`. Rispetto agli scope `core`, `cli` e `docs`, lo scope di commit
+`kernel` è rifiutato. Il codice non è `commit_header`, che rifiuta un'intestazione di commit
+fuori dalla sua grammatica.
 
 ### Branch e intestazioni dei commit
 
@@ -670,7 +762,7 @@ un membro assente. Lo schema di input è chiuso: un membro che non elenca è rif
 | --- | --- | --- | --- |
 | `documents` | lista di oggetti | sì | Una voce per ogni artefatto o input memorizzato; `[]` significa nessuno |
 | `base` | lista di `{id, status}` | no | Stati sul branch predefinito degli artefatti dell'insieme, per il controllo `statuses`; una voce per identificativo: un identificativo dato una seconda volta è rifiutato come input del comando (`command_input`, `duplicate` nel suo `id`, l'`id` della prima voce e poi il proprio in `pointers`), perché il motore non sceglie tra due stati. Una voce che non indica alcun artefatto dell'insieme non viene letta. Assente: il controllo non è eseguito. La riga di comando lo legge da git (vedi Uso) |
-| `policy` | oggetto `{types, scopes, areas}`: al massimo 32 tipi, 256 scope e 256 aree, ciascuno un nome della policy, una parola minuscola di lettere ASCII, cifre e trattini che inizia con una lettera, di al massimo 32 caratteri (formato `policy-name`) | no | La parte della policy del progetto che il modello legge. I controlli `title_format`, `branch_types` e `branch_name` ne leggono i `types`, il controllo `commit_header` i `types` e gli `scopes`, il controllo `areas` le `areas`. Assente: vale la policy predefinita, la policy del repository di Wayloop, e `meta.defaults_applied` la elenca quando l'insieme contiene un epic, un task, una pull request o un commit, i cui controlli la leggono. Una policy con più nomi, o con un nome fuori dalla sua forma o più lungo di 32 caratteri, è rifiutata come input del comando (`command_input`), nella lista o nel nome, e nessun controllo dei documenti viene eseguito |
+| `policy` | oggetto `{types, scopes, areas}`: al massimo 32 tipi, 256 scope e 256 aree, ciascuno un nome della policy, una parola minuscola di lettere ASCII, cifre e trattini che inizia con una lettera, di al massimo 32 caratteri (formato `policy-name`) | no | La policy di un progetto che non ne ha una nella sua configurazione (vedi La policy del progetto). I controlli `title_format`, `branch_types` e `branch_name` leggono i suoi `types`, i controlli `commit_header` e `commit_scopes` i suoi `types` e `scopes`, il controllo `areas` le sue `areas`. Assente: si applica la policy del progetto, oppure la policy predefinita, la policy del repository di Wayloop, che `meta.defaults_applied` elenca quando l'insieme contiene un epic, un task, una pull request, un commit o una specifica viva, i cui controlli la leggono. Data accanto a una policy del progetto, è rifiutata con il motivo `conflict`. Una policy con più nomi, o con un nome fuori dalla sua forma o più lungo di 32 caratteri, è rifiutata come input del comando (`command_input`), alla lista o al nome; una lista con una voce data due volte è rifiutata con `policy_entry_duplicate` e `types` vuoto con `policy_types_empty`; in ogni caso nessun controllo dei documenti viene eseguito |
 | `adrs` | lista di interi da 1 | no | Numeri degli ADR del progetto, per il controllo `adr_citations`. Assente: le citazioni non sono controllate, e il controllo non è eseguito. La riga di comando lo compila dai nomi dei file di `docs/en/project/adr/` quando quella cartella esiste |
 | `milestones` | lista di identificativi di milestone, come `M0` | no | Identificativi delle milestone elencate nel file della roadmap, per il controllo `links`: un collegamento a una di esse si risolve quando nessun artefatto dell'insieme lo porta. Il loro ordine e un identificativo ripetuto non hanno significato. Assente: i collegamenti alle milestone si risolvono solo sull'insieme. La riga di comando lo compila da `roadmap/roadmap.yaml` quando quel file esiste ed è letto |
 | `roadmap_unreadable` | oggetto `{fault, line, message}` | no | Il file della roadmap esiste ma non è stato letto, e perché: `fault` è `syntax` (il file non è un solo documento YAML la cui radice è una mappa), `length` (il file supera 1 MiB o il suo documento occuperebbe più di 8 MiB di byte contati), `link` (il file, o una cartella sopra di esso, è un link simbolico), `not_a_file` (al loro posto c'è altro) o `read` (la piattaforma non ha lasciato leggerlo); `line`, un intero da 1, è la riga del difetto, data solo con il difetto `syntax` e assente quando nessuna riga si applica: accanto a un altro difetto è rifiutata come input del comando (`command_input`, `conflict` in `/roadmap_unreadable/line`, senza `fix`); `message` è ciò che hanno riportato il parser o la piattaforma, per una persona, che l'avviso cita, al massimo 80 caratteri. Dà l'avviso `roadmap_unreadable`. Le milestone date accanto a esso si risolvono comunque; la riga di comando non dà mai entrambi. Assente: nulla da segnalare |
@@ -748,13 +840,21 @@ che non conosce e accetta i valori di enum che non conosce.
   motore non può leggere come JSON, lo stesso rapporto elenca prima la versione, poi l'errore
   del testo. Un errore d'uso riporta la versione corrente del comando che indica, e 1 quando
   non indica un comando noto.
-- Quando l'input non ha `policy` e l'insieme contiene un epic, un task, una pull request o un
-  commit, la policy predefinita segue il valore predefinito della versione del comando:
+- Quando né il progetto né l'input hanno una policy e l'insieme contiene un epic, un task, una
+  pull request, un commit o una specifica viva che ha superato il suo schema, la policy
+  predefinita segue il valore predefinito della versione del comando:
   `{"pointer": "/policy", "value": {"types": [...], "scopes": [...], "areas": [...]},
-  "reason": "default_policy", "message": ...}`, senza `document`, perché è un valore
-  predefinito dell'input stesso. I suoi tipi e scope sono quelli delle
+  "reason": "default_policy", "message": ...}`, senza `document`, perché non è un valore
+  predefinito di un documento. I suoi tipi e scope sono quelli delle
   [convenzioni](https://salvo8519.github.io/wayloop/project/conventions/#commits) del
   repository di Wayloop, e le sue aree quelle delle sue etichette `area:`.
+- Quando il progetto ha una policy che non dà `policy.scopes` o `policy.types`, ogni lista
+  prende il suo valore predefinito per conto proprio, elencato al posto della voce `/policy` e
+  alla stessa condizione: `{"pointer": "/policy/scopes", "value": [...], "reason":
+  "engine_default"}`, poi `/policy/types`, ciascuna con la lista ordinata per code point e
+  senza `document`. Il puntatore indica la chiave della configurazione, non un membro
+  dell'input, che in quel caso non ha `policy`. Le aree non hanno un valore predefinito e non
+  sono mai elencate.
 - I valori predefiniti dei documenti seguono quelli della versione del comando e della policy,
   nell'ordine dei documenti, poi nell'ordine dei byte dei loro puntatori. Ognuno porta
   `document`, l'indice del suo documento da 0, come un errore, e il suo `pointer` è relativo a
@@ -828,10 +928,13 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 
 | Codice | Motivi | Codice di uscita | Significato |
 | --- | --- | --- | --- |
-| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | L'input canonico è rifiutato: supera 64 MiB o è annidato a 128 livelli (`length`, alla radice), non è JSON, ripete una chiave, contiene un numero oltre un double, o viola il suo schema o una regola della sezione Input; oppure `--command-version` richiede una versione che il motore non esegue (`enum`, le versioni note in `expected`) |
+| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | L'input canonico è rifiutato: supera 64 MiB o è annidato a 128 livelli (`length`, alla radice), non è JSON, ripete una chiave, contiene un numero oltre un double, o viola il suo schema o una regola della sezione Input; oppure dà `policy` mentre il progetto ha una policy nella sua configurazione (`conflict`, in `/policy`); oppure `--command-version` richiede una versione che il motore non esegue (`enum`, le versioni note in `expected`) |
 | `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | Un documento viola lo schema del suo tipo o del suo input (una pull request, un commit); anche un documento senza `kind`, o con un `kind` fuori dalla lista (`enum`, con i tipi in `expected`), uno `schema_version` assente, non intero (riportato con ogni altro errore rispetto alla versione corrente) od oltre più o meno (2^53 - 1) (`range`), un file che non è stato possibile analizzare (`syntax`, al puntatore dell'intero documento, con la sua riga in `source`), un file non caricato per un limite di dimensione (`length`, allo stesso modo; un solo errore per tutti i file oltre il limite dell'insieme), i difetti di una specifica viva in Markdown, tra cui una sezione data due volte (`duplicate`; vedi Specifiche vive in Markdown), un membro che l'`op` di un'operazione rifiuta (`unknown_field`) e `none` accanto a una tecnica nella `verification` di un task o di un criterio di accettazione (`enum`; vedi Parti) |
-| `area_outside_policy` | `enum` | 1 | L'`area` di un epic o di un task non è un'area della policy, o della policy predefinita senza `policy`; `expected` elenca le aree; vedi Aree di epic e task |
-| `branch_type_outside_policy` | `enum` | 1 | Il tipo di branch di un task, il suo `branch_type` o `feat` quando non ne indica uno, non è un tipo della policy, o della policy predefinita senza `policy`; `expected` elenca i tipi nell'ordine della policy; vedi Tipi di branch dei task |
+| `area_outside_policy` | `enum` | 1 | L'`area` di un epic o di un task non è un'area della policy; `expected` elenca le aree; vedi Aree di epic e task |
+| `branch_type_outside_policy` | `enum` | 1 | Il tipo di branch di un task, il suo `branch_type` o `feat` quando non ne indica uno, non è un tipo della policy; `expected` elenca i tipi nell'ordine della policy; vedi Tipi di branch dei task |
+| `commit_scope_outside_policy` | `enum` | 1 | Il `commit_scope` di una specifica viva non è uno scope della policy; `expected` elenca gli scope nell'ordine della policy; vedi Scope di commit delle specifiche vive |
+| `policy_entry_duplicate` | `duplicate` | 1 | Una lista della policy, del progetto o dell'input, contiene due volte la stessa voce; segnalato alla voce successiva, con la prima in `pointers`; vedi La policy del progetto |
+| `policy_types_empty` | `missing` | 1 | I tipi della policy, del progetto o dell'input, non contengono alcun tipo; nel posto di `policy.types` nella configurazione, come `/project/document/policy/types`, oppure in `/policy/types` dell'input |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | Un input di passaggio di mano viola il suo schema, per esempio impostando un membro che solo il motore imposta (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | Lo `schema_version` non è una versione del tipo o dell'input; `expected` elenca le versioni note |
 | `identifier_format` | `syntax` | 1 | L'`id` non è nella forma canonica del suo tipo; `fix` dà l'identificativo corretto quando è possibile ricavarlo |
@@ -873,7 +976,7 @@ tutti: `approved` per lo stato `approve`, `brief` per il tipo `brie`. Un valore 
 basta inserire, togliere, sostituire o scambiare con un vicino al massimo un terzo dei suoi
 caratteri per raggiungerlo, e una chiave o un valore di più di 64 caratteri non riceve correzione.
 Un'area fuori dalla policy, e un tipo o uno scope di un branch o di un header, non ricevono
-questa correzione: i loro elenchi vengono dalla policy dell'input.
+questa correzione: i loro elenchi vengono dalla policy.
 
 ## Codici di uscita
 

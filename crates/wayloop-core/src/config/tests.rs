@@ -361,7 +361,9 @@ fn the_rules_of_an_entry_count_only_the_errors_of_that_entry() {
 fn config_show_lists_the_policy_defaults_that_genesis_applies() {
     // Review of #56, S5: one source of the defaults of the policy, read by `genesis` and by
     // `config show`; the defaults `genesis` lists in `meta.defaults_applied` are the values
-    // `config show` lists with the source `default`.
+    // `config show` lists with the source `default`. `policy.scopes` is listed too, with the
+    // default that `wayloop validate` applies, although `genesis` records no scope (#540,
+    // decided by the maintainer on 2026-12-27).
     use crate::state::config::{ENABLED_AUTONOMY_PROFILES, PolicyDefaults};
     let resolution = resolved(&json!({}));
     for (member, value) in PolicyDefaults::of(ENABLED_AUTONOMY_PROFILES).members() {
@@ -371,6 +373,10 @@ fn config_show_lists_the_policy_defaults_that_genesis_applies() {
             (&value, ConfigSource::Default)
         );
     }
+    let mut scopes = crate::policy::SCOPES.to_vec();
+    scopes.sort_unstable();
+    assert_eq!(entry(&resolution, "policy.scopes").value, json!(scopes));
+    assert!(resolution.data.unset.contains(&"policy.areas".to_owned()));
 }
 
 #[test]
@@ -541,4 +547,46 @@ fn a_value_without_a_json_form_in_a_list_gives_one_error() {
         "/project/document/policy/required_checks/1"
     );
     assert_eq!(errors[0]["reason"], "type");
+}
+
+#[test]
+fn an_error_on_a_value_in_force_points_where_its_layer_gives_it() {
+    // #540, decided by the maintainer on 2026-12-28: an error that a command finds on a value of
+    // the effective configuration, written from the root of a document of the configuration,
+    // points where the value is given, as the errors of the layers do: under the entry of its
+    // file with the line of the project file, or at the text of its flag or variable, without
+    // `pointers`, `found` and `fix`; a key that only its default fills keeps the error as it is.
+    use crate::{Error, Pointer, Reason};
+    let resolution = resolved(&json!({
+        "project": {"format": "document",
+            "document": {"policy": {"scopes": ["api", "api"]}},
+            "lines": {"/policy/scopes": 2, "/policy/scopes/1": 3}},
+        "flags": [{"key": "policy.areas", "value": "[]"}]
+    }));
+    let error = |at: &str| {
+        Error::new(
+            crate::Code::new("policy_entry_duplicate"),
+            "A repeated entry.",
+            Pointer::parse(at).unwrap(),
+            Reason::Duplicate,
+        )
+        .with_pointers([Pointer::parse("/policy/scopes/0").unwrap()])
+        .with_fix("x")
+    };
+    let written = |e: Error| serde_json::to_value(e).unwrap();
+    let file = written(resolution.places.placed(error("/policy/scopes/1")));
+    assert_eq!(file["pointer"], "/project/document/policy/scopes/1");
+    assert_eq!(
+        file["pointers"],
+        json!(["/project/document/policy/scopes/0"])
+    );
+    assert_eq!(file["source"], json!({"file": "wayloop.toml", "line": 3}));
+    let flag = written(resolution.places.placed(error("/policy/areas/0")));
+    assert_eq!(flag["pointer"], "/flags/0/value");
+    for member in ["pointers", "fix", "found", "source"] {
+        assert!(flag.get(member).is_none(), "{member}: {flag}");
+    }
+    let default = written(resolution.places.placed(error("/policy/types")));
+    assert_eq!(default["pointer"], "/policy/types");
+    assert_eq!(default["pointers"], json!(["/policy/scopes/0"]));
 }

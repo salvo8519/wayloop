@@ -1,0 +1,41 @@
+{
+  "description": "A project file that gives policy.scopes: the value is listed as given, in the order of the file, with the source project_file (#540, decided by the maintainer on 2026-12-27).",
+  "covers": [
+    "SPEC-0004 AC46",
+    "SPEC-0004 R33"
+  ],
+  "input": {
+    "project": {
+      "format": "document",
+      "document": {
+        "policy": {
+          "scopes": [
+            "web",
+            "api"
+          ]
+        }
+      }
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/data/values/17/key": "policy.scopes",
+      "/data/values/17/value": [
+        "web",
+        "api"
+      ],
+      "/data/values/17/source": "project_file",
+      "/meta/input_hash": "d2aad465ecd4b60f2b4f267e1d395ab7a08ae66518845568ca811aae34a76c49"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/values": 21,
+      "/data/unset": 12
+    }
+  }
+}

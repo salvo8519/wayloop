@@ -177,13 +177,14 @@
     },
     "PolicySection": {
       "additionalProperties": false,
-      "description": "The section `policy`: the members of the policy that SPEC-0002 defines, each as a person writes it, checked by `wayloop init` (SPEC-0002 R52, R53). These lists are sets: `areas` with the `paths` of each area, `skips` with the `steps` of each skip, `waived_gates` and `kept_gates` with the `tiers` and `categories` of each entry, `security_sensitive_paths`, `required_checks`, `verify_checks` and `types`; each is given in any order and recorded sorted, and an entry given twice is refused with `policy_entry_duplicate` (#537, decided by the maintainer on 2026-12-27). `path_tiers` is recorded as given.",
+      "description": "The section `policy`: the members of the policy that SPEC-0002 defines, each as a person writes it, checked by `wayloop init` (SPEC-0002 R52, R53). These lists are sets: `areas` with the `paths` of each area, `skips` with the `steps` of each skip, `waived_gates` and `kept_gates` with the `tiers` and `categories` of each entry, `security_sensitive_paths`, `required_checks`, `verify_checks`, `scopes` and `types`; each is given in any order, and an entry given twice is refused with `policy_entry_duplicate` (#537, decided by the maintainer on 2026-12-27). Each but `scopes` is recorded sorted; `path_tiers` is recorded as given. `scopes` is the one member that `policy_set` does not record: `wayloop validate` reads it from the configuration, with `types` and the names of `areas` (SPEC-0001 R21; #540, decided by the maintainer on 2026-12-27).",
       "properties": {
         "areas": {
-          "description": "The areas of the project, with their paths and tiers.",
+          "description": "The areas of the project, with their paths and tiers, at most 256 (SPEC-0001, Project policy), so that an error that lists the areas never grows with the file. Their names are the areas of epics and tasks that `wayloop validate` accepts; a project whose policy gives none accepts no area (SPEC-0001 R21; #540).",
           "items": {
             "$ref": "#/$defs/PolicyArea"
           },
+          "maxItems": 256,
           "type": "array"
         },
         "autonomy_profile": {
@@ -211,6 +212,17 @@
             "minLength": 1,
             "type": "string"
           },
+          "type": "array"
+        },
+        "scopes": {
+          "description": "The scopes of commits and pull request titles, each once, at most 256 (SPEC-0001, Project policy; SPEC-0021 R1), in any order. `wayloop validate` reads them, sorted by code point, or the scopes of the default policy when they are not given; `wayloop init` refuses a scope given twice with `policy_entry_duplicate` (SPEC-0002 R52) and does not record them in `policy_set`, since no decision of the loop reads a scope (SPEC-0002 R53; #540, decided by the maintainer on 2026-12-27).",
+          "items": {
+            "description": "A name of the project policy, an identifier rather than prose: a type of commits, a scope or an area, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters, for example `feat` or `area-2` (SPEC-0001, Project policy).",
+            "format": "policy-name",
+            "maxLength": 32,
+            "type": "string"
+          },
+          "maxItems": 256,
           "type": "array"
         },
         "security_sensitive_paths": {

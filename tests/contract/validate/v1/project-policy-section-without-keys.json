@@ -1,0 +1,89 @@
+{
+  "description": "A project file whose section policy holds no key: no layer gives a key of the section, so the project has no policy and the default policy applies whole, listed once at /policy with the reason default_policy and its lists in the order it declares them; the case declares same_as_without_config, since layers that give no key of the section policy give the envelope of no layers (review of #551, S2, authorised by the maintainer on 2026-12-28) (#540, decided by the maintainer on 2026-12-27).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC44",
+    "SPEC-0001 AC30"
+  ],
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "policy": {}
+      }
+    }
+  },
+  "same_as_without_config": true,
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "fix(ledger): chain events by hash",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/meta/defaults_applied/1/pointer": "/policy",
+      "/meta/defaults_applied/1/reason": "default_policy",
+      "/meta/defaults_applied/1/value/types": [
+        "feat",
+        "fix",
+        "perf",
+        "refactor",
+        "docs",
+        "test",
+        "build",
+        "ci",
+        "chore",
+        "revert"
+      ],
+      "/meta/defaults_applied/1/value/scopes": [
+        "core",
+        "runtime",
+        "ledger",
+        "state",
+        "tracker",
+        "survey",
+        "schemas",
+        "security",
+        "cli",
+        "python",
+        "typescript",
+        "mcp",
+        "plugins",
+        "docs",
+        "i18n",
+        "brand",
+        "specs",
+        "adr",
+        "agents",
+        "project",
+        "roadmap",
+        "ci",
+        "deps",
+        "release",
+        "scripts",
+        "benchmark"
+      ],
+      "/meta/input_hash": "cb6ffc5e3fddfc915d5ea20acdc11712bf68a248bcb12830ebadfadfc5610c01"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/documents": 1,
+      "/meta/defaults_applied": 2,
+      "/diagnostics/warnings": 0
+    }
+  }
+}

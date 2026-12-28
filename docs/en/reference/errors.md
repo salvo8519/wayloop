@@ -80,10 +80,10 @@ why an issue is not ready to be claimed. Each keeps one meaning:
 | `budget_missing` | `missing` | refusal | The budget keys not given | None | A configuration without one of its token budgets |
 | `limit_range` | `range` | refusal | None; the minimum in `message` | The value given, an integer | A limit or a budget below its minimum |
 | `project_name_invalid` | `missing`, `syntax` | refusal | None; for `syntax`, the slug that the producer gives for the name in `fix`, left out when it is the fallback `work` | None | The project name is absent, or not a slug of one to five words |
-| `policy_entry_duplicate` | `duplicate` | refusal | None; the first entry of the key in `pointers` | None | A list of the policy, a set, that holds one entry twice: two areas of one name, one path twice in an area, two skips of one tier, one step twice in a skip, two overrides of one kind, or one tier or category twice in an override, or one path, check or type twice; reported at the later entry |
+| `policy_entry_duplicate` | `duplicate` | refusal | None; the first entry of the key in `pointers` | None | A list of the policy, a set, that holds one entry twice: two areas of one name, one path twice in an area, two skips of one tier, one step twice in a skip, two overrides of one kind, or one tier or category twice in an override, or one path, check, scope or type twice; reported at the later entry. `wayloop validate` reports it too, for the lists `types`, `scopes` and `areas` of the policy it reads, of the project or of its input ([validate](validate.md#the-policy-of-the-project)) |
 | `policy_override_member_unexpected` | `conflict` | refusal | None; the `kind` of the entry in `pointers` | None | An entry of `waived_gates` or `kept_gates` that gives `tiers` for a kind other than `merge`, or `categories` for a kind other than `question`; reported at the member, and the entry gets no other error |
 | `policy_skip_not_allowed` | `enum` | refusal | `counter_review` | None | A policy that skips a step other than `counter_review` |
-| `policy_types_empty` | `missing` | refusal | None | None | A policy whose `types` hold no type of commits and branches |
+| `policy_types_empty` | `missing` | refusal | None | None | A policy whose `types` hold no type of commits and branches; `wayloop validate` reports it too, for the policy it reads |
 | `policy_waiver_not_allowed` | `enum` | refusal | While only the profile `supervised` is enabled (SPEC-0002 R65): `small` for a tier of `merge`, `merge` for another kind; for a profile, the profiles that are enabled | None | A policy that waives a gate class, or names a profile, that the enabled profiles do not allow |
 | `policy_floor_not_waivable` | `enum`, `missing` | refusal | For an entry of `waived_gates` (`enum`): the waivable kinds, or categories of `question`, that are enabled, a list that may be empty; for `security_sensitive_paths` (`missing`): `wayloop.toml` | None | A policy that removes a protection of the floor |
 | `policy_override_conflict` | `conflict` | refusal | None; the two entries in `pointers` | None | A gate class that `waived_gates` waives and `kept_gates` keeps |
@@ -172,6 +172,13 @@ another name is refused as the input of `config show`, with `command_input` and 
 is checked on every layer that gives a value, even one a higher layer replaces, so that one
 reviewed file gives the same result on every machine; the minimum of a budget of the ledger that
 depends on another budget is checked on the value in force.
+
+A command that refuses a value in force later points to the same place: `wayloop validate`
+refuses a list of the project policy with `policy_entry_duplicate` or `policy_types_empty` at
+`/project/document/policy/...`, with `source`, or at the variable or the flag that gives the
+list, without `pointers` (SPEC-0001 R21). `wayloop init` writes the errors of the configuration
+it records from the root of a document of the configuration, such as `/policy/types`: the key,
+not a member of its input.
 
 | Code | Reason | Severity | Pointer | Meaning |
 | --- | --- | --- | --- | --- |

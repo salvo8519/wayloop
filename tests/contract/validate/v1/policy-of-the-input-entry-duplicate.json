@@ -1,0 +1,55 @@
+{
+  "description": "A type given twice in the policy of the input is refused with policy_entry_duplicate, the reason duplicate at the later entry of the input with the first in pointers, and no document is checked (#540, decided by the maintainer on 2026-12-28).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC46"
+  ],
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "no form",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ],
+    "policy": {
+      "types": [
+        "feat",
+        "fix",
+        "feat"
+      ],
+      "scopes": [
+        "core"
+      ],
+      "areas": [
+        "core"
+      ]
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/error/code": "policy_entry_duplicate",
+      "/error/reason": "duplicate",
+      "/error/pointer": "/policy/types/2",
+      "/error/pointers": [
+        "/policy/types/0"
+      ],
+      "/meta/input_hash": "271f81fd998c4afbabba59ffaa3b97d7d8300a3c38ba3b05da54f1f03ca4f814"
+    },
+    "absent": [
+      "/data",
+      "/error/document"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

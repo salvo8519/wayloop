@@ -1,0 +1,89 @@
+{
+  "description": "A project file without the section policy and the flag policy.types: a flag is a layer, so the project has a policy, its types are feat alone and the default scopes are listed at /policy/scopes; a commit of the type fix is refused (#540, counter-review of 2026-12-27, item N4).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC45",
+    "SPEC-0004 R35"
+  ],
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "project": {
+          "name": "demo"
+        }
+      }
+    },
+    "flags": [
+      {
+        "key": "policy.types",
+        "value": "[\"feat\"]"
+      }
+    ]
+  },
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "fix(core): add x",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/meta/defaults_applied/1/pointer": "/policy/scopes",
+      "/meta/defaults_applied/1/reason": "engine_default",
+      "/meta/defaults_applied/1/value": [
+        "adr",
+        "agents",
+        "benchmark",
+        "brand",
+        "ci",
+        "cli",
+        "core",
+        "deps",
+        "docs",
+        "i18n",
+        "ledger",
+        "mcp",
+        "plugins",
+        "project",
+        "python",
+        "release",
+        "roadmap",
+        "runtime",
+        "schemas",
+        "scripts",
+        "security",
+        "specs",
+        "state",
+        "survey",
+        "tracker",
+        "typescript"
+      ],
+      "/error/code": "commit_header",
+      "/error/pointer": "/header",
+      "/error/reason": "enum",
+      "/error/expected": [
+        "feat"
+      ],
+      "/meta/input_hash": "4ecc0c1d15176f67549938075fa86e0c6334c0b1bf552e86d321d24c6eb3ac74"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1,
+      "/meta/defaults_applied": 2
+    }
+  }
+}
