@@ -1,12 +1,13 @@
 //! Tests of the stages of the names of the policy across the set: the areas (SPEC-0001 T18:
 //! R21; AC30 for the default policy) and the branch types of tasks (SPEC-0001 R21 and Task,
-//! member `branch_type`; built by SPEC-0002 T13, first part, #529).
+//! member `branch_type`; built by SPEC-0002 T13, first part, #529), and the commit scopes of
+//! living specifications (SPEC-0001 R21, AC47; T29, #540).
 
 // The helpers take JSON values by value so that a test reads as the document it builds.
 #![allow(clippy::needless_pass_by_value)]
 
 use serde_json::{Value, json};
-use wayloop_schemas::examples::{epic, task};
+use wayloop_schemas::examples::{epic, specification, task};
 
 use crate::Reason;
 use crate::artifacts::tests::{
@@ -275,5 +276,93 @@ fn only_the_schema_of_a_task_gives_a_branch_type() {
                 Reason::Syntax
             ),
         ]
+    );
+}
+
+/// Validates `documents`, with the targets of their links, against a policy whose scopes are
+/// `scopes`.
+fn with_scopes(documents: Vec<Value>, scopes: &[&str]) -> Validation {
+    validate(&read_input(json!({
+        "documents": linked(documents),
+        "policy": {"types": crate::policy::TYPES, "scopes": scopes, "areas": crate::policy::AREAS}
+    })))
+}
+
+#[test]
+fn a_commit_scope_outside_the_policy_is_refused_with_its_own_code_in_every_status() {
+    // #540, decided by the maintainer on 2026-12-28 (AC47): the `commit_scope` of a living
+    // specification is a scope of the policy; one code, one meaning, as for the areas, with
+    // the scopes of the policy in `expected`, in its order, and no `fix`.
+    passed_with(
+        &with_scopes(vec![entry(specification())], &["cli", "core"]),
+        &["commit_scopes"],
+    );
+    let kernel = with(specification(), "commit_scope", json!("kernel"));
+    let done = with(kernel.clone(), "status", json!("done"));
+    for document in [kernel, done] {
+        let validation = with_scopes(vec![entry(document)], &["core", "cli", "docs"]);
+        let [error] = &validation.errors[..] else {
+            panic!("{:?}", validation.errors);
+        };
+        assert_eq!(error.code(), &codes::COMMIT_SCOPE_OUTSIDE_POLICY);
+        assert_eq!(error.pointer().as_str(), "/commit_scope");
+        assert_eq!(error.reason(), Reason::Enum);
+        assert_eq!(error.document(), Some(0));
+        assert_eq!(
+            error.message(),
+            "The commit scope of SPEC-0001 is not a scope of the policy."
+        );
+        assert_eq!(
+            error.expected(),
+            Some(&json!(["core", "cli", "docs"]).as_array().unwrap()[..])
+        );
+        assert_eq!(error.fix(), None);
+    }
+}
+
+#[test]
+fn only_the_schema_of_a_living_specification_gives_a_commit_scope() {
+    // The stage reads the `commit_scope` of every document that passed its schema, without a
+    // list of kinds of its own: the schemas of the other kinds are closed and have none.
+    let carrying: Vec<&str> = wayloop_schemas::contract::EMBEDDED
+        .iter()
+        .filter(|e| e.path.starts_with("artifacts/"))
+        .filter(|e| {
+            let schema: Value = serde_json::from_str(e.text).unwrap();
+            schema["properties"].get("commit_scope").is_some()
+        })
+        .map(|e| e.path)
+        .collect();
+    assert_eq!(carrying, ["artifacts/specification/v1.json"]);
+}
+
+#[test]
+fn a_policy_whose_list_is_empty_refuses_every_name_and_names_the_key_that_gives_the_list() {
+    // #540, decided by the maintainer on 2026-12-27 (AC42): a project without areas accepts no
+    // area; the error has an empty `expected`, no `fix`, and a message that says that the
+    // project declares none and names the key `policy.areas`.
+    // The epic, then the task that `linked` adds as the target of its links.
+    let validation = with_areas(vec![entry(epic())], &[]);
+    let [error, _] = &validation.errors[..] else {
+        panic!("{:?}", validation.errors);
+    };
+    assert_eq!(error.code(), &codes::AREA_OUTSIDE_POLICY);
+    assert_eq!(error.expected(), Some(&[][..]));
+    assert_eq!(error.fix(), None);
+    assert_eq!(
+        error.message(),
+        "The area of EPIC-0001 is not an area of the policy: the project declares none, and \
+         the key `policy.areas` of its configuration gives them."
+    );
+    // The same holds for a policy without a scope: the specification, then the superseded one
+    // that `linked` adds, since every status is checked.
+    let validation = with_scopes(vec![entry(specification())], &[]);
+    assert_eq!(validation.errors.len(), 2, "{:?}", validation.errors);
+    assert_eq!(
+        validation.errors.first().map(crate::Error::message),
+        Some(
+            "The commit scope of SPEC-0001 is not a scope of the policy: the project declares \
+             none, and the key `policy.scopes` of its configuration gives them."
+        )
     );
 }

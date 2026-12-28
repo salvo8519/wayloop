@@ -1637,8 +1637,12 @@ fn a_migration_that_gives_an_invalid_document_is_a_failure_of_the_engine() {
     let validation = validate_with(&read, &loaded);
     assert_eq!(validation.failures.len(), 1);
     assert_eq!(validation.errors.len(), 1);
-    let (outcome, diagnostics, _) =
-        run_with(&input, wayloop_schemas::contract::VALIDATE.version, &[kind]);
+    let (outcome, diagnostics, _) = run_with(
+        &input,
+        wayloop_schemas::contract::VALIDATE.version,
+        &[kind],
+        None,
+    );
     assert_eq!(outcome.exit_code(), crate::ExitCode::InternalError);
     assert_eq!(outcome.report().unwrap().first().reason(), Reason::Internal);
     assert_eq!(diagnostics, wayloop_schemas::Diagnostics::default());
@@ -1688,6 +1692,7 @@ fn a_type_whose_schemas_cannot_be_loaded_is_a_failure_of_the_engine() {
             &json!({"documents": []}),
             wayloop_schemas::contract::VALIDATE.version,
             &[kind],
+            None,
         );
         assert_eq!(outcome.exit_code(), crate::ExitCode::InternalError);
     }
@@ -2021,6 +2026,7 @@ fn checks_whose_input_is_absent_are_listed_once_with_their_reason() {
             "title_duplicate",
             "areas",
             "branch_types",
+            "commit_scopes",
             "branch_name",
             "commit_header",
             "pull_request_link",
@@ -3163,15 +3169,25 @@ fn without_a_policy_the_default_policy_gives_the_types_and_is_reported_once() {
             (Some(0), "/schema_version", "implied_by_form"),
         ]
     );
-    // No epic or task, so not their targets either: no check reads the policy, so no default is
-    // reported.
-    let validation = validate(&read(vec![markdown, entry(brief())]));
-    assert!(
+    // No epic, task or living specification, so not their targets either: no check reads the
+    // policy, so no default is reported.
+    let reported = |validation: &super::Validation| {
         validation
             .defaults_applied
             .iter()
-            .all(|d| d.pointer().as_str() != "/policy")
+            .filter(|d| d.pointer().as_str() == "/policy")
+            .count()
+    };
+    assert_eq!(reported(&validate(&read(vec![entry(brief())]))), 0);
+    // A living specification that passed its schema has its `commit_scope` checked against the
+    // policy, so the default is reported for it alone (#540, decided by the maintainer on
+    // 2026-12-28); one that its schema refuses is not read, and reports none.
+    assert_eq!(
+        reported(&validate(&read(vec![markdown, entry(brief())]))),
+        1
     );
+    let refused = entry(with(specification(), "commit_scope", json!(7)));
+    assert_eq!(reported(&validate(&read(vec![refused]))), 0);
     // A policy given is read instead, and no default applies.
     let validation = validate_with_policy(
         vec![entry(with(epic(), "title", json!("chore: Time entries")))],
@@ -3237,6 +3253,7 @@ fn errors_of_a_schema_beyond_the_cap_of_the_report_are_counted_not_lost() {
         &input,
         wayloop_schemas::contract::VALIDATE.version,
         &built(),
+        None,
     );
     let report = outcome.report().unwrap();
     assert_eq!(
@@ -3253,6 +3270,7 @@ fn errors_of_a_schema_beyond_the_cap_of_the_report_are_counted_not_lost() {
         &input,
         wayloop_schemas::contract::VALIDATE.version,
         &built(),
+        None,
     );
     let report = outcome.report().unwrap();
     assert_eq!(report.errors().count(), REPORT_ERRORS_MAX);
@@ -3410,4 +3428,44 @@ fn a_refused_member_beyond_the_cap_keeps_its_document_out_of_the_stages_that_rea
         );
         assert_eq!(later_stages(&beyond), later_stages(&below), "{pointer}");
     }
+}
+
+#[test]
+fn a_policy_of_the_input_beside_a_project_policy_is_one_conflict_and_null_is_not_given() {
+    // SPEC-0001 R21, AC43 (#540, decided by the maintainer on 2026-12-27): two sources of the
+    // policy refuse the command with `command_input`, the reason `conflict` at `/policy`,
+    // without `fix`, whether or not the two are equal, and the rules of a set are not reported
+    // beside it; a policy set to null is not given.
+    let repeated = json!({"documents": [],
+        "policy": {"types": ["feat", "feat"], "scopes": [], "areas": []}});
+    let errors = input::policy_rules(&repeated, true);
+    assert_eq!(
+        found(&errors),
+        [(COMMAND_INPUT, "/policy".into(), Reason::Conflict)]
+    );
+    assert_eq!(errors[0].fix(), None);
+    for input in [
+        json!({"documents": []}),
+        json!({"documents": [], "policy": null}),
+    ] {
+        assert_eq!(input::policy_rules(&input, true), [], "{input}");
+        assert_eq!(input::policy_rules(&input, false), [], "{input}");
+    }
+    // Without a project policy, the lists of the input are sets, in the order areas, scopes,
+    // types, then the types must hold a type (AC46, decided by the maintainer on 2026-12-28).
+    let code = wayloop_schemas::Code::new("policy_entry_duplicate");
+    assert_eq!(
+        found(&input::policy_rules(&repeated, false)),
+        [(code, "/policy/types/1".into(), Reason::Duplicate)]
+    );
+    let empty = json!({"documents": [],
+        "policy": {"types": [], "scopes": ["a", "a"], "areas": ["b", "c", "b"]}});
+    let pointers: Vec<String> = input::policy_rules(&empty, false)
+        .iter()
+        .map(|e| e.pointer().as_str().to_owned())
+        .collect();
+    assert_eq!(
+        pointers,
+        ["/policy/areas/2", "/policy/scopes/1", "/policy/types"]
+    );
 }

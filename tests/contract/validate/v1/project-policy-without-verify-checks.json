@@ -1,0 +1,78 @@
+{
+  "description": "A section policy that gives only types, which wayloop init refuses with verify_checks_empty: validate applies only the rules of the lists it reads, so the commit passes, with the default scopes listed at /policy/scopes (#540, decided by the maintainer on 2026-12-27).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC44"
+  ],
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "policy": {
+          "types": [
+            "feat"
+          ]
+        }
+      }
+    }
+  },
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "feat(core): add x",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/meta/defaults_applied/1/pointer": "/policy/scopes",
+      "/meta/defaults_applied/1/reason": "engine_default",
+      "/meta/defaults_applied/1/value": [
+        "adr",
+        "agents",
+        "benchmark",
+        "brand",
+        "ci",
+        "cli",
+        "core",
+        "deps",
+        "docs",
+        "i18n",
+        "ledger",
+        "mcp",
+        "plugins",
+        "project",
+        "python",
+        "release",
+        "roadmap",
+        "runtime",
+        "schemas",
+        "scripts",
+        "security",
+        "specs",
+        "state",
+        "survey",
+        "tracker",
+        "typescript"
+      ],
+      "/meta/input_hash": "d1b16432a4ba7b64ec6788dfb625b2e60a7d552e4acda4e9e13cfe8b29bbdcaa"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/documents": 1,
+      "/meta/defaults_applied": 2
+    }
+  }
+}

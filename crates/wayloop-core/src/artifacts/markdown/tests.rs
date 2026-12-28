@@ -484,7 +484,10 @@ fn text_of_the_scope_before_its_paragraphs_is_refused_and_an_empty_row_gives_no_
 fn kind_and_schema_version_are_listed_as_defaults_of_their_document() {
     // Decided by the maintainer on 2026-11-25: the Markdown form does not carry them, so the
     // envelope lists both in `meta.defaults_applied` with the index of the document, after the
-    // default of the input itself, in the order of the documents, then in the byte order of their pointers.
+    // default of the input itself, in the order of the documents, then in the byte order of their
+    // pointers. The default policy comes before them: a living specification that passed its
+    // schema has its `commit_scope` checked against the policy (#540, decided by the maintainer
+    // on 2026-12-28).
     let input = json!({"documents": [
         {"format": "document", "document": examples::specification()},
         {"format": "markdown", "text": EXAMPLE, "origin": {"file": FILE}},
@@ -515,6 +518,12 @@ fn kind_and_schema_version_are_listed_as_defaults_of_their_document() {
                 String::new(),
                 json!(1),
                 crate::CURRENT_COMMAND_VERSION.id().to_owned()
+            ),
+            (
+                None,
+                "/policy".into(),
+                json!(crate::policy::default_policy()),
+                crate::policy::DEFAULT_POLICY.id().to_owned()
             ),
             (
                 Some(1),
@@ -880,6 +889,7 @@ fn a_withheld_member_beyond_the_cap_is_neither_listed_nor_counted() {
         &input,
         wayloop_schemas::contract::VALIDATE.version,
         &kinds::built().unwrap(),
+        None,
     );
     let report = outcome.report().unwrap();
     let every: Vec<(crate::Code, String, Reason)> = core::iter::once((

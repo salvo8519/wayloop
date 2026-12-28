@@ -1,0 +1,55 @@
+{
+  "description": "A repeated area, a repeated scope and a repeated type in the policy of the input give one error each, in the order areas, scopes, types, whatever the order of the members of the input (#540, decided by the maintainer on 2026-12-28).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC46"
+  ],
+  "input": {
+    "documents": [],
+    "policy": {
+      "types": [
+        "feat",
+        "feat"
+      ],
+      "scopes": [
+        "core",
+        "cli",
+        "core"
+      ],
+      "areas": [
+        "core",
+        "core"
+      ]
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/error/errors/0/code": "policy_entry_duplicate",
+      "/error/errors/0/pointer": "/policy/areas/1",
+      "/error/errors/0/pointers": [
+        "/policy/areas/0"
+      ],
+      "/error/errors/1/code": "policy_entry_duplicate",
+      "/error/errors/1/pointer": "/policy/scopes/2",
+      "/error/errors/1/pointers": [
+        "/policy/scopes/0"
+      ],
+      "/error/errors/2/code": "policy_entry_duplicate",
+      "/error/errors/2/pointer": "/policy/types/1",
+      "/error/errors/2/pointers": [
+        "/policy/types/0"
+      ],
+      "/meta/input_hash": "c98ac2bf72b7b5992283c025fb3a376432c2cdf8f712bfa5a3baaeb65cec74f2"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 3
+    }
+  }
+}

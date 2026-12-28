@@ -1099,3 +1099,61 @@ fn r52_scopes_stand_just_before_types_and_are_neither_recorded_nor_listed() {
         assert!(!defaults(&g).contains(&"/policy/scopes".to_owned()));
     }
 }
+
+#[test]
+fn the_lists_validate_reads_are_those_genesis_records_for_the_same_section() {
+    // #540, decided by the maintainer on 2026-12-27: one file gives one answer from
+    // `wayloop init` and `wayloop validate`, since both read the lists with the same
+    // functions. Given out of order, the types and the names of the areas that `validate`
+    // reads equal those of the first `policy_set`; with the types not given, both take the
+    // default list.
+    let sections = [
+        json!({
+            "types": ["fix", "docs", "feat"],
+            "scopes": ["web", "api"],
+            "areas": [
+                {"name": "web", "paths": ["web/", "assets/"], "tier": "small"},
+                {"name": "api", "paths": ["src/"], "tier": "substantial"}
+            ],
+        }),
+        json!({"scopes": ["api"]}),
+    ];
+    for members in sections {
+        let c = with_policy_members(&members);
+        let recorded = payload(&run(&c).unwrap(), 2);
+        let read = crate::policy::of_project(c.policy.as_ref().unwrap()).unwrap();
+        assert_eq!(json!(read.policy.types), recorded["types"], "{members}");
+        let names: Vec<&Value> = recorded["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| &a["name"])
+            .collect();
+        assert_eq!(json!(read.policy.areas), json!(names), "{members}");
+        let mut scopes: Vec<&str> = members["scopes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap())
+            .collect();
+        scopes.sort_unstable();
+        assert_eq!(json!(read.policy.scopes), json!(scopes), "{members}");
+    }
+    // The errors of a list are the same errors, at the same pointers, from both.
+    let c = with_policy_members(&json!({
+        "areas": [
+            {"name": "api", "paths": ["a/", "a/"], "tier": "small"},
+            {"name": "api", "paths": ["b/"], "tier": "small"}
+        ],
+        "scopes": ["x", "x"],
+        "types": ["feat", "feat"],
+    }));
+    let of_init: Vec<Value> = report_of(run(&c));
+    let of_validate: Vec<Value> = crate::policy::of_project(c.policy.as_ref().unwrap())
+        .unwrap_err()
+        .iter()
+        .map(|e| serde_json::to_value(e).unwrap())
+        .collect();
+    assert_eq!(of_validate.len(), 4);
+    assert_eq!(of_validate, of_init);
+}

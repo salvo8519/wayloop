@@ -1,5 +1,7 @@
-//! The default policy (SPEC-0021 R1, SPEC-0001 R21): the policy that applies when the input of a
-//! command gives none, equal to the policy of this repository.
+//! The default policy (SPEC-0021 R1, SPEC-0001 R21): the policy that applies when neither the
+//! project nor the input of a command gives one, equal to the policy of this repository; and
+//! the policy of a project, read from the section `policy` of its effective configuration
+//! ([`of_project`]; SPEC-0001, Project policy, Source of the policy; #540).
 //!
 //! The types and the scopes are those of `scripts/conventions.py`, and the areas those of the
 //! `area:` labels of `roadmap/roadmap.yaml`. The crate embeds no file outside itself, so these
@@ -7,9 +9,15 @@
 //! sources. A check that reads the policy of an input without one reports the default in
 //! `meta.defaults_applied` with [`DEFAULT_POLICY`] at `/policy`, through [`applied`].
 
+use serde_json::json;
+use wayloop_schemas::config::PolicySection;
 use wayloop_schemas::validate::Policy;
 use wayloop_schemas::value::PolicyName;
 use wayloop_schemas::{DefaultApplied, DefaultReason, Error, Pointer};
+
+use crate::state::config::{
+    SCOPES as SCOPES_MEMBER, TYPES as TYPES_MEMBER, name_lists, policy_default,
+};
 
 /// The reason of the default policy in `meta.defaults_applied`.
 pub(crate) const DEFAULT_POLICY: DefaultReason = DefaultReason::new("default_policy");
@@ -106,6 +114,52 @@ pub(crate) fn default_policy() -> Policy {
     }
 }
 
+/// The policy of a project as `wayloop validate` reads it, with the defaults it took.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProjectPolicy {
+    /// The types, the scopes and the names of the areas, each sorted by code point.
+    pub(crate) policy: Policy,
+    /// The default of each list the project does not give, `scopes` before `types`, each at
+    /// `/policy/<member>` with the reason `engine_default`; the areas have no default.
+    pub(crate) defaults: Vec<DefaultApplied>,
+}
+
+/// The policy of the project whose effective configuration holds `section`, a section `policy`
+/// with at least one key given by a layer (SPEC-0001 R21; Project policy, The lists of the
+/// project policy; #540, decided by the maintainer on 2026-12-27 and 2026-12-28): `types` and
+/// `scopes` as given, or else their default list, reported; the names of `areas`, none when no
+/// area is given; each list made a set by the functions of `wayloop init`.
+///
+/// # Errors
+///
+/// The errors of the lists, in the order of SPEC-0002 R52: `policy_entry_duplicate` for each
+/// repeated path of an area, area, scope and type, then `policy_types_empty`.
+pub(crate) fn of_project(section: &PolicySection) -> Result<ProjectPolicy, Vec<Error>> {
+    let mut defaults = Vec::new();
+    let mut in_force = |given: Option<&Vec<PolicyName>>, member: &str, default: fn() -> Vec<_>| {
+        given.cloned().unwrap_or_else(|| {
+            let names = default();
+            defaults.extend(policy_default(member, json!(names)));
+            names
+        })
+    };
+    let scopes = in_force(section.scopes.as_ref(), SCOPES_MEMBER, default_scopes);
+    let types = in_force(section.types.as_ref(), TYPES_MEMBER, default_types);
+    let (lists, errors) = name_lists(section.areas.as_ref(), &scopes, &types);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let areas = lists.areas.into_items().into_iter().map(|a| a.name);
+    Ok(ProjectPolicy {
+        policy: Policy {
+            types: lists.types.into_items(),
+            scopes: lists.scopes.into_items(),
+            areas: areas.collect(),
+        },
+        defaults,
+    })
+}
+
 /// The entry of `meta.defaults_applied` that reports the default policy, or a failure of the
 /// engine when it cannot be written.
 pub(crate) fn applied() -> Result<DefaultApplied, Box<Error>> {
@@ -118,8 +172,8 @@ pub(crate) fn applied() -> Result<DefaultApplied, Box<Error>> {
     let default = DefaultApplied::new(pointer, value, DEFAULT_POLICY)
         .ok_or_else(|| Box::new(Error::internal("The default policy is written as null.")))?;
     Ok(default.with_message(
-        "The input gives no policy: the default policy applies, the policy of the Wayloop \
-         repository.",
+        "Neither the project nor the input gives a policy: the default policy applies, the \
+         policy of the Wayloop repository.",
     ))
 }
 
@@ -130,7 +184,9 @@ mod tests {
     use wayloop_schemas::POLICY_NAME_MAX_CHARS;
     use wayloop_schemas::validate::Policy;
 
-    use super::{AREAS, SCOPES, TYPES, applied, default_policy};
+    use wayloop_schemas::config::PolicySection;
+
+    use super::{AREAS, SCOPES, TYPES, applied, default_policy, of_project};
     use crate::schema::format::is_policy_name;
 
     #[test]
@@ -152,6 +208,44 @@ mod tests {
             sorted.dedup();
             assert_eq!(sorted.len(), list.len(), "{list:?}");
         }
+    }
+
+    #[test]
+    fn a_project_policy_takes_the_default_of_each_list_it_does_not_give_and_no_area() {
+        // SPEC-0001 R21, AC42 (#540, decided by the maintainer on 2026-12-27): `scopes` and
+        // `types` take their default list on their own, sorted by code point and reported at
+        // `/policy/<member>`, `scopes` first; the areas have no default.
+        let section = |members: serde_json::Value| -> PolicySection {
+            serde_json::from_value(members).unwrap()
+        };
+        let read = of_project(&section(json!({"verify_checks": ["unit"]}))).unwrap();
+        let (mut types, mut scopes) = (TYPES.to_vec(), SCOPES.to_vec());
+        types.sort_unstable();
+        scopes.sort_unstable();
+        assert_eq!(json!(read.policy.types), json!(types));
+        assert_eq!(json!(read.policy.scopes), json!(scopes));
+        assert_eq!(read.policy.areas, []);
+        let listed: Vec<serde_json::Value> = read.defaults.iter().map(|d| json!(d)).collect();
+        assert_eq!(
+            listed,
+            [
+                json!({"pointer": "/policy/scopes", "value": scopes, "reason": "engine_default"}),
+                json!({"pointer": "/policy/types", "value": types, "reason": "engine_default"}),
+            ]
+        );
+        // A list given is read sorted and is not a default; an empty list of scopes is kept.
+        let given = json!({"types": ["fix", "feat"], "scopes": []});
+        let read = of_project(&section(given)).unwrap();
+        assert_eq!(json!(read.policy.types), json!(["feat", "fix"]));
+        assert_eq!(read.policy.scopes, []);
+        assert_eq!(read.defaults, []);
+        // No type is refused as `wayloop init` refuses it.
+        let errors = of_project(&section(json!({"types": []}))).unwrap_err();
+        let [error] = &errors[..] else {
+            panic!("{errors:?}");
+        };
+        assert_eq!(error.code().id(), "policy_types_empty");
+        assert_eq!(error.pointer().as_str(), "/policy/types");
     }
 
     #[test]

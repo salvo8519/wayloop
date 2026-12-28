@@ -1,0 +1,47 @@
+{
+  "description": "A policy of the input whose types hold no type is refused with policy_types_empty, the reason missing at /policy/types, and no document is checked (#540, decided by the maintainer on 2026-12-28).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC46"
+  ],
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "no form",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ],
+    "policy": {
+      "types": [],
+      "scopes": [
+        "core"
+      ],
+      "areas": [
+        "core"
+      ]
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/error/code": "policy_types_empty",
+      "/error/reason": "missing",
+      "/error/pointer": "/policy/types",
+      "/meta/input_hash": "b2b0204e8731a4d659118a3e46db8e65a94c1635ab3889153792e0723d44b327"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

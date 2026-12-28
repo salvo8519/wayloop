@@ -4,8 +4,8 @@
 //! [`validate`] is a pure, total function: it never panics, never stops at the first error, and
 //! gives the same [`Validation`] for the same input. It is reached only through the entry point of
 //! the crate (ADR 0028). Errors come in the order of the documents, then of the stages (kind,
-//! version and schema; identifier; links; parts; titles; areas; branch types; names and links
-//! of inputs), then within a stage in the order of the schema pass: the members of an object
+//! version and schema; identifier; links; parts; titles; areas; branch types; commit scopes;
+//! names and links of inputs), then within a stage in the order of the schema pass: the members of an object
 //! in the byte order of their keys, absent members after present ones. Each error of a document
 //! carries the index of the document. A check this version does not run is listed in [`Validation::not_done`], never
 //! skipped silently.
@@ -20,6 +20,8 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 use wayloop_schemas::artifact::ArtifactKind;
+use wayloop_schemas::commands::ConfigShowData;
+use wayloop_schemas::config::PolicySection;
 use wayloop_schemas::contract::VALIDATE;
 use wayloop_schemas::contract::rules::{ID, KIND, STATUS};
 use wayloop_schemas::validate::{
@@ -110,6 +112,7 @@ pub(crate) fn validate_with(input: &Input, kinds: &[Loaded]) -> Validation {
         checks::TITLE_DUPLICATE,
         checks::AREAS,
         checks::BRANCH_TYPES,
+        checks::COMMIT_SCOPES,
         checks::BRANCH_NAME,
         checks::COMMIT_HEADER,
         checks::PULL_REQUEST_LINK,
@@ -279,7 +282,7 @@ fn schema_errors(
 /// The stages across the set, on the artifacts of `index`, the titles of `titled` and the
 /// inputs of `named`, whose members are at `pointers`: the identifiers (stage 3), the links
 /// (stage 4), the parts (stage 5), the statuses when `base` is given (stage 6), the titles
-/// (stage 7), the areas and the branch types, the names of pull requests
+/// (stage 7), the areas, the branch types and the commit scopes, the names of pull requests
 /// and commits with the links of pull requests, the citations of ADRs when `adrs` is given,
 /// then the locations when `locations` is given, then the roadmap file when `roadmap_unreadable`
 /// reports it; a check whose input is absent is added to `not_done`.
@@ -307,7 +310,7 @@ fn across(
             not_done.insert(NotDone::new(checks::STATUSES, NotDoneReason::InputAbsent));
         }
     }
-    let policy = policy(input, validation);
+    let policy = policy(input, index, validation);
     validation
         .errors
         .extend(titles::errors(titled, &policy.types));
@@ -326,6 +329,11 @@ fn across(
         index,
         &policy_names::BRANCH_TYPE_RULE,
         &lists.types,
+    ));
+    validation.errors.extend(policy_names::errors(
+        index,
+        &policy_names::COMMIT_SCOPE_RULE,
+        &lists.scopes,
     ));
     validation
         .errors
@@ -371,16 +379,34 @@ fn across(
     }
 }
 
-/// The policy the checks read: the policy of `input`, or else the default policy, reported in
-/// `validation` when a check reads it, that is when the set holds an epic, a task, a pull request
-/// or a commit (R7, R11, R21).
-/// It is a default of the input itself, so it comes before the defaults of the documents.
-fn policy<'i>(input: &'i Input, validation: &mut Validation) -> Cow<'i, Policy> {
+/// The one policy the checks read (R21; Project policy, Source of the policy): the policy of
+/// `input`; or else the policy of the project, with the default of each list it does not give;
+/// or else the default policy, whole. A default is reported in `validation` when a check reads
+/// the policy, that is when the set holds an epic, a task, a pull request or a commit (R7, R11),
+/// or a living specification of `index`, which passed its schema (#540, decided by the
+/// maintainer on 2026-12-28). It is not a default of a document, so it comes before the
+/// defaults of the documents: the default lists of a project policy in the place of the whole
+/// default, `scopes` before `types`.
+fn policy<'i>(
+    input: &'i Input,
+    index: &[Indexed<'_>],
+    validation: &mut Validation,
+) -> Cow<'i, Policy> {
     if let Some(given) = &input.policy {
         return Cow::Borrowed(given);
     }
     let documents = &validation.documents;
-    if titles::reads_policy(documents) || naming::reads_policy(documents) {
+    let read = titles::reads_policy(documents)
+        || naming::reads_policy(documents)
+        || policy_names::reads_policy(index);
+    if let Some(project) = &input.project {
+        if read {
+            let defaults = project.defaults.iter().cloned();
+            validation.defaults_applied.splice(0..0, defaults);
+        }
+        return Cow::Borrowed(&project.policy);
+    }
+    if read {
         match crate::policy::applied() {
             Ok(default) => validation.defaults_applied.insert(0, default),
             Err(failure) => validation.failures.push(*failure),
@@ -753,14 +779,25 @@ pub(crate) type Ran = (Outcome<ValidateData>, Diagnostics, Vec<DefaultApplied>);
 
 /// The outcome of `version` of `validate` on the canonical `input`, with its diagnostics and its
 /// defaults: the input is checked against the input schema of that version and the rules of the
-/// input, then the set is
-/// validated. The defaults are those of the documents, `kind` and `schema_version` of a living
-/// specification sent as Markdown; none when the input is refused or the engine fails before
-/// the set is validated.
-pub(crate) fn run(input: &Value, version: NonZeroU32) -> Ran {
-    match kinds::built() {
-        Ok(kinds) => run_with(input, version, &kinds),
-        Err(failure) => alone(failed(*failure)),
+/// input, the policy of the project is read from `configuration`, the effective configuration
+/// of the layers, none for a caller without layers (SPEC-0001 R21; SPEC-0004 R36; #540), then
+/// the set is validated. The defaults are those of the policy, then those of the documents,
+/// `kind` and `schema_version` of a living specification sent as Markdown; none when the input
+/// or the policy of the project is refused, or the engine fails before the set is validated.
+pub(crate) fn run(
+    input: &Value,
+    version: NonZeroU32,
+    configuration: Option<&ConfigShowData>,
+) -> Ran {
+    // The project has a policy when a layer gives a key of the section `policy`: the
+    // configuration given holds the section only then, since a default is not given (Q9).
+    let given = configuration.map(crate::config::given).transpose();
+    match (kinds::built(), given) {
+        (Ok(kinds), Ok(given)) => {
+            let section = given.and_then(|configuration| configuration.policy);
+            run_with(input, version, &kinds, section.as_ref())
+        }
+        (Err(failure), _) | (_, Err(failure)) => alone(failed(*failure)),
     }
 }
 
@@ -785,19 +822,35 @@ fn not_an_outcome() -> Outcome<ValidateData> {
     Outcome::internal("The engine wrote a report that mixes refusals and failures.")
 }
 
-/// [`run`] with the types `kinds`.
-pub(crate) fn run_with(input: &Value, version: NonZeroU32, kinds: &[Kind]) -> Ran {
+/// [`run`] with the types `kinds` and `project`, the section `policy` of the configuration of
+/// a project that has a policy. The rules of the input run first, the conflict of two policies
+/// among them (SPEC-0004 R40, class 6); then the lists of the policy of the project are read,
+/// and their errors refuse the command before any document is checked (class 10).
+pub(crate) fn run_with(
+    input: &Value,
+    version: NonZeroU32,
+    kinds: &[Kind],
+    project: Option<&PolicySection>,
+) -> Ran {
     match command::refused_input(&VALIDATE, version, input) {
         Err(failure) => return alone(failed(*failure)),
         Ok(Some(report)) => return alone(refused(report)),
         Ok(None) => {}
     }
-    if let Some(report) = ErrorReport::from_errors(input::rules(input)) {
+    let mut rules = input::rules(input);
+    rules.extend(input::policy_rules(input, project.is_some()));
+    if let Some(report) = ErrorReport::from_errors(rules) {
         return alone(refused(report));
     }
-    let input = match input::read(input) {
+    let mut input = match input::read(input) {
         Ok(input) => input,
         Err(failure) => return alone(failed(*failure)),
+    };
+    input.project = match project.map(crate::policy::of_project).transpose() {
+        Ok(project) => project,
+        Err(errors) => {
+            return alone(ErrorReport::from_errors(errors).map_or_else(not_an_outcome, refused));
+        }
     };
     let mut validation = validate(&input, kinds);
     if let Some(report) = ErrorReport::from_errors(core::mem::take(&mut validation.failures)) {

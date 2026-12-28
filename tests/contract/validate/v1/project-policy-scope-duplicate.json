@@ -1,0 +1,55 @@
+{
+  "description": "A scope given twice in the project policy is refused with policy_entry_duplicate at the later entry with the first in pointers, and no document is checked (#540, decided by the maintainer on 2026-12-27).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC44",
+    "SPEC-0002 R52"
+  ],
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "policy": {
+          "scopes": [
+            "api",
+            "api"
+          ]
+        }
+      }
+    }
+  },
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "no form",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/error/code": "policy_entry_duplicate",
+      "/error/reason": "duplicate",
+      "/error/pointer": "/policy/scopes/1",
+      "/error/pointers": [
+        "/policy/scopes/0"
+      ],
+      "/meta/input_hash": "07599bc2840b4bfb6a21b3aae13247b2df16cab869e6f23e495665ed16a90ee7"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

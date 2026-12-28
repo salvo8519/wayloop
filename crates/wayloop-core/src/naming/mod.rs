@@ -38,6 +38,11 @@ impl<'p> Names<'p> {
         self.index.contains(name)
     }
 
+    /// Whether the policy gives no name of the list.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
     /// The names in the order of the policy, the values of `expected`.
     pub(crate) fn expected(&self) -> impl Iterator<Item = &'p str> {
         self.list.iter().map(PolicyName::as_str)

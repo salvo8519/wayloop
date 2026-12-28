@@ -30,6 +30,7 @@ use wayloop_schemas::event::{Actor, ActorKind, Cause, Event, EventPayload, Paylo
 use wayloop_schemas::hash::Sha256;
 use wayloop_schemas::state::{AutonomyProfile, GateKind, RiskTier};
 use wayloop_schemas::time::Timestamp;
+use wayloop_schemas::validate::Policy;
 use wayloop_schemas::value::{
     ActorId, EngineVersion, LedgerId, PathPrefix, PolicyName, ProjectName, ToolName, TrackerHandle,
 };
@@ -718,6 +719,49 @@ fn types_empty(types: &[PolicyName]) -> Option<Error> {
             Reason::Missing,
         )
     })
+}
+
+/// The lists of the policy that `wayloop validate` reads, `areas` with the `paths` of each
+/// area, `scopes` and `types`, made sets by [`lists_of`], the function of `wayloop init`, as it
+/// is, with their errors in the order of R52: `policy_entry_duplicate` for each repeated entry,
+/// then `policy_types_empty` (SPEC-0001 R21, Project policy; #540, decided by the maintainer on
+/// 2026-12-27 and 2026-12-28). `scopes` and `types` are the lists in force, given or filled by
+/// their default. No other rule of `wayloop init` is applied: the other lists are not read.
+#[must_use]
+pub(crate) fn name_lists(
+    areas: Option<&Vec<PolicyArea>>,
+    scopes: &[PolicyName],
+    types: &[PolicyName],
+) -> (PolicyLists, Vec<Error>) {
+    let read = PolicySection {
+        areas: areas.cloned(),
+        scopes: Some(scopes.to_vec()),
+        ..PolicySection::default()
+    };
+    let mut errors = Vec::new();
+    let (lists, _) = lists_of(&read, &[], &[], &[], types, &mut errors);
+    errors.extend(types_empty(types));
+    (lists, errors)
+}
+
+/// The errors of the lists of `policy`, the policy of the input of `wayloop validate`, under
+/// the rules of a set: `policy_entry_duplicate` for each repeated area, scope and type, in that
+/// order, with the one helper of R52, then `policy_types_empty`, at the pointers of the input,
+/// `/policy/<member>/<i>` (SPEC-0001 R21, AC46; #540, decided by the maintainer on 2026-12-28).
+/// The lists are not sorted: a policy of the input keeps the order given.
+#[must_use]
+pub(crate) fn given_policy_errors(policy: &Policy) -> Vec<Error> {
+    let mut errors = Vec::new();
+    let lists = [
+        (AREAS, &policy.areas),
+        (SCOPES, &policy.scopes),
+        (TYPES, &policy.types),
+    ];
+    for (member, names) in lists {
+        let _ = policy_set(names.clone(), &at(&[POLICY, member]), &mut errors);
+    }
+    errors.extend(types_empty(&policy.types));
+    errors
 }
 
 /// The entry of `meta.defaults_applied` of the default `value` of the member `member` of the

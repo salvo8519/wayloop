@@ -213,7 +213,8 @@ pub(crate) type Ran = (Outcome<Value>, Diagnostics, Vec<DefaultApplied>);
 /// The outcome of `version` of `command` on `input`, an input within the bounds of an input,
 /// from the module of the command; `version` is the version that runs, which the entry point
 /// resolved from the context, `configuration` the effective configuration of its layers, none
-/// for `config show`, and `project_file` whether the layers hold a project file.
+/// for `config show`, which `init` records and `validate` reads its policy from (SPEC-0001
+/// R21; #540), and `project_file` whether the layers hold a project file.
 pub(crate) fn ran(
     command: Command,
     version: NonZeroU32,
@@ -224,7 +225,8 @@ pub(crate) fn ran(
     match command {
         Command::Init => crate::init::ran(version, input, configuration, project_file),
         Command::Validate => {
-            let (outcome, diagnostics, defaults) = crate::artifacts::run(input, version);
+            let (outcome, diagnostics, defaults) =
+                crate::artifacts::run(input, version, configuration);
             (crate::as_value(outcome), diagnostics, defaults)
         }
         Command::ConfigShow => config_show::ran(version, input),
