@@ -13,7 +13,7 @@ use wayloop_schemas::event::kinds::CheckConclusion;
 use wayloop_schemas::event::{ActorKind, EventPayload};
 use wayloop_schemas::state::{AutonomyProfile, HoldReason, IssueState, RiskTier};
 
-use super::super::super::model::MergeGate;
+use super::super::super::model::{GateStanding, MergeGate};
 use super::super::super::selection::Outcome;
 use super::super::super::transitions::TransitionId;
 use super::super::decide;
@@ -26,14 +26,10 @@ use super::pull_request::{
     verified_at, with_pull_request,
 };
 use super::{
-    ISSUE, Ledger, accepted, at, issue_state, kinds, number, payload, recorded_observation,
+    ISSUE, Ledger, accepted, at, issue, issue_state, kinds, number, payload, recorded_observation,
     refused_as_an_internal_error, selected, taken_by,
 };
-
-/// The issue of the tests.
-fn issue(ledger: &Ledger) -> &super::super::super::model::Issue {
-    &ledger.state.issues[&number(ISSUE)]
-}
+use wayloop_schemas::hash::GateRef;
 
 /// Closes the pull request of the tests at the head `c` through `decide` (I25).
 fn closed(ledger: &mut Ledger, c: char) {
@@ -49,6 +45,30 @@ fn at_merge_green(profile: AutonomyProfile) -> Ledger {
     let _run = accepted(&mut ledger, &green("run:1"));
     assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Merge));
     ledger
+}
+
+/// Completes the dispatch of `build` `started` with a result `completed` (I9).
+fn build_completed(ledger: &mut Ledger, started: &wayloop_schemas::event::Event<EventPayload>) {
+    let done = super::reports::result(
+        started,
+        super::super::super::transitions::ResultOutcome::Completed,
+        &json!({}),
+        None,
+    );
+    let _built = taken_by(ledger, &done, TransitionId::I9);
+}
+
+/// Reopens the pull request at the head `c` on an issue at `verify` held with
+/// `pull_request_closed` alone (I26): the hold removed, `issue_unblocked` with `resumed_at`
+/// `verify`, and the issue still at `verify`.
+fn reopened_at_verify(ledger: &mut Ledger, c: char) {
+    let events = taken_by(ledger, &reopened_at("reopened", c), TransitionId::I26);
+    assert_eq!(
+        kinds(&events),
+        ["pull_request_reopened", "hold_removed", "issue_unblocked"]
+    );
+    assert_eq!(payload(&events[2])["resumed_at"], "verify");
+    assert_eq!(issue_state(ledger), IssueState::Step(IssueStep::Verify));
 }
 
 #[test]
@@ -114,10 +134,16 @@ fn ac84_i26_at_merge_returns_to_pull_request_and_decides_the_restored_checks() {
         );
         assert_eq!(payload(&events[6])["issue_state"], "merge", "{row:?}");
         assert_eq!(payload(&events[7])["resumed_at"], "merge", "{row:?}");
+        assert_eq!(payload(&events[5])["kind"], "merge", "{row:?}");
         let i = issue(&ledger);
         assert_eq!(i.state(), IssueState::Step(IssueStep::Merge), "{row:?}");
-        let waived = row == TransitionId::I17;
-        assert_eq!(i.merge_gate == MergeGate::Waived, waived, "{row:?}");
+        if row == TransitionId::I17 {
+            assert_eq!(i.merge_gate, MergeGate::Waived);
+        } else {
+            let gate = GateRef::new(events[5].hash.clone());
+            assert_eq!(i.merge_gate, MergeGate::Pending(gate.clone()));
+            assert_eq!(ledger.state.gates[&gate].standing, GateStanding::Pending);
+        }
     }
 }
 
@@ -205,22 +231,9 @@ fn ac85_i26_after_i9_keeps_the_issue_at_verify() {
         super::reports::dispatched(IssueStep::Build, RiskTier::Substantial, &[]);
     pull_request_at(&mut ledger, &['1']);
     closed(&mut ledger, '1');
-    let done = super::reports::result(
-        &started,
-        super::super::super::transitions::ResultOutcome::Completed,
-        &json!({}),
-        None,
-    );
-    let _built = taken_by(&mut ledger, &done, TransitionId::I9);
+    build_completed(&mut ledger, &started);
     assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Verify));
-    let input = reopened_at("reopened", '1');
-    let events = taken_by(&mut ledger, &input, TransitionId::I26);
-    assert_eq!(
-        kinds(&events),
-        ["pull_request_reopened", "hold_removed", "issue_unblocked"]
-    );
-    assert_eq!(payload(&events[2])["resumed_at"], "verify");
-    assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Verify));
+    reopened_at_verify(&mut ledger, '1');
 }
 
 #[test]
@@ -264,6 +277,8 @@ fn i26_at_the_verified_head_chains_one_row_of_the_checks_only() {
         ]
     );
     assert_eq!(payload(&events[1])["code"], "checklist_unconfirmed");
+    assert_eq!(payload(&events[3])["reason"], "pull_request_closed");
+    assert_eq!(payload(&events[3])["issue_state"], "pull_request");
     let i = issue(&ledger);
     assert_eq!(i.state(), IssueState::Step(IssueStep::PullRequest));
     assert!(i.holds_reason(HoldReason::ReconciliationRequired));
@@ -387,7 +402,10 @@ fn r32_a_reopen_that_i26_does_not_take_is_held_for_reconciliation_by_t7b() {
         );
         assert_eq!(found, Outcome::Reconciliation);
         let message = refused_as_an_internal_error(ledger, &input);
-        assert!(message.contains("Reconciliation"), "{message}");
+        assert!(
+            message.contains("R32") && message.contains("T7b"),
+            "{message}"
+        );
     }
 }
 
@@ -407,4 +425,73 @@ fn i0_a_reopen_already_recorded_records_nothing_new() {
             .iter()
             .all(|e| !matches!(e.payload, EventPayload::PullRequestReopened(_)))
     );
+}
+
+#[test]
+fn ac84_i26_after_i20_i41_and_i9_keeps_the_issue_at_verify() {
+    // AC84 (its first clause): moved to `build` by a failed required check at H1 (I20), H2 pushed
+    // (I41) and `build` completed (I9), the issue is at `verify` with `verified_head` H1 and
+    // `pull_request_pass_completed` set; the pull request is closed (I25) and reopened at H2
+    // (I26): the issue stays at `verify`, not at `pull_request`, and `issue_unblocked` is
+    // recorded.
+    let mut ledger = awaiting_checks();
+    let failed =
+        super::pull_request::checks_at("run:1", '1', &[("docs", "failure"), ("rust", "success")]);
+    let _failed = taken_by(&mut ledger, &failed, TransitionId::I20);
+    assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Build));
+    let pushed = super::pull_request::synchronized("sync:2", '2', '1');
+    let _pushed = taken_by(&mut ledger, &pushed, TransitionId::I41);
+    let claim = super::claim(&mut ledger, super::SESSION_A);
+    let _claimed = accepted(&mut ledger, &claim);
+    let request = super::step(&mut ledger, IssueStep::Build, None);
+    let started = accepted(&mut ledger, &request).remove(0);
+    build_completed(&mut ledger, &started);
+    let i = issue(&ledger);
+    assert_eq!(i.state(), IssueState::Step(IssueStep::Verify));
+    assert_eq!(i.verified_head, Some(head(&ledger, '1')));
+    assert!(i.pull_request_pass_completed);
+    closed(&mut ledger, '2');
+    reopened_at_verify(&mut ledger, '2');
+}
+
+#[test]
+fn ac84_i26_restores_every_head_and_the_checks_kept_at_each() {
+    // AC84 (its clause of the restore), I26: a pull request with the heads H1 then H2, the
+    // conclusions of H1 kept in `seen_checks`, those of H2 in `checks` and `head_pending` set,
+    // closed and reopened at H2: the pull request and `checks` are restored exactly as at the
+    // close, `heads` in its order included.
+    let mut ledger = with_pull_request(IssueStep::PullRequest, &['1', '2']);
+    verified_at(&mut ledger, '2');
+    {
+        let h1 = head(&ledger, '1');
+        let i = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+        let pr = i.pull_request.as_mut().unwrap();
+        pr.head_pending = true;
+        let _kept = pr.seen_checks.insert(
+            h1,
+            conclusions(&[
+                ("docs", CheckConclusion::Failure),
+                ("rust", CheckConclusion::Success),
+            ]),
+        );
+        i.checks = conclusions(&[("docs", CheckConclusion::Success)]);
+    }
+    let before = issue(&ledger).clone();
+    closed(&mut ledger, '2');
+    let _events = taken_by(
+        &mut ledger,
+        &reopened_at("reopened", '2'),
+        TransitionId::I26,
+    );
+    let i = issue(&ledger);
+    assert_eq!(i.pull_request, before.pull_request);
+    let pr = i.pull_request.as_ref().unwrap();
+    assert_eq!(
+        pr.heads.as_slice(),
+        [head(&ledger, '1'), head(&ledger, '2')]
+    );
+    assert_eq!(pr.seen_checks.len(), 1);
+    assert!(pr.head_pending);
+    assert_eq!(i.checks, before.checks);
+    assert!(i.closed_pull_request.is_none());
 }

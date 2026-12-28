@@ -18,7 +18,7 @@ use wayloop_schemas::value::{ActorId, ExternalId, IssueNumber, PolicyName, Sessi
 use super::super::apply::apply;
 use super::super::config::tests::valid;
 use super::super::config::{ENABLED_AUTONOMY_PROFILES, LimitKey, finished, genesis, header};
-use super::super::model::State;
+use super::super::model::{Issue, State};
 use super::super::rules::Cycle;
 use super::super::selection::select;
 use super::super::transitions::{Source, TransitionId};
@@ -348,6 +348,11 @@ fn kinds(events: &[Event<EventPayload>]) -> Vec<&str> {
 
 fn payload(event: &Event<EventPayload>) -> Value {
     serde_json::to_value(&event.payload).unwrap()
+}
+
+/// The issue of the tests.
+fn issue(ledger: &Ledger) -> &Issue {
+    &ledger.state.issues[&number(ISSUE)]
 }
 
 fn issue_state(ledger: &Ledger) -> IssueState {

@@ -7,8 +7,8 @@
 //! the core that the model step of the explorer reads too.
 
 use wayloop_schemas::IssueStep;
-use wayloop_schemas::event::machine::{InputName, StepCompleted, StepOutcome};
-use wayloop_schemas::state::{IssueState, Step};
+use wayloop_schemas::event::machine::InputName;
+use wayloop_schemas::state::IssueState;
 use wayloop_schemas::time::Timestamp;
 
 use super::super::apply::closed_pull_request_restored;
@@ -19,7 +19,10 @@ use super::super::selection::select;
 use super::super::selectors::Select;
 use super::super::transitions::{InputKind, Record, Source};
 use super::super::view::view_of;
-use super::{Context, Row, Sink, chained_input, draft, is_built, record, removed_holds};
+use super::{
+    Chained, Context, Row, Sink, completed_by_the_engine, draft, record, record_chained,
+    removed_holds,
+};
 use crate::ErrorReport;
 
 /// Records `entry` of the column Recorded of the row of `row` when it is one of the records of
@@ -75,12 +78,9 @@ fn moved_head_row(
     sink: &mut Sink,
 ) -> Result<(), Box<ErrorReport>> {
     let mut restored = context.state.clone();
-    let Some(issue) = restored.issues.get_mut(&context.number) else {
-        return Err(internal(
-            "The row of a moved head chained for an issue the state does not hold.",
-        ));
-    };
-    closed_pull_request_restored(issue);
+    if let Some(issue) = restored.issues.get_mut(&context.number) {
+        closed_pull_request_restored(issue);
+    }
     let Some(issue) = restored.issues.get(&context.number) else {
         return Err(internal(
             "The row of a moved head chained for an issue the state does not hold.",
@@ -93,8 +93,7 @@ fn moved_head_row(
         return Ok(());
     }
     let on = InputKind::Input(InputName::PullRequestSynchronized);
-    let source = Source::Issue(view.state);
-    let one = match select(source, on, &view, &push).as_slice() {
+    let chosen = match select(Source::Issue(view.state), on, &view, &push).as_slice() {
         [] => return Ok(()),
         [one] => *one,
         _two_or_more => {
@@ -103,41 +102,24 @@ fn moved_head_row(
             ));
         }
     };
-    if !is_built(one.row.id, one.failing) {
-        return Err(internal(&format!(
-            "The row {} of the moved head of the reopen is decided by a later task of SPEC-0002 \
-             and is not built yet.",
-            one.row.id.id()
-        )));
-    }
-    let input = chained_input(context, InputName::PullRequestSynchronized);
-    let chained = Context {
-        state: &restored,
-        input: &input,
-        number: context.number,
-        issue,
-        view,
-        input_view: push,
-        reading: None,
-        verdict: None,
-        failing: one.failing,
-        selected: None,
-        source,
-        on,
-        cause: context.cause.clone(),
-    };
-    let row = Row {
-        taken: one.row,
-        on,
-        rejection: &[],
-        chained: true,
-    };
-    let removed = super::removed_by_effects(&chained, one.row);
-    sink.removed.extend(removed);
-    record(&chained, &row, one.row.records, at, sink)
+    record_chained(
+        context,
+        Chained {
+            state: &restored,
+            issue,
+            view,
+            input_view: push,
+            chosen,
+            on,
+            by: "a synchronisation at the head of the reopen",
+        },
+        at,
+        sink,
+    )
 }
 
-/// The move of R49 at the removal of the last hold (table Holds; I26, I32): while
+/// The move of R49 at the removal of the last hold (table Holds): recorded by I26 here, and by
+/// I32 with the same function when T7b builds it. While
 /// `no_unit_acknowledged` is set and the issue is at `review` with no hold left once the row has
 /// removed its holds, `step_completed` of `review` by the engine, `completed`, with no step
 /// skipped after it, no output and no head; its `apply` moves the issue to `pull_request` and
@@ -162,13 +144,7 @@ fn move_of_r49(
     if !probe.move_of_r49() {
         return Ok(());
     }
-    let completed = StepCompleted {
-        step: Step::Issue(IssueStep::Review),
-        outcome: StepOutcome::Completed,
-        skipped: Vec::new(),
-        output: None,
-        head_sha: None,
-    };
+    let completed = completed_by_the_engine(IssueStep::Review, Vec::new());
     sink.push(draft(context, &engine_actor(), at, &completed))?;
     let moved = sink.state.issues.get(&context.number).map(Cycle::state);
     if moved == Some(IssueState::Step(IssueStep::PullRequest)) {

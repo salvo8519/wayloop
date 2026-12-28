@@ -410,12 +410,10 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
     // action, the head of the branch on the tracker.
     if view.input == InputName::PullRequestReopened {
         let closed = issue.closed_pull_request.as_ref()?;
-        let payload = EventPayload::PullRequestReopened(
-            serde_json::from_value(json!({"number": closed.pull_request.number,
-                "branch": BRANCH, "head_sha": head,
-                "reopened_at": "2027-01-15T17:42:00Z", "occurrence": 1}))
-            .ok()?,
-        );
+        let payload = super::super::decide::tests::pull_request::reopened_payload(
+            closed.pull_request.number.get().get(),
+            head.as_str(),
+        )?;
         return Some(observation(view.input, &id, payload));
     }
     let pr = issue.pull_request.as_ref()?;
@@ -2020,7 +2018,9 @@ fn chains_nothing_after_the_reopen(
 }
 
 /// `decide` with a planted defect: a reopen records no `pull_request_reopened`, so that its pull
-/// request is not restored.
+/// request is not restored. Not [`drops_the_observed_event`], which drops the observed event of
+/// every observation, the close before the reopen included, so that no explored sequence reaches
+/// a reopen (#563, review: measured, the rows it fails on hold no I26).
 fn drops_the_reopened_event(
     state: &State,
     input: &Input,
@@ -2042,15 +2042,82 @@ fn reopens_without_hold_removed(
     })
 }
 
+/// `decide` with a planted defect: a reopen records the events of the row of the checks twice, as
+/// if the row of a moved head and I26 each chained one (#358, decided by the maintainer on
+/// 2026-12-18: the checks are decided once for each input).
+fn chains_the_checks_twice(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    if input.name == InputName::PullRequestReopened {
+        let of_the_checks = |p: &EventPayload| {
+            matches!(
+                p,
+                EventPayload::ChecklistItemsDefined(_)
+                    | EventPayload::ChecklistItemChecked(_)
+                    | EventPayload::ChecklistItemConfirmed(_)
+                    | EventPayload::GateOpened(_)
+                    | EventPayload::GateWaived(_)
+                    | EventPayload::ReconciliationRequired(_)
+                    | EventPayload::IssueBlocked(_)
+                    | EventPayload::AttemptFailed(_)
+            )
+        };
+        let twice: Vec<Event<EventPayload>> = decision
+            .events
+            .iter()
+            .filter(|e| of_the_checks(&e.payload))
+            .cloned()
+            .collect();
+        if let Some(last) = decision
+            .events
+            .iter()
+            .rposition(|e| of_the_checks(&e.payload))
+        {
+            let after = last.saturating_add(1);
+            let _none = decision.events.splice(after..after, twice);
+        }
+    }
+    decision
+}
+
+/// `decide` with a planted defect: a reopen names in `hold_removed` the state the issue was in
+/// before the input, not the state that the row of a moved head and the rows it chains leave it
+/// in (R31: the final state of the input).
+fn removes_the_hold_at_the_state_before(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    let before = state
+        .issues
+        .get(&number(ISSUE))
+        .map(super::super::rules::Cycle::state);
+    if let (InputName::PullRequestReopened, Some(before)) = (input.name, before) {
+        for event in &mut decision.events {
+            if let EventPayload::HoldRemoved(removed) = &mut event.payload {
+                removed.issue_state = before;
+            }
+        }
+    }
+    decision
+}
+
 #[test]
 fn the_conformance_of_the_reopen_fails_on_a_planted_defect() {
     // I26: the reopen records its observed event, which restores the pull request; the events of
-    // the rows it chains, which the model records as the column Recorded of I26 says; and
-    // `hold_removed` for the hold of the close (R31).
+    // the rows it chains, which the model records as the column Recorded of I26 says, the row of
+    // the checks once (#358); and `hold_removed` for the hold of the close, at the final state of
+    // the input (R31).
     for decider in [
         drops_the_reopened_event as Decider,
         chains_nothing_after_the_reopen,
         reopens_without_hold_removed,
+        chains_the_checks_twice,
+        removes_the_hold_at_the_state_before,
     ] {
         let found = failing_rows(decider);
         assert!(found.contains("I26"), "{found:?}");

@@ -17,7 +17,7 @@ use super::super::super::view::{ItemState, ItemView};
 use super::pull_request::{checks_at, commit, conclusions, pull_request_dispatched, synchronized};
 use super::pull_request_step::result_at;
 use super::reports::sha;
-use super::{ISSUE, Ledger, accepted, kinds, number, payload, selected, taken_by};
+use super::{ISSUE, Ledger, accepted, issue, kinds, number, payload, selected, taken_by};
 
 /// The ledger at `pull_request` after the result of the step at `verified_head` H1 (I44), with
 /// no conclusion recorded: the step completed, the checkout released, the issue waiting for its
@@ -32,11 +32,6 @@ pub(crate) fn awaiting_checks() -> Ledger {
 /// Both required checks `success` at H1.
 pub(crate) fn green(id: &str) -> super::super::Input {
     checks_at(id, '1', &[("docs", "success"), ("rust", "success")])
-}
-
-/// The issue of the tests.
-fn issue(ledger: &Ledger) -> &super::super::super::model::Issue {
-    &ledger.state.issues[&number(ISSUE)]
 }
 
 /// The policy of the ledger under `profile`, with the changed paths recorded at H1, so that the

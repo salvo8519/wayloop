@@ -192,16 +192,21 @@ pub(crate) fn closed_at(id: &str, c: char) -> Input {
     )
 }
 
+/// The payload of a `pull_request_reopened` of the pull request `number` on the branch of the
+/// tests at the commit `head` (I26): the one form for the tests of `decide` and the conformance.
+pub(crate) fn reopened_payload(number: u64, head: &str) -> Option<EventPayload> {
+    serde_json::from_value(json!({"number": number, "branch": BRANCH, "head_sha": head,
+        "reopened_at": "2027-01-15T17:42:00Z", "occurrence": 1}))
+    .ok()
+    .map(EventPayload::PullRequestReopened)
+}
+
 /// A `pull_request_reopened` of the pull request `number` at the head `c` (I26).
 pub(crate) fn reopened_of(id: &str, number: u64, c: char) -> Input {
-    let payload = serde_json::from_value(json!({"number": number,
-        "branch": BRANCH, "head_sha": sha(c),
-        "reopened_at": "2027-01-15T17:42:00Z", "occurrence": 1}))
-    .unwrap();
     observation(
         InputName::PullRequestReopened,
         id,
-        EventPayload::PullRequestReopened(payload),
+        reopened_payload(number, &sha(c)).unwrap(),
     )
 }
 

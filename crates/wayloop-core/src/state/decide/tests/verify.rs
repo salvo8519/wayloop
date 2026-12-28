@@ -534,8 +534,8 @@ fn c3_on_docs() -> Ledger {
 }
 
 /// Records a `policy_set` whose `verify_checks` are `rust` alone, every other rule unchanged, as
-/// an approved revision (R87); its revision.
-fn docs_removed(ledger: &mut Ledger) -> Value {
+/// an approved revision (R87).
+fn docs_removed(ledger: &mut Ledger) {
     let mut set = ledger
         .events
         .iter()
@@ -546,7 +546,6 @@ fn docs_removed(ledger: &mut Ledger) -> Value {
     set["policy_revision"] = json!(wayloop_schemas::hash::Sha256::from_digest(&[5; 32]));
     let cause = ledger.command();
     let _set = ledger.push("policy_set", None, None, Some(&cause), &set);
-    set["policy_revision"].clone()
 }
 
 /// The state of the item `C<k>` at position `at` of the issue.
@@ -561,7 +560,7 @@ fn ac121_a_check_removed_from_the_policy_drops_its_item_and_the_next_verificatio
     // `rust` alone, and its passing result that does not report `docs` applies I10 with C3 left
     // dropped, neither confirmed nor reopened.
     let mut ledger = c3_on_docs();
-    let _revision = docs_removed(&mut ledger);
+    docs_removed(&mut ledger);
     assert_eq!(item_state(&ledger, 2), ItemState::Dropped);
     let input = step(&mut ledger, IssueStep::Verify, None);
     let started = accepted(&mut ledger, &input).remove(0);
@@ -591,7 +590,7 @@ fn r78_a_check_removed_during_the_dispatch_is_still_reported_and_its_item_stays_
     let mut ledger = c3_on_docs();
     let input = step(&mut ledger, IssueStep::Verify, None);
     let started = accepted(&mut ledger, &input).remove(0);
-    let _revision = docs_removed(&mut ledger);
+    docs_removed(&mut ledger);
     assert_eq!(item_state(&ledger, 2), ItemState::Dropped);
     let items = [file("C1", true), passing_test("C2")];
     let without_docs = verification(&sha('a'), &[("rust", "success")], &items);

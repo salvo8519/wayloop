@@ -27,12 +27,7 @@ use super::pull_request::{
 use super::pull_request_opened::opened;
 use super::reports::sha;
 use super::steps::{call, result_of};
-use super::{BRANCH, ISSUE, Ledger, accepted, at, kinds, number, payload, selected, taken_by};
-
-/// The issue of the tests.
-fn issue(ledger: &Ledger) -> &super::super::super::model::Issue {
-    &ledger.state.issues[&number(ISSUE)]
-}
+use super::{BRANCH, ISSUE, accepted, at, issue, kinds, number, payload, selected, taken_by};
 
 #[test]
 fn ac1_i22_the_verified_head_pushed_by_the_step_is_recorded_at_pull_request() {

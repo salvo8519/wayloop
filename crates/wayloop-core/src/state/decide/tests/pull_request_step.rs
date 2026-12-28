@@ -20,7 +20,7 @@ use super::pull_request::{conclusions, pull_request_dispatched, pull_request_dis
 use super::reports::{first_error, sha};
 use super::steps::{invalid, result_of};
 use super::{
-    ISSUE, Ledger, accepted, kinds, number, payload, refused_as_an_internal_error, taken_by,
+    ISSUE, Ledger, accepted, issue, kinds, number, payload, refused_as_an_internal_error, taken_by,
 };
 
 /// The result of the open dispatch of `pull_request` naming the head `c`.
@@ -45,11 +45,6 @@ fn open_dispatch(ledger: &Ledger) -> wayloop_schemas::hash::DispatchRef {
 /// Sets `checks` of the issue to `checks`.
 fn with_checks(ledger: &mut Ledger, checks: Checks) {
     ledger.state.issues.get_mut(&number(ISSUE)).unwrap().checks = checks;
-}
-
-/// The issue of the tests.
-fn issue(ledger: &Ledger) -> &super::super::super::model::Issue {
-    &ledger.state.issues[&number(ISSUE)]
 }
 
 #[test]
