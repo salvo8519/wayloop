@@ -104,13 +104,7 @@ pub(crate) fn admitted(
         Layering::IgnoresRefusedUserFile | Layering::Strict => {
             let ignores = layering == Layering::IgnoresRefusedUserFile;
             match config::checked(layers, ignores) {
-                Ok(checked) => {
-                    let effective = config::Effective {
-                        data: checked.data,
-                        places: checked.places,
-                    };
-                    (checked.warnings, checked.read_only, Some(effective))
-                }
+                Ok(checked) => (checked.warnings, checked.read_only, Some(checked.effective)),
                 Err(refusal) => return Err(refused(refusal.warnings, refusal.report)),
             }
         }

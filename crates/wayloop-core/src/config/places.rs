@@ -65,8 +65,12 @@ impl Places {
         };
         match source {
             ConfigSource::ProjectFile | ConfigSource::UserFile => {
-                // The pointer of a value of a file is the pointer of its key under the entry.
+                // The pointer of a value of a file is always the pointer of its key under the
+                // entry, `key.pointer().under(&under)` in `layers::file`, so the suffix is the key
+                // and what is left is the entry: `None` cannot happen, and the error would then
+                // keep its own pointer.
                 let under = pointer.as_str().strip_suffix(key).and_then(Pointer::parse);
+                debug_assert!(under.is_some(), "{pointer} does not end with {key}");
                 let Some(under) = under else {
                     return error;
                 };

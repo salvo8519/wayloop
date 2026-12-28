@@ -221,10 +221,8 @@ pub(crate) struct Checked {
     pub(crate) warnings: Vec<Error>,
     /// Whether `channel.read_only` is true in the effective configuration.
     pub(crate) read_only: bool,
-    /// The effective configuration: every key with its value and its source.
-    pub(crate) data: ConfigShowData,
-    /// Where the layers give each key in force.
-    pub(crate) places: Places,
+    /// The effective configuration, with the places of its values in the layers.
+    pub(crate) effective: Effective,
 }
 
 /// The effective configuration that a command reads, with the places of its values in the
@@ -294,8 +292,10 @@ impl Checked {
         Self {
             read_only: limits::read_only(&resolution.data, &schemas.keys),
             warnings: resolution.warnings,
-            data: resolution.data,
-            places: resolution.places,
+            effective: Effective {
+                data: resolution.data,
+                places: resolution.places,
+            },
         }
     }
 }

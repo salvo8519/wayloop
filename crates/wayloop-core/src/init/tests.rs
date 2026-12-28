@@ -367,7 +367,7 @@ fn the_configuration_given_to_genesis_leaves_out_the_defaults() {
     // only the keys a layer gives, so that `genesis` lists every default it applies.
     let layers = project(&json!({"limits": {"attempts": 5}, "approvers": ["@a"]}));
     let checked = crate::config::checked(&layers, false).unwrap();
-    let given: Configuration = crate::config::given(&checked.data).unwrap();
+    let given: Configuration = crate::config::given(&checked.effective.data).unwrap();
     assert_eq!(
         json!(given),
         json!({"approvers": ["@a"], "limits": {"attempts": 5}})
