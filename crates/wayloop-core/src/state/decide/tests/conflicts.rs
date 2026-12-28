@@ -505,9 +505,22 @@ fn y_a_status_change_beside_a_reconciliation_of_another_code_is_named_without_a_
     let held = Hold {
         code: Some(ReconciliationCode::ObservationInconsistent),
     };
-    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    // The hold of R32, as its events record it: `reconciliation_required` with its code, then
+    // `issue_blocked`.
+    for (kind, body) in [
+        (
+            "reconciliation_required",
+            json!({"code": "observation_inconsistent"}),
+        ),
+        (
+            "issue_blocked",
+            json!({"reason": "reconciliation_required"}),
+        ),
+    ] {
+        ledger.push(kind, Some(ISSUE), None, None, &body);
+    }
     let key = (HoldReason::ReconciliationRequired, None);
-    let _before = issue.holds.insert(key.clone(), held.clone());
+    assert_eq!(ledger.state.issues[&number(ISSUE)].holds[&key], held);
     let events = taken_by_i53(&mut ledger, &with_status('a', &approves_spec_7()));
     assert_eq!(
         kinds(&events),

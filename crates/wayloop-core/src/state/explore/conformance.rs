@@ -1171,8 +1171,8 @@ fn check(
     let Action::Input(_, explored) = action else {
         return None;
     };
-    if input.payload.is_some() {
-        match left_out(ledger, explored)? {
+    {
+        match left_out(ledger, input, explored) {
             LeftOut::Waived => {
                 report.waived += 1;
                 return None;
@@ -1200,34 +1200,60 @@ enum LeftOut {
     AlreadyAsked,
 }
 
-/// Whether the conformance leaves the observation realised for the action `explored` out in
-/// `ledger`, and why. The predicates are written here, on the facts of the state and of
+/// Whether the conformance leaves the observation `input`, realised for the action `explored`,
+/// out in `ledger`, and why; an observation it cannot judge is compared, never skipped. The predicates are written here, on the facts of the state and of
 /// the action, and not read from `decide`: an observation that `decide` refuses for any other
 /// reason is compared, and fails.
-fn left_out(ledger: &Ledger, explored: &InputView) -> Option<LeftOut> {
+fn left_out(ledger: &Ledger, input: &Input, explored: &InputView) -> LeftOut {
+    use super::super::model::GateStanding;
     use super::super::profiles::GateClass;
     use wayloop_schemas::state::QuestionCategory;
-    if !explored.lane_overlap {
-        return Some(LeftOut::Compared);
-    }
     let n = number(ISSUE);
-    let issue = ledger.state.issues.get(&n)?;
+    let (true, Some(issue), Some(EventPayload::BranchChangesObserved(observed))) = (
+        explored.lane_overlap,
+        ledger.state.issues.get(&n),
+        &input.payload,
+    ) else {
+        return LeftOut::Compared;
+    };
+    // (bb): a pending question of the issue names a lane of the sprint and exactly the paths of
+    // the observation under the path patterns of that lane.
+    let lanes = ledger.state.plan.sprint.iter().flat_map(|s| &s.lanes);
+    let under = |name: &ToolName| -> Vec<&wayloop_schemas::value::ProjectPath> {
+        let patterns: Vec<&str> = lanes
+            .clone()
+            .filter(|lane| lane.name == *name)
+            .flat_map(|lane| {
+                lane.paths
+                    .iter()
+                    .map(wayloop_schemas::value::PathPattern::as_str)
+            })
+            .collect();
+        observed
+            .paths
+            .items()
+            .iter()
+            .filter(|path| patterns.iter().any(|p| path.as_str().starts_with(p)))
+            .collect()
+    };
     let already_asked = issue
         .holds
         .keys()
         .filter_map(|(_, gate)| gate.as_ref())
         .filter_map(|gate| ledger.state.gates.get(gate))
-        .any(|gate| gate.overlap.is_some());
+        .filter(|gate| gate.standing == GateStanding::Pending)
+        .filter_map(|gate| gate.overlap.as_ref())
+        .any(|overlap| overlap.paths.iter().collect::<Vec<_>>() == under(&overlap.lane));
     if already_asked {
-        return Some(LeftOut::AlreadyAsked);
+        return LeftOut::AlreadyAsked;
     }
     let view = view_of(&ledger.state, n, issue);
     let class = GateClass::Question(QuestionCategory::LaneOverlap);
-    Some(if view.person_gates.contains(&class) {
+    if view.person_gates.contains(&class) {
         LeftOut::Compared
     } else {
         LeftOut::Waived
-    })
+    }
 }
 
 /// [`check`] of `input` in the ledger it is decided in.
