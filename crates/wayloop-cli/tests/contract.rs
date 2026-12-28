@@ -701,26 +701,63 @@ fn the_binary_prints_the_envelope_of_the_entry_point_byte_for_byte() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The member of a case that declares that its layers give the envelope of no layers: a
+/// boolean that is only `true`, and only beside `config` (review of #551, S2).
+const SAME_AS_WITHOUT_CONFIG: &str = "same_as_without_config";
+
+/// Whether the case declares that its layers give the envelope of no layers. A member that is
+/// not `true`, or that is given without `config`, fails the case, never runs as if absent.
+fn same_as_without_config(case: &Value) -> bool {
+    let Some(given) = case.get(SAME_AS_WITHOUT_CONFIG) else {
+        return false;
+    };
+    assert_eq!(given, &Value::Bool(true), "{SAME_AS_WITHOUT_CONFIG}");
+    assert!(
+        case.get("config").is_some(),
+        "{SAME_AS_WITHOUT_CONFIG} without config"
+    );
+    true
+}
+
 #[test]
 fn a_case_with_config_runs_on_the_entry_point_only() {
-    // SPEC-0004 plan D9, T3: the layers of `config` reach the entry point; the binary reads its
-    // own, none in the folders of the runner, so it would give another envelope.
+    // SPEC-0004 plan D9, T3: the layers of `config` reach the entry point. The envelope of the
+    // case is compared, on the entry point, with the envelope of the same case under no layers:
+    // they differ, unless the case declares `same_as_without_config`, whose layers give what no
+    // layers give, such as a section `policy` without keys; then they are equal (review of
+    // #551, S2).
     let with_config: Vec<Case> = cases()
         .into_iter()
         .filter(|c| c.document.get("config").is_some())
         .collect();
     assert_ne!(with_config.len(), 0);
+    let mut same = 0;
     for case in with_config {
         let name = case.label();
-        let expected = format!("{}\n", envelope_json(&envelope(&case)).unwrap());
-        let mut args: Vec<&str> = case.command.entry().words().collect();
-        args.extend(["--input", "-"]);
-        let (stdout, _) = binary(&args, &bytes(&case.document));
-        assert_ne!(
-            stdout, expected,
-            "{name}: the layers of the case change nothing"
+        let text = bytes(&case.document);
+        let context = context(&case.document);
+        let without = run(
+            case.command,
+            Input::Text(&text),
+            &context,
+            &Layers::default(),
         );
+        if same_as_without_config(&case.document) {
+            same += 1;
+            assert_eq!(
+                envelope(&case),
+                without,
+                "{name}: the layers of the case change the envelope"
+            );
+        } else {
+            assert_ne!(
+                envelope(&case),
+                without,
+                "{name}: the layers of the case change nothing"
+            );
+        }
     }
+    assert_ne!(same, 0, "no case declares {SAME_AS_WITHOUT_CONFIG}");
 }
 
 #[test]
@@ -797,6 +834,7 @@ fn a_case_names_what_it_covers_and_nothing_else() {
         "covers",
         "context",
         "config",
+        SAME_AS_WITHOUT_CONFIG,
         "input",
         "input_text",
         "expect",
@@ -820,6 +858,8 @@ fn a_case_names_what_it_covers_and_nothing_else() {
                 flag(case, member);
             }
         }
+        // The member has its type and its place: reading it fails the case otherwise.
+        same_as_without_config(case);
         assert!(case["description"].is_string(), "{name}");
         assert_ne!(
             case["covers"].as_array().unwrap().len(),

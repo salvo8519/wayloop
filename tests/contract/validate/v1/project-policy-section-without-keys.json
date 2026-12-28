@@ -1,5 +1,5 @@
 {
-  "description": "A project file whose section policy holds no key: no layer gives a key of the section, so the project has no policy and the default policy applies whole, listed once at /policy with the reason default_policy and its lists in the order it declares them; the user file the channel could not open is ignored with one warning, which shows that the layers reached the command (#540, decided by the maintainer on 2026-12-27).",
+  "description": "A project file whose section policy holds no key: no layer gives a key of the section, so the project has no policy and the default policy applies whole, listed once at /policy with the reason default_policy and its lists in the order it declares them; the case declares same_as_without_config, since layers that give no key of the section policy give the envelope of no layers (review of #551, S2, authorised by the maintainer on 2026-12-28) (#540, decided by the maintainer on 2026-12-27).",
   "covers": [
     "SPEC-0001 R21",
     "SPEC-0001 AC44",
@@ -11,11 +11,9 @@
       "document": {
         "policy": {}
       }
-    },
-    "user": {
-      "format": "unopened"
     }
   },
+  "same_as_without_config": true,
   "input": {
     "documents": [
       {
@@ -77,7 +75,6 @@
         "scripts",
         "benchmark"
       ],
-      "/diagnostics/warnings/0/code": "user_config_ignored",
       "/meta/input_hash": "cb6ffc5e3fddfc915d5ea20acdc11712bf68a248bcb12830ebadfadfc5610c01"
     },
     "absent": [
@@ -86,7 +83,7 @@
     "lengths": {
       "/data/documents": 1,
       "/meta/defaults_applied": 2,
-      "/diagnostics/warnings": 1
+      "/diagnostics/warnings": 0
     }
   }
 }

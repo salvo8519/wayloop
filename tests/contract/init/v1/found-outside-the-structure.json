@@ -32,6 +32,7 @@
       }
     }
   },
+  "same_as_without_config": true,
   "input": {
     "run_by": "@maintainer",
     "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",

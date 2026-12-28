@@ -1,5 +1,5 @@
 {
-  "description": "A project file that gives no key of the section policy and an input that gives a policy: the project has no policy, so the policy of the input applies as before, its scopes in expected in the order given; the user file the channel could not open is ignored with one warning, which shows that the layers reached the command (#540, decided by the maintainer on 2026-12-27).",
+  "description": "A project file that gives no key of the section policy and an input that gives a policy: the project has no policy, so the policy of the input applies as before, its scopes in expected in the order given; the case declares same_as_without_config, since layers that give no key of the section policy give the envelope of no layers (review of #551, S2, authorised by the maintainer on 2026-12-28) (#540, decided by the maintainer on 2026-12-27).",
   "covers": [
     "SPEC-0001 R21",
     "SPEC-0001 AC43"
@@ -12,11 +12,9 @@
           "name": "demo"
         }
       }
-    },
-    "user": {
-      "format": "unopened"
     }
   },
+  "same_as_without_config": true,
   "input": {
     "documents": [
       {
@@ -53,7 +51,6 @@
         "web",
         "api"
       ],
-      "/diagnostics/warnings/0/code": "user_config_ignored",
       "/meta/input_hash": "10638608603f9d2719953543a23bf7be6b41ced910030268539cf8bcb17dbd84"
     },
     "absent": [
@@ -62,7 +59,7 @@
     "lengths": {
       "/error/errors": 1,
       "/meta/defaults_applied": 1,
-      "/diagnostics/warnings": 1
+      "/diagnostics/warnings": 0
     }
   }
 }
