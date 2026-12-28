@@ -2082,6 +2082,29 @@ fn a_return_to_build_or_to_verify_starts_a_later_pass() {
     );
 }
 
+/// The step of an `unblock_requested` that names the hold `named` (none: every hold a person may
+/// remove), on an issue at `review` whose pull request at `verified_head` is closed, held with
+/// `holds`, after `change` of the issue and `extra` of the model.
+fn unblocked_at_review(
+    holds: &[wayloop_schemas::state::HoldReason],
+    named: Option<wayloop_schemas::state::HoldReason>,
+    change: impl FnOnce(&mut IssueView),
+    extra: impl FnOnce(&mut IssueView),
+) -> super::step::Step {
+    step_after(
+        at_step(IssueStep::Review),
+        InputKind::HoldsInput,
+        |i, n| {
+            Dim::Heads.set(6 + 4 + 1, i, n);
+            i.pull_request = None;
+            change(i);
+            i.holds = holds.iter().copied().collect();
+            n.hold = named;
+        },
+        extra,
+    )
+}
+
 #[test]
 fn an_input_of_the_table_holds_removes_the_hold_it_names() {
     // I32 (#358, review of the step of the effects, 2026-12-19): with a question and a closed
@@ -2089,15 +2112,10 @@ fn an_input_of_the_table_holds_removes_the_hold_it_names() {
     // only, with its target `build` and `closed_pull_request` dropped; the question remains,
     // so nothing is unblocked.
     use wayloop_schemas::state::HoldReason;
-    let found = step_after(
-        at_step(IssueStep::Review),
-        InputKind::HoldsInput,
-        |i, n| {
-            Dim::Heads.set(6 + 4 + 1, i, n);
-            i.pull_request = None;
-            i.holds = BTreeSet::from([HoldReason::Question, HoldReason::PullRequestClosed]);
-            n.hold = Some(HoldReason::PullRequestClosed);
-        },
+    let found = unblocked_at_review(
+        &[HoldReason::Question, HoldReason::PullRequestClosed],
+        Some(HoldReason::PullRequestClosed),
+        |_| {},
         |_| {},
     );
     assert_eq!(found.row, TransitionId::I32);
@@ -2593,19 +2611,14 @@ fn an_unblock_that_names_no_hold_removes_every_hold_a_person_may_remove() {
     // latter `build` with `closed_pull_request` dropped; the question, which no person removes
     // with `unblock_requested`, remains.
     use wayloop_schemas::state::HoldReason;
-    let found = step_after(
-        at_step(IssueStep::Review),
-        InputKind::HoldsInput,
-        |i, n| {
-            Dim::Heads.set(6 + 4 + 1, i, n);
-            i.pull_request = None;
-            i.holds = BTreeSet::from([
-                HoldReason::Question,
-                HoldReason::ExecutorFailure,
-                HoldReason::PullRequestClosed,
-            ]);
-            n.hold = None;
-        },
+    let found = unblocked_at_review(
+        &[
+            HoldReason::Question,
+            HoldReason::ExecutorFailure,
+            HoldReason::PullRequestClosed,
+        ],
+        None,
+        |_| {},
         |m| m.questions = BTreeSet::from([HeldQuestion::Of(QuestionCategory::Decision)]),
     );
     assert_eq!(found.row, TransitionId::I32);
@@ -2679,16 +2692,12 @@ fn an_unblock_of_a_closed_pull_request_closes_the_dispatch_with_its_items_due() 
     // Table Holds, `pull_request_closed` removed by an approver: the move to `build` closes the
     // open dispatch (R75), and with it `items_due`, which belongs to that dispatch (R70).
     use wayloop_schemas::state::HoldReason;
-    let found = step_after(
-        at_step(IssueStep::Review),
-        InputKind::HoldsInput,
-        |i, n| {
-            Dim::Heads.set(6 + 4 + 1, i, n);
-            i.pull_request = None;
+    let found = unblocked_at_review(
+        &[HoldReason::PullRequestClosed],
+        Some(HoldReason::PullRequestClosed),
+        |i| {
             i.dispatch_open = true;
             i.items_due = BTreeSet::from([0]);
-            i.holds = BTreeSet::from([HoldReason::PullRequestClosed]);
-            n.hold = Some(HoldReason::PullRequestClosed);
         },
         |_| {},
     );

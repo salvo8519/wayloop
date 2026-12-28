@@ -19,7 +19,7 @@ use super::super::{Input, decide};
 use super::pull_request::{conclusions, pull_request_dispatched, pull_request_dispatched_limited};
 use super::reports::{first_error, sha};
 use super::steps::{invalid, result_of};
-use super::{ISSUE, Ledger, accepted, at, kinds, number, payload, selected};
+use super::{ISSUE, Ledger, accepted, at, kinds, number, payload, taken_by};
 
 /// The result of the open dispatch of `pull_request` naming the head `c`.
 pub(crate) fn result_at(ledger: &Ledger, c: char) -> Input {
@@ -57,8 +57,7 @@ fn ac1_i44_the_result_at_the_verified_head_releases_the_checkout_awaiting_checks
     // stays at `pull_request`, its step and its pass completed.
     let mut ledger = pull_request_dispatched(&['1'], '1');
     let input = result_at(&ledger, '1');
-    assert_eq!(selected(&ledger, &input), [TransitionId::I44]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I44);
     assert_eq!(kinds(&events), ["step_completed", "checkout_released"]);
     assert_eq!(payload(&events[0])["head_sha"], sha('1'));
     assert_eq!(payload(&events[0])["step"], "pull_request");

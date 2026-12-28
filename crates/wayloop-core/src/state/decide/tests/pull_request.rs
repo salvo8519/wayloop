@@ -27,7 +27,7 @@ use super::super::{Input, decide};
 use super::reports::{at_step, sha};
 use super::{
     BRANCH, ISSUE, Ledger, accepted, at, issue_state, kinds, number, observed_by_tracker, payload,
-    selected, step,
+    selected, step, taken_by,
 };
 
 /// The number of the pull request of the tests.
@@ -258,8 +258,7 @@ fn ac1_i21_a_synchronisation_at_the_verified_head_during_the_dispatch_records_it
     // `head_pending` cleared, and the checks are applied when the dispatch closes (I44).
     let mut ledger = pull_request_dispatched(&['1'], '2');
     let input = synchronized("pull_request:31:sync:2", '2', '1');
-    assert_eq!(selected(&ledger, &input), [TransitionId::I21]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I21);
     assert_eq!(kinds(&events), ["pull_request_synchronized"]);
     assert_eq!(events[0].actor.id.as_str(), "tracker");
     let pr = pull_request(&ledger);
@@ -284,8 +283,7 @@ fn ac65_i41_a_synchronisation_at_build_after_a_failed_check_records_the_head_onl
     issue.pull_request.as_mut().unwrap().head_pending = true;
     let attempt = issue.attempt;
     let input = synchronized("pull_request:31:sync:2", '2', '1');
-    assert_eq!(selected(&ledger, &input), [TransitionId::I41]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I41);
     assert_eq!(kinds(&events), ["pull_request_synchronized"]);
     let pr = pull_request(&ledger);
     assert_eq!(pr.head, head(&ledger, '2'));
@@ -351,8 +349,7 @@ fn ac38_i23_a_check_run_and_a_review_at_a_stale_head_are_ignored_with_head_stale
     // `input_ignored` with `head_stale`; a review at H1 records only the `input_ignored`.
     let mut ledger = with_pull_request(IssueStep::Build, &['1', '2']);
     let run = checks_at("check:1", '1', &[("docs", "success"), ("rust", "failure")]);
-    assert_eq!(selected(&ledger, &run), [TransitionId::I23]);
-    let events = accepted(&mut ledger, &run);
+    let events = taken_by(&mut ledger, &run, TransitionId::I23);
     assert_eq!(
         kinds(&events),
         ["pull_request_checks_completed", "input_ignored"]
@@ -395,8 +392,7 @@ fn ac65_i42_a_check_run_at_build_updates_checks_only() {
         ]);
         issue.failures.insert(ToolName::new("rust"), 1);
         let input = checks_at("check:2", '1', &[("rust", conclusion)]);
-        assert_eq!(selected(&ledger, &input), [TransitionId::I42]);
-        let events = accepted(&mut ledger, &input);
+        let events = taken_by(&mut ledger, &input, TransitionId::I42);
         assert_eq!(kinds(&events), ["pull_request_checks_completed"]);
         let issue = &ledger.state.issues[&number(ISSUE)];
         let rust = if conclusion == "success" {
@@ -420,8 +416,7 @@ fn ac65_i47_checks_at_a_head_not_yet_observed_are_kept_in_pending_checks() {
     // `pending_checks` at H4 and changes nothing else.
     let mut ledger = with_pull_request(IssueStep::Build, &['1']);
     let input = checks_at("check:4", '4', &[("docs", "success")]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I47]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I47);
     assert_eq!(kinds(&events), ["pull_request_checks_completed"]);
     let issue = &ledger.state.issues[&number(ISSUE)];
     assert_eq!(
@@ -438,8 +433,7 @@ fn ac1_i49_a_check_run_during_the_pull_request_dispatch_updates_checks() {
     // `checks`; I44 applies them when the dispatch closes.
     let mut ledger = pull_request_dispatched(&['1'], '1');
     let input = checks_at("check:1", '1', &[("docs", "success"), ("rust", "failure")]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I49]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I49);
     assert_eq!(kinds(&events), ["pull_request_checks_completed"]);
     let issue = &ledger.state.issues[&number(ISSUE)];
     assert_eq!(
@@ -464,8 +458,7 @@ fn ac65_i51_a_run_with_a_cancelled_check_keeps_the_issue_at_pull_request() {
         '1',
         &[("docs", "success"), ("rust", "cancelled")],
     );
-    assert_eq!(selected(&ledger, &input), [TransitionId::I51]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I51);
     assert_eq!(kinds(&events), ["pull_request_checks_completed"]);
     let issue = &ledger.state.issues[&number(ISSUE)];
     assert_eq!(
@@ -513,8 +506,7 @@ fn r37_a_force_push_back_is_a_new_head_and_restores_its_checks_from_seen_checks(
     accepted(&mut ledger, &forward);
     assert_eq!(ledger.state.issues[&number(ISSUE)].checks, Checks::new());
     let back = synchronized("sync:1", '1', '2');
-    assert_eq!(selected(&ledger, &back), [TransitionId::I41]);
-    let events = accepted(&mut ledger, &back);
+    let events = taken_by(&mut ledger, &back, TransitionId::I41);
     assert_eq!(kinds(&events), ["pull_request_synchronized"]);
     let (h1, h2) = (head(&ledger, '1'), head(&ledger, '2'));
     let pr = pull_request(&ledger);
@@ -529,6 +521,15 @@ fn r37_a_force_push_back_is_a_new_head_and_restores_its_checks_from_seen_checks(
     );
 }
 
+/// Checks that `decide` refuses `input`, which the runtime built wrongly, as an internal error
+/// and records nothing.
+fn refused_as_an_internal_error(ledger: &Ledger, input: &Input) {
+    let decision = decide(&ledger.state, input, &at());
+    assert_eq!(decision.events, Vec::new());
+    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
+    assert_eq!(refusal["errors"][0]["code"], "internal_error");
+}
+
 #[test]
 fn section_input_classes_a_payload_of_another_kind_is_a_defect_of_the_runtime() {
     // Section Input classes: the runtime builds the input, so a payload that is not that of the
@@ -536,10 +537,7 @@ fn section_input_classes_a_payload_of_another_kind_is_a_defect_of_the_runtime() 
     let ledger = with_pull_request(IssueStep::Build, &['1']);
     let mut input = synchronized("sync:2", '2', '1');
     input.name = InputName::PullRequestChecksCompleted;
-    let decision = decide(&ledger.state, &input, &at());
-    assert_eq!(decision.events, Vec::new());
-    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
-    assert_eq!(refusal["errors"][0]["code"], "internal_error");
+    refused_as_an_internal_error(&ledger, &input);
 }
 
 #[test]
@@ -551,18 +549,13 @@ fn section_input_classes_an_observation_without_its_payload_is_a_defect_of_the_r
     let full = decide(&ledger.state, &input, &at());
     assert!(full.refusal.is_none());
     input.payload = None;
-    let decision = decide(&ledger.state, &input, &at());
-    assert_eq!(decision.events, Vec::new());
-    assert!(decision.refusal.is_some());
+    refused_as_an_internal_error(&ledger, &input);
     // A synchronisation without its payload names no head: it is not taken as one at the
     // recorded head and ignored with `head_unchanged`, which would record a defect of the
     // runtime as a fact (review of #515, item 1).
     let mut sync = synchronized("sync:2", '2', '1');
     sync.payload = None;
-    let decision = decide(&ledger.state, &sync, &at());
-    assert_eq!(decision.events, Vec::new());
-    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
-    assert_eq!(refusal["errors"][0]["code"], "internal_error");
+    refused_as_an_internal_error(&ledger, &sync);
 }
 
 #[test]

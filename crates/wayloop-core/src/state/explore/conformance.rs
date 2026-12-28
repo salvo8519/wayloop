@@ -1528,6 +1528,19 @@ fn note(report: &mut Report, path: &[String], what: &str) {
 /// The depth of the search: deep enough for every built row from every seed.
 const DEPTH: usize = 4;
 
+/// The rows named by a list of failures: the identifier that leads each failure.
+fn rows_of(failures: &[String]) -> BTreeSet<String> {
+    failures
+        .iter()
+        .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
+        .collect()
+}
+
+/// The rows whose conformance fails at [`DEPTH`] under `decider`.
+fn failing_rows(decider: Decider) -> BTreeSet<String> {
+    rows_of(&conform(decider, DEPTH).failures)
+}
+
 #[test]
 fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     let report = conform(decide, DEPTH);
@@ -1617,11 +1630,7 @@ fn ignores_the_branch_type(
 fn the_conformance_of_the_claim_outside_the_policy_fails_on_a_planted_defect() {
     // I56 (#529): a claim that falls back to `feat` records `checkout_acquired` where the model
     // holds the issue with `branch_type_outside_policy`.
-    let found: BTreeSet<String> = conform(ignores_the_branch_type, DEPTH)
-        .failures
-        .iter()
-        .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
-        .collect();
+    let found = failing_rows(ignores_the_branch_type);
     assert!(found.contains("I56"), "{found:?}");
 }
 
@@ -1672,19 +1681,12 @@ fn drops_the_first_event_of_a_result(
 
 #[test]
 fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
-    let failing = |decider: Decider| -> BTreeSet<String> {
-        conform(decider, DEPTH)
-            .failures
-            .iter()
-            .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
-            .collect()
-    };
-    let unheld = failing(opens_a_question_without_its_hold);
+    let unheld = failing_rows(opens_a_question_without_its_hold);
     assert!(
         unheld.contains("I46") && unheld.contains("I29"),
         "{unheld:?}"
     );
-    let dropped = failing(drops_the_first_event_of_a_result);
+    let dropped = failing_rows(drops_the_first_event_of_a_result);
     assert!(
         dropped.contains("I5") && dropped.contains("I28") && dropped.contains("I29"),
         "{dropped:?}"
@@ -1704,7 +1706,7 @@ fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
     // The checklist events are a group the model does not hold event by event: dropping them is
     // seen in the projection after `apply`, through the items that the result of `checklist`
     // declares (I8).
-    let unlisted = failing(drops_the_checklist_events);
+    let unlisted = failing_rows(drops_the_checklist_events);
     assert!(unlisted.contains("I8"), "{unlisted:?}");
     // The confirmations of a passing verification are events by item, any number of which the
     // events compare: dropping them is seen in the items after `apply` (I10).
@@ -1715,7 +1717,7 @@ fn the_conformance_of_the_rows_of_t6b_fails_on_a_planted_defect() {
     // The outcome `changes_requested` returns the issue to the step that checked the refuted
     // item; recorded as `completed`, it moves the issue forward instead (I52).
     assert!(
-        failing(completes_a_refuted_step).contains("I52"),
+        failing_rows(completes_a_refuted_step).contains("I52"),
         "a refutation recorded as a completed step"
     );
 }
@@ -1915,14 +1917,7 @@ fn reports_every_check_green(
 fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     // T7a, first part: each row of an observation of the pull request records its observed
     // event, which carries the head and the conclusions that `apply` reads.
-    let failing = |decider: Decider| -> BTreeSet<String> {
-        conform(decider, DEPTH)
-            .failures
-            .iter()
-            .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
-            .collect()
-    };
-    let dropped = failing(drops_the_observed_event);
+    let dropped = failing_rows(drops_the_observed_event);
     for row in [
         "I15", "I20", "I21", "I22", "I23", "I39", "I41", "I42", "I43", "I47", "I48", "I49", "I50",
         "I51", "I53",
@@ -1931,21 +1926,21 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     }
     // A run whose conclusions are rewritten is seen in the projection after `apply`, through
     // `checks` (I42, I49, I51), `seen_checks` (I23) or `pending_checks` (I47).
-    let green = failing(reports_every_check_green);
+    let green = failing_rows(reports_every_check_green);
     for row in ["I23", "I42", "I47", "I49", "I51"] {
         assert!(green.contains(row), "{row}: {green:?}");
     }
     // I53 names each unapproved status change with `reconciliation_required`, whose code the
     // hold keeps (R79), and asks the question `lane_overlap` with `gate_opened` (R85).
-    let unnamed = failing(drops_the_reconciliation);
+    let unnamed = failing_rows(drops_the_reconciliation);
     assert!(unnamed.contains("I53"), "{unnamed:?}");
     // I15 names the pull request that does not close its issue (`pull_request_unlinked`).
     assert!(unnamed.contains("I15"), "{unnamed:?}");
-    let unasked = failing(drops_the_merge_gate_event);
+    let unasked = failing_rows(drops_the_merge_gate_event);
     assert!(unasked.contains("I53"), "{unasked:?}");
     // I48 records the skip of `review` as `step_completed`, which moves the issue to
     // `pull_request`.
-    let unskipped = failing(drops_the_skip);
+    let unskipped = failing_rows(drops_the_skip);
     assert!(unskipped.contains("I48"), "{unskipped:?}");
     // I23 records `input_ignored` after the run, and an ignored observation records it alone.
     let unignored = conform(drops_input_ignored, DEPTH).failures;
@@ -1980,12 +1975,7 @@ fn the_conformance_of_the_rows_at_merge_fails_on_a_planted_defect() {
         }
         out.report.failures
     };
-    let failing = |decider: Decider| -> BTreeSet<String> {
-        failures(decider)
-            .iter()
-            .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
-            .collect()
-    };
+    let failing = |decider: Decider| rows_of(&failures(decider));
     assert_eq!(failures(decide), Vec::<String>::new());
     let dropped = failing(drops_gate_withdrawn);
     for row in ["I20", "I25", "I39"] {
@@ -2076,11 +2066,7 @@ fn the_conformance_of_the_merge_gate_rows_fails_on_a_planted_defect() {
         drops_the_checklist_events as Decider,
         drops_the_merge_gate_event,
     ] {
-        let found: BTreeSet<String> = conform(decider, DEPTH)
-            .failures
-            .iter()
-            .filter_map(|f| f.split([' ', ':']).next().map(str::to_owned))
-            .collect();
+        let found = failing_rows(decider);
         assert!(found.contains("I16"), "{found:?}");
     }
 }

@@ -354,12 +354,18 @@ fn selected(ledger: &Ledger, input: &Input) -> Vec<TransitionId> {
     .collect()
 }
 
+/// The events of `input`, applied to the ledger, after checking that the selection of the core
+/// chooses exactly the row `row` for it.
+fn taken_by(ledger: &mut Ledger, input: &Input, row: TransitionId) -> Vec<Event<EventPayload>> {
+    assert_eq!(selected(ledger, input), [row]);
+    accepted(ledger, input)
+}
+
 #[test]
 fn ac1_i1_the_first_claim_moves_the_issue_to_claim_checked_out() {
     let mut ledger = ready();
     let input = claim(&mut ledger, SESSION_A);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I1]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I1);
     assert_eq!(events[0].kind.id(), "checkout_acquired");
     assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Claim));
     assert!(
@@ -580,8 +586,7 @@ fn ac1_i2_a_later_claim_reuses_the_names_and_keeps_the_state() {
     release(&mut ledger);
     ledger.session(SESSION_B, "agent-2", "codex");
     let again = claim(&mut ledger, SESSION_B);
-    assert_eq!(selected(&ledger, &again), [TransitionId::I2]);
-    let events = accepted(&mut ledger, &again);
+    let events = taken_by(&mut ledger, &again, TransitionId::I2);
     assert_eq!(kinds(&events), ["checkout_acquired"]);
     assert_eq!(payload(&events[0])["branch"], BRANCH);
     assert_eq!(payload(&events[0])["holder"], "agent-2");
@@ -621,8 +626,7 @@ fn ac1_i3_a_dispatch_of_the_current_step_records_step_started() {
     let first = claim(&mut ledger, SESSION_A);
     accepted(&mut ledger, &first);
     let input = step(&mut ledger, IssueStep::Claim, None);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I3]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I3);
     assert_eq!(kinds(&events), ["step_started"]);
     assert_eq!(payload(&events[0])["step"], "claim");
     assert_eq!(payload(&events[0])["turn"], false);
@@ -711,8 +715,7 @@ fn ac31_at_the_limit_of_turns_a_step_request_holds_the_issue_with_turn_limit() {
         IssueStep::CounterReview,
         Some(("codex", "agent-2")),
     );
-    assert_eq!(selected(&ledger, &input), [TransitionId::I4]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I4);
     // With no pull request, the release of R88 and the task back to `approved` (AC31).
     assert_eq!(
         kinds(&events),

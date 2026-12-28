@@ -18,7 +18,7 @@ use super::super::Input;
 use super::branch_changes::{assert_not_decided_yet, changes_at, changes_part, waiting_for_paths};
 use super::reports::{at_step, sha};
 use super::steps::at_review;
-use super::{ISSUE, Ledger, accepted, issue_state, kinds, number, payload, selected};
+use super::{ISSUE, Ledger, accepted, issue_state, kinds, number, payload, selected, taken_by};
 
 /// The issue of the lane `docs` of [`beside_the_lane_docs`].
 const OTHER: u64 = 13;
@@ -105,12 +105,6 @@ fn questions(events: &[Event<EventPayload>]) -> Vec<Value> {
         .collect()
 }
 
-/// The events of `input`, which the row I53 takes.
-fn taken_by_i53(ledger: &mut Ledger, input: &Input) -> Vec<Event<EventPayload>> {
-    assert_eq!(selected(ledger, input), [TransitionId::I53]);
-    accepted(ledger, input)
-}
-
 /// The one question that `events` ask.
 fn asked(events: &[Event<EventPayload>]) -> Value {
     let mut all = questions(events);
@@ -127,8 +121,7 @@ fn ac115_a_changed_path_in_another_occupied_lane_asks_the_question_lane_overlap(
     let mut ledger = at_step(IssueStep::Verify, RiskTier::Substantial, &[]);
     beside_the_lane_docs(&mut ledger, true);
     let input = changes_at("branch:feat:a:1", 'a', &["docs/x.md", "src/lib.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I53]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I53);
     assert_eq!(
         kinds(&events),
         ["branch_changes_observed", "gate_opened", "issue_blocked"]
@@ -159,8 +152,7 @@ fn ac115_no_question_is_raised_while_no_issue_occupies_the_other_lane() {
     let mut ledger = at_step(IssueStep::Verify, RiskTier::Substantial, &[]);
     beside_the_lane_docs(&mut ledger, false);
     let input = changes_at("branch:feat:a:1", 'a', &["docs/x.md", "src/lib.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I50]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I50);
     assert_eq!(kinds(&events), ["branch_changes_observed"]);
 }
 
@@ -178,8 +170,7 @@ fn r85_a_pair_of_lane_and_path_accepted_for_the_issue_is_not_asked_again() {
     let accepted_path = changes_at("branch:feat:a:1", 'a', &["docs/x.md"]);
     assert_eq!(selected(&ledger, &accepted_path), [TransitionId::I50]);
     let other = changes_at("branch:feat:b:1", 'b', &["docs/x.md", "docs/y.md"]);
-    assert_eq!(selected(&ledger, &other), [TransitionId::I53]);
-    let events = accepted(&mut ledger, &other);
+    let events = taken_by(&mut ledger, &other, TransitionId::I53);
     assert_eq!(asked(&events)["paths"], json!(["docs/y.md"]));
 }
 
@@ -204,8 +195,7 @@ fn ac1_i53_applies_i43_then_asks_at_the_state_the_issue_reaches() {
     let mut ledger = at_review(RiskTier::Substantial, &[]);
     beside_the_lane_docs(&mut ledger, true);
     let input = changes_at("branch:feat:b:1", 'b', &["docs/x.md"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I53]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I53);
     assert_eq!(
         kinds(&events),
         ["branch_changes_observed", "gate_opened", "issue_blocked"]
@@ -223,8 +213,7 @@ fn ac1_i53_applies_i48_then_asks_at_pull_request() {
     let mut ledger = waiting_for_paths(RiskTier::Small);
     beside_the_lane_docs(&mut ledger, true);
     let input = changes_at("branch:feat:a:1", 'a', &["docs/x.md"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I53]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I53);
     assert_eq!(
         kinds(&events),
         [
@@ -252,7 +241,11 @@ fn ac109_a_status_change_that_no_approval_allows_holds_the_issue() {
     // `SPEC-0007`, and the issue is held with `reconciliation_required`.
     let mut ledger = at_review(RiskTier::Substantial, &[]);
     with_spec_7(&mut ledger, "draft");
-    let events = taken_by_i53(&mut ledger, &with_status('a', &approves_spec_7()));
+    let events = taken_by(
+        &mut ledger,
+        &with_status('a', &approves_spec_7()),
+        TransitionId::I53,
+    );
     assert_eq!(
         kinds(&events),
         [
@@ -317,8 +310,7 @@ fn ac109_a_status_that_the_ledger_records_and_an_engine_transition_add_no_hold()
     assert_eq!(selected(&ledger, &recorded), [TransitionId::I50]);
     let engine = json!([{"artifact": "TASK-0002", "from": "approved", "to": "implementing"}]);
     let input = with_status('a', &engine);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I50]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I50);
     assert_eq!(kinds(&events), ["branch_changes_observed"]);
 }
 
@@ -374,8 +366,7 @@ fn r79_r85_a_later_head_removes_the_status_hold_while_the_overlap_is_asked() {
     accepted(&mut ledger, &with_status('a', &approves_spec_7()));
     beside_the_lane_docs(&mut ledger, true);
     let input = changes_at("branch:feat:b:1", 'b', &["docs/x.md"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I53]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I53);
     assert_eq!(
         kinds(&events),
         [
@@ -440,8 +431,7 @@ fn v_an_observation_that_r79_and_r85_both_hold_enters_both_holds_each_with_its_e
         &["docs/x.md"],
         &approves_spec_7(),
     );
-    assert_eq!(selected(&ledger, &input), [TransitionId::I53]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I53);
     assert_eq!(
         kinds(&events),
         [
@@ -474,8 +464,7 @@ fn w_changed_paths_that_overlap_two_occupied_lanes_ask_one_question_for_each_lan
     let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
     beside_two_lanes(&mut ledger);
     let input = changes_at("branch:feat:a:1", 'a', &["docs/x.md", "site/index.html"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I53]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I53);
     assert_eq!(
         kinds(&events),
         [
@@ -521,7 +510,11 @@ fn y_a_status_change_beside_a_reconciliation_of_another_code_is_named_without_a_
     }
     let key = (HoldReason::ReconciliationRequired, None);
     assert_eq!(ledger.state.issues[&number(ISSUE)].holds[&key], held);
-    let events = taken_by_i53(&mut ledger, &with_status('a', &approves_spec_7()));
+    let events = taken_by(
+        &mut ledger,
+        &with_status('a', &approves_spec_7()),
+        TransitionId::I53,
+    );
     assert_eq!(
         kinds(&events),
         ["branch_changes_observed", "reconciliation_required"]
@@ -550,13 +543,11 @@ fn bb_an_overlap_already_asked_for_the_same_lane_and_paths_is_not_asked_again() 
         &changes_at("branch:feat:a:1", 'a', &["docs/x.md"]),
     );
     let same = changes_at("branch:feat:b:1", 'b', &["docs/x.md", "src/lib.rs"]);
-    assert_eq!(selected(&ledger, &same), [TransitionId::I50]);
-    let events = accepted(&mut ledger, &same);
+    let events = taken_by(&mut ledger, &same, TransitionId::I50);
     assert_eq!(kinds(&events), ["branch_changes_observed"]);
     assert_eq!(ledger.state.issues[&number(ISSUE)].holds.len(), 1);
     let other = changes_at("branch:feat:c:1", 'c', &["docs/x.md", "docs/y.md"]);
-    assert_eq!(selected(&ledger, &other), [TransitionId::I53]);
-    let events = accepted(&mut ledger, &other);
+    let events = taken_by(&mut ledger, &other, TransitionId::I53);
     assert_eq!(asked(&events)["paths"], json!(["docs/x.md", "docs/y.md"]));
     assert_eq!(ledger.state.issues[&number(ISSUE)].holds.len(), 2);
 }

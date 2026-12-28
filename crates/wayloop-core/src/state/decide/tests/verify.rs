@@ -19,7 +19,9 @@ use super::super::super::transitions::TransitionId;
 use super::super::super::view::{ItemState, ItemView};
 use super::reports::{at_step, first_error, rejected as rejected_events, sha};
 use super::steps::{call, result_of};
-use super::{ISSUE, Ledger, accepted, issue_state, kinds, number, payload, selected, step};
+use super::{
+    ISSUE, Ledger, accepted, issue_state, kinds, number, payload, selected, step, taken_by,
+};
 
 /// A `verification_result` that verified `head`, with the conclusions `checks` `(name,
 /// conclusion)` and the entries `items`.
@@ -250,8 +252,7 @@ fn ac128_the_facts_of_a_test_item_decide_its_outcome() {
             result.first_error = Some(wayloop_schemas::value::Text::new("not found: entries"));
         }
         let input = verified(&started, body);
-        assert_eq!(selected(&ledger, &input), [TransitionId::I11]);
-        let events = accepted(&mut ledger, &input);
+        let events = taken_by(&mut ledger, &input, TransitionId::I11);
         let failed = payload(&events[0]);
         assert_eq!(failed["failing_checks"], json!([]));
         assert_eq!(failed["failing_items"], json!(["C2"]));
@@ -296,8 +297,7 @@ fn ac128_a_check_the_policy_adds_during_the_dispatch_is_not_due() {
     let (mut ledger, started) = verify_dispatched(&[]);
     docs_and_rust(&mut ledger);
     let input = verified(&started, passing());
-    assert_eq!(selected(&ledger, &input), [TransitionId::I10]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I10);
     assert_eq!(events.last().map(|e| e.kind.id()), Some("step_completed"));
 }
 
@@ -400,8 +400,7 @@ fn ac29_ac30_at_the_limits_of_r27_the_failure_opens_repeated_failure_and_holds()
         .insert(ToolName::new("rust"), 1);
     for (mut ledger, started) in [(attempts, started_a), (same, started_s)] {
         let input = verified(&started, failing());
-        assert_eq!(selected(&ledger, &input), [TransitionId::I12]);
-        let events = accepted(&mut ledger, &input);
+        let events = taken_by(&mut ledger, &input, TransitionId::I12);
         assert_eq!(
             kinds(&events),
             ["attempt_failed", "gate_opened", "issue_blocked"]
@@ -452,8 +451,7 @@ fn i5_r23_a_verification_that_carries_an_executor_call_fails_its_schema_at_call(
     );
     // A result that fails its schema reports no fact, so it does not pass: I11 is selected, and
     // its first guard rejects it (I10 and I11 read `result_schema` first).
-    assert_eq!(selected(&ledger, &input), [TransitionId::I11]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I11);
     assert_eq!(
         kinds(&events),
         ["executor_call_recorded", "result_rejected"]

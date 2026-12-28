@@ -27,7 +27,7 @@ use super::pull_request::{
 use super::pull_request_opened::opened;
 use super::reports::sha;
 use super::steps::{call, result_of};
-use super::{BRANCH, ISSUE, Ledger, accepted, at, kinds, number, payload, selected};
+use super::{BRANCH, ISSUE, Ledger, accepted, at, kinds, number, payload, selected, taken_by};
 
 /// The issue of the tests.
 fn issue(ledger: &Ledger) -> &super::super::super::model::Issue {
@@ -41,8 +41,7 @@ fn ac1_i22_the_verified_head_pushed_by_the_step_is_recorded_at_pull_request() {
     let mut ledger = with_pull_request(IssueStep::PullRequest, &['1']);
     verified_at(&mut ledger, '2');
     let input = synchronized("sync:2", '2', '1');
-    assert_eq!(selected(&ledger, &input), [TransitionId::I22]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I22);
     assert_eq!(kinds(&events), ["pull_request_synchronized"]);
     let i = issue(&ledger);
     assert_eq!(i.state(), IssueState::Step(IssueStep::PullRequest));
@@ -77,8 +76,7 @@ fn ac84_i39_a_synchronisation_at_another_head_returns_to_verify() {
     let mut ledger = with_pull_request(IssueStep::PullRequest, &['1']);
     verified_at(&mut ledger, '1');
     let input = synchronized("sync:2", '2', '1');
-    assert_eq!(selected(&ledger, &input), [TransitionId::I39]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I39);
     assert_eq!(kinds(&events), ["pull_request_synchronized"]);
     let i = issue(&ledger);
     assert_eq!(i.state(), IssueState::Step(IssueStep::Verify));
@@ -143,8 +141,7 @@ fn ac68_i39_a_pull_request_opened_at_another_head_returns_to_verify() {
         .unwrap()
         .pull_request = None;
     let input = opened('2', BRANCH, &[ISSUE]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I39]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I39);
     assert_eq!(kinds(&events), ["pull_request_opened"]);
     let i = issue(&ledger);
     assert_eq!(i.state(), IssueState::Step(IssueStep::Verify));
@@ -161,8 +158,7 @@ fn r31_i39_a_new_pull_request_removes_the_hold_of_the_closed_one() {
     verified_at(&mut ledger, '1');
     close_pull_request(&mut ledger);
     let input = opened('2', BRANCH, &[ISSUE]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I39]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I39);
     assert_eq!(
         kinds(&events),
         ["pull_request_opened", "hold_removed", "issue_unblocked"]
@@ -264,8 +260,7 @@ fn r36_a_closed_pull_request_releases_the_checkout_with_its_reason() {
     let mut ledger = with_pull_request(IssueStep::Build, &['1']);
     assert!(issue(&ledger).stage.checkout().is_some());
     let input = closed_at("closed", '1');
-    assert_eq!(selected(&ledger, &input), [TransitionId::I25]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I25);
     assert_eq!(
         kinds(&events),
         ["pull_request_closed", "checkout_released", "issue_blocked"]

@@ -22,7 +22,7 @@ use super::pull_request::{
     GateAt, checks_at, merge_gate_at, merge_gate_ref, verified_at, with_pull_request,
     with_pull_request_limited,
 };
-use super::{ISSUE, Ledger, accepted, kinds, number, payload, selected};
+use super::{ISSUE, Ledger, accepted, kinds, number, payload, selected, taken_by};
 
 /// The issue of the tests at `pull_request` with no dispatch, recorded and verified at H1, the
 /// counts of R27 `counts` given.
@@ -64,8 +64,7 @@ fn ac1_i20_a_failed_required_check_returns_the_issue_to_build_with_its_counts() 
     let mut ledger =
         failing_at_pull_request(&[(LimitKey::SameFailure, 5)], &[("docs", 2), ("rust", 1)]);
     let input = rust_failed();
-    assert_eq!(selected(&ledger, &input), [TransitionId::I20]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I20);
     assert_eq!(
         kinds(&events),
         ["pull_request_checks_completed", "attempt_failed"]
@@ -95,8 +94,7 @@ fn ac38_r27_timed_out_is_failed_and_a_cancelled_or_omitted_check_keeps_its_count
         '1',
         &[("docs", "cancelled"), ("rust", "timed_out")],
     );
-    assert_eq!(selected(&ledger, &input), [TransitionId::I20]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I20);
     let p = failed(&events);
     assert_eq!(p["failing_checks"], serde_json::json!(["rust"]));
     assert_eq!(p["passing_checks"], serde_json::json!([]));
@@ -119,8 +117,7 @@ fn r27_a_check_failed_earlier_and_not_reported_now_starts_no_attempt() {
             wayloop_schemas::event::kinds::CheckConclusion::Failure,
         )]);
     let input = checks_at("check:2", '1', &[("docs", "success")]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I51]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I51);
     assert_eq!(kinds(&events), ["pull_request_checks_completed"]);
     let issue = &ledger.state.issues[&number(ISSUE)];
     assert_eq!(issue.attempt, 1);
@@ -138,8 +135,7 @@ fn ac74_the_same_check_failed_at_its_limit_opens_repeated_failure() {
     // question `repeated_failure` and its hold, the issue at `build`.
     let mut ledger = failing_at_pull_request(&[(LimitKey::SameFailure, 2)], &[("rust", 1)]);
     let input = rust_failed();
-    assert_eq!(selected(&ledger, &input), [TransitionId::I12]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I12);
     assert_eq!(
         kinds(&events),
         [
@@ -165,8 +161,7 @@ fn ac29_a_failed_check_run_at_the_attempt_limit_takes_i12() {
     let mut ledger = failing_at_pull_request(&[], &[]);
     at_the_attempt_limit(&mut ledger);
     let input = rust_failed();
-    assert_eq!(selected(&ledger, &input), [TransitionId::I12]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I12);
     assert_eq!(kinds(&events)[1], "attempt_failed");
     assert_eq!(kinds(&events).last(), Some(&"issue_blocked"));
 }
@@ -237,8 +232,7 @@ fn p_a_failed_check_at_merge_under_a_waived_gate_withdraws_nothing() {
     // (p) of T7a: a waived gate has no `gate_opened` to withdraw; the move to `build` clears it.
     let mut ledger = at_merge_with(GateAt::Waived);
     let input = rust_failed();
-    assert_eq!(selected(&ledger, &input), [TransitionId::I20]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I20);
     assert_eq!(
         kinds(&events),
         ["pull_request_checks_completed", "attempt_failed"]
@@ -255,8 +249,7 @@ fn ac29_a_failed_check_at_merge_at_the_attempt_limit_withdraws_the_gate_then_hol
     let mut ledger = at_merge_with(GateAt::Approved);
     at_the_attempt_limit(&mut ledger);
     let input = rust_failed();
-    assert_eq!(selected(&ledger, &input), [TransitionId::I12]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I12);
     assert_eq!(
         &kinds(&events)[..3],
         [

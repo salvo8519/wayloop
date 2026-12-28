@@ -1305,6 +1305,15 @@ use InputName as In;
 use SelectorId as Sel;
 use TransitionId as T;
 
+/// The row of a run of the required checks at `pull_request` that moves the issue to `merge`
+/// (I16, I17): its source, its input and its target, written once.
+const MOVES_TO_MERGE_ON_THE_CHECKS: Transition = Transition {
+    from: &[PULL_REQUEST],
+    input: &[InputKind::Input(In::PullRequestChecksCompleted)],
+    to: &[to(IssueStep::Merge)],
+    ..ROW
+};
+
 /// The rows I12, I16, I17, I20 and I54, one of which the checks select (I15, I22, I44).
 const ROW_OF_THE_CHECKS: &[TransitionId] = &[T::I12, T::I16, T::I17, T::I20, T::I54];
 
@@ -1780,8 +1789,6 @@ pub const TRANSITIONS: &[Transition] = &[
     },
     Transition {
         id: T::I16,
-        from: &[PULL_REQUEST],
-        input: &[InputKind::Input(In::PullRequestChecksCompleted)],
         selectors: &[
             Select::Is(Sel::CheckRunAtThePullRequest),
             Select::When(C::RequiredChecksGreen),
@@ -1796,7 +1803,6 @@ pub const TRANSITIONS: &[Transition] = &[
             C::VerifiedHeadUnpublished,
             C::RequiredChecksGreen,
         ],
-        to: &[to(IssueStep::Merge)],
         effects: &[
             Effect::ChecksUpdated,
             Effect::If(
@@ -1810,12 +1816,10 @@ pub const TRANSITIONS: &[Transition] = &[
             Record::If(CHECKS_LISTED, REVIEW_COMMANDS),
             ev!(GateOpened),
         ],
-        ..ROW
+        ..MOVES_TO_MERGE_ON_THE_CHECKS
     },
     Transition {
         id: T::I17,
-        from: &[PULL_REQUEST],
-        input: &[InputKind::Input(In::PullRequestChecksCompleted)],
         selectors: &[
             Select::Is(Sel::CheckRunAtThePullRequest),
             Select::When(C::RequiredChecksGreen),
@@ -1825,7 +1829,6 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::Is(Sel::PullRequestStepDone),
         ],
         conditions: &[C::AtVerifiedHead, C::RequiredChecksGreen],
-        to: &[to(IssueStep::Merge)],
         // The merge gate is waived only while the policy lists a required check (R78), so the
         // condition of the checklist events of I16 always holds here.
         effects: &[
@@ -1838,7 +1841,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Record::ChecklistEventsOf(T::I16),
             ev!(GateWaived),
         ],
-        ..ROW
+        ..MOVES_TO_MERGE_ON_THE_CHECKS
     },
     Transition {
         id: T::I18,
