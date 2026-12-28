@@ -227,7 +227,7 @@ def engine_transitions() -> set[tuple[str, str, str]]:
         kinds = [ENGINE_NAMES[name.strip().lower()] for name in cells[1].split(",")]
         pairs = re.findall(r"`(\w+)` to `(\w+)`", cells[2])
         assert pairs, line
-        rows |= {(kind, *pair) for kind in kinds for pair in pairs}
+        rows |= {(kind, source, target) for kind in kinds for source, target in pairs}
     return rows
 
 
