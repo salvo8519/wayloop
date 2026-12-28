@@ -75,6 +75,27 @@ pub(crate) const AREAS: [&str; 14] = [
     "benchmark",
 ];
 
+/// `list` as names of the policy, sorted by code point: the order of a list that the
+/// configuration gives or a default fills (SPEC-0002 R53; SPEC-0001, Project policy).
+fn sorted(list: &[&str]) -> Vec<PolicyName> {
+    let mut names: Vec<PolicyName> = list.iter().map(|n| PolicyName::new(*n)).collect();
+    names.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+    names
+}
+
+/// The default of `policy.types`, the types of the default policy sorted by code point: one
+/// source for `wayloop init`, `config show` and `wayloop validate` (#529, #540).
+pub(crate) fn default_types() -> Vec<PolicyName> {
+    sorted(&TYPES)
+}
+
+/// The default of `policy.scopes`, the scopes of the default policy sorted by code point: one
+/// source for `config show` and `wayloop validate`; `wayloop init` records no scope (#540,
+/// decided by the maintainer on 2026-12-27).
+pub(crate) fn default_scopes() -> Vec<PolicyName> {
+    sorted(&SCOPES)
+}
+
 /// The default policy.
 pub(crate) fn default_policy() -> Policy {
     let names = |list: &[&str]| list.iter().map(|n| PolicyName::new(*n)).collect();

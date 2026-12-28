@@ -6,7 +6,7 @@
       "file": "commands/init/v1.json",
       "introduced_in": "unreleased",
       "output_file": "commands/init/v1.output.json",
-      "output_sha256": "00aea30bff098621a5b3ce427794ade172e232a72ffc2c730e7d46c08deb1fe1",
+      "output_sha256": "011e2a4be1a9b1e120801c795e41eab3f7b26aff4b0240f7a62361f0bdc881f5",
       "sha256": "0efd99036158e2780d901e9e5de4dab5c971c4c73da49aba83ba00fe8cf1d028"
     }
   }

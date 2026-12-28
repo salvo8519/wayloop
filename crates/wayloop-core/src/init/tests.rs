@@ -580,3 +580,38 @@ fn the_template_of_the_guide_has_each_placeholder_once() {
         );
     }
 }
+
+#[test]
+fn the_guide_names_the_three_lists_that_validate_reads_as_commented_examples() {
+    // #540, counter-review of 2026-12-27, item S6: a section `[policy]` that gives only
+    // `verify_checks` makes a policy without areas, against which every epic and task is
+    // refused, so the guide shows `types`, `scopes` and `areas`, each as a commented example
+    // that is not a value to fill: `data.to_fill` keeps its keys.
+    let mut input = input_with(Vec::new(), LedgerFound::Absent);
+    input.root_name = Some("demo".to_owned());
+    let guide = super::guide(&input).unwrap();
+    let policy = guide.content.split("\n[policy]\n").nth(1).unwrap();
+    for member in [crate::state::config::TYPES, crate::state::config::SCOPES] {
+        let example = format!("\n# {member} = [\"");
+        assert_eq!(policy.matches(&example).count(), 1, "{member}: {policy}");
+    }
+    // The example of an area is a commented table with the three members of an entry.
+    let areas = crate::state::config::AREAS;
+    let table = format!("\n# [[policy.{areas}]]\n");
+    assert_eq!(policy.matches(&table).count(), 1, "{policy}");
+    let area = policy.split(&table).nth(1).unwrap();
+    for member in ["name", "paths", "tier"] {
+        let line = format!("# {member} = ");
+        assert_eq!(area.matches(&line).count(), 1, "{member}: {area}");
+    }
+    // None is a value to fill: `data.to_fill` keeps its keys, and the guide marks no more.
+    assert_eq!(guide.to_fill, TO_FILL);
+    assert_eq!(policy.matches("TO FILL").count(), 1, "{policy}");
+    // Every line of the examples is a comment: the guide sets no list.
+    assert!(
+        policy
+            .lines()
+            .all(|line| line.is_empty() || line.starts_with('#')),
+        "{policy}"
+    );
+}

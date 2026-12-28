@@ -145,7 +145,10 @@ pub struct DefaultApplied {
     /// RFC 6901 pointer to where the default applies: into the document given by `document`
     /// for a default of a document, from the root of the input otherwise. With the reason
     /// `current_command_version`, the pointer `""` designates the context of the command, its
-    /// version, which has no place in the input.
+    /// version, which has no place in the input. With the reason `engine_default`, a pointer
+    /// `/policy/<member>`, or one of another section of the configuration, names the key of
+    /// the effective configuration that `wayloop validate` or `wayloop init` read, whichever
+    /// layer gave the section, not a member of the input.
     pointer: Pointer,
     /// The value applied.
     #[serde(deserialize_with = "not_null")]

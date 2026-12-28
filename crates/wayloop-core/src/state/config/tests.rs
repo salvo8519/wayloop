@@ -1078,3 +1078,24 @@ fn r52_a_kept_override_refused_for_a_member_still_counts_without_it() {
         ]
     );
 }
+
+#[test]
+fn r52_scopes_stand_just_before_types_and_are_neither_recorded_nor_listed() {
+    // #540, decided by the maintainer on 2026-12-27 and 2026-12-28: `policy.scopes` is a list
+    // of R52, just before `types`, so a repeated scope is refused before a repeated type; it
+    // is not a member of `policy_set`, and `genesis` lists no default for it.
+    let c = with_policy_members(&json!({
+        "types": ["feat", "feat"],
+        "scopes": ["api", "web", "api"],
+    }));
+    let pointers: Vec<String> = refused(run(&c)).into_iter().map(|(_, _, p)| p).collect();
+    assert_eq!(pointers, ["/policy/scopes/2", "/policy/types/1"]);
+    for scopes in [None, Some(json!(["web", "api"]))] {
+        let c = with_policy(|p| {
+            p.scopes = scopes.map(|s| serde_json::from_value(s).unwrap());
+        });
+        let g = run(&c).unwrap();
+        assert_eq!(payload(&g, 2).get("scopes"), None);
+        assert!(!defaults(&g).contains(&"/policy/scopes".to_owned()));
+    }
+}

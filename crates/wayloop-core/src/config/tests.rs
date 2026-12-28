@@ -361,7 +361,9 @@ fn the_rules_of_an_entry_count_only_the_errors_of_that_entry() {
 fn config_show_lists_the_policy_defaults_that_genesis_applies() {
     // Review of #56, S5: one source of the defaults of the policy, read by `genesis` and by
     // `config show`; the defaults `genesis` lists in `meta.defaults_applied` are the values
-    // `config show` lists with the source `default`.
+    // `config show` lists with the source `default`. `policy.scopes` is listed too, with the
+    // default that `wayloop validate` applies, although `genesis` records no scope (#540,
+    // decided by the maintainer on 2026-12-27).
     use crate::state::config::{ENABLED_AUTONOMY_PROFILES, PolicyDefaults};
     let resolution = resolved(&json!({}));
     for (member, value) in PolicyDefaults::of(ENABLED_AUTONOMY_PROFILES).members() {
@@ -371,6 +373,10 @@ fn config_show_lists_the_policy_defaults_that_genesis_applies() {
             (&value, ConfigSource::Default)
         );
     }
+    let mut scopes = crate::policy::SCOPES.to_vec();
+    scopes.sort_unstable();
+    assert_eq!(entry(&resolution, "policy.scopes").value, json!(scopes));
+    assert!(resolution.data.unset.contains(&"policy.areas".to_owned()));
 }
 
 #[test]

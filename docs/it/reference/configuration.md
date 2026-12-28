@@ -1,6 +1,6 @@
 ---
 source: reference/configuration.md
-source_hash: 612f3b175bfb
+source_hash: 45cb805c9e77
 ---
 # Configurazione
 
@@ -77,7 +77,7 @@ di 1 MiB, in proporzione alla sua dimensione.
 | `limits` | i limiti di un'issue, come `attempts` e `turns_per_issue` | no |
 | `budgets` | i budget di token dei passi | no |
 | `ledger_budgets` | i budget dei documenti del ledger | no |
-| `policy` | la policy del progetto, come `autonomy_profile` | no |
+| `policy` | la policy del progetto, come `autonomy_profile`, e i nomi che `wayloop validate` accetta: `types`, `scopes` e `areas` | no |
 | `channel` | `output_budget_tokens`, `read_only` | sì |
 | `roles`, `tracker` | ancora nessuna | no |
 | `executors`, `routing`, `notifications` | ancora nessuna | sì |
@@ -88,6 +88,17 @@ vicino in `fix`. Il file utente contiene solo sezioni personali: una chiave del 
 alla radice o in una sezione, è rifiutata con `config_not_personal`, motivo `conflict`. Un
 limite o un budget sotto il suo minimo è rifiutato con `limit_range` su ogni livello che lo
 fornisce, anche uno che un livello superiore sostituisce.
+
+Le chiavi `policy.types`, `policy.scopes` e `policy.areas` sono la policy che
+[`wayloop validate`](validate.md#la-policy-del-progetto) legge: i tipi e gli scope dei commit,
+liste di nomi, e le aree di epic e task, voci `{name, paths, tier}` i cui nomi sono le aree.
+`policy.types` contiene al massimo 32 nomi, `policy.scopes` e `policy.areas` al massimo 256
+voci ciascuna; una lista più lunga è rifiutata con `config_schema`, motivo `length`, per ogni
+comando. Ciascuna è un insieme, scritto in qualsiasi ordine. `policy.types` e `policy.scopes`
+hanno come valori predefiniti le liste della policy predefinita, ordinate per code point;
+`policy.areas` non ha un valore predefinito. `wayloop init` registra i tipi e le aree nel
+ledger, e degli scope controlla solo che nessuna voce sia ripetuta: nessuna decisione del loop
+legge uno scope.
 
 Nessuno dei due file contiene un segreto. Una chiave che ne ha bisogno si chiama `<name>_env` e
 contiene il nome della variabile d'ambiente che contiene il segreto; un nome che inizia con

@@ -1,0 +1,74 @@
+{
+  "description": "A project file with a repeated scope and a repeated type is refused with policy_entry_duplicate for each, the scope before the type: scopes stands just before types among the lists of the policy, although policy_set does not record it (#540, decided by the maintainer on 2026-12-28).",
+  "covers": [
+    "SPEC-0002 R52"
+  ],
+  "context": {
+    "person_terminal": true
+  },
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "approvers": [
+          "@maintainer"
+        ],
+        "project": {
+          "name": "demo"
+        },
+        "budgets": {
+          "council": 1000000,
+          "planning": 1000000,
+          "sprint": 1000000,
+          "milestone": 1000000,
+          "issue": 1000000
+        },
+        "policy": {
+          "verify_checks": [
+            "rust"
+          ],
+          "types": [
+            "feat",
+            "feat"
+          ],
+          "scopes": [
+            "api",
+            "web",
+            "api"
+          ]
+        }
+      }
+    }
+  },
+  "input": {
+    "run_by": "@maintainer",
+    "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+    "at": "2027-01-15T09:00:00Z",
+    "ledger": "absent"
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "init",
+      "/meta/command_version": 1,
+      "/error/code": "policy_entry_duplicate",
+      "/error/reason": "duplicate",
+      "/error/pointer": "/policy/scopes/2",
+      "/error/pointers/0": "/policy/scopes/0",
+      "/error/errors/1/code": "policy_entry_duplicate",
+      "/error/errors/1/reason": "duplicate",
+      "/error/errors/1/pointer": "/policy/types/1",
+      "/error/errors/1/pointers/0": "/policy/types/0",
+      "/meta/input_hash": "da4985e457697f944a61c1722a17d9a2bf0b8c65180e7e043c6ab277e6a73be7"
+    },
+    "absent": [
+      "/data",
+      "/error/expected"
+    ],
+    "lengths": {
+      "/error/errors": 2,
+      "/error/pointers": 1,
+      "/error/errors/1/pointers": 1
+    }
+  }
+}
