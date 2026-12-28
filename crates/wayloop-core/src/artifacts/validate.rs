@@ -38,6 +38,7 @@ use super::input::{self, Body, Entry, Input, Place};
 use super::kinds::{self, Checked, Kind, Loaded};
 use super::locations::MAX_PROJECT_BYTES;
 use super::naming::{self, Named, Pointers};
+use super::policy_names::PolicySource;
 use super::titles::{self, Titled};
 use super::{checks, codes, markdown};
 use super::{links, parts, policy_names, statuses};
@@ -310,7 +311,7 @@ fn across(
             not_done.insert(NotDone::new(checks::STATUSES, NotDoneReason::InputAbsent));
         }
     }
-    let policy = policy(input, index, validation);
+    let (policy, source) = policy(input, index, validation);
     validation
         .errors
         .extend(titles::errors(titled, &policy.types));
@@ -320,21 +321,14 @@ fn across(
         scopes: Names::new(&policy.scopes),
     };
     let areas = Names::new(&policy.areas);
-    validation.errors.extend(policy_names::errors(
-        index,
-        &policy_names::AREA_RULE,
-        &areas,
-    ));
-    validation.errors.extend(policy_names::errors(
-        index,
-        &policy_names::BRANCH_TYPE_RULE,
-        &lists.types,
-    ));
-    validation.errors.extend(policy_names::errors(
-        index,
-        &policy_names::COMMIT_SCOPE_RULE,
-        &lists.scopes,
-    ));
+    for (rule, names) in [
+        (&policy_names::AREA_RULE, &areas),
+        (&policy_names::BRANCH_TYPE_RULE, &lists.types),
+        (&policy_names::COMMIT_SCOPE_RULE, &lists.scopes),
+    ] {
+        let found = policy_names::errors(index, rule, names, source);
+        validation.errors.extend(found);
+    }
     validation
         .errors
         .extend(naming::errors(named, &lists, pointers, &issues));
@@ -386,14 +380,15 @@ fn across(
 /// or a living specification of `index`, which passed its schema (#540, decided by the
 /// maintainer on 2026-12-28). It is not a default of a document, so it comes before the
 /// defaults of the documents: the default lists of a project policy in the place of the whole
-/// default, `scopes` before `types`.
+/// default, `scopes` before `types`. The policy comes with its source, which the messages of
+/// an empty list name.
 fn policy<'i>(
     input: &'i Input,
     index: &[Indexed<'_>],
     validation: &mut Validation,
-) -> Cow<'i, Policy> {
+) -> (Cow<'i, Policy>, PolicySource) {
     if let Some(given) = &input.policy {
-        return Cow::Borrowed(given);
+        return (Cow::Borrowed(given), PolicySource::Input);
     }
     let documents = &validation.documents;
     let read = titles::reads_policy(documents)
@@ -404,7 +399,7 @@ fn policy<'i>(
             let defaults = project.defaults.iter().cloned();
             validation.defaults_applied.splice(0..0, defaults);
         }
-        return Cow::Borrowed(&project.policy);
+        return (Cow::Borrowed(&project.policy), PolicySource::Project);
     }
     if read {
         match crate::policy::applied() {
@@ -412,7 +407,10 @@ fn policy<'i>(
             Err(failure) => validation.failures.push(*failure),
         }
     }
-    Cow::Owned(crate::policy::default_policy())
+    (
+        Cow::Owned(crate::policy::default_policy()),
+        PolicySource::Default,
+    )
 }
 
 /// The warning of a project where no folder of a location exists, at the empty `locations`.

@@ -181,7 +181,7 @@ both commands (#540, decided by the maintainer on 2026-12-27):
 | List | Read from | Absent in every layer | Given empty | An entry given twice |
 | --- | --- | --- | --- | --- |
 | Types | `policy.types`, names | The types of the default policy, reported as a default | Refused with `policy_types_empty`, reason `missing`, at `/policy/types` | Refused with `policy_entry_duplicate` |
-| Scopes | `policy.scopes`, names (SPEC-0021 R1) | The scopes of the default policy, reported as a default | The project has no scope: a header that names a scope is refused with the reason `enum` and an empty `expected`; only a `revert` header without a scope passes (Naming grammar) | Refused with `policy_entry_duplicate` |
+| Scopes | `policy.scopes`, names (SPEC-0021 R1) | The scopes of the default policy, reported as a default | The project has no scope: a header that names a scope is refused with the reason `enum` and an empty `expected`; only a `revert` header without a scope passes (Naming grammar); each living specification is refused by `commit_scopes` with an empty `expected` and a message that says that the project declares no scope and names the key `policy.scopes`, as for the areas (#540, decided by the implementer on 2026-12-28, reading confirmed by the orchestrator). `commit_header` keeps its generic message for an empty list of scopes, a deliberate choice: its message names the grammar of a header, and its empty `expected` already shows that the policy holds no scope | Refused with `policy_entry_duplicate` |
 | Areas | the member `name` of each entry `{name, paths, tier}` of `policy.areas`; `paths` and `tier` are not read | The project has no area; no default applies and none is reported | The same as absent | Refused with `policy_entry_duplicate`, the key being the name |
 
 - Each list is a set: it is read sorted by code point, whatever the order given, and that is
@@ -197,6 +197,10 @@ both commands (#540, decided by the maintainer on 2026-12-27):
 - A project without areas accepts no area: each epic and task is refused by the check `areas`
   with `area_outside_policy`, the reason `enum` at `/area`, `expected` the empty list, no `fix`,
   and a message that says that the project declares no area and names the key `policy.areas`.
+  The message of an empty list names where the list is given, by the source of the policy: the
+  key `policy.<member>` of the configuration for the project policy, the member
+  `/policy/<member>` of the input for a policy of the input, never the other; the lists of the
+  default policy are never empty (#540, review of #551, item B1).
   The default areas are names of the Wayloop repository without paths or tiers, which
   `wayloop init` cannot record; the engine records no area for such a project, and an issue
   whose area is not an area of the recorded policy is never ready (`not_in_lane`, SPEC-0002,

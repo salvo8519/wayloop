@@ -1,5 +1,5 @@
 {
-  "description": "A policy of the input whose scopes and areas are empty is accepted, and the policy has no scope and no area: a commit that names a scope is refused with commit_header and an empty expected, the epic and the task with area_outside_policy and an empty expected, and the living specification with commit_scope_outside_policy (#540, decided by the maintainer on 2026-12-28).",
+  "description": "A policy of the input whose scopes and areas are empty is accepted, and the policy has no scope and no area: a commit that names a scope is refused with commit_header and an empty expected, the epic and the task with area_outside_policy and an empty expected, and the living specification with commit_scope_outside_policy; the messages of the empty lists name the member of the input that gives them, /policy/areas or /policy/scopes, never a key of the configuration (review of #551, B1) (#540, decided by the maintainer on 2026-12-28).",
   "covers": [
     "SPEC-0001 R21",
     "SPEC-0001 AC46"

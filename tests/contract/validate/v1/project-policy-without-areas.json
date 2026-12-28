@@ -1,5 +1,5 @@
 {
-  "description": "The same project file, which gives no area: the project accepts no area, so the epic and the task of the valid set are each refused with area_outside_policy, the reason enum at /area and an empty expected, without fix; no default names the areas (#540, decided by the maintainer on 2026-12-27).",
+  "description": "The same project file, which gives no area: the project accepts no area, so the epic and the task of the valid set are each refused with area_outside_policy, the reason enum at /area and an empty expected, without fix, and a message that says that the project declares no area and names the key policy.areas of its configuration, which the case does not assert since the wording of a message is not part of the contract; no default names the areas (#540, decided by the maintainer on 2026-12-27).",
   "covers": [
     "SPEC-0001 R21",
     "SPEC-0001 AC42"

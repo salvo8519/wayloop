@@ -4,9 +4,9 @@
 //! decided by the maintainer on 2026-12-26), and the `commit_scope` of each living
 //! specification is a scope of the policy (#540, decided by the maintainer on 2026-12-28): the
 //! policy of the project, of the input, or the default policy. The schema checks the form of
-//! the name; these stages check that the policy holds it. They read only a document that passed its schema, as the parts
-//! stage does, so a value is a name of the policy, at most 32 characters, and the cost of a
-//! lookup does not grow with the documents.
+//! the name; these stages check that the policy holds it. They read only a document that passed
+//! its schema, as the parts stage does, so a value is a name of the policy, at most 32
+//! characters, and the cost of a lookup does not grow with the documents.
 //!
 //! Only the schemas of epics and tasks have an `area`, only the schema of a task has a
 //! `branch_type`, and only the schema of a living specification has a `commit_scope`; every
@@ -19,10 +19,11 @@
 //! the maintainer on 2026-12-28): one code, one meaning. The reason is `enum` at the
 //! member, with the names of the policy in `expected` and no `fix`. The list is bounded by the
 //! schema of the policy, so no error copies a list that grows with the input. Every status is
-//! checked, as for titles (R21). Against a policy whose list is empty, such as a project that
-//! declares no area, every name is refused, with an empty `expected` and a message that names
-//! the key of the configuration that gives the list (#540, decided by the maintainer on
-//! 2026-12-27).
+//! checked, as for titles (R21). Against a policy whose list is empty, every name is refused,
+//! with an empty `expected` and a message that names where the list is given, by the
+//! [`PolicySource`] of the policy: the key of the configuration for a project that declares no
+//! area (#540, decided by the maintainer on 2026-12-27), the member of the input for a policy
+//! of the input (review of #551, B1).
 
 use super::codes;
 use super::identifiers::Indexed;
@@ -32,6 +33,18 @@ use crate::policy::DEFAULT_BRANCH_TYPE;
 use crate::state::config::{AREAS, POLICY, SCOPES, TYPES};
 use crate::{Code, Error, Pointer, Reason};
 use wayloop_schemas::artifact::ArtifactKind;
+
+/// Where the one policy that the checks read comes from (SPEC-0001, Project policy, Source of
+/// the policy; #540): what the message of an empty list names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PolicySource {
+    /// The member `policy` of the input.
+    Input,
+    /// The section `policy` of the effective configuration of the project.
+    Project,
+    /// The default policy, whose lists are never empty.
+    Default,
+}
 
 /// A member of an artifact whose value is a name of one list of the policy.
 pub(super) struct PolicyMember {
@@ -43,8 +56,9 @@ pub(super) struct PolicyMember {
     what: &'static str,
     /// One name of the list, with its article, in the message: `an area`, `a type`.
     one: &'static str,
-    /// The member of the section `policy` of the configuration that gives the list, named in
-    /// the message of a policy whose list is empty.
+    /// The member of the policy that gives the list, in the section `policy` of the
+    /// configuration or in the member `policy` of the input, named in the message of a policy
+    /// whose list is empty.
     list: &'static str,
     /// The kind of artifact that takes a default when it gives no member, and that default:
     /// `feat` for the `branch_type` of a task (#529, decided by the maintainer on 2026-12-26);
@@ -98,8 +112,14 @@ pub(super) fn reads_policy(index: &[Indexed<'_>]) -> bool {
 /// Every error of `rule` in the artifacts of `index` against `names`, the list of the policy
 /// it reads, indexed once by the caller, in the order of the index; `expected` holds the names
 /// in the order of the policy. A document without the member is checked with the default of its
-/// kind, and gives none when its kind has no default.
-pub(super) fn errors(index: &[Indexed<'_>], rule: &PolicyMember, names: &Names<'_>) -> Vec<Error> {
+/// kind, and gives none when its kind has no default. `source` is where the policy comes from,
+/// which the message of an empty list names.
+pub(super) fn errors(
+    index: &[Indexed<'_>],
+    rule: &PolicyMember,
+    names: &Names<'_>,
+    source: PolicySource,
+) -> Vec<Error> {
     let at = Pointer::root().join(rule.member);
     index
         .iter()
@@ -117,10 +137,17 @@ pub(super) fn errors(index: &[Indexed<'_>], rule: &PolicyMember, names: &Names<'
             if names.contains(value) {
                 return None;
             }
-            let message = if names.is_empty() {
+            let empty = names.is_empty();
+            let message = if empty && source == PolicySource::Project {
                 format!(
                     "The {} of {} is not {} of the policy: the project declares none, and the \
                      key `{POLICY}.{}` of its configuration gives them.",
+                    rule.what, artifact.id, rule.one, rule.list
+                )
+            } else if empty && source == PolicySource::Input {
+                format!(
+                    "The {} of {} is not {} of the policy: the policy of the input declares \
+                     none, in its member `/{POLICY}/{}`.",
                     rule.what, artifact.id, rule.one, rule.list
                 )
             } else if defaulted {

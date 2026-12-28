@@ -336,13 +336,22 @@ fn only_the_schema_of_a_living_specification_gives_a_commit_scope() {
     assert_eq!(carrying, ["artifacts/specification/v1.json"]);
 }
 
+/// Validates `documents`, with the targets of their links, against the policy of a project
+/// whose section `policy` is `section` (SPEC-0001 R21, Source of the policy; #540).
+fn with_project(documents: Vec<Value>, section: Value) -> Validation {
+    let mut input = read(linked(documents));
+    let section = serde_json::from_value(section).unwrap();
+    input.project = Some(crate::policy::of_project(&section).unwrap());
+    validate(&input)
+}
+
 #[test]
-fn a_policy_whose_list_is_empty_refuses_every_name_and_names_the_key_that_gives_the_list() {
+fn a_project_policy_whose_list_is_empty_names_the_key_of_the_configuration() {
     // #540, decided by the maintainer on 2026-12-27 (AC42): a project without areas accepts no
     // area; the error has an empty `expected`, no `fix`, and a message that says that the
-    // project declares none and names the key `policy.areas`.
-    // The epic, then the task that `linked` adds as the target of its links.
-    let validation = with_areas(vec![entry(epic())], &[]);
+    // project declares none and names the key `policy.areas`. The epic, then the task that
+    // `linked` adds as the target of its links.
+    let validation = with_project(vec![entry(epic())], json!({"verify_checks": ["unit"]}));
     let [error, _] = &validation.errors[..] else {
         panic!("{:?}", validation.errors);
     };
@@ -354,15 +363,62 @@ fn a_policy_whose_list_is_empty_refuses_every_name_and_names_the_key_that_gives_
         "The area of EPIC-0001 is not an area of the policy: the project declares none, and \
          the key `policy.areas` of its configuration gives them."
     );
-    // The same holds for a policy without a scope: the specification, then the superseded one
-    // that `linked` adds, since every status is checked.
-    let validation = with_scopes(vec![entry(specification())], &[]);
-    assert_eq!(validation.errors.len(), 2, "{:?}", validation.errors);
+    // The same holds for a project without a scope: the specification, then the superseded one
+    // that `linked` adds, since every status is checked; the areas of the epic and the task
+    // that `linked` adds are refused too, since the project declares no area.
+    let validation = with_project(vec![entry(specification())], json!({"scopes": []}));
+    let scopes: Vec<&crate::Error> = validation
+        .errors
+        .iter()
+        .filter(|e| e.code() == &codes::COMMIT_SCOPE_OUTSIDE_POLICY)
+        .collect();
+    assert_eq!(scopes.len(), 2, "{:?}", validation.errors);
     assert_eq!(
-        validation.errors.first().map(crate::Error::message),
+        scopes.first().map(|e| e.message()),
         Some(
             "The commit scope of SPEC-0001 is not a scope of the policy: the project declares \
              none, and the key `policy.scopes` of its configuration gives them."
         )
+    );
+}
+
+#[test]
+fn an_input_policy_whose_list_is_empty_names_the_member_of_the_input() {
+    // Review of #551, B1: a policy of the input with an empty list is the input's own; its
+    // message names the member of the input, never a key of the configuration, which the
+    // input cannot give beside a project policy (AC43).
+    let validation = with_areas(vec![entry(epic())], &[]);
+    let [error, _] = &validation.errors[..] else {
+        panic!("{:?}", validation.errors);
+    };
+    assert_eq!(error.code(), &codes::AREA_OUTSIDE_POLICY);
+    assert_eq!(error.expected(), Some(&[][..]));
+    assert_eq!(
+        error.message(),
+        "The area of EPIC-0001 is not an area of the policy: the policy of the input declares \
+         none, in its member `/policy/areas`."
+    );
+    let validation = with_scopes(vec![entry(specification())], &[]);
+    assert_eq!(
+        validation.errors.first().map(crate::Error::message),
+        Some(
+            "The commit scope of SPEC-0001 is not a scope of the policy: the policy of the \
+             input declares none, in its member `/policy/scopes`."
+        )
+    );
+}
+
+#[test]
+fn the_default_policy_names_neither_the_configuration_nor_the_input() {
+    // Review of #551, B1: the default policy applies when neither the project nor the input
+    // gives one, so its message names no key and no member; its lists are never empty.
+    let refused = with(epic(), "area", json!("kernel"));
+    let validation = validate(&read(linked(vec![entry(refused)])));
+    let [error] = &validation.errors[..] else {
+        panic!("{:?}", validation.errors);
+    };
+    assert_eq!(
+        error.message(),
+        "The area of EPIC-0001 is not an area of the policy."
     );
 }
