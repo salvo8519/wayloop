@@ -74,9 +74,6 @@ struct Report {
     /// The observations left out because their overlap is already asked
     /// ([`LeftOut::AlreadyAsked`]).
     already_asked: usize,
-    /// The observations left out because an unlinked pull request meets a hold of
-    /// reconciliation ([`LeftOut::HeldUnlinked`]).
-    held_unlinked: usize,
 }
 
 /// A seed: a ledger, and the session from which its commands are sent.
@@ -1194,10 +1191,6 @@ fn check(
                 report.already_asked += 1;
                 return None;
             }
-            LeftOut::HeldUnlinked => {
-                report.held_unlinked += 1;
-                return None;
-            }
             LeftOut::Compared => {}
         }
     }
@@ -1215,9 +1208,6 @@ enum LeftOut {
     /// question for that lane and those paths, which the engine does not ask again ((bb) of
     /// T7a): the realised observation is not the action, whose model holds no lane and no path.
     AlreadyAsked,
-    /// A pull request that does not close its issue, for an issue already held with
-    /// `reconciliation_required`: `decide` refuses it until (cc) of T7a is answered.
-    HeldUnlinked,
 }
 
 /// Whether the conformance leaves the observation `input`, realised for the action `explored`,
@@ -1229,28 +1219,6 @@ fn left_out(ledger: &Ledger, input: &Input, explored: &InputView) -> LeftOut {
     use super::super::profiles::GateClass;
     use wayloop_schemas::state::QuestionCategory;
     let n = number(ISSUE);
-    // (cc): an unlinked pull request opened at `verified_head`, with none recorded, for an issue
-    // already held with `reconciliation_required`.
-    if let (Some(issue), Some(EventPayload::PullRequestOpened(opened))) =
-        (ledger.state.issues.get(&n), &input.payload)
-    {
-        let at_verified = issue
-            .verified_head
-            .and_then(|head| issue.sha_of(head))
-            .is_some_and(|sha| *sha == opened.head_sha);
-        let held = issue.holds.keys().any(|(reason, _)| {
-            *reason == wayloop_schemas::state::HoldReason::ReconciliationRequired
-        });
-        let taken_by_i15 = issue.pull_request.is_none()
-            && at_verified
-            && matches!(
-                issue.state(),
-                wayloop_schemas::state::IssueState::Step(IssueStep::PullRequest | IssueStep::Merge)
-            );
-        if taken_by_i15 && held && !explored.closes_issue {
-            return LeftOut::HeldUnlinked;
-        }
-    }
     let (true, Some(issue), Some(EventPayload::BranchChangesObserved(observed))) = (
         explored.lane_overlap,
         ledger.state.issues.get(&n),
@@ -1603,8 +1571,10 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // which no seed holds; on 2026-12-28, the pull request opened at `verified_head` (I15), from
     // the seed with none recorded and from every state whose branch is at its verified head: 162
     // states, 4,927 inputs, 315 refusals and 39 ignored observations more, 88 more overlaps
-    // already asked, and 2 unlinked pull requests of an issue held for a reconciliation left
-    // out ((cc) of T7a).
+    // already asked; then, with the answer to (cc) of T7a (#515, decided by the maintainer on
+    // 2026-12-28), the unlinked pull request of an issue already held for a reconciliation is
+    // compared, and the held states it reaches: 7 states, 160 inputs, 14 refusals, 6 ignored
+    // observations and 2 overlaps already asked more.
     assert_eq!(
         (
             report.states,
@@ -1612,10 +1582,9 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.refusals,
             report.ignored,
             report.waived,
-            report.already_asked,
-            report.held_unlinked
+            report.already_asked
         ),
-        (2_539, 69_906, 4_331, 1_977, 0, 566, 2)
+        (2_546, 70_066, 4_345, 1_983, 0, 568)
     );
 }
 
@@ -2755,7 +2724,6 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
             found.report.ignored,
             found.report.waived,
             found.report.already_asked,
-            found.report.held_unlinked,
             found.claims_by_r73,
             format!("{:?}", found.unrealisable),
         ),
@@ -2810,19 +2778,19 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // hold, so the search of the explorer reaches 2,400 worlds fewer, and the status change
         // of such an issue is compared (648 inputs more, 3,600 refusals fewer); no observation
         // is left out for a waiver or for an overlap already asked: 131 seconds, on 2026-12-28;
-        // with the pull request opened at `verified_head` that closes its issue (I15; 512 inputs
-        // more, and 64 unlinked pull requests of an issue held for a reconciliation left out,
-        // (cc) of T7a): 107 seconds, on 2026-12-28.
+        // with the pull request opened at `verified_head`, linked or not (I15; 576 inputs more,
+        // the unlinked pull request of an issue already held for a reconciliation compared since
+        // the answer to (cc) of T7a, #515, decided by the maintainer on 2026-12-28): 185
+        // seconds for the whole conformance run, on 2026-12-28.
         (
             32,
             179_924,
             179_924,
-            2_140_712,
+            2_140_776,
             243_286,
             8_704,
             0,
             0,
-            64,
             85_818,
             "{}".to_owned()
         ),

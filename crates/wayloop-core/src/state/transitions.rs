@@ -1308,23 +1308,34 @@ use TransitionId as T;
 /// The rows I12, I16, I17, I20 and I54, one of which the checks select (I15, I22, I44).
 const ROW_OF_THE_CHECKS: &[TransitionId] = &[T::I12, T::I16, T::I17, T::I20, T::I54];
 
-/// The clause under which I15 enters and records the hold of a pull request that does not close
-/// its issue (`pull_request_unlinked`): one clause for its effect and its records.
+/// The clause under which I15 names a pull request that does not close its issue
+/// (`reconciliation_required` with `pull_request_unlinked`).
 const UNLINKED: Select = Select::Not(SelectorId::PullRequestClosesIssue);
+
+/// The clause under which I15 enters the hold of a pull request that does not close its issue
+/// and records its `issue_blocked`: the issue is not held with `reconciliation_required` yet
+/// ((cc) of T7a, #515, decided by the maintainer on 2026-12-28): one clause for its effect and
+/// its record.
+const UNLINKED_ENTERS: Select = Select::Is(SelectorId::UnlinkedEntersHold);
 
 /// The clause under which I15 chains the row of the checks: the pull request closes its issue.
 const LINKED: Select = Select::Is(SelectorId::PullRequestClosesIssue);
 
 /// The effect I15 applies when the pull request does not close its issue: the hold
-/// `reconciliation_required`. A named constant, for the minimum supported Rust version.
-const UNLINKED_HOLD: &[Effect] = &[Effect::Hold(HoldReason::ReconciliationRequired)];
+/// `reconciliation_required`, entered only by an issue not held with it yet, under the same
+/// clauses as its `issue_blocked`. Named constants, for the minimum supported Rust version.
+const UNLINKED_HOLD: &[Effect] = &[Effect::If(
+    UNLINKED_ENTERS,
+    &[Effect::Hold(HoldReason::ReconciliationRequired)],
+)];
 
-/// The events I15 records when the pull request does not close its issue: the hold, the hold
-/// it removed, and no chained row. A named constant, since nested slices of `Record` cannot be built inside the
+/// The events I15 records when the pull request does not close its issue: its
+/// `reconciliation_required`, `issue_blocked` when it enters the hold, the hold it removed, and no
+/// chained row. A named constant, since nested slices of `Record` cannot be built inside the
 /// table on the minimum supported Rust version.
 const UNLINKED_RECORDS: &[Record] = &[
     ev!(ReconciliationRequired),
-    ev!(IssueBlocked),
+    Record::If(UNLINKED_ENTERS, BLOCKED),
     ev!(HoldRemoved),
 ];
 

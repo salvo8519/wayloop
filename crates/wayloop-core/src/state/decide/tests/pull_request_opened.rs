@@ -238,14 +238,9 @@ fn r31_i15_unlinked_after_a_close_removes_the_hold_of_the_close_and_stays_held()
     );
 }
 
-#[test]
-fn cc_an_unlinked_pull_request_of_an_issue_held_for_reconciliation_is_not_decided_yet() {
-    // I15 (question (cc) of T7a): the issue is already held with `reconciliation_required`,
-    // here for an unapproved status change, and a hold is keyed by its reason: the hold of an
-    // unlinked pull request would replace its code. Until the question is answered the
-    // observation is refused as a failure of the engine and records nothing; a pull request
-    // that closes its issue is decided.
-    let mut ledger = verified_without_a_pull_request(RiskTier::Substantial, &["rust"]);
+/// `ledger` with its issue also held with `reconciliation_required` of the code
+/// `status_change_unapproved`, as I53 leaves it (R79).
+fn held_for_a_status_change(mut ledger: Ledger) -> Ledger {
     let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
     let _before = issue.holds.insert(
         (HoldReason::ReconciliationRequired, None),
@@ -253,10 +248,76 @@ fn cc_an_unlinked_pull_request_of_an_issue_held_for_reconciliation_is_not_decide
             code: Some(ReconciliationCode::StatusChangeUnapproved),
         },
     );
+    ledger
+}
+
+#[test]
+fn cc_an_unlinked_pull_request_of_an_issue_held_for_reconciliation_is_only_named() {
+    // I15, (cc) of T7a (#515, decided by the maintainer on 2026-12-28), as (y) for R79: the issue
+    // is already held with `reconciliation_required`, here for an unapproved status change. The
+    // unlinked pull request is recorded and named by its `reconciliation_required`
+    // (`pull_request_unlinked`), with no second hold and no `issue_blocked`, and the hold held
+    // keeps its code, so that only a person removes it. A pull request that closes its issue is
+    // decided as before.
+    let mut ledger = held_for_a_status_change(verified_without_a_pull_request(
+        RiskTier::Substantial,
+        &["rust"],
+    ));
     let unlinked = opened("pull_request:32:opened", 'a', BRANCH, &[]);
     assert_eq!(selected(&ledger, &unlinked), [TransitionId::I15]);
-    super::branch_changes::assert_not_decided_yet(&ledger, &unlinked, "(cc) of T7a");
+    let mut linked_ledger = ledger.clone();
+    let events = accepted(&mut ledger, &unlinked);
+    assert_eq!(
+        kinds(&events),
+        ["pull_request_opened", "reconciliation_required"]
+    );
+    assert_eq!(payload(&events[1])["code"], "pull_request_unlinked");
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.state(), IssueState::Step(IssueStep::PullRequest));
+    assert!(issue.pull_request.is_some());
+    assert_eq!(
+        issue.holds.iter().collect::<Vec<_>>(),
+        [(
+            &(HoldReason::ReconciliationRequired, None),
+            &Hold {
+                code: Some(ReconciliationCode::StatusChangeUnapproved)
+            }
+        )]
+    );
     let linked = opened("pull_request:32:opened", 'a', BRANCH, &[ISSUE]);
-    let events = accepted(&mut ledger, &linked);
+    let events = accepted(&mut linked_ledger, &linked);
     assert_eq!(kinds(&events), ["pull_request_opened"]);
+}
+
+#[test]
+fn cc_an_unlinked_pull_request_after_a_close_of_an_issue_held_for_reconciliation() {
+    // I15, (cc) of T7a (#515, decided by the maintainer on 2026-12-28): after a close, the
+    // unlinked pull request removes the hold `pull_request_closed`, is named by its
+    // `reconciliation_required`, and enters no second hold; the issue stays held with the code
+    // it had, so no `issue_unblocked`.
+    let mut ledger = held_for_a_status_change(closed_at_merge());
+    let events = accepted(
+        &mut ledger,
+        &opened("pull_request:32:opened", 'a', BRANCH, &[13]),
+    );
+    assert_eq!(
+        kinds(&events),
+        [
+            "pull_request_opened",
+            "reconciliation_required",
+            "hold_removed"
+        ]
+    );
+    assert_eq!(payload(&events[2])["reason"], "pull_request_closed");
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(
+        issue.holds.iter().collect::<Vec<_>>(),
+        [(
+            &(HoldReason::ReconciliationRequired, None),
+            &Hold {
+                code: Some(ReconciliationCode::StatusChangeUnapproved)
+            }
+        )]
+    );
+    assert!(issue.closed_pull_request.is_none());
 }

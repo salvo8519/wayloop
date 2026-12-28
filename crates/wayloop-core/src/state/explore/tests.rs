@@ -2270,6 +2270,13 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
             Select::Is(SelectorId::MergeGateToWithdraw),
         ),
         (TransitionId::I53, ENTERS_A_HOLD),
+        // The clause is read only under the unlinked pull request, and no view of this
+        // enumeration at the sources of I15 holds `reconciliation_required`: the hand cases of
+        // (cc) of T7a and the conformance, which reaches such a hold, cover it not holding.
+        (
+            TransitionId::I15,
+            Select::Is(SelectorId::UnlinkedEntersHold),
+        ),
         (TransitionId::I53, Select::Is(SelectorId::LaneOverlapWaived)),
         // The items of the model hold no `command` item of `review` (plan rule 10, E9): the
         // search reaches one after a first I16, and a hand case covers it.

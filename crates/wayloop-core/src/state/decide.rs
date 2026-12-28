@@ -516,33 +516,9 @@ fn awaiting_changes(context: &Context<'_>, found: &Outcome) -> Option<Box<ErrorR
 
 /// The failure of the engine for an input whose outcome is not decided yet, never decided by a
 /// guess: a result judged by the votes of its lens ([`awaiting_votes`]), or the changed paths of
-/// a branch that are not decided yet ([`awaiting_changes`]), or an unlinked pull request of an
-/// issue already held for a reconciliation ([`awaiting_unlinked`]).
+/// a branch that are not decided yet ([`awaiting_changes`]).
 fn not_decided_yet(context: &Context<'_>, found: &Outcome) -> Option<Box<ErrorReport>> {
-    awaiting_votes(found)
-        .or_else(|| awaiting_changes(context, found))
-        .or_else(|| awaiting_unlinked(context, found))
-}
-
-/// The failure of the engine for a pull request that does not close its issue (I15) while the
-/// issue is already held with `reconciliation_required`: a hold is keyed by its reason, so the
-/// hold `pull_request_unlinked` would replace the code of the hold held, as the hold of an
-/// unapproved status change would before (y) was decided for R79; the rule for I15 is not
-/// decided (question (cc) of T7a). None for any other outcome.
-fn awaiting_unlinked(context: &Context<'_>, found: &Outcome) -> Option<Box<ErrorReport>> {
-    let held = context
-        .view
-        .holds
-        .contains(&HoldReason::ReconciliationRequired);
-    (*found == Outcome::Row(TransitionId::I15) && !context.input_view.closes_issue && held).then(
-        || {
-            internal(
-                "The pull request does not close its issue (I15) and the issue is already held \
-                 with reconciliation_required, whose code the new hold would replace ((cc) of \
-                 T7a): the observation is not decided before its answer.",
-            )
-        },
-    )
+    awaiting_votes(found).or_else(|| awaiting_changes(context, found))
 }
 
 /// I12 in place of `taken` when its effects count an attempt at the limits of R27 under a clause
