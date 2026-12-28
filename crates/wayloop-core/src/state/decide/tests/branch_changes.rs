@@ -286,7 +286,7 @@ fn l_an_observation_in_parts_is_not_decided_before_the_state_keeps_its_parts() {
 
 /// The ledger of [`at_review`] with the pull request of the tests recorded at the head `a`, the
 /// head that `verify` verified.
-fn at_review_with_pull_request(tier: RiskTier) -> Ledger {
+pub(crate) fn at_review_with_pull_request(tier: RiskTier) -> Ledger {
     let mut ledger = at_review(tier, &[]);
     pull_request_at(&mut ledger, &['a']);
     ledger
@@ -294,7 +294,9 @@ fn at_review_with_pull_request(tier: RiskTier) -> Ledger {
 
 /// Asks the question of I46 of the issue at `review`, whose task lost its coverage units; the
 /// `gate_opened` of the question.
-fn no_unit_question_asked(ledger: &mut Ledger) -> wayloop_schemas::event::Event<EventPayload> {
+pub(crate) fn no_unit_question_asked(
+    ledger: &mut Ledger,
+) -> wayloop_schemas::event::Event<EventPayload> {
     ledger.state.plan.units.clear();
     let opened = super::reports::review_dispatched(ledger);
     assert_eq!(opened.kind.id(), "gate_opened");

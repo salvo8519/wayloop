@@ -67,9 +67,9 @@ use wayloop_schemas::result::VerifyResult;
 
 mod conflicts;
 mod merge;
+mod reopen;
 
-/// The rows that `decide` builds (tasks T6a, T6b and the first part of T7a); the others come
-/// with T7a to T7c.
+/// The rows that `decide` builds (tasks T6a, T6b and T7a); the others come with T7b and T7c.
 pub const BUILT: &[TransitionId] = &[
     TransitionId::I0,
     TransitionId::I1,
@@ -92,6 +92,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I22,
     TransitionId::I23,
     TransitionId::I25,
+    TransitionId::I26,
     TransitionId::I27,
     TransitionId::I28,
     TransitionId::I29,
@@ -934,6 +935,12 @@ struct Sink {
     state: State,
     /// The events built so far, in order.
     events: Vec<Event<EventPayload>>,
+    /// Whether a row of the checks was chained: the checks are decided once for each input
+    /// (I26, after the row of a moved head; #358, decided by the maintainer on 2026-12-18).
+    checks_chained: bool,
+    /// The holds that the effects of a row chained as the row of a moved head remove (I26), which
+    /// the `hold_removed` of the row of the input names (R31).
+    removed: Vec<super::model::HoldKey>,
 }
 
 impl Sink {
@@ -942,6 +949,8 @@ impl Sink {
         Self {
             state: context.state.clone(),
             events: Vec::new(),
+            checks_chained: false,
+            removed: Vec::new(),
         }
     }
 
@@ -986,6 +995,10 @@ fn record(
 ) -> Result<(), Box<ErrorReport>> {
     let taken = row.taken;
     for entry in records {
+        // I26: the row of a moved head, the move of R49 and a clause on the state reached.
+        if reopen::recorded(context, row, entry, at, sink)? {
+            continue;
+        }
         if let Record::Event(kind) = entry {
             if row.chained && kind.id() == context.input.name.id() {
                 continue;
@@ -1060,7 +1073,9 @@ fn record(
                 sink,
             )?;
         } else if let Record::ChainOneOf(rows) = entry {
-            chain_checks(context, rows, at, sink)?;
+            if !sink.checks_chained {
+                chain_checks(context, rows, at, sink)?;
+            }
         } else if *entry == Record::SelectedRow {
             // I53: the events of the row that the observation selects without its conflict,
             // other than its observed event, which I53 recorded.
@@ -1142,19 +1157,8 @@ fn chain_checks(
             chosen.taken().id.id()
         )));
     }
-    let input = Input {
-        name: InputName::PullRequestChecksCompleted,
-        issue: context.input.issue,
-        actor: context.input.actor.clone(),
-        session: context.input.session.clone(),
-        input_hash: None,
-        expected_revision: None,
-        dispatch: None,
-        external_id: None,
-        request: Request::default(),
-        result: None,
-        payload: None,
-    };
+    sink.checks_chained = true;
+    let input = chained_input(context, InputName::PullRequestChecksCompleted);
     let chained = Context {
         state: &state,
         input: &input,
@@ -1177,6 +1181,25 @@ fn chain_checks(
         chained: true,
     };
     record(&chained, &row, chosen.row.records, at, sink)
+}
+
+/// The input of the name `name` that a row chained by the row of `context` is decided on: the
+/// issue, the actor and the session of the input, with no payload, since a chained row records no
+/// observed event of its own (I15, I22, I26, I44).
+fn chained_input(context: &Context<'_>, name: InputName) -> Input {
+    Input {
+        name,
+        issue: context.input.issue,
+        actor: context.input.actor.clone(),
+        session: context.input.session.clone(),
+        input_hash: None,
+        expected_revision: None,
+        dispatch: None,
+        external_id: None,
+        request: Request::default(),
+        result: None,
+        payload: None,
+    }
 }
 
 /// The draft of an event of the issue of the input, caused by it.
@@ -1382,10 +1405,7 @@ fn unblocked(
     let now = sink.state.issues.get(&context.number).map(|i| &i.holds);
     // A hold that an event of the row removed already, or that its effects remove under a
     // clause that holds, by this `hold_removed` itself.
-    let mut by_effects = removed_by_effects(context, row.taken);
-    if let Some(selected) = context.selected {
-        by_effects.extend(removed_by_effects(context, selected));
-    }
+    let by_effects = removed_holds(context, row, sink);
     let held = |key: &super::model::HoldKey| {
         now.is_some_and(|h| h.contains_key(key)) && !by_effects.contains(key)
     };
@@ -1395,9 +1415,11 @@ fn unblocked(
     // A row that chains the shared move of I39 ends where that step of `apply` left the issue
     // after its events so far, and a row that applies the row its observation selects ends
     // where that row left it: the final state of the input (R31; I48, I53).
-    let moved = (chains_the_shared_move(row.taken) || applies_the_selected_row(row.taken))
-        .then(|| sink.state.issues.get(&context.number).map(Issue::state))
-        .flatten();
+    let moved = (chains_the_shared_move(row.taken)
+        || applies_the_selected_row(row.taken)
+        || chains_the_moved_head(row.taken))
+    .then(|| sink.state.issues.get(&context.number).map(Issue::state))
+    .flatten();
     let target = moved
         .or_else(|| {
             row.taken
@@ -1437,6 +1459,25 @@ fn unblocked(
 /// which `apply` applies after its events.
 fn chains_the_shared_move(taken: &Transition) -> bool {
     taken.records.contains(&Record::Chain(TransitionId::I39))
+}
+
+/// Whether the row `taken` chains the row of a moved head (I26), which ends where its events
+/// leave the issue: the row of the moved head, the move of R49 and the row of the checks.
+fn chains_the_moved_head(taken: &Transition) -> bool {
+    taken.records.contains(&Record::MovedHeadRow)
+}
+
+/// The holds of the issue that the row being built removes by its effects and not by an event of
+/// its own (R31): those of the row ([`removed_by_effects`]), of the row its observation selects
+/// (I53) and of the row of a moved head that it chains (I26). The one reading for its
+/// `hold_removed` and for the move of R49.
+fn removed_holds(context: &Context<'_>, row: &Row<'_>, sink: &Sink) -> Vec<super::model::HoldKey> {
+    let mut out = removed_by_effects(context, row.taken);
+    if let Some(selected) = context.selected {
+        out.extend(removed_by_effects(context, selected));
+    }
+    out.extend(sink.removed.iter().cloned());
+    out
 }
 
 /// Whether the row `taken` applies the row that its observation selects without its conflict

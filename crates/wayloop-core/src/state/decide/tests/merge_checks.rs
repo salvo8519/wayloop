@@ -22,7 +22,7 @@ use super::{ISSUE, Ledger, accepted, kinds, number, payload, selected, taken_by}
 /// The ledger at `pull_request` after the result of the step at `verified_head` H1 (I44), with
 /// no conclusion recorded: the step completed, the checkout released, the issue waiting for its
 /// required checks `docs` and `rust`.
-fn awaiting_checks() -> Ledger {
+pub(crate) fn awaiting_checks() -> Ledger {
     let mut ledger = pull_request_dispatched(&['1'], '1');
     let input = result_at(&ledger, '1');
     let _events = accepted(&mut ledger, &input);
@@ -30,7 +30,7 @@ fn awaiting_checks() -> Ledger {
 }
 
 /// Both required checks `success` at H1.
-fn green(id: &str) -> super::super::Input {
+pub(crate) fn green(id: &str) -> super::super::Input {
     checks_at(id, '1', &[("docs", "success"), ("rust", "success")])
 }
 
@@ -41,7 +41,7 @@ fn issue(ledger: &Ledger) -> &super::super::super::model::Issue {
 
 /// The policy of the ledger under `profile`, with the changed paths recorded at H1, so that the
 /// merge gate of the tier may be waived when the profile waives it (R25, R60, R66).
-fn under(ledger: &mut Ledger, profile: AutonomyProfile) {
+pub(crate) fn under(ledger: &mut Ledger, profile: AutonomyProfile) {
     if let Some(policy) = ledger.state.policy.as_mut() {
         policy.rules.autonomy_profile = profile;
     }
@@ -54,7 +54,12 @@ fn under(ledger: &mut Ledger, profile: AutonomyProfile) {
 }
 
 /// Adds an item of `phase` and `kind` in `state` to the checklist of the issue.
-fn with_item(ledger: &mut Ledger, phase: CyclePhase, kind: EvidenceKind, state: ItemState) {
+pub(crate) fn with_item(
+    ledger: &mut Ledger,
+    phase: CyclePhase,
+    kind: EvidenceKind,
+    state: ItemState,
+) {
     let i = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
     i.items.push(ItemView {
         phase,

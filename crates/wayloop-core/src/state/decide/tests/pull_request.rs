@@ -192,6 +192,24 @@ pub(crate) fn closed_at(id: &str, c: char) -> Input {
     )
 }
 
+/// A `pull_request_reopened` of the pull request `number` at the head `c` (I26).
+pub(crate) fn reopened_of(id: &str, number: u64, c: char) -> Input {
+    let payload = serde_json::from_value(json!({"number": number,
+        "branch": BRANCH, "head_sha": sha(c),
+        "reopened_at": "2027-01-15T17:42:00Z", "occurrence": 1}))
+    .unwrap();
+    observation(
+        InputName::PullRequestReopened,
+        id,
+        EventPayload::PullRequestReopened(payload),
+    )
+}
+
+/// A `pull_request_reopened` of the pull request of the tests at the head `c` (I26).
+pub(crate) fn reopened_at(id: &str, c: char) -> Input {
+    reopened_of(id, PULL_REQUEST, c)
+}
+
 /// A `pull_request_checks_completed` at the head `c` with the conclusions `checks`.
 pub(crate) fn checks_at(id: &str, c: char, checks: &[(&str, &str)]) -> Input {
     let checks: Vec<Value> = checks

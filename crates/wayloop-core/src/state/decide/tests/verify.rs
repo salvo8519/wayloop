@@ -522,3 +522,100 @@ fn r96_the_errors_of_unexpected_checks_are_bounded_and_copy_the_dispatch_checks_
         .unwrap();
     assert_eq!(payload(found)["errors_omitted"], 5);
 }
+
+/// [`at_verify`] under the `verify_checks` `docs` and `rust`, with its `command` item C3 on the
+/// check `docs` (AC121).
+fn c3_on_docs() -> Ledger {
+    let mut ledger = at_verify(&[]);
+    docs_and_rust(&mut ledger);
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    issue.item_targets[2].check = Some(ToolName::new("docs"));
+    ledger
+}
+
+/// Records a `policy_set` whose `verify_checks` are `rust` alone, every other rule unchanged, as
+/// an approved revision (R87); its revision.
+fn docs_removed(ledger: &mut Ledger) -> Value {
+    let mut set = ledger
+        .events
+        .iter()
+        .find(|e| e.kind.id() == "policy_set")
+        .map(payload)
+        .unwrap();
+    set["rules"]["verify_checks"] = json!(["rust"]);
+    set["policy_revision"] = json!(wayloop_schemas::hash::Sha256::from_digest(&[5; 32]));
+    let cause = ledger.command();
+    let _set = ledger.push("policy_set", None, None, Some(&cause), &set);
+    set["policy_revision"].clone()
+}
+
+/// The state of the item `C<k>` at position `at` of the issue.
+fn item_state(ledger: &Ledger, at: usize) -> ItemState {
+    ledger.state.issues[&number(ISSUE)].items[at].state
+}
+
+#[test]
+fn ac121_a_check_removed_from_the_policy_drops_its_item_and_the_next_verification_omits_it() {
+    // AC121 (its second clause), R87, R78: C3 on the check `docs`, and a `policy_set` that
+    // removes `docs` from `verify_checks`: C3 is dropped, the next dispatch of `verify` lists
+    // `rust` alone, and its passing result that does not report `docs` applies I10 with C3 left
+    // dropped, neither confirmed nor reopened.
+    let mut ledger = c3_on_docs();
+    let _revision = docs_removed(&mut ledger);
+    assert_eq!(item_state(&ledger, 2), ItemState::Dropped);
+    let input = step(&mut ledger, IssueStep::Verify, None);
+    let started = accepted(&mut ledger, &input).remove(0);
+    assert_eq!(payload(&started)["checks"], json!(["rust"]));
+    assert_eq!(payload(&started)["items_due"], json!(["C1", "C2"]));
+    let events = taken_by(
+        &mut ledger,
+        &verified(&started, passing()),
+        TransitionId::I10,
+    );
+    let confirmed: Vec<Value> = events
+        .iter()
+        .filter(|e| e.kind.id() == "checklist_item_confirmed")
+        .map(|e| payload(e)["item"].clone())
+        .collect();
+    assert_eq!(confirmed, [json!("C1"), json!("C2")]);
+    assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Review));
+    assert_eq!(item_state(&ledger, 2), ItemState::Dropped);
+}
+
+#[test]
+fn r78_a_check_removed_during_the_dispatch_is_still_reported_and_its_item_stays_dropped() {
+    // R78 (#426, decided by the maintainer on 2026-12-21), R87: a check removed from
+    // `verify_checks` after the dispatch drops its `command` item while the dispatch still lists
+    // the check, so a passing result must still report it (`checks_incomplete` otherwise); one
+    // that reports it applies I10 and confirms nothing of the dropped item.
+    let mut ledger = c3_on_docs();
+    let input = step(&mut ledger, IssueStep::Verify, None);
+    let started = accepted(&mut ledger, &input).remove(0);
+    let _revision = docs_removed(&mut ledger);
+    assert_eq!(item_state(&ledger, 2), ItemState::Dropped);
+    let items = [file("C1", true), passing_test("C2")];
+    let without_docs = verification(&sha('a'), &[("rust", "success")], &items);
+    let decision = super::super::decide(
+        &ledger.state,
+        &verified(&started, without_docs),
+        &super::at(),
+    );
+    assert_eq!(rejected(&decision.events)[0].0, "checks_incomplete");
+    assert_eq!(rejected(&decision.events)[0].3, json!(["docs"]));
+    let with_docs = verification(
+        &sha('a'),
+        &[("docs", "success"), ("rust", "success")],
+        &items,
+    );
+    let events = taken_by(
+        &mut ledger,
+        &verified(&started, with_docs),
+        TransitionId::I10,
+    );
+    assert!(
+        events
+            .iter()
+            .all(|e| e.kind.id() != "checklist_item_confirmed" || payload(e)["item"] != "C3")
+    );
+    assert_eq!(item_state(&ledger, 2), ItemState::Dropped);
+}

@@ -1237,12 +1237,13 @@ fn ac18_an_issue_outside_every_lane_is_refused_with_not_in_lane_alone() {
 pub(crate) mod branch_changes;
 mod checks;
 pub(crate) mod conflicts;
-mod merge_checks;
+pub(crate) mod merge_checks;
 pub(crate) mod pull_request;
 mod pull_request_heads;
 pub(crate) mod pull_request_opened;
 mod pull_request_step;
 pub(crate) mod refutations;
+mod reopen;
 pub(crate) mod reports;
 pub(crate) mod steps;
 pub(crate) mod verify;

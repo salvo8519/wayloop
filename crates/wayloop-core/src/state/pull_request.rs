@@ -133,6 +133,13 @@ pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut Inp
         out.same_failure_at_limit = same_failure_at_limit(state, issue, &failing);
     } else if let EventPayload::PullRequestOpened(opened) = payload {
         out.closes_issue = closes_its_issue(input, issue, opened);
+    } else if let EventPayload::PullRequestReopened(reopened) = payload {
+        // I26: the reopen of the pull request that the issue keeps in `closed_pull_request`,
+        // named by its number.
+        out.reopens_closed_pull_request = issue
+            .closed_pull_request
+            .as_ref()
+            .is_some_and(|closed| closed.pull_request.number == reopened.number);
     } else if let EventPayload::PullRequestReviewSubmitted(review) = payload {
         out.changes_requested = review.state == ReviewState::ChangesRequested;
     } else if let EventPayload::BranchChangesObserved(observed) = payload {
