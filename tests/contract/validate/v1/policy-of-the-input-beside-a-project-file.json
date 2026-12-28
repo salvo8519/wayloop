@@ -1,0 +1,65 @@
+{
+  "description": "A project file that gives no key of the section policy and an input that gives a policy: the project has no policy, so the policy of the input applies as before, its scopes in expected in the order given; the case declares same_as_without_config, since layers that give no key of the section policy give the envelope of no layers (review of #551, S2, authorised by the maintainer on 2026-12-28) (#540, decided by the maintainer on 2026-12-27).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC43"
+  ],
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "project": {
+          "name": "demo"
+        }
+      }
+    }
+  },
+  "same_as_without_config": true,
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "feat(kernel): add x",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ],
+    "policy": {
+      "types": [
+        "feat"
+      ],
+      "scopes": [
+        "web",
+        "api"
+      ],
+      "areas": []
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/error/code": "commit_header",
+      "/error/pointer": "/header",
+      "/error/reason": "enum",
+      "/error/expected": [
+        "web",
+        "api"
+      ],
+      "/meta/input_hash": "10638608603f9d2719953543a23bf7be6b41ced910030268539cf8bcb17dbd84"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1,
+      "/meta/defaults_applied": 1,
+      "/diagnostics/warnings": 0
+    }
+  }
+}

@@ -84,6 +84,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I10,
     TransitionId::I11,
     TransitionId::I12,
+    TransitionId::I15,
     TransitionId::I16,
     TransitionId::I17,
     TransitionId::I20,

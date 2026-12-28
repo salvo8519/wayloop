@@ -215,6 +215,12 @@ wayloop_schemas::closed_enum! {
         /// of any code, keeps its hold and its code, and the change is only named (R79, I53;
         /// (y) and (aa) of T7a, #515, decided by the maintainer on 2026-12-28).
         StatusChangeEntersHold = "status_change_enters_hold",
+        /// The pull request does not close its issue and the issue is not held with
+        /// `reconciliation_required`: I15 enters that hold. An issue already held with it, of any
+        /// code, keeps its hold and its code, and the pull request is only named, by the rule of
+        /// `status_change_enters_hold` (SPEC-0001 R10, I15; (cc) of T7a, #515, decided by the
+        /// maintainer on 2026-12-28).
+        UnlinkedEntersHold = "unlinked_enters_hold",
         /// The result refutes an item checked by a step before `verify` (R71, I52).
         RefutedBeforeVerify = "refuted_before_verify",
         /// The result refutes an item checked by `build`, which counts an attempt under R26
@@ -317,6 +323,7 @@ impl SelectorId {
             | Self::NoUnitQuestionPending
             | Self::StatusChangeHold
             | Self::StatusChangeEntersHold
+            | Self::UnlinkedEntersHold
             | Self::RefutedBeforeVerify
             | Self::RefutedAtBuild
             | Self::Rebuilds
@@ -484,9 +491,9 @@ impl SelectorId {
             Self::NoUnitQuestionPending => issue.no_unit_question_pending(),
             Self::StatusChangeHold => issue.status_change_hold && !input.status_change_unapproved,
             Self::StatusChangeEntersHold => {
-                input.status_change_unapproved
-                    && !issue.holds.contains(&HoldReason::ReconciliationRequired)
+                enters_reconciliation_hold(issue, input.status_change_unapproved)
             }
+            Self::UnlinkedEntersHold => enters_reconciliation_hold(issue, !input.closes_issue),
             Self::RefutedBeforeVerify => checklist::refuted_step(issue, input)
                 .is_some_and(|step| IssueState::Step(step) < IssueState::Step(IssueStep::Verify)),
             Self::RefutedAtBuild => checklist::refuted_step(issue, input) == Some(IssueStep::Build),
@@ -501,6 +508,15 @@ impl SelectorId {
             Self::ReviewRequested => input.step == Some(IssueStep::Review),
         }
     }
+}
+
+/// Whether a cause of `reconciliation_required` enters that hold: the cause holds and the issue
+/// is not held with it yet. A hold is keyed by its reason, so an issue already held with
+/// `reconciliation_required`, of any code, enters no second hold, records no `issue_blocked` and
+/// keeps the code of the hold held; the cause is only named by its `reconciliation_required`. The
+/// one rule of R79 and I15 ((y) and (cc) of T7a, #515, decided by the maintainer on 2026-12-28).
+fn enters_reconciliation_hold(issue: &IssueView, cause: bool) -> bool {
+    cause && !issue.holds.contains(&HoldReason::ReconciliationRequired)
 }
 
 /// Whether the recorded policy lists a required check (R78).

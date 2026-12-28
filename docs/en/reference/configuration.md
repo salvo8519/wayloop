@@ -68,7 +68,7 @@ parser beside its document: at most about six times the 8 MiB of a document for 
 | `limits` | the limits of an issue, such as `attempts` and `turns_per_issue` | no |
 | `budgets` | the token budgets of the steps | no |
 | `ledger_budgets` | the budgets of the documents of the ledger | no |
-| `policy` | the policy of the project, such as `autonomy_profile` | no |
+| `policy` | the policy of the project, such as `autonomy_profile`, and the names that `wayloop validate` accepts: `types`, `scopes` and `areas` | no |
 | `channel` | `output_budget_tokens`, `read_only` | yes |
 | `roles`, `tracker` | none yet | no |
 | `executors`, `routing`, `notifications` | none yet | yes |
@@ -78,6 +78,16 @@ refused with `config_schema`, reason `unknown_field`, and the closest name in `f
 file holds personal sections only: a project key in it, at the root or in a section, is refused
 with `config_not_personal`, reason `conflict`. A limit or a budget below its minimum is refused
 with `limit_range` on every layer that gives it, even one a higher layer replaces.
+
+The keys `policy.types`, `policy.scopes` and `policy.areas` are the policy that
+[`wayloop validate`](validate.md#the-policy-of-the-project) reads: the types and the scopes of
+commits, lists of names, and the areas of epics and tasks, entries `{name, paths, tier}` whose
+names are the areas. `policy.types` holds at most 32 names, `policy.scopes` and `policy.areas`
+at most 256 entries each; a longer list is refused with `config_schema`, reason `length`, for
+every command. Each is a set, written in any order. `policy.types` and `policy.scopes` have the
+lists of the default policy as their defaults, sorted by code point; `policy.areas` has no
+default. `wayloop init` records the types and the areas in the ledger, and only checks the
+scopes for a repeated entry: no decision of the loop reads a scope.
 
 Neither file holds a secret. A key that needs one is named `<name>_env` and holds the name of
 the environment variable that holds the secret; a name that starts with `WAYLOOP_` is refused,

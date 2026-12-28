@@ -1,0 +1,58 @@
+{
+  "description": "The project has a policy and the input sets policy to null: a member set to null is not given, so there is no conflict and the project policy applies, its types feat alone, with the default scopes listed at /policy/scopes (#540, counter-review of 2026-12-27, item S2).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC43",
+    "SPEC-0004 R3"
+  ],
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "policy": {
+          "types": [
+            "feat"
+          ]
+        }
+      }
+    }
+  },
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "fix(core): add x",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ],
+    "policy": null
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/meta/defaults_applied/1/pointer": "/policy/scopes",
+      "/meta/defaults_applied/1/reason": "engine_default",
+      "/error/code": "commit_header",
+      "/error/pointer": "/header",
+      "/error/reason": "enum",
+      "/error/expected": [
+        "feat"
+      ],
+      "/meta/input_hash": "4ecc0c1d15176f67549938075fa86e0c6334c0b1bf552e86d321d24c6eb3ac74"
+    },
+    "absent": [
+      "/data"
+    ],
+    "lengths": {
+      "/error/errors": 1,
+      "/meta/defaults_applied": 2
+    }
+  }
+}

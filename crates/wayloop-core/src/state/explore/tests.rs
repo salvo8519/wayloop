@@ -2149,9 +2149,9 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
 /// end (S2, I30), the dispatch an expired lease closes and the limits it reaches (I31, I12), the
 /// changed paths at `verified_head` for a request of `review` (I3, I46), the items a result
 /// refutes (I52), the holds that an observation of changed paths removes (I43, I48, I50 under
-/// I53), the tier and the changed paths under which `verify` skips `review` (I10), and a pull
-/// request that does not close its issue (I15), and the category of a question that R83 counts
-/// or not (I27).
+/// I53), the tier and the changed paths under which `verify` skips `review` (I10), a pull
+/// request that does not close its issue, of an issue held or not with `reconciliation_required`
+/// (I15; (cc) of T7a), and the category of a question that R83 counts or not (I27).
 fn step_reads(on: InputKind) -> &'static [Dim] {
     [
         (
@@ -2165,7 +2165,10 @@ fn step_reads(on: InputKind) -> &'static [Dim] {
             InputName::VerificationResult,
             &[Dim::MergeClass, Dim::MergeFacts, Dim::Items],
         ),
-        (InputName::PullRequestOpened, &[Dim::ClosesIssue]),
+        (
+            InputName::PullRequestOpened,
+            &[Dim::ClosesIssue, Dim::Holds],
+        ),
     ]
     .into_iter()
     .find_map(|(name, dims)| (name == name_of(on)).then_some(dims))

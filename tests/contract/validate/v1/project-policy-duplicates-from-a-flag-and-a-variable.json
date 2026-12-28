@@ -1,0 +1,65 @@
+{
+  "description": "A project policy whose lists come from a flag and a variable, with a repeated scope given by the second flag and a repeated type given by the variable, is refused with two errors policy_entry_duplicate in the order of SPEC-0002 R52, scopes before types; each points at the text that gave its list, /flags/1/value and /environment/WAYLOOP_POLICY_TYPES, as the errors of the layers on the same list do, without pointers and without found, since the value of a flag or a variable is never quoted, and no document is checked (#540, decided by the maintainer on 2026-12-28).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC44",
+    "SPEC-0004 R35",
+    "SPEC-0004 R36"
+  ],
+  "config": {
+    "environment": {
+      "WAYLOOP_POLICY_TYPES": "[\"feat\", \"feat\"]"
+    },
+    "flags": [
+      {
+        "key": "policy.verify_checks",
+        "value": "[\"unit\"]"
+      },
+      {
+        "key": "policy.scopes",
+        "value": "[\"api\", \"api\"]"
+      }
+    ]
+  },
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "no form",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/error/code": "policy_entry_duplicate",
+      "/error/reason": "duplicate",
+      "/error/pointer": "/flags/1/value",
+      "/error/errors/1/code": "policy_entry_duplicate",
+      "/error/errors/1/reason": "duplicate",
+      "/error/errors/1/pointer": "/environment/WAYLOOP_POLICY_TYPES",
+      "/meta/input_hash": "07599bc2840b4bfb6a21b3aae13247b2df16cab869e6f23e495665ed16a90ee7"
+    },
+    "absent": [
+      "/data",
+      "/error/document",
+      "/error/pointers",
+      "/error/found",
+      "/error/source",
+      "/error/errors/1/pointers",
+      "/error/errors/1/found",
+      "/error/errors/1/source"
+    ],
+    "lengths": {
+      "/error/errors": 2
+    }
+  }
+}

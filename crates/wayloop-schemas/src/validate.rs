@@ -372,7 +372,11 @@ pub struct ValidateInput {
     /// done.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base: Option<Vec<BaseStatus>>,
-    /// The subset of the project policy. Absent: the default policy applies.
+    /// The policy to check against, for a caller whose project has no policy in its
+    /// configuration, such as an SDK. Absent: the policy of the project applies, when a layer of
+    /// the configuration gives a key of the section `policy`, or else the default policy.
+    /// Present while the project has a policy: refused with `command_input`, the reason
+    /// `conflict` at `/policy` (SPEC-0001 R21; #540, decided by the maintainer on 2026-12-27).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub policy: Option<Policy>,
     /// Numbers of the ADRs of the project, for the check `adr_citations`: the warning on a

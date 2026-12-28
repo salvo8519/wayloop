@@ -17,16 +17,16 @@ use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::event::values::SortedSet;
 use wayloop_schemas::event::{ActorKind, EventPayload};
 use wayloop_schemas::hash::CommitSha;
-use wayloop_schemas::state::{IssueState, RiskTier};
+use wayloop_schemas::state::{HoldReason, IssueState, RiskTier};
 use wayloop_schemas::value::{ExternalId, ToolName};
 
-use super::super::super::model::{Checks, PullRequest};
+use super::super::super::model::{Checks, ClosedPullRequest, PullRequest};
 use super::super::super::transitions::TransitionId;
 use super::super::super::view::Head;
 use super::super::{Input, decide};
 use super::reports::{at_step, sha};
 use super::{
-    ISSUE, Ledger, accepted, at, issue_state, kinds, number, observed_by_tracker, payload,
+    BRANCH, ISSUE, Ledger, accepted, at, issue_state, kinds, number, observed_by_tracker, payload,
     selected, step,
 };
 
@@ -73,6 +73,18 @@ pub(crate) fn pull_request_at(ledger: &mut Ledger, heads: &[char]) {
         head_pending: false,
         seen_checks: BTreeMap::new(),
     });
+}
+
+/// Closes the pull request of the issue of the tests without a merge, as I25 leaves it: the pull
+/// request and its checks kept in `closed_pull_request`, and the hold `pull_request_closed`.
+pub(crate) fn close_pull_request(ledger: &mut Ledger) {
+    let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
+    let pull_request = issue.pull_request.take().unwrap();
+    issue.closed_pull_request = Some(ClosedPullRequest {
+        pull_request,
+        checks: std::mem::take(&mut issue.checks),
+    });
+    let _key = super::branch_changes::held(ledger, HoldReason::PullRequestClosed, None);
 }
 
 /// The merge gate of the issue of the tests, as the view holds it ((p) of T7a, decided by the
@@ -158,7 +170,7 @@ pub(crate) fn observation(name: InputName, id: &str, payload: EventPayload) -> I
 /// A `pull_request_synchronized` to the head `c`, from the head `from`.
 pub(crate) fn synchronized(id: &str, c: char, from: char) -> Input {
     let payload = serde_json::from_value(json!({"number": PULL_REQUEST,
-        "branch": "feat/12-record-a-time-entry", "head_sha": sha(c), "previous_head_sha": sha(from)}))
+        "branch": BRANCH, "head_sha": sha(c), "previous_head_sha": sha(from)}))
     .unwrap();
     observation(
         InputName::PullRequestSynchronized,
@@ -170,7 +182,7 @@ pub(crate) fn synchronized(id: &str, c: char, from: char) -> Input {
 /// A `pull_request_closed` of the pull request of the tests at the head `c`.
 pub(crate) fn closed_at(id: &str, c: char) -> Input {
     let payload = serde_json::from_value(json!({"number": PULL_REQUEST,
-        "branch": "feat/12-record-a-time-entry", "head_sha": sha(c),
+        "branch": BRANCH, "head_sha": sha(c),
         "closed_at": "2027-01-15T17:41:00Z", "occurrence": 1}))
     .unwrap();
     observation(

@@ -1,6 +1,6 @@
 ---
 source: reference/init.md
-source_hash: 280f16872fac
+source_hash: 0c6c3ee7178c
 ---
 # wayloop init
 
@@ -26,7 +26,10 @@ Eseguilo alla radice di un repository git. In un repository senza `wayloop.toml`
 `wayloop.toml` guida e nient'altro: gli approvatori contengono l'handle di `--run-by`, il nome
 del progetto è dedotto dal nome della cartella radice quando dà un nome valido, e ogni budget di
 token e i controlli di `verify` sono lasciati come commenti marcati `TO FILL`, perché Wayloop non
-sceglie mai un budget e i nomi dei controlli sono propri del progetto. I dati elencano le chiavi
+sceglie mai un budget e i nomi dei controlli sono propri del progetto. La sezione `[policy]`
+della guida mostra anche `types`, `scopes` e `areas` come esempi commentati, che non sono
+valori da compilare: sono i nomi che `wayloop validate` accetta
+([validate](validate.md#la-policy-del-progetto)). I dati elencano le chiavi
 ancora da compilare in `to_fill`. Compilale ed esegui di nuovo `wayloop init`: prima che siano
 compilate, l'esecuzione è rifiutata con i codici dei membri mancanti (`budget_missing`,
 `verify_checks_empty`). Un `wayloop.toml` compilato nomina gli approvatori, il nome del
@@ -58,11 +61,17 @@ predefinita (`build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, 
 `test`). Se dati, contengono almeno un tipo: una lista vuota è rifiutata con
 `policy_types_empty`.
 
+Gli scope dei commit, `policy.scopes`, e i nomi delle aree, `policy.areas`, sono letti da
+`wayloop validate` dallo stesso file. `wayloop init` registra le aree e non registra gli
+scope, per i quali non elenca alcun valore predefinito: nessuna decisione del loop legge uno
+scope. Un progetto che non dà alcuna area non ne ha, e `wayloop validate` rifiuta allora ogni
+epic e ogni task: indica quindi le aree del progetto prima di scriverne il piano.
+
 Queste liste della policy sono insiemi: `areas` con i `paths` di ogni area, `skips` con gli
 `steps` di ogni salto, `waived_gates` e `kept_gates` con i `tiers` e le `categories` di ogni
-voce, `security_sensitive_paths`, `required_checks`, `verify_checks` e `types`. Si scrivono in
+voce, `security_sensitive_paths`, `required_checks`, `verify_checks`, `scopes` e `types`. Si scrivono in
 qualsiasi ordine, e la policy le registra ordinate. Una voce data due volte, come lo stesso
-tipo, controllo, percorso o tier scritto due volte, due aree con lo stesso nome o due voci dello
+tipo, scope, controllo, percorso o tier scritto due volte, due aree con lo stesso nome o due voci dello
 stesso tipo, è rifiutata con `policy_entry_duplicate` alla voce successiva. `path_tiers` non è
 un insieme: è registrata come data.
 

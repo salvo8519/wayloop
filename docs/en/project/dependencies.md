@@ -30,7 +30,13 @@ are applied and who decides. Every tool listed is free for public open-source re
   workflow) checks every dependency a pull request adds, development dependencies and Python
   packages included. Its list may hold more licences, for Python packages, never fewer:
   `scripts/check_licences.py` refuses a licence allowed in `deny.toml` and missing from the
-  workflow. A new licence is added to both lists in the same change.
+  workflow. A new licence is added to both lists in the same change. One entry of the workflow
+  is a scanner label, not a licence: `LicenseRef-scancode-public-domain`. Dependency review
+  adds it to the licence of a package that declares no SPDX expression and ships a public
+  domain dedication; rust-just 1.60.0 is reported as `CC0-1.0 AND
+  LicenseRef-scancode-public-domain`, while its real licence is CC0-1.0 (the LICENSE file of
+  the sdist and the crates.io metadata). It stays out of `deny.toml`, because no crate declares
+  it (#559, decided by the maintainer on 2026-12-28).
 
 ## How the project learns that an update is needed
 

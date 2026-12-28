@@ -1,0 +1,64 @@
+{
+  "description": "The project has a policy and the input gives one: the command is refused with the one error command_input, the reason conflict at /policy, without fix, and no document is checked, so the commit whose header has no form gives no error (#540, decided by the maintainer on 2026-12-27).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC43"
+  ],
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "policy": {
+          "types": [
+            "feat"
+          ]
+        }
+      }
+    }
+  },
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "no form",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ],
+    "policy": {
+      "types": [
+        "feat"
+      ],
+      "scopes": [
+        "core"
+      ],
+      "areas": [
+        "core"
+      ]
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/error/code": "command_input",
+      "/error/reason": "conflict",
+      "/error/pointer": "/policy",
+      "/meta/input_hash": "6d3e53e4be1519940b0e6a974376e666006c0bb8a173b0b3ed251b5c1d7366c3"
+    },
+    "absent": [
+      "/data",
+      "/error/fix",
+      "/error/document"
+    ],
+    "lengths": {
+      "/error/errors": 1,
+      "/meta/defaults_applied": 1
+    }
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "description": "Layers that give no key of the section policy: policy.scopes has the scopes of the default policy as its default, sorted by code point, between policy.kept_gates and policy.security_sensitive_paths, and policy.areas stays unset (#540, decided by the maintainer on 2026-12-27).",
+  "covers": [
+    "SPEC-0004 AC46",
+    "SPEC-0004 R33"
+  ],
+  "input": {
+    "project": {
+      "format": "document",
+      "document": {
+        "project": {
+          "name": "demo"
+        }
+      }
+    }
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "config_show",
+      "/meta/command_version": 1,
+      "/data/values/16/key": "policy.kept_gates",
+      "/data/values/17/key": "policy.scopes",
+      "/data/values/17/value": [
+        "adr",
+        "agents",
+        "benchmark",
+        "brand",
+        "ci",
+        "cli",
+        "core",
+        "deps",
+        "docs",
+        "i18n",
+        "ledger",
+        "mcp",
+        "plugins",
+        "project",
+        "python",
+        "release",
+        "roadmap",
+        "runtime",
+        "schemas",
+        "scripts",
+        "security",
+        "specs",
+        "state",
+        "survey",
+        "tracker",
+        "typescript"
+      ],
+      "/data/values/17/source": "default",
+      "/data/values/18/key": "policy.security_sensitive_paths",
+      "/data/unset/6": "policy.areas",
+      "/meta/input_hash": "104596ce9afe901d663a9d6d63ff3f8bda93922d516f2c7843b31de8ee13386e"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/values": 22,
+      "/data/unset": 11
+    }
+  }
+}

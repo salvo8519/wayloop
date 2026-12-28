@@ -39,8 +39,8 @@ use super::super::decide::tests::refutations::{CHECKER, review_with_c1, with_c1}
 use super::super::decide::tests::reports::at_step;
 use super::super::decide::tests::steps::at_review;
 use super::super::decide::tests::{
-    ISSUE, Ledger, SESSION_A, SESSION_B, at, at_counter_review, claim, command, configuration,
-    items, ledger_of, number, ready, recorded_observation, release,
+    BRANCH, ISSUE, Ledger, SESSION_A, SESSION_B, WORKTREE, at, at_counter_review, claim, command,
+    configuration, items, ledger_of, number, ready, recorded_observation, release,
 };
 use super::super::decide::{BUILT, Decision, Input, Request, decide, is_built};
 use super::super::model::State;
@@ -220,7 +220,7 @@ fn seeds() -> Vec<Seed> {
 /// observed (I21, I49); at `pull_request` with no dispatch while `verified_head` is not in
 /// `heads` (I51); at `review` at `verified_head`, for the changed paths and a push of another
 /// head (I43); at `review` of the tier `small`, waiting for the changed paths at `verified_head`
-/// (I48).
+/// (I48); at `pull_request` with no pull request recorded yet (I15).
 fn pull_request_seeds() -> Vec<Seed> {
     use super::super::decide::tests::pull_request::with_pull_request_limited;
     use super::super::decide::tests::pull_request::{
@@ -256,7 +256,16 @@ fn pull_request_seeds() -> Vec<Seed> {
         wayloop_schemas::state::RiskTier::Small,
     );
     super::super::decide::tests::pull_request::pull_request_at(&mut waiting, &['c']);
+    // At `pull_request` with its step completed and no pull request recorded yet, under a
+    // policy with no required check: the pull request opened at `verified_head` is recorded,
+    // linked or not (I15).
+    let unopened =
+        super::super::decide::tests::pull_request_opened::verified_without_a_pull_request(
+            wayloop_schemas::state::RiskTier::Substantial,
+            &[],
+        );
     [
+        unopened,
         reviewed,
         waiting,
         with_pull_request(IssueStep::Build, &['a']),
@@ -367,7 +376,7 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
         let recorded = commit_of(issue, pr.head)?;
         let payload = EventPayload::PullRequestClosed(
             serde_json::from_value(json!({"number": pr.number,
-                "branch": "feat/12-record-a-time-entry", "head_sha": recorded,
+                "branch": BRANCH, "head_sha": recorded,
                 "closed_at": "2027-01-15T17:41:00Z", "occurrence": 1}))
             .ok()?,
         );
@@ -381,19 +390,14 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
         ledger.events.len(),
         head.as_str()
     );
-    // I39: a pull request opened at a head other than `verified_head`, whose body closes no
-    // issue (`closing_issues` `[]`); one that the action says closes the issue is realised with
-    // I15, which reads `closing_issues` ((o) of T7a; Q1 of #515, decided by the maintainer on
-    // 2026-12-24), in the pull request 3b of #515.
+    // I15, I39: a pull request opened on the branch of the issue, whose body closes the issue
+    // alone when the action says so, and no issue otherwise (`closing_issues`; (o) of T7a; Q1
+    // of #515, decided by the maintainer on 2026-12-24).
     if view.input == InputName::PullRequestOpened {
-        if view.closes_issue {
-            return None;
-        }
+        let closes: &[u64] = if view.closes_issue { &[ISSUE] } else { &[] };
         let payload = EventPayload::PullRequestOpened(
-            serde_json::from_value(
-                json!({"number": 32, "branch": "feat/12-record-a-time-entry",
-                "head_sha": head, "title": "Record a time entry", "closing_issues": []}),
-            )
+            serde_json::from_value(json!({"number": 32, "branch": BRANCH,
+                "head_sha": head, "title": "Record a time entry", "closing_issues": closes}))
             .ok()?,
         );
         return Some(observation(view.input, &id, payload));
@@ -411,7 +415,7 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
         };
         EventPayload::PullRequestSynchronized(
             serde_json::from_value(json!({"number": pr.number,
-                "branch": "feat/12-record-a-time-entry", "head_sha": head,
+                "branch": BRANCH, "head_sha": head,
                 "previous_head_sha": previous}))
             .ok()?,
         )
@@ -1074,7 +1078,11 @@ fn completes(model: &super::step::Step) -> bool {
 /// met, as after a push outside the engine (I41, I47).
 fn remote_of(ledger: &Ledger) -> Option<super::super::view::Head> {
     let issue = ledger.state.issues.get(&number(ISSUE))?;
-    let pr = issue.pull_request.as_ref()?;
+    // With no pull request recorded, the branch is at the head that `verify` verified, where
+    // its pull request is opened (I15).
+    let Some(pr) = issue.pull_request.as_ref() else {
+        return issue.verified_head;
+    };
     match issue.verified_head {
         Some(verified) if !pr.heads.contains(verified) => Some(verified),
         Some(_) | None => Some(issue.next_head()),
@@ -1558,7 +1566,13 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // they reach: 1,014 states, 30,935 inputs, 2,020 refusals and 887 ignored observations
     // more; on 2026-12-28, with the answers to (v) to (bb) of T7a: 478 observations whose
     // overlap is already asked are left out and counted, and none is left out for a waiver,
-    // which no seed holds.
+    // which no seed holds; on 2026-12-28, the pull request opened at `verified_head` (I15), from
+    // the seed with none recorded and from every state whose branch is at its verified head: 162
+    // states, 4,927 inputs, 315 refusals and 39 ignored observations more, 88 more overlaps
+    // already asked; then, with the answer to (cc) of T7a (#515, decided by the maintainer on
+    // 2026-12-28), the unlinked pull request of an issue already held for a reconciliation is
+    // compared, and the held states it reaches: 7 states, 160 inputs, 14 refusals, 6 ignored
+    // observations and 2 overlaps already asked more.
     assert_eq!(
         (
             report.states,
@@ -1568,7 +1582,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.waived,
             report.already_asked
         ),
-        (2_377, 64_979, 4_016, 1_938, 0, 478)
+        (2_546, 70_066, 4_345, 1_983, 0, 568)
     );
 }
 
@@ -1910,8 +1924,8 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     };
     let dropped = failing(drops_the_observed_event);
     for row in [
-        "I20", "I21", "I22", "I23", "I39", "I41", "I42", "I43", "I47", "I48", "I49", "I50", "I51",
-        "I53",
+        "I15", "I20", "I21", "I22", "I23", "I39", "I41", "I42", "I43", "I47", "I48", "I49", "I50",
+        "I51", "I53",
     ] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
@@ -1925,6 +1939,8 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     // hold keeps (R79), and asks the question `lane_overlap` with `gate_opened` (R85).
     let unnamed = failing(drops_the_reconciliation);
     assert!(unnamed.contains("I53"), "{unnamed:?}");
+    // I15 names the pull request that does not close its issue (`pull_request_unlinked`).
+    assert!(unnamed.contains("I15"), "{unnamed:?}");
     let unasked = failing(drops_the_merge_gate_event);
     assert!(unasked.contains("I53"), "{unasked:?}");
     // I48 records the skip of `review` as `step_completed`, which moves the issue to
@@ -2185,13 +2201,14 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
         return ledger;
     };
     issue.enter(v.state);
+    realise_names(issue, v);
     if v.checked_out {
         issue.stage.set_checkout(Some(Checkout {
             holder: ActorId::new("agent-1"),
             session: Some(wayloop_schemas::value::SessionId::new(SESSION_A)),
             executor: wayloop_schemas::value::ExecutorName::new("claude"),
-            branch: wayloop_schemas::value::ToolName::new("feat/12-record-a-time-entry"),
-            worktree: wayloop_schemas::value::ToolName::new("wayloop-12"),
+            branch: ToolName::new(BRANCH),
+            worktree: ToolName::new(WORKTREE),
         }));
     }
     for reason in &v.holds {
@@ -2258,6 +2275,14 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
         ledger.state.plan.units.clear();
     }
     ledger
+}
+
+/// The names that the first claim of the issue derived, for a world past `open`: the branch that
+/// a pull request of the issue is read against (I15) and its worktree.
+fn realise_names(issue: &mut super::super::model::Issue, v: &IssueView) {
+    if v.state != wayloop_schemas::state::IssueState::Open {
+        issue.names = Some((ToolName::new(BRANCH), ToolName::new(WORKTREE)));
+    }
 }
 
 /// The merge gate of the world, by the one realisation of the tests ([`merge_gate_at`]), as the
@@ -2747,12 +2772,16 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // on 2026-12-28): an issue already held with `reconciliation_required` enters no second
         // hold, so the search of the explorer reaches 2,400 worlds fewer, and the status change
         // of such an issue is compared (648 inputs more, 3,600 refusals fewer); no observation
-        // is left out for a waiver or for an overlap already asked: 131 seconds, on 2026-12-28.
+        // is left out for a waiver or for an overlap already asked: 131 seconds, on 2026-12-28;
+        // with the pull request opened at `verified_head`, linked or not (I15; 576 inputs more,
+        // the unlinked pull request of an issue already held for a reconciliation compared since
+        // the answer to (cc) of T7a, #515, decided by the maintainer on 2026-12-28): 185
+        // seconds for the whole conformance run, on 2026-12-28.
         (
             32,
             179_924,
             179_924,
-            2_140_200,
+            2_140_776,
             243_286,
             8_704,
             0,

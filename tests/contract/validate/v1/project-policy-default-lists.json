@@ -1,0 +1,95 @@
+{
+  "description": "A project file whose section policy gives only verify_checks: the project has a policy without types and scopes, so each list takes its default on its own, listed at /policy/scopes and then /policy/types with the reason engine_default and the list sorted by code point, with no entry at /policy; a commit with the scope ledger passes (#540, decided by the maintainer on 2026-12-27).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC42"
+  ],
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "policy": {
+          "verify_checks": [
+            "unit"
+          ]
+        }
+      }
+    }
+  },
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "fix(ledger): chain events by hash",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/meta/defaults_applied/1/pointer": "/policy/scopes",
+      "/meta/defaults_applied/1/reason": "engine_default",
+      "/meta/defaults_applied/1/value": [
+        "adr",
+        "agents",
+        "benchmark",
+        "brand",
+        "ci",
+        "cli",
+        "core",
+        "deps",
+        "docs",
+        "i18n",
+        "ledger",
+        "mcp",
+        "plugins",
+        "project",
+        "python",
+        "release",
+        "roadmap",
+        "runtime",
+        "schemas",
+        "scripts",
+        "security",
+        "specs",
+        "state",
+        "survey",
+        "tracker",
+        "typescript"
+      ],
+      "/meta/defaults_applied/2/pointer": "/policy/types",
+      "/meta/defaults_applied/2/reason": "engine_default",
+      "/meta/defaults_applied/2/value": [
+        "build",
+        "chore",
+        "ci",
+        "docs",
+        "feat",
+        "fix",
+        "perf",
+        "refactor",
+        "revert",
+        "test"
+      ],
+      "/data/documents/0/input_kind": "commit",
+      "/meta/input_hash": "cb6ffc5e3fddfc915d5ea20acdc11712bf68a248bcb12830ebadfadfc5610c01"
+    },
+    "absent": [
+      "/error",
+      "/meta/defaults_applied/1/document",
+      "/meta/defaults_applied/2/document"
+    ],
+    "lengths": {
+      "/data/documents": 1,
+      "/meta/defaults_applied": 3
+    }
+  }
+}

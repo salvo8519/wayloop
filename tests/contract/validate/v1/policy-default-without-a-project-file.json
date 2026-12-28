@@ -1,0 +1,86 @@
+{
+  "description": "Layers without a project file, with a user file the channel could not open and no variable or flag of the section policy: the project has no policy, and the default policy is listed once at /policy (#540, counter-review of 2026-12-27, item N4).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC45",
+    "SPEC-0001 AC30"
+  ],
+  "config": {
+    "user": {
+      "format": "unopened"
+    }
+  },
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "schema_version": 1,
+          "header": "fix(ledger): chain events by hash",
+          "body": "Signed-off-by: Example Owner <owner@example.org>\n"
+        },
+        "input_kind": "commit"
+      }
+    ]
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/meta/defaults_applied/1/pointer": "/policy",
+      "/meta/defaults_applied/1/reason": "default_policy",
+      "/meta/defaults_applied/1/value/types": [
+        "feat",
+        "fix",
+        "perf",
+        "refactor",
+        "docs",
+        "test",
+        "build",
+        "ci",
+        "chore",
+        "revert"
+      ],
+      "/meta/defaults_applied/1/value/scopes": [
+        "core",
+        "runtime",
+        "ledger",
+        "state",
+        "tracker",
+        "survey",
+        "schemas",
+        "security",
+        "cli",
+        "python",
+        "typescript",
+        "mcp",
+        "plugins",
+        "docs",
+        "i18n",
+        "brand",
+        "specs",
+        "adr",
+        "agents",
+        "project",
+        "roadmap",
+        "ci",
+        "deps",
+        "release",
+        "scripts",
+        "benchmark"
+      ],
+      "/diagnostics/warnings/0/code": "user_config_ignored",
+      "/meta/input_hash": "cb6ffc5e3fddfc915d5ea20acdc11712bf68a248bcb12830ebadfadfc5610c01"
+    },
+    "absent": [
+      "/error"
+    ],
+    "lengths": {
+      "/data/documents": 1,
+      "/meta/defaults_applied": 2,
+      "/diagnostics/warnings": 1
+    }
+  }
+}
