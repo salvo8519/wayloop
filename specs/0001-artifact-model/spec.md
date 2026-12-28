@@ -212,7 +212,8 @@ both commands (#540, decided by the maintainer on 2026-12-27):
   configuration (`config_schema`) on the same list do (SPEC-0004 R36): into the project file,
   `/project/document/policy/<member>/...` with the file and the line in `source`, or at the
   text of the variable or the flag that gives the list, `/environment/<name>` or
-  `/flags/<i>/value`, without `pointers` and `found`, since a text is never quoted. One root
+  `/flags/<i>/value`, without `pointers` and `found`, since a text is never quoted (#540,
+  decided by the maintainer on 2026-12-28). One root
   for each place of a list, so that an error of the project policy is never mistaken for an
   error of the member `policy` of the input, which keeps its pointers `/policy/...` (#540,
   decided by the maintainer on 2026-12-28). The errors come in the order of SPEC-0002 R52, in
