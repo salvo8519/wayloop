@@ -502,8 +502,8 @@ RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         (r"under R79, `reconciliation_required`", ("if:status_change_unapproved",)),
         (r"under R85, `gate_opened`", ("if:lane_overlap_asked",)),
         (
-            r"`issue_blocked` once when the input enters a hold",
-            ("if:any(status_change_unapproved,lane_overlap_asked)",),
+            r"`issue_blocked` for each hold that the input enters",
+            ("if:any(status_change_enters_hold,lane_overlap_asked)",),
         ),
         (
             r"when its class is waived, `gate_waived` and the events of its resolution",
@@ -968,7 +968,10 @@ EFFECT_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         (r"when that step is `build`, attempt plus one", ("if:refuted_at_build",)),
     ),
     "I53": (
-        (r"under R79, hold `reconciliation_required`", ("if:status_change_unapproved",)),
+        (
+            r"under R79, for an issue not yet held with it, hold `reconciliation_required`",
+            ("if:status_change_enters_hold",),
+        ),
         (r"under R85, hold `question`", ("if:lane_overlap_asked",)),
     ),
 }

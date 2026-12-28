@@ -509,8 +509,8 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         | SelectorId::CounterReviewSkipped
         | SelectorId::AtMerge
         | SelectorId::AtBuildOrLater
-        | SelectorId::NoUnitQuestionPending
-        | SelectorId::StatusChangeHold => &[],
+        | SelectorId::NoUnitQuestionPending => &[],
+        SelectorId::StatusChangeEntersHold => &[Dim::Conflict, Dim::Holds],
         SelectorId::Held | SelectorId::HeldPullRequestClosed | SelectorId::StatusChangeApproved => {
             &[Dim::Holds]
         }
@@ -551,7 +551,10 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         // R72: the skip of `review` waits on the items that only `review` confirms (I48).
         SelectorId::TierSmall => &[Dim::TierSmall, Dim::Items],
         SelectorId::RefutesItem => &[Dim::Refutes],
-        SelectorId::StatusOrLaneConflict | SelectorId::StatusChangeUnapproved => &[Dim::Conflict],
+        // The status hold is removed only by a head that carries no unapproved change (R79).
+        SelectorId::StatusOrLaneConflict
+        | SelectorId::StatusChangeUnapproved
+        | SelectorId::StatusChangeHold => &[Dim::Conflict],
         SelectorId::RequiredChecksListed => &[Dim::Checks],
         SelectorId::ReviewRequested => &[Dim::Step],
         SelectorId::HandoverCarried => &[Dim::Handover],

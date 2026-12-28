@@ -46,7 +46,7 @@ use super::super::decide::{BUILT, Decision, Input, Request, decide, is_built};
 use super::super::model::State;
 use super::super::selection::{Outcome, evaluate};
 use super::super::transitions::{InputClass, InputKind, Record, Source, TransitionId};
-use super::super::view::{IssueView, project_input, view_of};
+use super::super::view::{InputView, IssueView, project_input, view_of};
 use super::environment::{Action, World, actions};
 use super::step::{Defect, step};
 
@@ -68,6 +68,12 @@ struct Report {
     ignored: usize,
     /// The differences, each with the sequence of inputs that reaches it.
     failures: Vec<String>,
+    /// The observations left out because the class of the question `lane_overlap` is waived
+    /// ([`LeftOut::Waived`]).
+    waived: usize,
+    /// The observations left out because their overlap is already asked
+    /// ([`LeftOut::AlreadyAsked`]).
+    already_asked: usize,
 }
 
 /// A seed: a ledger, and the session from which its commands are sent.
@@ -440,11 +446,11 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
 }
 
 /// The `branch_changes_observed` that means the action `view` of the explorer in `ledger`, at the
-/// commit `head`, with the `external_id` `id` (I43, I48, I50): one part, the path `src/lib.rs` of
-/// the area of the task and no status change. None for an action whose facts the selectors of I53
-/// read (R79, R85), which a later part of T7a realises with its row, and for an action whose tier
-/// the policy of the ledger does not give to that path: the tier of the action is a fact of the
-/// policy, read here by the projection of the realised input.
+/// commit `head`, with the `external_id` `id` (I43, I48, I50, I53): one part, the path
+/// `src/lib.rs` of the area of the task and no status change; for an action that R79 holds, an
+/// unapproved status change, and for one that R85 holds, a path of another lane. None for an
+/// action whose tier the policy of the ledger does not give to that path: the tier of the action
+/// is a fact of the policy, read here by the projection of the realised input.
 fn realise_changes(
     ledger: &Ledger,
     view: &super::super::view::InputView,
@@ -452,10 +458,20 @@ fn realise_changes(
     head: &wayloop_schemas::hash::CommitSha,
 ) -> Option<Input> {
     use super::super::decide::tests::branch_changes::changes_part;
-    if view.status_change_unapproved || view.lane_overlap {
-        return None;
-    }
-    let input = changes_part(id, head, (1, 1), &["src/lib.rs"], &serde_json::json!([]));
+    // R79: `SPEC-0003` of the plan superseded on the branch, a person transition that no
+    // approval of the ledger allows. R85: a path of the lane `docs`, which the check of the
+    // action gives an occupant ([`beside_an_occupied_lane`]).
+    let status_changes = if view.status_change_unapproved {
+        serde_json::json!([{"artifact": "SPEC-0003", "from": "approved", "to": "superseded"}])
+    } else {
+        serde_json::json!([])
+    };
+    let path = if view.lane_overlap {
+        "docs/x.md"
+    } else {
+        "src/lib.rs"
+    };
+    let input = changes_part(id, head, (1, 1), &[path], &status_changes);
     let issue = ledger.state.issues.get(&number(ISSUE))?;
     let realised = project_input(&ledger.state, &input, issue);
     (realised.tier_small == view.tier_small).then_some(input)
@@ -1107,6 +1123,15 @@ fn conform(decider: Decider, depth: usize) -> Report {
     report
 }
 
+/// `ledger` with an active sprint whose other lane, `docs`, an issue occupies
+/// ([`beside_the_lane_docs`](super::super::decide::tests::conflicts::beside_the_lane_docs)), so
+/// that a changed path under `docs/` overlaps it (R85).
+fn beside_an_occupied_lane(ledger: &Ledger) -> Ledger {
+    let mut beside = ledger.clone();
+    super::super::decide::tests::conflicts::beside_the_lane_docs(&mut beside, true);
+    beside
+}
+
 /// The row of `found` and the input kind it takes the input as: a rejected result is taken by
 /// I28 or I29 as a refused result, as the search takes it; none for an outcome of no row.
 fn taken_as(found: &Outcome, input: &Input, on: InputKind) -> Option<(TransitionId, InputKind)> {
@@ -1127,6 +1152,112 @@ fn taken_as(found: &Outcome, input: &Input, on: InputKind) -> Option<(Transition
 
 /// The two checks of one action in `ledger`; the ledger reached when a built row applied.
 fn check(
+    decider: Decider,
+    ledger: &Ledger,
+    input: &Input,
+    action: &Action,
+    report: &mut Report,
+    path: &[String],
+) -> Option<Ledger> {
+    // R85: an action whose paths overlap another lane is decided beside a lane that another
+    // issue occupies.
+    let prepared;
+    let ledger = if matches!(action, Action::Input(_, v) if v.lane_overlap) {
+        prepared = beside_an_occupied_lane(ledger);
+        &prepared
+    } else {
+        ledger
+    };
+    let Action::Input(_, explored) = action else {
+        return None;
+    };
+    {
+        match left_out(ledger, input, explored) {
+            LeftOut::Waived => {
+                report.waived += 1;
+                return None;
+            }
+            LeftOut::AlreadyAsked => {
+                report.already_asked += 1;
+                return None;
+            }
+            LeftOut::Compared => {}
+        }
+    }
+    check_in(decider, ledger, input, action, report, path)
+}
+
+/// Whether the conformance compares an observation, or why it leaves it out.
+enum LeftOut {
+    /// Compared.
+    Compared,
+    /// The class of the question `lane_overlap` is waived for the issue (G7, R62): `decide`
+    /// refuses the observation until T7b builds the resolutions ((z) of T7a).
+    Waived,
+    /// The action of the explorer overlaps another lane, and the issue already holds a pending
+    /// question for that lane and those paths, which the engine does not ask again ((bb) of
+    /// T7a): the realised observation is not the action, whose model holds no lane and no path.
+    AlreadyAsked,
+}
+
+/// Whether the conformance leaves the observation `input`, realised for the action `explored`,
+/// out in `ledger`, and why; an observation it cannot judge is compared, never skipped. The predicates are written here, on the facts of the state and of
+/// the action, and not read from `decide`: an observation that `decide` refuses for any other
+/// reason is compared, and fails.
+fn left_out(ledger: &Ledger, input: &Input, explored: &InputView) -> LeftOut {
+    use super::super::model::GateStanding;
+    use super::super::profiles::GateClass;
+    use wayloop_schemas::state::QuestionCategory;
+    let n = number(ISSUE);
+    let (true, Some(issue), Some(EventPayload::BranchChangesObserved(observed))) = (
+        explored.lane_overlap,
+        ledger.state.issues.get(&n),
+        &input.payload,
+    ) else {
+        return LeftOut::Compared;
+    };
+    // (bb): a pending question of the issue names a lane of the sprint and exactly the paths of
+    // the observation under the path patterns of that lane.
+    let lanes = ledger.state.plan.sprint.iter().flat_map(|s| &s.lanes);
+    let under = |name: &ToolName| -> Vec<&wayloop_schemas::value::ProjectPath> {
+        let patterns: Vec<&str> = lanes
+            .clone()
+            .filter(|lane| lane.name == *name)
+            .flat_map(|lane| {
+                lane.paths
+                    .iter()
+                    .map(wayloop_schemas::value::PathPattern::as_str)
+            })
+            .collect();
+        observed
+            .paths
+            .items()
+            .iter()
+            .filter(|path| patterns.iter().any(|p| path.as_str().starts_with(p)))
+            .collect()
+    };
+    let already_asked = issue
+        .holds
+        .keys()
+        .filter_map(|(_, gate)| gate.as_ref())
+        .filter_map(|gate| ledger.state.gates.get(gate))
+        .filter(|gate| gate.standing == GateStanding::Pending)
+        .filter_map(|gate| gate.overlap.as_ref())
+        .any(|overlap| overlap.paths.iter().collect::<Vec<_>>() == under(&overlap.lane));
+    if already_asked {
+        return LeftOut::AlreadyAsked;
+    }
+    let view = view_of(&ledger.state, n, issue);
+    let class = GateClass::Question(QuestionCategory::LaneOverlap);
+    if view.person_gates.contains(&class) {
+        LeftOut::Compared
+    } else {
+        LeftOut::Waived
+    }
+}
+
+/// [`check`] of `input` in the ledger it is decided in.
+fn check_in(
     decider: Decider,
     ledger: &Ledger,
     input: &Input,
@@ -1421,15 +1552,23 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // a pull request, whose changed paths and whose push of another head return it to `verify`
     // (I43): 80 states, 1,831 inputs, 148 refusals and 61 ignored observations more; the seed
     // at `review` of the tier `small` that waits for the changed paths at `verified_head`
-    // (I48): 37 states, 770 inputs, 58 refusals and 27 ignored observations more.
+    // (I48): 37 states, 770 inputs, 58 refusals and 27 ignored observations more; on
+    // 2026-12-27, the conflicts of the changed paths (I53; T7a, pull request 3d of #515), an
+    // unapproved status change and an overlap of another occupied lane, and the held states
+    // they reach: 1,014 states, 30,935 inputs, 2,020 refusals and 887 ignored observations
+    // more; on 2026-12-28, with the answers to (v) to (bb) of T7a: 478 observations whose
+    // overlap is already asked are left out and counted, and none is left out for a waiver,
+    // which no seed holds.
     assert_eq!(
         (
             report.states,
             report.checked,
             report.refusals,
-            report.ignored
+            report.ignored,
+            report.waived,
+            report.already_asked
         ),
-        (1_363, 34_522, 1_996, 1_051)
+        (2_377, 64_979, 4_016, 1_938, 0, 478)
     );
 }
 
@@ -1705,6 +1844,22 @@ fn drops_the_skip(state: &State, input: &Input, at: &Timestamp) -> Decision<Even
     decision
 }
 
+/// `decide` with a planted defect: no `reconciliation_required` is recorded, so that a hold
+/// `reconciliation_required` keeps no code.
+fn drops_the_reconciliation(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    use wayloop_schemas::event::Payload;
+    use wayloop_schemas::event::machine::ReconciliationRequired;
+    let mut decision = decide(state, input, at);
+    decision
+        .events
+        .retain(|e| e.kind != ReconciliationRequired::KIND);
+    decision
+}
+
 /// `decide` with a planted defect: no `input_ignored` is recorded.
 fn drops_input_ignored(
     state: &State,
@@ -1756,6 +1911,7 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     let dropped = failing(drops_the_observed_event);
     for row in [
         "I20", "I21", "I22", "I23", "I39", "I41", "I42", "I43", "I47", "I48", "I49", "I50", "I51",
+        "I53",
     ] {
         assert!(dropped.contains(row), "{row}: {dropped:?}");
     }
@@ -1765,6 +1921,12 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     for row in ["I23", "I42", "I47", "I49", "I51"] {
         assert!(green.contains(row), "{row}: {green:?}");
     }
+    // I53 names each unapproved status change with `reconciliation_required`, whose code the
+    // hold keeps (R79), and asks the question `lane_overlap` with `gate_opened` (R85).
+    let unnamed = failing(drops_the_reconciliation);
+    assert!(unnamed.contains("I53"), "{unnamed:?}");
+    let unasked = failing(drops_the_merge_gate_event);
+    assert!(unasked.contains("I53"), "{unasked:?}");
     // I48 records the skip of `review` as `step_completed`, which moves the issue to
     // `pull_request`.
     let unskipped = failing(drops_the_skip);
@@ -2530,6 +2692,8 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
             found.report.checked,
             found.report.refusals,
             found.report.ignored,
+            found.report.waived,
+            found.report.already_asked,
             found.claims_by_r73,
             format!("{:?}", found.unrealisable),
         ),
@@ -2575,15 +2739,25 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // conformance tests together on a shared machine, on 2026-12-27; with the world of a
         // later pass at `review` that waits for the changed paths at `verified_head`, whose
         // paths skip `review` under the tier `small` (I48; 2,000 worlds, 21,304 inputs, 2,512
-        // refusals and 128 ignored observations more): 140 seconds, on 2026-12-27.
+        // refusals and 128 ignored observations more): 140 seconds, on 2026-12-27; with the
+        // conflicts of the changed paths (I53; T7a, pull request 3d of #515), an unapproved
+        // status change and an overlap of another occupied lane, the waiver of `lane_overlap`
+        // and the observations not decided yet left out (60,024 inputs more): 154 seconds, on
+        // 2026-12-27; with the answers to (v) to (bb) of T7a (#515, decided by the maintainer
+        // on 2026-12-28): an issue already held with `reconciliation_required` enters no second
+        // hold, so the search of the explorer reaches 2,400 worlds fewer, and the status change
+        // of such an issue is compared (648 inputs more, 3,600 refusals fewer); no observation
+        // is left out for a waiver or for an overlap already asked: 131 seconds, on 2026-12-28.
         (
             32,
-            182_324,
-            182_324,
-            2_079_528,
-            246_886,
+            179_924,
+            179_924,
+            2_140_200,
+            243_286,
             8_704,
-            87_018,
+            0,
+            0,
+            85_818,
             "{}".to_owned()
         ),
     );

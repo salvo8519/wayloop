@@ -5,8 +5,8 @@
 //! `review_left` (R31), the dispatch that I43 closes kept in `cancelled_dispatches` (R75), and
 //! the observations that are not decided yet, each refused as a failure of the engine and never
 //! decided by a guess: an observation in parts ((l) of T6b; (u) of T7a, answered: the member is
-//! built in T7b, #515, decided by the maintainer on 2026-12-27), and one whose
-//! status changes or whose lanes the selectors of I53 read (R79, R85).
+//! built in T7b, #515, decided by the maintainer on 2026-12-27). The conflicts of the paths (I53,
+//! R79, R85) are in `conflicts.rs`.
 
 use std::collections::BTreeMap;
 
@@ -18,7 +18,6 @@ use wayloop_schemas::state::{HoldReason, IssueState, ReconciliationCode, RiskTie
 use wayloop_schemas::value::ProjectPath;
 
 use super::super::super::model::{ChangedPaths, Hold};
-use super::super::super::rules::Cycle;
 use super::super::super::transitions::TransitionId;
 use super::super::super::view::project_input;
 use super::super::Input;
@@ -114,7 +113,7 @@ fn refused_alone(ledger: &Ledger, input: &Input) -> (String, String) {
 
 /// Asserts that `input` is refused as a failure of the engine whose message holds `cause`, and
 /// records nothing.
-fn assert_not_decided_yet(ledger: &Ledger, input: &Input, cause: &str) {
+pub(super) fn assert_not_decided_yet(ledger: &Ledger, input: &Input, cause: &str) {
     let (code, message) = refused_alone(ledger, input);
     assert_eq!(code, "internal_error");
     assert!(message.contains(cause), "{message}");
@@ -295,51 +294,6 @@ fn l_an_observation_in_parts_is_not_decided_before_the_state_keeps_its_parts() {
         );
         assert_not_decided_yet(&ledger, &input, "an observation in parts is not decided");
     }
-}
-
-#[test]
-fn r79_an_observation_with_status_changes_is_not_decided_before_i53() {
-    // R79: whether a status change is a person transition that no approval of the ledger allows
-    // is read by the selector of I53 (pull request 3d of #515). Until then an observation that
-    // carries a status change is refused as a failure of the engine: I50 would remove the hold
-    // of an unapproved status change on a head that may hold one.
-    let ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
-    let changes = json!([{"artifact": "SPEC-0003", "from": "draft", "to": "approved"}]);
-    let input = changes_part(
-        "branch:feat:a:1",
-        &sha('a'),
-        (1, 1),
-        &["src/lib.rs"],
-        &changes,
-    );
-    assert_not_decided_yet(&ledger, &input, "judged by the selector of I53 (R79)");
-}
-
-#[test]
-fn r85_an_observation_beside_another_occupied_lane_is_not_decided_before_i53() {
-    // R85: whether a changed path overlaps a path of another lane that an issue occupies is
-    // read by the selector of I53 (pull request 3d of #515). Until then an observation of an
-    // issue beside another occupied lane is refused as a failure of the engine; with no other
-    // lane occupied, no overlap is possible and the observation is decided.
-    let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
-    ledger.state.plan.sprint = Some(
-        serde_json::from_value(json!({"id": "S01", "lanes": [
-            {"name": "core", "paths": ["src/"], "issues": [ISSUE]},
-            {"name": "docs", "paths": ["docs/"], "issues": [13]}]}))
-        .unwrap(),
-    );
-    let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
-    let free = super::super::decide(&ledger.state, &input, &super::at());
-    assert!(free.refusal.is_none(), "{:?}", free.refusal);
-    // The issue 13 is checked out: it occupies the lane `docs`.
-    let holder = ledger.state.issues[&number(ISSUE)]
-        .stage
-        .checkout()
-        .cloned();
-    let other = ledger.state.issues.get_mut(&number(13)).unwrap();
-    other.enter(IssueState::Step(IssueStep::Build));
-    other.stage.set_checkout(holder);
-    assert_not_decided_yet(&ledger, &input, "judged by the selector of I53 (R85)");
 }
 
 /// The ledger of [`at_review`] with the pull request of the tests recorded at the head `a`, the
@@ -690,24 +644,21 @@ fn ac67_the_paths_of_a_substantial_tier_at_the_verified_head_keep_review_to_run(
 #[test]
 fn i0_a_recorded_observation_not_decided_yet_records_nothing() {
     // I0, R33: an observation whose `external_id` is recorded decides nothing and reads no
-    // payload, so it is never refused as not decided yet: a redelivery that arrives once
-    // another lane is occupied (R85) records nothing, as any redelivery.
+    // payload, so it is never refused as not decided yet: a part of an observation in parts
+    // ((u) of T7a) whose `external_id` the ledger already holds records nothing, as any
+    // redelivery, while the same part with another identity is refused.
     let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
-    let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
-    accepted(&mut ledger, &input);
-    ledger.state.plan.sprint = Some(
-        serde_json::from_value(json!({"id": "S01", "lanes": [
-            {"name": "core", "paths": ["src/"], "issues": [ISSUE]},
-            {"name": "docs", "paths": ["docs/"], "issues": [13]}]}))
-        .unwrap(),
+    accepted(
+        &mut ledger,
+        &changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]),
     );
-    let holder = ledger.state.issues[&number(ISSUE)]
-        .stage
-        .checkout()
-        .cloned();
-    let other = ledger.state.issues.get_mut(&number(13)).unwrap();
-    other.enter(IssueState::Step(IssueStep::Build));
-    other.stage.set_checkout(holder);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I0]);
-    assert_eq!(accepted(&mut ledger, &input), Vec::new());
+    let part = |id: &str| changes_part(id, &sha('a'), (1, 2), &["src/lib.rs"], &json!([]));
+    assert_not_decided_yet(
+        &ledger,
+        &part("branch:feat:a:other"),
+        "an observation in parts is not decided",
+    );
+    let redelivered = part("branch:feat:a:1");
+    assert_eq!(selected(&ledger, &redelivered), [TransitionId::I0]);
+    assert_eq!(accepted(&mut ledger, &redelivered), Vec::new());
 }

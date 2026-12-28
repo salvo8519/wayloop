@@ -57,7 +57,7 @@ use super::super::rules::{Cycle, Gap};
 use super::super::selection::{Outcome, Selected, outcome, select};
 use super::super::selectors::{Select, SelectorId};
 use super::super::transitions::{
-    Asked, Before, Effect, GatePhase, InputKind, Record, Source, Target, Transition, TransitionId,
+    Asked, Effect, GatePhase, InputKind, Record, Source, Target, Transition, TransitionId,
     effects_flat, records_flat, row, unblocks,
 };
 use super::super::view::{
@@ -416,10 +416,7 @@ fn observed(name: InputName) -> Option<EventKind> {
 /// The rows of which I53 applies the one that the observation selects without its conflict: the
 /// rows it is evaluated before, read from the table.
 fn selected_by_i53() -> &'static [TransitionId] {
-    match row(TransitionId::I53).map(|r| r.before) {
-        Some(Before::Rows(rows)) => rows,
-        Some(Before::None | Before::All) | None => &[],
-    }
+    row(TransitionId::I53).map_or(&[], Transition::evaluated_before)
 }
 
 /// Whether `r` applies the checklist part of its result: its column Recorded records the
@@ -1208,9 +1205,11 @@ impl Run {
             .into_iter()
             .filter(|s| selected_by_i53().contains(&s.row.id))
             .collect();
+        // The row is selected on the view without the conflicts and applied on the input as it
+        // is: its clause on the status hold reads whether the head still carries a change (R79).
         match self.one(r.id, chosen, |s| s.row.id) {
             Some(one) => {
-                self.take(one, on, &plain, Some(r.id));
+                self.take(one, on, ctx.input, Some(r.id));
             }
             None => self
                 .problems
