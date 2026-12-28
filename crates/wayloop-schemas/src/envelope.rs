@@ -146,9 +146,12 @@ pub struct DefaultApplied {
     /// for a default of a document, from the root of the input otherwise. With the reason
     /// `current_command_version`, the pointer `""` designates the context of the command, its
     /// version, which has no place in the input. With the reason `engine_default`, a pointer
-    /// `/policy/<member>`, or one of another section of the configuration, names the key of
-    /// the effective configuration that `wayloop validate` or `wayloop init` read, whichever
-    /// layer gave the section, not a member of the input.
+    /// into a section of the configuration names the key of the effective configuration that
+    /// the command read, whichever layer gave the section, not a member of the input: `/policy`
+    /// for `wayloop validate` and `wayloop init`, and `/limits`, `/budgets` and `/ledger_budgets`
+    /// for `wayloop init` (SPEC-0002 R53). One case is open: the default `feat` of a first claim at
+    /// `/branch_type`, which points into no input, since the input of a claim holds no task
+    /// (#539).
     pointer: Pointer,
     /// The value applied.
     #[serde(deserialize_with = "not_null")]

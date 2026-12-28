@@ -1,6 +1,6 @@
 ---
 source: reference/errors.md
-source_hash: 872dbe2cce77
+source_hash: b2b79f7c9e85
 ---
 # Codici di errore del ledger, della macchina a stati, del canale e della configurazione
 
@@ -179,6 +179,13 @@ minimo assoluto è controllato su ogni livello che fornisce un valore, anche se 
 superiore lo sostituisce, così che un file revisionato dia lo stesso risultato su ogni macchina;
 il minimo di un budget del ledger che dipende da un altro budget è controllato sul valore in
 vigore.
+
+Un comando che rifiuta più tardi un valore in vigore punta allo stesso posto: `wayloop validate`
+rifiuta una lista della policy del progetto con `policy_entry_duplicate` o `policy_types_empty`
+in `/project/document/policy/...`, con `source`, oppure alla variabile o al flag che dà la
+lista, senza `pointers` (SPEC-0001 R21). `wayloop init` scrive gli errori della configurazione
+che registra dalla radice di un documento della configurazione, come `/policy/types`: la
+chiave, non un membro del suo input.
 
 | Codice | Motivo | Gravità | Puntatore | Significato |
 | --- | --- | --- | --- | --- |

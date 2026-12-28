@@ -145,12 +145,12 @@ pub struct ChannelSection {
 /// writes it, checked by `wayloop init` (SPEC-0002 R52, R53). These lists are sets: `areas` with
 /// the `paths` of each area, `skips` with the `steps` of each skip, `waived_gates` and
 /// `kept_gates` with the `tiers` and `categories` of each entry, `security_sensitive_paths`,
-/// `required_checks`, `verify_checks`, `scopes` and `types`; each is given in any order and
-/// recorded sorted, and an entry given twice is refused with `policy_entry_duplicate` (#537,
-/// decided by the maintainer on 2026-12-27). `path_tiers` is recorded as given. `scopes` is the
-/// one member that `policy_set` does not record: `wayloop validate` reads it from the
-/// configuration, with `types` and the names of `areas` (SPEC-0001 R21; #540, decided by the
-/// maintainer on 2026-12-27).
+/// `required_checks`, `verify_checks`, `scopes` and `types`; each is given in any order, and an
+/// entry given twice is refused with `policy_entry_duplicate` (#537, decided by the maintainer
+/// on 2026-12-27). Each but `scopes` is recorded sorted; `path_tiers` is recorded as given.
+/// `scopes` is the one member that `policy_set` does not record: `wayloop validate` reads it
+/// from the configuration, with `types` and the names of `areas` (SPEC-0001 R21; #540, decided
+/// by the maintainer on 2026-12-27).
 // A deliberate copy of the members of `PolicyRulesChange`, with two stated exceptions. It has no
 // `project_name`: that member is only recorded by the first `policy_set`, never a key of a file
 // (SPEC-0004 Q28). It has `scopes`, which no decision of the loop reads and `policy_set` does
@@ -161,8 +161,8 @@ pub struct ChannelSection {
 pub struct PolicySection {
     /// The areas of the project, with their paths and tiers, at most 256 (SPEC-0001, Project
     /// policy), so that an error that lists the areas never grows with the file. Their names are
-    /// the areas of epics and tasks that `wayloop validate` accepts; a project that gives none
-    /// accepts no area (SPEC-0001 R21; #540).
+    /// the areas of epics and tasks that `wayloop validate` accepts; a project whose policy gives
+    /// none accepts no area (SPEC-0001 R21; #540).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = Policy::AREAS_MAX))]
     pub areas: Option<Vec<PolicyArea>>,
@@ -629,14 +629,25 @@ mod tests {
     }
 
     #[test]
-    fn the_types_of_the_policy_section_state_their_bound_from_the_constant() {
-        // #529: the bound written in the description is the constant of the policy.
+    fn the_lists_of_the_policy_section_state_their_bound_from_the_constant() {
+        // #529, #540: the bound written in the description of `types`, `scopes` and `areas` is
+        // the constant of the policy, the one source of the bound and of the schema (contract
+        // audit of #551, S2).
+        use crate::validate::Policy;
         let section = schema_for::<super::PolicySection>(Direction::Input).unwrap();
-        let types = &section["properties"]["types"];
-        let max = crate::validate::Policy::TYPES_MAX;
-        assert_eq!(types["maxItems"], serde_json::json!(max));
-        let text = types["description"].as_str().unwrap();
-        assert!(text.contains(&format!("at most {max}")), "{text}");
+        for (member, max) in [
+            ("types", Policy::TYPES_MAX),
+            ("scopes", Policy::SCOPES_MAX),
+            ("areas", Policy::AREAS_MAX),
+        ] {
+            let list = &section["properties"][member];
+            assert_eq!(list["maxItems"], serde_json::json!(max), "{member}");
+            let text = list["description"].as_str().unwrap();
+            assert!(text.contains(&format!("at most {max}")), "{member}: {text}");
+        }
+        let text = section["properties"]["types"]["description"]
+            .as_str()
+            .unwrap();
         assert!(text.contains("sorted"), "{text}");
     }
 

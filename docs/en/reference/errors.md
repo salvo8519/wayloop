@@ -173,6 +173,13 @@ is checked on every layer that gives a value, even one a higher layer replaces, 
 reviewed file gives the same result on every machine; the minimum of a budget of the ledger that
 depends on another budget is checked on the value in force.
 
+A command that refuses a value in force later points to the same place: `wayloop validate`
+refuses a list of the project policy with `policy_entry_duplicate` or `policy_types_empty` at
+`/project/document/policy/...`, with `source`, or at the variable or the flag that gives the
+list, without `pointers` (SPEC-0001 R21). `wayloop init` writes the errors of the configuration
+it records from the root of a document of the configuration, such as `/policy/types`: the key,
+not a member of its input.
+
 | Code | Reason | Severity | Pointer | Meaning |
 | --- | --- | --- | --- | --- |
 | `config_schema` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range` | error | The refused value | A layer breaks its schema: a file that did not parse (`syntax`, at the entry, with its line and what the parser found, quoted) or is beyond a bound of size (`length`, without a line); a key `<name>_env` whose variable starts with `WAYLOOP_` (`syntax`); an environment or flags layer beyond 8 MiB counted bytes (`length`, at `/environment` or `/flags`); an unknown section, key or flag key (`unknown_field`, the closest name in `fix`); a value of another type, a TOML date or time and a value without a JSON form included, or a text that does not read as the type of its key (`type`); an output budget below 256 size tokens (`range`); a key given twice in the flags (`duplicate`, at the key of the second) |
