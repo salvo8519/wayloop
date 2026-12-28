@@ -431,6 +431,12 @@ fn located_error(error: Error, location: Option<Source>, under: &Pointer) -> Err
 }
 
 /// The line of the value at `pointer` of the document, or of the closest value above it.
+/// The place in the project of the value at `pointer` of the project file, whose lines are
+/// `lines`: the file, with the line of the value or of the closest value above it.
+pub(super) fn project_location(lines: Option<&Lines>, pointer: &Pointer) -> Option<Source> {
+    File::Project.location(line_of(lines, pointer))
+}
+
 fn line_of(lines: Option<&Lines>, pointer: &Pointer) -> Option<Line> {
     wayloop_schemas::validate::line_of(&lines?.0, pointer.as_str(), MAX_NESTING)
 }

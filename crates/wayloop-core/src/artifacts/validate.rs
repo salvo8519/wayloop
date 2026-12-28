@@ -20,7 +20,6 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 use wayloop_schemas::artifact::ArtifactKind;
-use wayloop_schemas::commands::ConfigShowData;
 use wayloop_schemas::config::PolicySection;
 use wayloop_schemas::contract::VALIDATE;
 use wayloop_schemas::contract::rules::{ID, KIND, STATUS};
@@ -43,6 +42,7 @@ use super::titles::{self, Titled};
 use super::{checks, codes, markdown};
 use super::{links, parts, policy_names, statuses};
 use crate::command;
+use crate::config::{Effective, Places};
 use crate::naming::Names;
 use crate::naming::commit::HeaderNames;
 use crate::schema::Scope;
@@ -778,22 +778,24 @@ pub(crate) type Ran = (Outcome<ValidateData>, Diagnostics, Vec<DefaultApplied>);
 /// The outcome of `version` of `validate` on the canonical `input`, with its diagnostics and its
 /// defaults: the input is checked against the input schema of that version and the rules of the
 /// input, the policy of the project is read from `configuration`, the effective configuration
-/// of the layers, none for a caller without layers (SPEC-0001 R21; SPEC-0004 R36; #540), then
-/// the set is validated. The defaults are those of the policy, then those of the documents,
-/// `kind` and `schema_version` of a living specification sent as Markdown; none when the input
-/// or the policy of the project is refused, or the engine fails before the set is validated.
-pub(crate) fn run(
-    input: &Value,
-    version: NonZeroU32,
-    configuration: Option<&ConfigShowData>,
-) -> Ran {
+/// of the layers with the places of its values, none for a caller without layers (SPEC-0001
+/// R21; SPEC-0004 R36; #540), then the set is validated. The defaults are those of the policy,
+/// then those of the documents, `kind` and `schema_version` of a living specification sent as
+/// Markdown; none when the input or the policy of the project is refused, or the engine fails
+/// before the set is validated.
+pub(crate) fn run(input: &Value, version: NonZeroU32, configuration: Option<&Effective>) -> Ran {
     // The project has a policy when a layer gives a key of the section `policy`: the
     // configuration given holds the section only then, since a default is not given (Q9).
-    let given = configuration.map(crate::config::given).transpose();
+    let given = configuration
+        .map(|effective| crate::config::given(&effective.data))
+        .transpose();
     match (kinds::built(), given) {
         (Ok(kinds), Ok(given)) => {
             let section = given.and_then(|configuration| configuration.policy);
-            run_with(input, version, &kinds, section.as_ref())
+            let project = section
+                .as_ref()
+                .zip(configuration.map(|effective| &effective.places));
+            run_with(input, version, &kinds, project)
         }
         (Err(failure), _) | (_, Err(failure)) => alone(failed(*failure)),
     }
@@ -821,14 +823,16 @@ fn not_an_outcome() -> Outcome<ValidateData> {
 }
 
 /// [`run`] with the types `kinds` and `project`, the section `policy` of the configuration of
-/// a project that has a policy. The rules of the input run first, the conflict of two policies
-/// among them (SPEC-0004 R40, class 6); then the lists of the policy of the project are read,
-/// and their errors refuse the command before any document is checked (class 10).
+/// a project that has a policy, with the places of its values in the layers. The rules of the
+/// input run first, the conflict of two policies among them (SPEC-0004 R40, class 6); then the
+/// lists of the policy of the project are read, and their errors refuse the command before any
+/// document is checked (class 10), each at the place of its list in the layers, as the errors
+/// of the layers on the same list (#540, decided by the maintainer on 2026-12-28).
 pub(crate) fn run_with(
     input: &Value,
     version: NonZeroU32,
     kinds: &[Kind],
-    project: Option<&PolicySection>,
+    project: Option<(&PolicySection, &Places)>,
 ) -> Ran {
     match command::refused_input(&VALIDATE, version, input) {
         Err(failure) => return alone(failed(*failure)),
@@ -844,7 +848,11 @@ pub(crate) fn run_with(
         Ok(input) => input,
         Err(failure) => return alone(failed(*failure)),
     };
-    input.project = match project.map(crate::policy::of_project).transpose() {
+    let read = project.map(|(section, places)| {
+        crate::policy::of_project(section)
+            .map_err(|errors| errors.into_iter().map(|e| places.placed(e)))
+    });
+    input.project = match read.transpose() {
         Ok(project) => project,
         Err(errors) => {
             return alone(ErrorReport::from_errors(errors).map_or_else(not_an_outcome, refused));

@@ -1,5 +1,5 @@
 {
-  "description": "A project policy with a repeated path of an area, a repeated area, a repeated scope and a repeated type gives one report of four errors policy_entry_duplicate in the order of SPEC-0002 R52: the paths of each area, the areas, the scopes, the types (#540, decided by the maintainer on 2026-12-28, B1).",
+  "description": "A project policy with a repeated path of an area, a repeated area, a repeated scope and a repeated type gives one report of four errors policy_entry_duplicate in the order of SPEC-0002 R52: the paths of each area, the areas, the scopes, the types (#540, decided by the maintainer on 2026-12-28, B1); each error points where the entry is in the file, under /project/document, with the file in source (#540, decided by the maintainer on 2026-12-28).",
   "covers": [
     "SPEC-0001 R21",
     "SPEC-0001 AC44",
@@ -49,29 +49,31 @@
       "/meta/command_version": 1,
       "/meta/defaults_applied/0/reason": "current_command_version",
       "/error/errors/0/code": "policy_entry_duplicate",
-      "/error/errors/0/pointer": "/policy/areas/0/paths/1",
+      "/error/errors/0/pointer": "/project/document/policy/areas/0/paths/1",
       "/error/errors/0/pointers": [
-        "/policy/areas/0/paths/0"
+        "/project/document/policy/areas/0/paths/0"
       ],
       "/error/errors/1/code": "policy_entry_duplicate",
-      "/error/errors/1/pointer": "/policy/areas/1",
+      "/error/errors/1/pointer": "/project/document/policy/areas/1",
       "/error/errors/1/pointers": [
-        "/policy/areas/0"
+        "/project/document/policy/areas/0"
       ],
       "/error/errors/2/code": "policy_entry_duplicate",
-      "/error/errors/2/pointer": "/policy/scopes/1",
+      "/error/errors/2/pointer": "/project/document/policy/scopes/1",
       "/error/errors/2/pointers": [
-        "/policy/scopes/0"
+        "/project/document/policy/scopes/0"
       ],
       "/error/errors/3/code": "policy_entry_duplicate",
-      "/error/errors/3/pointer": "/policy/types/1",
+      "/error/errors/3/pointer": "/project/document/policy/types/1",
       "/error/errors/3/pointers": [
-        "/policy/types/0"
+        "/project/document/policy/types/0"
       ],
-      "/meta/input_hash": "f332a4181af7c4a82f09927e71369910957b21632a21eb990216dbd59c728dd3"
+      "/meta/input_hash": "f332a4181af7c4a82f09927e71369910957b21632a21eb990216dbd59c728dd3",
+      "/error/source/file": "wayloop.toml"
     },
     "absent": [
-      "/data"
+      "/data",
+      "/error/document"
     ],
     "lengths": {
       "/error/errors": 4

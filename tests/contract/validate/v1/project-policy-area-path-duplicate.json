@@ -1,5 +1,5 @@
 {
-  "description": "An area of the project policy that gives one path twice is refused with policy_entry_duplicate, the reason duplicate at the later path with the first in pointers, as wayloop init refuses it, and no document is checked (#540, counter-review of 2026-12-27, item S1).",
+  "description": "An area of the project policy that gives one path twice is refused with policy_entry_duplicate, the reason duplicate at the later path with the first in pointers, as wayloop init refuses it, and no document is checked (#540, counter-review of 2026-12-27, item S1); each error points where the entry is in the file, under /project/document, with the file in source (#540, decided by the maintainer on 2026-12-28).",
   "covers": [
     "SPEC-0001 R21",
     "SPEC-0001 AC44",
@@ -45,11 +45,12 @@
       "/meta/defaults_applied/0/reason": "current_command_version",
       "/error/code": "policy_entry_duplicate",
       "/error/reason": "duplicate",
-      "/error/pointer": "/policy/areas/0/paths/1",
+      "/error/pointer": "/project/document/policy/areas/0/paths/1",
       "/error/pointers": [
-        "/policy/areas/0/paths/0"
+        "/project/document/policy/areas/0/paths/0"
       ],
-      "/meta/input_hash": "07599bc2840b4bfb6a21b3aae13247b2df16cab869e6f23e495665ed16a90ee7"
+      "/meta/input_hash": "07599bc2840b4bfb6a21b3aae13247b2df16cab869e6f23e495665ed16a90ee7",
+      "/error/source/file": "wayloop.toml"
     },
     "absent": [
       "/data",

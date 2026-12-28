@@ -1,5 +1,5 @@
 {
-  "description": "A project policy whose types hold no type is refused with policy_types_empty, the reason missing at /policy/types, and no document is checked (#540, decided by the maintainer on 2026-12-27).",
+  "description": "A project policy whose types hold no type is refused with policy_types_empty, the reason missing at /project/document/policy/types, and no document is checked (#540, decided by the maintainer on 2026-12-27); each error points where the entry is in the file, under /project/document, with the file in source (#540, decided by the maintainer on 2026-12-28).",
   "covers": [
     "SPEC-0001 R21",
     "SPEC-0001 AC44",
@@ -36,11 +36,13 @@
       "/meta/defaults_applied/0/reason": "current_command_version",
       "/error/code": "policy_types_empty",
       "/error/reason": "missing",
-      "/error/pointer": "/policy/types",
-      "/meta/input_hash": "07599bc2840b4bfb6a21b3aae13247b2df16cab869e6f23e495665ed16a90ee7"
+      "/error/pointer": "/project/document/policy/types",
+      "/meta/input_hash": "07599bc2840b4bfb6a21b3aae13247b2df16cab869e6f23e495665ed16a90ee7",
+      "/error/source/file": "wayloop.toml"
     },
     "absent": [
-      "/data"
+      "/data",
+      "/error/document"
     ],
     "lengths": {
       "/error/errors": 1

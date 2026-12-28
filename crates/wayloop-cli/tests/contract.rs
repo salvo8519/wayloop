@@ -617,10 +617,22 @@ fn the_input_hash_of_every_case_agrees_with_an_independent_computation() {
 
 /// Whether the case expects its command refused for the layers of its member `config` (R36,
 /// R40 class 2): its first error points into the layers, which a command other than `config
-/// show` reads before its input, so no input was read.
+/// show` reads before its input, so no input was read, and has a code of the checks of the
+/// layers. A guard of the command that refuses a value of the configuration after the input
+/// was read, such as a list of the project policy of `validate` (class 10), points into the
+/// layers too, with a code of its own (#540, decided by the maintainer on 2026-12-28).
 fn refused_configuration(case: &Case) -> bool {
-    let pointer = case.document["expect"]["values"]["/error/pointer"].as_str();
+    let values = &case.document["expect"]["values"];
+    let pointer = values["/error/pointer"].as_str();
+    let layered = [
+        wayloop_core::config::CONFIG_SCHEMA,
+        wayloop_core::config::CONFIG_NOT_PERSONAL,
+        wayloop_core::INPUT_UNREADABLE,
+        wayloop_core::COMMAND_INPUT,
+    ];
+    let code = values["/error/code"].as_str();
     case.document.get("config").is_some()
+        && layered.iter().any(|c| code == Some(c.to_string().as_str()))
         && pointer.is_some_and(|p| {
             ["/project", "/user", "/environment", "/flags"]
                 .iter()

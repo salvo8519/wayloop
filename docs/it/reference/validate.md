@@ -1,6 +1,6 @@
 ---
 source: reference/validate.md
-source_hash: a10e4d056b87
+source_hash: bf19128cf5ea
 ---
 # wayloop validate
 
@@ -533,12 +533,12 @@ tranne `superseded`. Il case folding è quello completo di Unicode: la s tedesca
 I tipi e gli scope dei commit e le aree di epic e task sono tre liste di nomi, la policy. A
 ogni esecuzione `validate` legge una sola policy, da una sola fonte:
 
-1. La policy del progetto, quando il progetto ne ha una: le chiavi `policy.types`,
+1. Il membro `policy` dell'input, quando il progetto non ha una policy. È l'unica fonte di un
+   chiamante che non passa alcuna configurazione, come un SDK.
+2. La policy del progetto, quando il progetto ne ha una: le chiavi `policy.types`,
    `policy.scopes` e `policy.areas` della sua [configurazione](configuration.md), il file
    `wayloop.toml` con le variabili e i flag che lo sovrascrivono. `validate` legge la
    configurazione e mai il ledger, così che un commit dia un solo risultato su ogni macchina.
-2. Il membro `policy` dell'input, quando il progetto non ha una policy. È l'unica fonte di un
-   chiamante che non passa alcuna configurazione, come un SDK.
 3. La policy predefinita, intera, quando non esiste nessuna delle due: la policy del
    repository di Wayloop.
 
@@ -569,7 +569,8 @@ rifiutato con `expected` `["api", "web"]`.
 | Aree | il `name` di ogni voce di `policy.areas`, al massimo 256 voci | Il progetto non ha aree, e non si applica alcun valore predefinito | Lo stesso |
 
 Un progetto senza aree non accetta alcuna area: ogni epic e ogni task è rifiutato con
-`area_outside_policy` e un `expected` vuoto, e il messaggio nomina la chiave `policy.areas`. Le
+`area_outside_policy` e un `expected` vuoto, e il messaggio nomina la chiave `policy.areas`; contro una lista vuota
+della policy dell'input, il messaggio nomina il suo membro, come `/policy/areas`. Le
 aree della policy predefinita sono nomi del repository di Wayloop, senza percorsi né tier,
 quindi non si applicano a un progetto che ha una propria policy.
 
@@ -578,8 +579,13 @@ ordinata per code point, qualunque sia il suo ordine nel file, e quello è l'ord
 `expected`. Una voce data due volte, un tipo, uno scope, due aree con lo stesso nome o lo stesso
 percorso due volte in un'area, è rifiutata con `policy_entry_duplicate` alla voce successiva,
 con la prima in `pointers`; gli errori vengono nell'ordine percorsi di ogni area, aree, scope,
-tipi, poi `policy_types_empty`. I puntatori partono da `/policy` e indicano la chiave della
-configurazione, come in `wayloop init`. Una policy rifiutata rifiuta il comando, codice di
+tipi, poi `policy_types_empty`. Ogni errore punta dove la sua lista è data, come fa un errore
+della configurazione sulla stessa lista: nel file di progetto, come
+`/project/document/policy/scopes/1`, con il file e la sua riga in `source`, oppure alla
+variabile o al flag che dà la lista, come `/environment/WAYLOOP_POLICY_TYPES` o
+`/flags/0/value`, senza `pointers`, perché il valore di una variabile o di un flag non viene mai
+citato. Un errore della policy dell'input punta nell'input, da `/policy`, così i due non si
+confondono mai. Una policy rifiutata rifiuta il comando, codice di
 uscita 1, prima che qualsiasi documento sia controllato. `validate` non applica nessun'altra
 regola di `wayloop init`: un file di progetto senza `verify_checks`, o con due aree i cui
 percorsi si sovrappongono, viene comunque letto, così i documenti di un progetto si possono
@@ -928,7 +934,7 @@ Il rapporto di errore dell'envelope definisce anche il membro `found` e la forma
 | `branch_type_outside_policy` | `enum` | 1 | Il tipo di branch di un task, il suo `branch_type` o `feat` quando non ne indica uno, non è un tipo della policy; `expected` elenca i tipi nell'ordine della policy; vedi Tipi di branch dei task |
 | `commit_scope_outside_policy` | `enum` | 1 | Il `commit_scope` di una specifica viva non è uno scope della policy; `expected` elenca gli scope nell'ordine della policy; vedi Scope di commit delle specifiche vive |
 | `policy_entry_duplicate` | `duplicate` | 1 | Una lista della policy, del progetto o dell'input, contiene due volte la stessa voce; segnalato alla voce successiva, con la prima in `pointers`; vedi La policy del progetto |
-| `policy_types_empty` | `missing` | 1 | I tipi della policy, del progetto o dell'input, non contengono alcun tipo; in `/policy/types` |
+| `policy_types_empty` | `missing` | 1 | I tipi della policy, del progetto o dell'input, non contengono alcun tipo; nel posto di `policy.types` nella configurazione, come `/project/document/policy/types`, oppure in `/policy/types` dell'input |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | Un input di passaggio di mano viola il suo schema, per esempio impostando un membro che solo il motore imposta (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | Lo `schema_version` non è una versione del tipo o dell'input; `expected` elenca le versioni note |
 | `identifier_format` | `syntax` | 1 | L'`id` non è nella forma canonica del suo tipo; `fix` dà l'identificativo corretto quando è possibile ricavarlo |

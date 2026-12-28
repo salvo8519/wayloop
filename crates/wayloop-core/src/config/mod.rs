@@ -14,6 +14,7 @@
 pub mod environment;
 mod layers;
 mod limits;
+mod places;
 mod resolve;
 #[cfg(test)]
 mod tests;
@@ -33,6 +34,7 @@ use crate::schema::Schema;
 use crate::{Code, Error, ErrorReport, FoundCode, Pointer};
 
 pub use environment::{Collision, Key, Keys};
+pub(crate) use places::Places;
 pub use wayloop_schemas::config::{Flag, Layers};
 
 /// The output budget when neither the context nor a layer gives one, in size tokens (R27).
@@ -151,6 +153,8 @@ pub struct Resolution {
     pub data: ConfigShowData,
     /// The warnings: variables that name no key, the absent user layer.
     pub warnings: Vec<Error>,
+    /// Where the layers give each key in force, for the errors a command finds on its value.
+    pub(crate) places: Places,
 }
 
 /// A configuration refused: its errors, in the order found, and the warnings found before.
@@ -203,6 +207,7 @@ fn resolved(
         None => Ok(Resolution {
             data: resolve::data(&given, &schemas.keys),
             warnings,
+            places: Places::of(&given, &schemas.keys, layers.project.as_ref()),
         }),
     }
 }
@@ -218,6 +223,18 @@ pub(crate) struct Checked {
     pub(crate) read_only: bool,
     /// The effective configuration: every key with its value and its source.
     pub(crate) data: ConfigShowData,
+    /// Where the layers give each key in force.
+    pub(crate) places: Places,
+}
+
+/// The effective configuration that a command reads, with the places of its values in the
+/// layers, so that an error on a value points where it is given (SPEC-0004 R36; #540).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Effective {
+    /// Every key with its value and its source.
+    pub(crate) data: ConfigShowData,
+    /// Where the layers give each key in force.
+    pub(crate) places: Places,
 }
 
 /// The configuration given to a command other than `config show` as the layers argument of the
@@ -278,6 +295,7 @@ impl Checked {
             read_only: limits::read_only(&resolution.data, &schemas.keys),
             warnings: resolution.warnings,
             data: resolution.data,
+            places: resolution.places,
         }
     }
 }
