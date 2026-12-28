@@ -1986,6 +1986,21 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     );
 }
 
+/// `decide` on `input`, with the events of a reopen that `keep` refuses dropped: the one form of
+/// the planted defects of I26.
+fn reopen_keeping(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+    keep: fn(&EventPayload) -> bool,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    if input.name == InputName::PullRequestReopened {
+        decision.events.retain(|e| keep(&e.payload));
+    }
+    decision
+}
+
 /// `decide` with a planted defect: a reopen records `pull_request_reopened` and the events of the
 /// holds alone, none of the rows it chains (the row of a moved head, the move of R49, the row of
 /// the checks).
@@ -1994,32 +2009,26 @@ fn chains_nothing_after_the_reopen(
     input: &Input,
     at: &Timestamp,
 ) -> Decision<Event<EventPayload>> {
-    let mut decision = decide(state, input, at);
-    if input.name == InputName::PullRequestReopened {
-        decision.events.retain(|e| {
-            matches!(
-                e.payload,
-                EventPayload::PullRequestReopened(_)
-                    | EventPayload::HoldRemoved(_)
-                    | EventPayload::IssueUnblocked(_)
-            )
-        });
-    }
-    decision
+    reopen_keeping(state, input, at, |p| {
+        matches!(
+            p,
+            EventPayload::PullRequestReopened(_)
+                | EventPayload::HoldRemoved(_)
+                | EventPayload::IssueUnblocked(_)
+        )
+    })
 }
 
 /// `decide` with a planted defect: a reopen records no `pull_request_reopened`, so that its pull
-/// request is not restored. Only the reopen, so that the close before it is decided as it is.
+/// request is not restored.
 fn drops_the_reopened_event(
     state: &State,
     input: &Input,
     at: &Timestamp,
 ) -> Decision<Event<EventPayload>> {
-    let mut decision = decide(state, input, at);
-    decision
-        .events
-        .retain(|e| !matches!(e.payload, EventPayload::PullRequestReopened(_)));
-    decision
+    reopen_keeping(state, input, at, |p| {
+        !matches!(p, EventPayload::PullRequestReopened(_))
+    })
 }
 
 /// `decide` with a planted defect: a reopen records no `hold_removed` (R31).
@@ -2028,13 +2037,9 @@ fn reopens_without_hold_removed(
     input: &Input,
     at: &Timestamp,
 ) -> Decision<Event<EventPayload>> {
-    let mut decision = decide(state, input, at);
-    if input.name == InputName::PullRequestReopened {
-        decision
-            .events
-            .retain(|e| !matches!(e.payload, EventPayload::HoldRemoved(_)));
-    }
-    decision
+    reopen_keeping(state, input, at, |p| {
+        !matches!(p, EventPayload::HoldRemoved(_))
+    })
 }
 
 #[test]
