@@ -207,8 +207,14 @@ wayloop_schemas::closed_enum! {
         /// The question of I46 holds the issue (I43, I48).
         NoUnitQuestionPending = "no_unit_question_pending",
         /// The hold `reconciliation_required` of the issue has the code
-        /// `status_change_unapproved` (R79; I32, I43, I48, I50).
+        /// `status_change_unapproved`, and the observation carries no unapproved status change:
+        /// the head no longer holds one, so the row removes the hold (R79; I43, I48, I50).
         StatusChangeHold = "status_change_hold",
+        /// The observation carries an unapproved status change and the issue is not held with
+        /// `reconciliation_required`: the row enters that hold. An issue already held with it,
+        /// of any code, keeps its hold and its code, and the change is only named (R79, I53;
+        /// (y) and (aa) of T7a, #515, decided by the maintainer on 2026-12-28).
+        StatusChangeEntersHold = "status_change_enters_hold",
         /// The result refutes an item checked by a step before `verify` (R71, I52).
         RefutedBeforeVerify = "refuted_before_verify",
         /// The result refutes an item checked by `build`, which counts an attempt under R26
@@ -310,6 +316,7 @@ impl SelectorId {
             | Self::HeadPending
             | Self::NoUnitQuestionPending
             | Self::StatusChangeHold
+            | Self::StatusChangeEntersHold
             | Self::RefutedBeforeVerify
             | Self::RefutedAtBuild
             | Self::Rebuilds
@@ -475,7 +482,11 @@ impl SelectorId {
                 .as_ref()
                 .is_some_and(|pr| pr.head_pending),
             Self::NoUnitQuestionPending => issue.no_unit_question_pending(),
-            Self::StatusChangeHold => issue.status_change_hold,
+            Self::StatusChangeHold => issue.status_change_hold && !input.status_change_unapproved,
+            Self::StatusChangeEntersHold => {
+                input.status_change_unapproved
+                    && !issue.holds.contains(&HoldReason::ReconciliationRequired)
+            }
             Self::RefutedBeforeVerify => checklist::refuted_step(issue, input)
                 .is_some_and(|step| IssueState::Step(step) < IssueState::Step(IssueStep::Verify)),
             Self::RefutedAtBuild => checklist::refuted_step(issue, input) == Some(IssueStep::Build),

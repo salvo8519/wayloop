@@ -1205,9 +1205,11 @@ impl Run {
             .into_iter()
             .filter(|s| selected_by_i53().contains(&s.row.id))
             .collect();
+        // The row is selected on the view without the conflicts and applied on the input as it
+        // is: its clause on the status hold reads whether the head still carries a change (R79).
         match self.one(r.id, chosen, |s| s.row.id) {
             Some(one) => {
-                self.take(one, on, &plain, Some(r.id));
+                self.take(one, on, ctx.input, Some(r.id));
             }
             None => self
                 .problems

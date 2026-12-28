@@ -113,7 +113,7 @@ fn refused_alone(ledger: &Ledger, input: &Input) -> (String, String) {
 
 /// Asserts that `input` is refused as a failure of the engine whose message holds `cause`, and
 /// records nothing.
-fn assert_not_decided_yet(ledger: &Ledger, input: &Input, cause: &str) {
+pub(super) fn assert_not_decided_yet(ledger: &Ledger, input: &Input, cause: &str) {
     let (code, message) = refused_alone(ledger, input);
     assert_eq!(code, "internal_error");
     assert!(message.contains(cause), "{message}");
@@ -644,24 +644,21 @@ fn ac67_the_paths_of_a_substantial_tier_at_the_verified_head_keep_review_to_run(
 #[test]
 fn i0_a_recorded_observation_not_decided_yet_records_nothing() {
     // I0, R33: an observation whose `external_id` is recorded decides nothing and reads no
-    // payload, so it is never refused as not decided yet: a redelivery that arrives once its
-    // paths overlap two other occupied lanes (question (w) of T7a) records nothing, as any
-    // redelivery.
+    // payload, so it is never refused as not decided yet: a part of an observation in parts
+    // ((u) of T7a) whose `external_id` the ledger already holds records nothing, as any
+    // redelivery, while the same part with another identity is refused.
     let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
-    let input = changes_at("branch:feat:a:1", 'a', &["docs/x.md", "site/index.html"]);
-    accepted(&mut ledger, &input);
-    super::conflicts::beside_the_lane_docs(&mut ledger, true);
-    let sprint = ledger.state.plan.sprint.as_mut().unwrap();
-    sprint.lanes.push(
-        serde_json::from_value(json!({"name": "site", "paths": ["site/"], "issues": [13]}))
-            .unwrap(),
+    accepted(
+        &mut ledger,
+        &changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]),
     );
-    let fresh = changes_at(
-        "branch:feat:a:again",
-        'a',
-        &["docs/x.md", "site/index.html"],
+    let part = |id: &str| changes_part(id, &sha('a'), (1, 2), &["src/lib.rs"], &json!([]));
+    assert_not_decided_yet(
+        &ledger,
+        &part("branch:feat:a:other"),
+        "an observation in parts is not decided",
     );
-    assert!(refused_report(&ledger, &fresh).errors().next().is_some());
-    assert_eq!(selected(&ledger, &input), [TransitionId::I0]);
-    assert_eq!(accepted(&mut ledger, &input), Vec::new());
+    let redelivered = part("branch:feat:a:1");
+    assert_eq!(selected(&ledger, &redelivered), [TransitionId::I0]);
+    assert_eq!(accepted(&mut ledger, &redelivered), Vec::new());
 }

@@ -25,10 +25,10 @@ pub enum StatusReading {
     Allowed,
     /// A person transition of SPEC-0001 that no approval and no waiver of the ledger allows.
     Unapproved,
-    /// Not decided yet (questions (x) and (y) of T7a): the plan does not hold the artifact, so
-    /// neither its type nor its recorded status is known; or a specification changes to
-    /// `approved` while a gate of kind `specification` is pending, whose subject the state does
-    /// not keep.
+    /// Not decided before T7b ((x) of T7a; #515, decided by the maintainer on 2026-12-28): the
+    /// plan does not hold the artifact, which counts as unapproved once T7b builds it; or a
+    /// specification changes to `approved` while a gate of kind `specification` is pending,
+    /// whose subject the state keeps from T7b on.
     Undecided,
 }
 
@@ -42,7 +42,12 @@ fn person_transition(kind: ArtifactKind, from: Status, to: Status) -> bool {
 
 /// The reading of `change` under R79. The recorded status of an artifact is the one the state
 /// holds for it: the status observed on the default branch, replaced by every
-/// `artifact_status_changed` of the ledger, each of which follows an approval or a waiver. The
+/// `artifact_status_changed` of the ledger, each of which follows an approval or a waiver.
+/// Known limit ((x) of T7a; #515, decided by the maintainer on 2026-12-28): R79 reads the
+/// approvals and the waivers of the ledger, and this reads the current status; the two agree
+/// until T7b, where I32 records `approval_recorded` with a status change whose
+/// `artifact_status_changed` follows only at the merge, and where the reading is built on the
+/// approvals with the subject of the gate. The
 /// exception of a specification approved under a waived class needs `counter_review_recorded`,
 /// which 0.1.0 does not register, so it never holds (Q10 of #515, decided by the orchestrator on
 /// 2026-12-24).
@@ -98,8 +103,10 @@ fn overlaps(lane: &Lane, path: &ProjectPath) -> bool {
 
 /// The overlaps of the changed paths `paths` of the issue `number` under R85: for each other
 /// lane that an issue occupies, in the order of the lanes, the paths that overlap it at a pair
-/// of lane and path not accepted for the issue, in their order; a lane with none is left out.
-/// The lanes are built once.
+/// of lane and path not accepted for the issue, in their order; a lane with none is left out,
+/// and so is a lane whose same paths a pending question `lane_overlap` of the issue already
+/// asks about ((bb) of T7a; #515, decided by the maintainer on 2026-12-28). The lanes are built
+/// once; the gates read are those of the holds of the issue.
 #[must_use]
 pub fn lane_overlaps(
     state: &State,
@@ -121,7 +128,15 @@ pub fn lane_overlaps(
                 })
                 .cloned()
                 .collect();
-            (!found.is_empty()).then(|| (lane.name.clone(), found))
+            let asked = issue
+                .holds
+                .keys()
+                .filter_map(|(_, gate)| gate.as_ref())
+                .filter_map(|gate| state.gates.get(gate))
+                .filter(|gate| gate.standing.gate_state() == GateState::Pending)
+                .filter_map(|gate| gate.overlap.as_ref())
+                .any(|overlap| overlap.lane == lane.name && overlap.paths == found);
+            (!found.is_empty() && !asked).then(|| (lane.name.clone(), found))
         })
         .collect()
 }

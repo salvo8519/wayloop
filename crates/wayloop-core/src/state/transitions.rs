@@ -1382,6 +1382,9 @@ const REFUTED_AT_BUILD: Select = Select::Is(SelectorId::RefutedAtBuild);
 const REBUILDS: Select = Select::Is(SelectorId::Rebuilds);
 /// I53: an unapproved status change (R79).
 const STATUS_CHANGE: Select = Select::Is(SelectorId::StatusChangeUnapproved);
+/// I53: an unapproved status change of an issue not yet held with `reconciliation_required`,
+/// which enters that hold (R79; (y) and (aa) of T7a).
+const STATUS_CHANGE_ENTERS: Select = Select::Is(SelectorId::StatusChangeEntersHold);
 /// I53: a lane overlap whose question is asked (R85).
 const OVERLAP_ASKED: Select = Select::Is(SelectorId::LaneOverlapAsked);
 
@@ -1443,9 +1446,10 @@ const ROW_OF_THE_REOPENED_CHECKS: &[Record] = &[Record::ChainOneOf(&[
     T::I51,
     T::I54,
 ])];
-/// I53, both facts: the clause of `issue_blocked`, recorded once when the input enters a hold
-/// (#358, decided by the maintainer on 2026-12-18).
-pub(crate) const ENTERS_A_HOLD: Select = Select::Any(&[STATUS_CHANGE, OVERLAP_ASKED]);
+/// I53: the clause of `issue_blocked`, recorded for each hold that the input enters (#358,
+/// decided by the maintainer on 2026-12-18; one for each hold, (v) of T7a, #515, decided by the
+/// maintainer on 2026-12-28).
+pub(crate) const ENTERS_A_HOLD: Select = Select::Any(&[STATUS_CHANGE_ENTERS, OVERLAP_ASKED]);
 
 /// The transition table of the slice: the rows of the tables Issue transitions, Session
 /// transitions and Gate transitions of SPEC-0002, in that order (R54).
@@ -2543,7 +2547,7 @@ pub const TRANSITIONS: &[Transition] = &[
         to: &[Target::SelectedRow],
         effects: &[
             Effect::ChangedPathsRecorded,
-            Effect::If(STATUS_CHANGE, &[Effect::StatusChangeHeld]),
+            Effect::If(STATUS_CHANGE_ENTERS, &[Effect::StatusChangeHeld]),
             Effect::If(
                 OVERLAP_ASKED,
                 &[Effect::Question(Asked::Category(

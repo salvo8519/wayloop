@@ -46,7 +46,7 @@ use super::super::decide::{BUILT, Decision, Input, Request, decide, is_built};
 use super::super::model::State;
 use super::super::selection::{Outcome, evaluate};
 use super::super::transitions::{InputClass, InputKind, Record, Source, TransitionId};
-use super::super::view::{IssueView, project_input, view_of};
+use super::super::view::{InputView, IssueView, project_input, view_of};
 use super::environment::{Action, World, actions};
 use super::step::{Defect, step};
 
@@ -68,6 +68,12 @@ struct Report {
     ignored: usize,
     /// The differences, each with the sequence of inputs that reaches it.
     failures: Vec<String>,
+    /// The observations left out because the class of the question `lane_overlap` is waived
+    /// ([`LeftOut::Waived`]).
+    waived: usize,
+    /// The observations left out because their overlap is already asked
+    /// ([`LeftOut::AlreadyAsked`]).
+    already_asked: usize,
 }
 
 /// A seed: a ledger, and the session from which its commands are sent.
@@ -1162,25 +1168,66 @@ fn check(
     } else {
         ledger
     };
-    if left_out(ledger, input)? {
+    let Action::Input(_, explored) = action else {
         return None;
+    };
+    if input.payload.is_some() {
+        match left_out(ledger, explored)? {
+            LeftOut::Waived => {
+                report.waived += 1;
+                return None;
+            }
+            LeftOut::AlreadyAsked => {
+                report.already_asked += 1;
+                return None;
+            }
+            LeftOut::Compared => {}
+        }
     }
     check_in(decider, ledger, input, action, report, path)
 }
 
-/// Whether the conformance leaves `input` out in `ledger`: the waiver of the question
-/// `lane_overlap` (G7, R62), built with its resolutions, and an observation that `decide` does
-/// not decide yet (questions (v) to (y) of T7a: here, an unapproved status change of an issue
-/// held with `reconciliation_required` of another code), compared once its question is answered.
-fn left_out(ledger: &Ledger, input: &Input) -> Option<bool> {
+/// Whether the conformance compares an observation, or why it leaves it out.
+enum LeftOut {
+    /// Compared.
+    Compared,
+    /// The class of the question `lane_overlap` is waived for the issue (G7, R62): `decide`
+    /// refuses the observation until T7b builds the resolutions ((z) of T7a).
+    Waived,
+    /// The action of the explorer overlaps another lane, and the issue already holds a pending
+    /// question for that lane and those paths, which the engine does not ask again ((bb) of
+    /// T7a): the realised observation is not the action, whose model holds no lane and no path.
+    AlreadyAsked,
+}
+
+/// Whether the conformance leaves the observation realised for the action `explored` out in
+/// `ledger`, and why. The predicates are written here, on the facts of the state and of
+/// the action, and not read from `decide`: an observation that `decide` refuses for any other
+/// reason is compared, and fails.
+fn left_out(ledger: &Ledger, explored: &InputView) -> Option<LeftOut> {
+    use super::super::profiles::GateClass;
+    use wayloop_schemas::state::QuestionCategory;
+    if !explored.lane_overlap {
+        return Some(LeftOut::Compared);
+    }
     let n = number(ISSUE);
     let issue = ledger.state.issues.get(&n)?;
+    let already_asked = issue
+        .holds
+        .keys()
+        .filter_map(|(_, gate)| gate.as_ref())
+        .filter_map(|gate| ledger.state.gates.get(gate))
+        .any(|gate| gate.overlap.is_some());
+    if already_asked {
+        return Some(LeftOut::AlreadyAsked);
+    }
     let view = view_of(&ledger.state, n, issue);
-    let realised = project_input(&ledger.state, input, issue);
-    Some(
-        super::super::selectors::SelectorId::LaneOverlapWaived.holds(&view, &realised)
-            || super::super::pull_request::changes_awaited(&ledger.state, input, issue).is_some(),
-    )
+    let class = GateClass::Question(QuestionCategory::LaneOverlap);
+    Some(if view.person_gates.contains(&class) {
+        LeftOut::Compared
+    } else {
+        LeftOut::Waived
+    })
 }
 
 /// [`check`] of `input` in the ledger it is decided in.
@@ -1483,15 +1530,19 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // 2026-12-27, the conflicts of the changed paths (I53; T7a, pull request 3d of #515), an
     // unapproved status change and an overlap of another occupied lane, and the held states
     // they reach: 1,014 states, 30,935 inputs, 2,020 refusals and 887 ignored observations
-    // more.
+    // more; on 2026-12-28, with the answers to (v) to (bb) of T7a: 478 observations whose
+    // overlap is already asked are left out and counted, and none is left out for a waiver,
+    // which no seed holds.
     assert_eq!(
         (
             report.states,
             report.checked,
             report.refusals,
-            report.ignored
+            report.ignored,
+            report.waived,
+            report.already_asked
         ),
-        (2_377, 65_457, 4_016, 1_938)
+        (2_377, 64_979, 4_016, 1_938, 0, 478)
     );
 }
 
@@ -2615,6 +2666,8 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
             found.report.checked,
             found.report.refusals,
             found.report.ignored,
+            found.report.waived,
+            found.report.already_asked,
             found.claims_by_r73,
             format!("{:?}", found.unrealisable),
         ),
@@ -2664,15 +2717,21 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // conflicts of the changed paths (I53; T7a, pull request 3d of #515), an unapproved
         // status change and an overlap of another occupied lane, the waiver of `lane_overlap`
         // and the observations not decided yet left out (60,024 inputs more): 154 seconds, on
-        // 2026-12-27.
+        // 2026-12-27; with the answers to (v) to (bb) of T7a (#515, decided by the maintainer
+        // on 2026-12-28): an issue already held with `reconciliation_required` enters no second
+        // hold, so the search of the explorer reaches 2,400 worlds fewer, and the status change
+        // of such an issue is compared (648 inputs more, 3,600 refusals fewer); no observation
+        // is left out for a waiver or for an overlap already asked: 131 seconds, on 2026-12-28.
         (
             32,
-            182_324,
-            182_324,
-            2_139_552,
-            246_886,
+            179_924,
+            179_924,
+            2_140_200,
+            243_286,
             8_704,
-            87_018,
+            0,
+            0,
+            85_818,
             "{}".to_owned()
         ),
     );

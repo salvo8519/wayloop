@@ -15,12 +15,10 @@ use super::super::super::model::{Gate, GateStanding, Hold};
 use super::super::super::rules::Cycle;
 use super::super::super::transitions::TransitionId;
 use super::super::Input;
-use super::branch_changes::{changes_at, changes_part, waiting_for_paths};
+use super::branch_changes::{assert_not_decided_yet, changes_at, changes_part, waiting_for_paths};
 use super::reports::{at_step, sha};
 use super::steps::at_review;
-use super::{
-    ISSUE, Ledger, accepted, issue_state, kinds, number, payload, refused_report, selected,
-};
+use super::{ISSUE, Ledger, accepted, issue_state, kinds, number, payload, selected};
 
 /// The issue of the lane `docs` of [`beside_the_lane_docs`].
 const OTHER: u64 = 13;
@@ -43,11 +41,22 @@ pub(crate) fn beside_the_lane_docs(ledger: &mut Ledger, occupied: bool) {
     }
 }
 
-/// A `branch_changes_observed` at the head `c` whose paths are `src/lib.rs` and whose status
-/// changes are `changes`.
+/// [`beside_the_lane_docs`] with a third lane, `site` (`site/`), that the issue 13 occupies too:
+/// two other occupied lanes.
+pub(crate) fn beside_two_lanes(ledger: &mut Ledger) {
+    beside_the_lane_docs(ledger, true);
+    let sprint = ledger.state.plan.sprint.as_mut().unwrap();
+    sprint.lanes.push(
+        serde_json::from_value(json!({"name": "site", "paths": ["site/"], "issues": [OTHER]}))
+            .unwrap(),
+    );
+}
+
+/// A `branch_changes_observed` at the head `c`, with the `external_id` of that head, whose paths
+/// are `src/lib.rs` and whose status changes are `changes`.
 fn with_status(c: char, changes: &Value) -> Input {
     changes_part(
-        "branch:feat:status:1",
+        &format!("branch:feat:status:{c}"),
         &sha(c),
         (1, 1),
         &["src/lib.rs"],
@@ -69,29 +78,44 @@ fn with_spec_7(ledger: &mut Ledger, status: &str) {
     let _before = ledger.state.plan.items.insert("SPEC-0007".to_owned(), item);
 }
 
-/// The message of the refusal of `input` as a failure of the engine, which records nothing.
-fn not_decided(ledger: &Ledger, input: &Input) -> String {
-    let decision = super::super::decide(&ledger.state, input, &super::at());
-    assert_eq!(decision.events, Vec::new());
-    let refusal = serde_json::to_value(&*refused_report(ledger, input)).unwrap();
-    assert_eq!(refusal["errors"][0]["code"], "internal_error");
-    refusal["errors"][0]["message"].as_str().unwrap().to_owned()
+/// The questions of the `gate_opened` events among `events`, in order, each checked against the
+/// `issue_blocked` of the hold `question` that names its gate.
+fn questions(events: &[Event<EventPayload>]) -> Vec<Value> {
+    let blocked: Vec<Value> = events
+        .iter()
+        .filter(|e| e.kind.id() == "issue_blocked")
+        .map(payload)
+        .filter(|p| p["reason"] == "question")
+        .collect();
+    let opened: Vec<&Event<EventPayload>> = events
+        .iter()
+        .filter(|e| e.kind.id() == "gate_opened")
+        .collect();
+    assert_eq!(opened.len(), blocked.len());
+    opened
+        .iter()
+        .zip(&blocked)
+        .map(|(event, blocked)| {
+            assert_eq!(event.actor.kind, ActorKind::Engine);
+            assert_eq!(blocked["gate"], json!(event.hash));
+            let opened = payload(event);
+            assert_eq!(opened["kind"], "question");
+            opened["question"].clone()
+        })
+        .collect()
 }
 
-/// The question of the `gate_opened` among `events`, and the `issue_blocked` that follows it.
-fn asked(events: &[Event<EventPayload>]) -> (Value, Value) {
-    let at = events
-        .iter()
-        .position(|e| e.kind.id() == "gate_opened")
-        .unwrap();
-    let opened = payload(&events[at]);
-    assert_eq!(opened["kind"], "question");
-    assert_eq!(events[at].actor.kind, ActorKind::Engine);
-    let blocked = payload(&events[at + 1]);
-    assert_eq!(events[at + 1].kind.id(), "issue_blocked");
-    assert_eq!(blocked["reason"], "question");
-    assert_eq!(blocked["gate"], json!(events[at].hash));
-    (opened["question"].clone(), blocked)
+/// The events of `input`, which the row I53 takes.
+fn taken_by_i53(ledger: &mut Ledger, input: &Input) -> Vec<Event<EventPayload>> {
+    assert_eq!(selected(ledger, input), [TransitionId::I53]);
+    accepted(ledger, input)
+}
+
+/// The one question that `events` ask.
+fn asked(events: &[Event<EventPayload>]) -> Value {
+    let mut all = questions(events);
+    assert_eq!(all.len(), 1);
+    all.remove(0)
 }
 
 #[test]
@@ -109,7 +133,7 @@ fn ac115_a_changed_path_in_another_occupied_lane_asks_the_question_lane_overlap(
         kinds(&events),
         ["branch_changes_observed", "gate_opened", "issue_blocked"]
     );
-    let (question, _) = asked(&events);
+    let question = asked(&events);
     assert_eq!(question["category"], "lane_overlap");
     assert_eq!(question["lane"], "docs");
     assert_eq!(question["paths"], json!(["docs/x.md"]));
@@ -156,7 +180,7 @@ fn r85_a_pair_of_lane_and_path_accepted_for_the_issue_is_not_asked_again() {
     let other = changes_at("branch:feat:b:1", 'b', &["docs/x.md", "docs/y.md"]);
     assert_eq!(selected(&ledger, &other), [TransitionId::I53]);
     let events = accepted(&mut ledger, &other);
-    assert_eq!(asked(&events).0["paths"], json!(["docs/y.md"]));
+    assert_eq!(asked(&events)["paths"], json!(["docs/y.md"]));
 }
 
 #[test]
@@ -169,7 +193,7 @@ fn r85_the_options_of_the_question_follow_the_state_the_issue_is_in() {
         &mut ledger,
         &changes_at("branch:feat:a:1", 'a', &["docs/x.md"]),
     );
-    assert_eq!(asked(&events).0["options"], json!(["proceed", "wait"]));
+    assert_eq!(asked(&events)["options"], json!(["proceed", "wait"]));
 }
 
 #[test]
@@ -211,7 +235,7 @@ fn ac1_i53_applies_i48_then_asks_at_pull_request() {
         ]
     );
     assert_eq!(
-        asked(&events).0["options"],
+        asked(&events)["options"],
         json!(["proceed", "rebuild", "wait"])
     );
     assert_eq!(
@@ -228,9 +252,7 @@ fn ac109_a_status_change_that_no_approval_allows_holds_the_issue() {
     // `SPEC-0007`, and the issue is held with `reconciliation_required`.
     let mut ledger = at_review(RiskTier::Substantial, &[]);
     with_spec_7(&mut ledger, "draft");
-    let input = with_status('a', &approves_spec_7());
-    assert_eq!(selected(&ledger, &input), [TransitionId::I53]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by_i53(&mut ledger, &with_status('a', &approves_spec_7()));
     assert_eq!(
         kinds(&events),
         [
@@ -261,7 +283,36 @@ fn ac109_a_status_that_the_ledger_records_and_an_engine_transition_add_no_hold()
     // approval, adds no hold; an engine transition of SPEC-0001, such as a task to
     // `implementing`, is not compared.
     let mut ledger = at_review(RiskTier::Substantial, &[]);
-    with_spec_7(&mut ledger, "approved");
+    with_spec_7(&mut ledger, "draft");
+    let held = with_status('a', &approves_spec_7());
+    assert_eq!(selected(&ledger, &held), [TransitionId::I53]);
+    // The gate of the specification approved by a recorded approver: the ledger records the
+    // status with `artifact_status_changed`.
+    let opened = ledger.push(
+        "gate_opened",
+        None,
+        None,
+        None,
+        &json!({"kind": "specification", "subject": "SPEC-0007"}),
+    );
+    for (kind, body) in [
+        (
+            "approval_recorded",
+            json!({"approves": "gate", "gate": opened.hash, "decision": "approve",
+                "by": "@maintainer"}),
+        ),
+        (
+            "gate_resolved",
+            json!({"gate": opened.hash, "resolution": "approved", "by": "@maintainer"}),
+        ),
+        (
+            "artifact_status_changed",
+            json!({"artifact": "SPEC-0007", "from": "draft", "to": "approved",
+                "by": "@maintainer"}),
+        ),
+    ] {
+        ledger.push(kind, None, None, None, &body);
+    }
     let recorded = with_status('a', &approves_spec_7());
     assert_eq!(selected(&ledger, &recorded), [TransitionId::I50]);
     let engine = json!([{"artifact": "TASK-0002", "from": "approved", "to": "implementing"}]);
@@ -295,28 +346,22 @@ fn r79_each_unapproved_status_change_is_named_by_its_own_reconciliation() {
 }
 
 #[test]
-fn r79_a_head_that_still_carries_the_change_keeps_the_hold() {
-    // R79: while the head carries the unapproved change, the hold of the code
-    // `status_change_unapproved` stays: I53 names the change again and records no
-    // `hold_removed`.
+fn aa_a_later_head_with_the_same_unapproved_change_names_it_and_enters_no_hold() {
+    // R79 ((aa) of T7a; #515, decided by the maintainer on 2026-12-28): the issue is already
+    // held for the unapproved change and a later head still carries it: the change is named
+    // again by `reconciliation_required`, with no new `issue_blocked` and no `hold_removed`,
+    // and the hold stays with its code.
     let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
     with_spec_7(&mut ledger, "draft");
     accepted(&mut ledger, &with_status('a', &approves_spec_7()));
-    let mut again = with_status('b', &approves_spec_7());
-    again.external_id = Some(wayloop_schemas::value::ExternalId::new(
-        "branch:feat:status:2",
-    ));
-    let events = accepted(&mut ledger, &again);
+    let before = ledger.state.issues[&number(ISSUE)].holds.clone();
+    let events = accepted(&mut ledger, &with_status('b', &approves_spec_7()));
     assert_eq!(
         kinds(&events),
-        [
-            "branch_changes_observed",
-            "reconciliation_required",
-            "issue_blocked"
-        ]
+        ["branch_changes_observed", "reconciliation_required"]
     );
-    let holds = &ledger.state.issues[&number(ISSUE)].holds;
-    assert_eq!(holds.len(), 1);
+    assert_eq!(ledger.state.issues[&number(ISSUE)].holds, before);
+    assert_eq!(before.len(), 1);
 }
 
 #[test]
@@ -369,8 +414,7 @@ fn x_a_specification_approved_while_a_specification_gate_is_pending_is_not_decid
             overlap: None,
         },
     );
-    let message = not_decided(&ledger, &with_status('a', &approves_spec_7()));
-    assert!(message.contains("question (x)"), "{message}");
+    assert_not_decided_yet(&ledger, &with_status('a', &approves_spec_7()), "(x) of T7a");
 }
 
 #[test]
@@ -378,14 +422,14 @@ fn x_a_status_change_of_an_artifact_the_plan_does_not_hold_is_not_decided_yet() 
     // R79: the plan holds neither the type nor the recorded status of `SPEC-0007`, so its
     // change cannot be compared with the ledger (question (x) of T7a).
     let ledger = at_review(RiskTier::Substantial, &[]);
-    let message = not_decided(&ledger, &with_status('a', &approves_spec_7()));
-    assert!(message.contains("question (x)"), "{message}");
+    assert_not_decided_yet(&ledger, &with_status('a', &approves_spec_7()), "(x) of T7a");
 }
 
 #[test]
-fn v_an_observation_that_r79_and_r85_both_hold_is_not_decided_yet() {
-    // I53, both facts: the row holds the issue with both holds and records `issue_blocked`
-    // once, and one `issue_blocked` names one hold (question (v) of T7a).
+fn v_an_observation_that_r79_and_r85_both_hold_enters_both_holds_each_with_its_event() {
+    // I53, both facts ((v) of T7a; #515, decided by the maintainer on 2026-12-28): both holds
+    // are entered, each with its reason, and `issue_blocked` is recorded for each hold entered:
+    // the reconciliation first, then the question with its gate.
     let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
     with_spec_7(&mut ledger, "draft");
     beside_the_lane_docs(&mut ledger, true);
@@ -397,42 +441,131 @@ fn v_an_observation_that_r79_and_r85_both_hold_is_not_decided_yet() {
         &approves_spec_7(),
     );
     assert_eq!(selected(&ledger, &input), [TransitionId::I53]);
-    let message = not_decided(&ledger, &input);
-    assert!(message.contains("question (v)"), "{message}");
-}
-
-#[test]
-fn w_changed_paths_that_overlap_two_occupied_lanes_are_not_decided_yet() {
-    // R85: the question names one lane; paths that overlap two other occupied lanes are not
-    // decided yet (question (w) of T7a).
-    let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
-    beside_the_lane_docs(&mut ledger, true);
-    let sprint = ledger.state.plan.sprint.as_mut().unwrap();
-    sprint.lanes.push(
-        serde_json::from_value(json!({"name": "site", "paths": ["site/"], "issues": [OTHER]}))
-            .unwrap(),
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        [
+            "branch_changes_observed",
+            "reconciliation_required",
+            "gate_opened",
+            "issue_blocked",
+            "issue_blocked"
+        ]
     );
-    let input = changes_at("branch:feat:a:1", 'a', &["docs/x.md", "site/index.html"]);
-    let message = not_decided(&ledger, &input);
-    assert!(message.contains("question (w)"), "{message}");
+    let first = payload(&events[3]);
+    assert_eq!(first["reason"], "reconciliation_required");
+    assert_eq!(first.get("gate"), None);
+    assert_eq!(asked(&events)["lane"], "docs");
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.holds.len(), 2);
+    assert_eq!(
+        issue.holds[&(HoldReason::ReconciliationRequired, None)],
+        Hold {
+            code: Some(ReconciliationCode::StatusChangeUnapproved)
+        }
+    );
 }
 
 #[test]
-fn y_a_status_change_beside_a_reconciliation_of_another_code_is_not_decided_yet() {
-    // R79: a hold is keyed by its reason, so the hold of an unapproved status change would
-    // replace the code of a hold `reconciliation_required` of another code, which a later head
-    // would then remove (question (y) of T7a).
+fn w_changed_paths_that_overlap_two_occupied_lanes_ask_one_question_for_each_lane() {
+    // R85 ((w) of T7a; #515, decided by the maintainer on 2026-12-28): one question
+    // `lane_overlap` for each occupied lane that the paths overlap, in the order of the lanes,
+    // each with its gate and its `issue_blocked`, so that each lane is answered on its own.
+    let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
+    beside_two_lanes(&mut ledger);
+    let input = changes_at("branch:feat:a:1", 'a', &["docs/x.md", "site/index.html"]);
+    assert_eq!(selected(&ledger, &input), [TransitionId::I53]);
+    let events = accepted(&mut ledger, &input);
+    assert_eq!(
+        kinds(&events),
+        [
+            "branch_changes_observed",
+            "gate_opened",
+            "gate_opened",
+            "issue_blocked",
+            "issue_blocked"
+        ]
+    );
+    let all = questions(&events);
+    assert_eq!(all[0]["lane"], "docs");
+    assert_eq!(all[0]["paths"], json!(["docs/x.md"]));
+    assert_eq!(all[1]["lane"], "site");
+    assert_eq!(all[1]["paths"], json!(["site/index.html"]));
+    assert_eq!(ledger.state.issues[&number(ISSUE)].holds.len(), 2);
+}
+
+#[test]
+fn y_a_status_change_beside_a_reconciliation_of_another_code_is_named_without_a_second_hold() {
+    // R79 ((y) of T7a; #515, decided by the maintainer on 2026-12-28): the issue is already
+    // held with `reconciliation_required` of another code: the unapproved change is named by
+    // its `reconciliation_required`, no second hold is entered and the code of the hold held
+    // is not replaced, so that only a person removes it.
     let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
     with_spec_7(&mut ledger, "draft");
+    let held = Hold {
+        code: Some(ReconciliationCode::ObservationInconsistent),
+    };
     let issue = ledger.state.issues.get_mut(&number(ISSUE)).unwrap();
-    let _before = issue.holds.insert(
-        (HoldReason::ReconciliationRequired, None),
-        Hold {
-            code: Some(ReconciliationCode::ObservationInconsistent),
-        },
+    let key = (HoldReason::ReconciliationRequired, None);
+    let _before = issue.holds.insert(key.clone(), held.clone());
+    let events = taken_by_i53(&mut ledger, &with_status('a', &approves_spec_7()));
+    assert_eq!(
+        kinds(&events),
+        ["branch_changes_observed", "reconciliation_required"]
     );
-    let message = not_decided(&ledger, &with_status('a', &approves_spec_7()));
-    assert!(message.contains("question (y)"), "{message}");
+    assert_eq!(payload(&events[1])["subject"], "SPEC-0007");
+    let issue = &ledger.state.issues[&number(ISSUE)];
+    assert_eq!(issue.holds.len(), 1);
+    assert_eq!(issue.holds[&key], held);
+    // A later head without the change removes nothing: the hold is not of the code of R79.
+    let later = changes_at("branch:feat:b:1", 'b', &["src/lib.rs"]);
+    let events = accepted(&mut ledger, &later);
+    assert_eq!(kinds(&events), ["branch_changes_observed"]);
+    assert_eq!(ledger.state.issues[&number(ISSUE)].holds[&key], held);
+}
+
+#[test]
+fn bb_an_overlap_already_asked_for_the_same_lane_and_paths_is_not_asked_again() {
+    // R85 ((bb) of T7a; #515, decided by the maintainer on 2026-12-28): while a question
+    // `lane_overlap` of the issue is pending for a lane and its paths, a later head with the
+    // same overlap asks no second question (I50 records its paths); a head whose paths in that
+    // lane differ asks a new one.
+    let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
+    beside_the_lane_docs(&mut ledger, true);
+    accepted(
+        &mut ledger,
+        &changes_at("branch:feat:a:1", 'a', &["docs/x.md"]),
+    );
+    let same = changes_at("branch:feat:b:1", 'b', &["docs/x.md", "src/lib.rs"]);
+    assert_eq!(selected(&ledger, &same), [TransitionId::I50]);
+    let events = accepted(&mut ledger, &same);
+    assert_eq!(kinds(&events), ["branch_changes_observed"]);
+    assert_eq!(ledger.state.issues[&number(ISSUE)].holds.len(), 1);
+    let other = changes_at("branch:feat:c:1", 'c', &["docs/x.md", "docs/y.md"]);
+    assert_eq!(selected(&ledger, &other), [TransitionId::I53]);
+    let events = accepted(&mut ledger, &other);
+    assert_eq!(asked(&events)["paths"], json!(["docs/x.md", "docs/y.md"]));
+    assert_eq!(ledger.state.issues[&number(ISSUE)].holds.len(), 2);
+}
+
+#[test]
+fn ac119_the_question_of_an_issue_with_a_pull_request_never_offers_wait() {
+    // R85, G4, AC119 (the options its answers choose among): `wait` is offered only while the
+    // issue has no pull request. With one recorded, the question offers `proceed` and `rebuild`
+    // at `build` or a later state, and `proceed` alone before `build`.
+    for (step, options) in [
+        (IssueStep::Verify, json!(["proceed", "rebuild"])),
+        (IssueStep::Checklist, json!(["proceed"])),
+    ] {
+        let mut ledger = at_step(step, RiskTier::Substantial, &[]);
+        super::pull_request::pull_request_at(&mut ledger, &['a']);
+        beside_the_lane_docs(&mut ledger, true);
+        let events = accepted(
+            &mut ledger,
+            &changes_at("branch:feat:a:1", 'a', &["docs/x.md"]),
+        );
+        assert_eq!(asked(&events)["options"], options, "{step:?}");
+    }
 }
 
 #[test]
@@ -450,7 +583,6 @@ fn z_a_waived_lane_overlap_is_not_decided_before_its_resolutions_are_built() {
         }
         let input = changes_at("branch:feat:a:1", 'a', &["docs/x.md"]);
         assert_eq!(selected(&ledger, &input), [TransitionId::I53], "{step:?}");
-        let message = not_decided(&ledger, &input);
-        assert!(message.contains("gate_waived"), "{step:?}: {message}");
+        assert_not_decided_yet(&ledger, &input, "(z) of T7a");
     }
 }

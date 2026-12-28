@@ -5,20 +5,21 @@
 //! lane that an issue occupies (R85).
 
 use serde_json::Value;
-use wayloop_schemas::event::machine::{GateOpened, Question, ReconciliationRequired};
+use wayloop_schemas::event::machine::{
+    BranchChangesObserved, GateOpened, Question, ReconciliationRequired,
+};
 use wayloop_schemas::event::values::SortedSet;
 use wayloop_schemas::event::{EventKind, EventPayload, Payload};
-use wayloop_schemas::state::{GateKind, HoldReason, QuestionCategory, ReconciliationCode};
+use wayloop_schemas::state::{GateKind, QuestionCategory, ReconciliationCode};
 use wayloop_schemas::time::Timestamp;
 use wayloop_schemas::value::{ProjectPath, SubjectId, Text};
 
 use super::super::config::{engine_actor, internal};
 use super::super::conflicts::{lane_overlaps, unapproved};
-use super::super::model::HoldKey;
 use super::super::selection::select;
 use super::super::transitions::{Asked, Effect, Transition, effects_flat};
 use super::super::view::{AnswerOption, view_of};
-use super::{Context, Row, Sink, draft, effect_holds, removed_by_effects};
+use super::{Context, Row, Sink, draft};
 use crate::ErrorReport;
 
 /// The row that the observation selects without the conflict of `taken` (I53): the one row,
@@ -46,35 +47,6 @@ pub(super) fn selected_row(
             chosen.len()
         ))),
     }
-}
-
-/// The holds that the effects of `taken` remove ([`removed_by_effects`]), with those of the row
-/// that its observation selects when it applies one (I53), a hold that `taken` itself enters
-/// apart: the hold of an unapproved status change that the head still carries stays held (R79).
-pub(super) fn removed_with_the_selected_row(
-    context: &Context<'_>,
-    taken: &Transition,
-) -> Vec<HoldKey> {
-    let mut removed = removed_by_effects(context, taken);
-    if !taken
-        .to
-        .contains(&super::super::transitions::Target::SelectedRow)
-    {
-        return removed;
-    }
-    let entered: Vec<HoldReason> = effects_flat(taken.effects)
-        .into_iter()
-        .filter(|e| effect_holds(context, taken.effects, *e))
-        .filter_map(Effect::entered_hold)
-        .collect();
-    if let Ok(selected) = selected_row(context, taken) {
-        removed.extend(
-            removed_by_effects(context, selected)
-                .into_iter()
-                .filter(|(reason, _)| !entered.contains(reason)),
-        );
-    }
-    removed
 }
 
 /// The drafts of an event of I53: `reconciliation_required` for each status change that R79
@@ -115,37 +87,45 @@ pub(super) fn conflict_event(
         QuestionCategory::LaneOverlap,
     )));
     if *kind == GateOpened::KIND && asks {
-        let opened = GateOpened {
-            kind: GateKind::Question,
-            subject: None,
-            question: Some(lane_overlap(context, sink)?),
-            proposal: None,
-            configuration: None,
-        };
-        return Ok(Some(vec![draft(context, &engine_actor(), at, &opened)]));
+        let drafts = lane_overlap(context, observed, sink)?
+            .into_iter()
+            .map(|question| {
+                let opened = GateOpened {
+                    kind: GateKind::Question,
+                    subject: None,
+                    question: Some(question),
+                    proposal: None,
+                    configuration: None,
+                };
+                draft(context, &engine_actor(), at, &opened)
+            })
+            .collect();
+        return Ok(Some(drafts));
     }
     Ok(None)
 }
 
-/// The question `lane_overlap` of the observation (R85): the lane and the paths of its one
-/// overlap, with the options that G4 gives in the state the issue is in after the row the
-/// observation selects (`proceed`; `rebuild` at `build` or a later state; `wait` while the issue
-/// has no pull request), and no recommendation.
-fn lane_overlap(context: &Context<'_>, sink: &Sink) -> Result<Question, Box<ErrorReport>> {
-    let Some(EventPayload::BranchChangesObserved(observed)) = &context.input.payload else {
-        return Err(internal("A lane overlap asked for no changed paths."));
-    };
+/// The questions `lane_overlap` of the observation `observed` (R85): one for each other occupied
+/// lane that its paths overlap, in the order of the lanes ((w) of T7a; #515, decided by the
+/// maintainer on 2026-12-28), each with its lane and its paths, the options that G4 gives in the
+/// state the issue is in after the row the observation selects (`proceed`; `rebuild` at `build`
+/// or a later state; `wait` while the issue has no pull request), and no recommendation.
+fn lane_overlap(
+    context: &Context<'_>,
+    observed: &BranchChangesObserved,
+    sink: &Sink,
+) -> Result<Vec<Question>, Box<ErrorReport>> {
     let overlaps = lane_overlaps(
         context.state,
         context.number,
         context.issue,
         observed.paths.items(),
     );
-    let [(lane, paths)] = overlaps.as_slice() else {
+    if overlaps.is_empty() {
         return Err(internal(
-            "The question lane_overlap is asked for one lane, and the paths overlap none or more.",
+            "The question lane_overlap is asked while the paths overlap no lane.",
         ));
-    };
+    }
     let Some(issue) = sink.state.issues.get(&context.number) else {
         return Err(internal(
             "A lane overlap asked of an issue the state does not hold.",
@@ -156,25 +136,30 @@ fn lane_overlap(context: &Context<'_>, sink: &Sink) -> Result<Question, Box<Erro
         .iter()
         .map(|o| Text::new(o.id()))
         .collect();
-    let named: Vec<&str> = paths.iter().map(ProjectPath::as_str).collect();
-    Ok(Question {
-        category: QuestionCategory::LaneOverlap,
-        text: Text::new(format!(
-            "The changed paths of the issue at the head {} overlap the lane {}, which another \
-             issue occupies: {}. Answer proceed to accept these paths for the issue, rebuild to \
-             return it to build, or wait to release it until the lane is free; the options \
-             offered are those of the state the issue is in.",
-            observed.head_sha.as_str(),
-            lane.as_str(),
-            named.join(", ")
-        )),
-        options,
-        recommendation: None,
-        redo_turns: None,
-        lane: Some(lane.clone()),
-        paths: Some(
-            SortedSet::new(paths.clone())
-                .map_err(|_| internal("The overlapping paths are not in order."))?,
-        ),
-    })
+    overlaps
+        .into_iter()
+        .map(|(lane, paths)| {
+            let named: Vec<&str> = paths.iter().map(ProjectPath::as_str).collect();
+            Ok(Question {
+                category: QuestionCategory::LaneOverlap,
+                text: Text::new(format!(
+                    "The changed paths of the issue at the head {} overlap the lane {}, which \
+                     another issue occupies: {}. Answer proceed to accept these paths for the \
+                     issue, rebuild to return it to build, or wait to release it until the lane \
+                     is free; the options offered are those of the state the issue is in.",
+                    observed.head_sha.as_str(),
+                    lane.as_str(),
+                    named.join(", ")
+                )),
+                options: options.clone(),
+                recommendation: None,
+                redo_turns: None,
+                lane: Some(lane),
+                paths: Some(
+                    SortedSet::new(paths)
+                        .map_err(|_| internal("The overlapping paths are not in order."))?,
+                ),
+            })
+        })
+        .collect()
 }

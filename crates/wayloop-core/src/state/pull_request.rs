@@ -16,7 +16,6 @@ use wayloop_schemas::event::EventPayload;
 use wayloop_schemas::event::kinds::{CheckRun, ReviewState};
 use wayloop_schemas::event::machine::InputIgnored;
 use wayloop_schemas::hash::CommitSha;
-use wayloop_schemas::state::{HoldReason, ReconciliationCode};
 use wayloop_schemas::value::ToolName;
 
 use super::codes;
@@ -157,21 +156,15 @@ pub(super) fn project(state: &State, input: &Input, issue: &Issue, out: &mut Inp
 ///   2026-12-23); the member of the state that keeps them is a change of its contract, built in
 ///   T7b ((u) of T7a, answered: #515, decided by the maintainer on 2026-12-27), and without it a
 ///   tier would read half the paths of a head;
-/// - a status change that R79 cannot compare with the ledger yet (question (x) of T7a): of an
-///   artifact that the plan does not hold, or of a specification to `approved` while a gate of
-///   kind `specification` is pending, whose subject the state does not keep;
-/// - an observation that R79 and R85 both hold (question (v)): the row records `issue_blocked`
-///   once, and one `issue_blocked` names one hold;
-/// - changed paths that overlap more than one other occupied lane (question (w)): the question
-///   `lane_overlap` names one lane;
-/// - an unapproved status change while the issue is held with `reconciliation_required` of
-///   another code (question (y)): a hold is keyed by its reason, so the new hold would replace
-///   that code, and a later head would remove it.
+/// - a status change that R79 cannot compare with the ledger before T7b ((x) of T7a; #515,
+///   decided by the maintainer on 2026-12-28): of an artifact that the plan does not hold, or of
+///   a specification to `approved` while a gate of kind `specification` is pending, whose
+///   subject the state keeps from T7b on.
 ///
-/// The scans are those of [`conflicts`]: bounded by the status changes of the observation, and
-/// by its paths times the path patterns of the lanes.
+/// The waiver of the question `lane_overlap` ((z) of T7a) reads the view of the issue and is
+/// refused by `decide`. The scan is bounded by the status changes of the observation.
 #[must_use]
-pub fn changes_awaited(state: &State, input: &Input, issue: &Issue) -> Option<&'static str> {
+pub fn changes_awaited(state: &State, input: &Input) -> Option<&'static str> {
     let Some(EventPayload::BranchChangesObserved(observed)) = &input.payload else {
         return None;
     };
@@ -182,40 +175,11 @@ pub fn changes_awaited(state: &State, input: &Input, issue: &Issue) -> Option<&'
              an observation in parts is not decided before it.",
         );
     }
-    if conflicts::status_undecided(state, observed) {
-        return Some(
-            "A status change of the branch_changes_observed cannot be compared with the ledger \
-             yet (R79; question (x) of T7a): the plan does not hold its artifact, or it approves \
-             a specification while a gate of kind specification is pending, whose subject the \
-             state does not keep.",
-        );
-    }
-    let unapproved = conflicts::unapproved(state, observed).next().is_some();
-    let overlaps = input.issue.map_or_else(Vec::new, |n| {
-        conflicts::lane_overlaps(state, n, issue, observed.paths.items())
-    });
-    if unapproved && !overlaps.is_empty() {
-        return Some(
-            "The branch_changes_observed holds both an unapproved status change (R79) and an \
-             overlap of another lane (R85): one issue_blocked names one hold (question (v) of \
-             T7a), so the observation is not decided before its answer.",
-        );
-    }
-    if overlaps.len() > 1 {
-        return Some(
-            "The changed paths overlap more than one other occupied lane (R85), and the question \
-             lane_overlap names one lane (question (w) of T7a): the observation is not decided \
-             before its answer.",
-        );
-    }
-    let other_code = issue
-        .holds
-        .get(&(HoldReason::ReconciliationRequired, None))
-        .is_some_and(|hold| hold.code != Some(ReconciliationCode::StatusChangeUnapproved));
-    (unapproved && other_code).then_some(
-        "The issue is held with reconciliation_required of another code, which the hold of an \
-         unapproved status change (R79) would replace (question (y) of T7a): the observation is \
-         not decided before its answer.",
+    conflicts::status_undecided(state, observed).then_some(
+        "A status change of the branch_changes_observed cannot be compared with the ledger \
+         before T7b (R79; (x) of T7a, #515, decided by the maintainer on 2026-12-28): the plan \
+         does not hold its artifact, or it approves a specification while a gate of kind \
+         specification is pending, whose subject the state does not keep yet.",
     )
 }
 
