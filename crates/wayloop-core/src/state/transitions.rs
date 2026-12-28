@@ -1305,26 +1305,49 @@ use InputName as In;
 use SelectorId as Sel;
 use TransitionId as T;
 
+/// The row of a run of the required checks at `pull_request` that moves the issue to `merge`
+/// (I16, I17): its source, its input and its target, written once.
+const MOVES_TO_MERGE_ON_THE_CHECKS: Transition = Transition {
+    from: &[PULL_REQUEST],
+    input: &[InputKind::Input(In::PullRequestChecksCompleted)],
+    to: &[to(IssueStep::Merge)],
+    ..ROW
+};
+
 /// The rows I12, I16, I17, I20 and I54, one of which the checks select (I15, I22, I44).
 const ROW_OF_THE_CHECKS: &[TransitionId] = &[T::I12, T::I16, T::I17, T::I20, T::I54];
 
-/// The clause under which I15 enters and records the hold of a pull request that does not close
-/// its issue (`pull_request_unlinked`): one clause for its effect and its records.
+/// The clause under which I15 names a pull request that does not close its issue
+/// (`reconciliation_required` with `pull_request_unlinked`).
 const UNLINKED: Select = Select::Not(SelectorId::PullRequestClosesIssue);
+
+/// The clause under which I15 enters the hold of a pull request that does not close its issue
+/// and records its `issue_blocked`: the issue is not held with `reconciliation_required` yet
+/// ((cc) of T7a, #515, decided by the maintainer on 2026-12-28): one clause for its effect and
+/// its record.
+const UNLINKED_ENTERS: Select = Select::Is(SelectorId::UnlinkedEntersHold);
 
 /// The clause under which I15 chains the row of the checks: the pull request closes its issue.
 const LINKED: Select = Select::Is(SelectorId::PullRequestClosesIssue);
 
 /// The effect I15 applies when the pull request does not close its issue: the hold
-/// `reconciliation_required`. A named constant, for the minimum supported Rust version.
-const UNLINKED_HOLD: &[Effect] = &[Effect::Hold(HoldReason::ReconciliationRequired)];
+/// `reconciliation_required`, entered only by an issue not held with it yet, under the same
+/// clauses as its `issue_blocked`, nested as its record is ([`UNLINKED_RECORDS`]): the hold
+/// under `unlinked_enters_hold` alone would be entered in a case where its `issue_blocked`,
+/// under `not:pull_request_closes_issue` first, is not recorded (review of #552). Named
+/// constants, for the minimum supported Rust version.
+const UNLINKED_HOLD: &[Effect] = &[Effect::If(
+    UNLINKED_ENTERS,
+    &[Effect::Hold(HoldReason::ReconciliationRequired)],
+)];
 
-/// The events I15 records when the pull request does not close its issue: the hold, the hold
-/// it removed, and no chained row. A named constant, since nested slices of `Record` cannot be built inside the
+/// The events I15 records when the pull request does not close its issue: its
+/// `reconciliation_required`, `issue_blocked` when it enters the hold, the hold it removed, and no
+/// chained row. A named constant, since nested slices of `Record` cannot be built inside the
 /// table on the minimum supported Rust version.
 const UNLINKED_RECORDS: &[Record] = &[
     ev!(ReconciliationRequired),
-    ev!(IssueBlocked),
+    Record::If(UNLINKED_ENTERS, BLOCKED),
     ev!(HoldRemoved),
 ];
 
@@ -1766,8 +1789,6 @@ pub const TRANSITIONS: &[Transition] = &[
     },
     Transition {
         id: T::I16,
-        from: &[PULL_REQUEST],
-        input: &[InputKind::Input(In::PullRequestChecksCompleted)],
         selectors: &[
             Select::Is(Sel::CheckRunAtThePullRequest),
             Select::When(C::RequiredChecksGreen),
@@ -1782,7 +1803,6 @@ pub const TRANSITIONS: &[Transition] = &[
             C::VerifiedHeadUnpublished,
             C::RequiredChecksGreen,
         ],
-        to: &[to(IssueStep::Merge)],
         effects: &[
             Effect::ChecksUpdated,
             Effect::If(
@@ -1796,12 +1816,10 @@ pub const TRANSITIONS: &[Transition] = &[
             Record::If(CHECKS_LISTED, REVIEW_COMMANDS),
             ev!(GateOpened),
         ],
-        ..ROW
+        ..MOVES_TO_MERGE_ON_THE_CHECKS
     },
     Transition {
         id: T::I17,
-        from: &[PULL_REQUEST],
-        input: &[InputKind::Input(In::PullRequestChecksCompleted)],
         selectors: &[
             Select::Is(Sel::CheckRunAtThePullRequest),
             Select::When(C::RequiredChecksGreen),
@@ -1811,7 +1829,6 @@ pub const TRANSITIONS: &[Transition] = &[
             Select::Is(Sel::PullRequestStepDone),
         ],
         conditions: &[C::AtVerifiedHead, C::RequiredChecksGreen],
-        to: &[to(IssueStep::Merge)],
         // The merge gate is waived only while the policy lists a required check (R78), so the
         // condition of the checklist events of I16 always holds here.
         effects: &[
@@ -1824,7 +1841,7 @@ pub const TRANSITIONS: &[Transition] = &[
             Record::ChecklistEventsOf(T::I16),
             ev!(GateWaived),
         ],
-        ..ROW
+        ..MOVES_TO_MERGE_ON_THE_CHECKS
     },
     Transition {
         id: T::I18,

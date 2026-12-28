@@ -12,9 +12,9 @@ Markdown is first normalised into its document model (see Living specifications 
 below). Across documents, identifiers are checked for uniqueness and against the path of their
 file, the links between artifacts are resolved (see Links below), the parts of artifacts and the
 operations of change deltas are checked (see Parts below), the titles of epics and tasks are
-checked for their form and their uniqueness, the areas of epics and tasks and the branch types
-of tasks are checked against the policy (see Areas of epics and tasks and Branch types of tasks
-below), the branch names and commit headers of pull requests
+checked for their form and their uniqueness, the areas of epics and tasks, the branch types of
+tasks and the commit scopes of living specifications are checked against the policy of the
+project (see The policy of the project below), the branch names and commit headers of pull requests
 and commits are checked against their grammar (see Branches and commit headers below), and the
 issue linked by each pull request is checked (see Issue links of pull requests below), and the
 status of each artifact is checked against its status on the default branch (see Statuses
@@ -160,6 +160,7 @@ person, with the path, goes to standard error.
 | `title_duplicate` | No two titles of epics and tasks, in any status except `superseded`, are equal after normalisation |
 | `areas` | The `area` of each epic and task is an area of the policy (see Areas of epics and tasks below) |
 | `branch_types` | The `branch_type` of each task that gives one is a type of the policy (see Branch types of tasks below) |
+| `commit_scopes` | The `commit_scope` of each living specification is a scope of the policy (see Commit scopes of living specifications below) |
 | `branch_name` | The `branch` of each pull request follows the grammar of branches, with a type of the policy (see Branches and commit headers below) |
 | `commit_header` | The `header` of each commit and the `title` of each pull request follow the grammar of commit headers, with a type and a scope of the policy, and a commit whose header marks a breaking change has its paragraph |
 | `pull_request_link` | The `body` of each pull request links exactly one issue, a task or a gate issue when the set holds that issue, a task with a closing keyword, and the issue its branch names; the label `no-issue` waives the rule (see Issue links of pull requests below) |
@@ -505,13 +506,90 @@ title written with fullwidth letters, such as `Ｅxport`, and the same title in 
 compared with each other, in every status except `superseded`. Case folding is the full folding
 of Unicode: the sharp s `ß` equals `ss`, and the final sigma equals sigma.
 
+### The policy of the project
+
+The types and scopes of commits and the areas of epics and tasks are three lists of names, the
+policy. In each run `validate` reads one policy, from one source:
+
+1. The member `policy` of the input, when the project has no policy. It is the only source of
+   a caller that passes no configuration, such as an SDK.
+2. The policy of the project, when the project has one: the keys `policy.types`,
+   `policy.scopes` and `policy.areas` of its [configuration](configuration.md), the file
+   `wayloop.toml` with the variables and the flags that override it. `validate` reads the
+   configuration and never the ledger, so that one commit gives one result on every machine.
+3. The default policy, whole, when neither exists: the policy of the Wayloop repository.
+
+A project has a policy when its project file, a variable or a flag gives at least one key of
+the section `policy`, whichever key it is. A project file that `wayloop init` accepts always
+gives one, since `policy.verify_checks` has no default. A project file without any key of the
+section keeps the whole default policy.
+
+```toml
+[policy]
+verify_checks = ["test"]
+types = ["feat", "fix"]
+scopes = ["api", "web"]
+
+[[policy.areas]]
+name = "api"
+paths = ["src/api/"]
+tier = "small"
+```
+
+With this file, a commit `fix(api): close the file` passes and `fix(core): close the file` is
+refused with `expected` `["api", "web"]`.
+
+| List | Key | Not given by a project that has a policy | Given empty |
+| --- | --- | --- | --- |
+| Types | `policy.types`, at most 32 names | The types of the default policy, listed in `meta.defaults_applied` at `/policy/types` | Refused with `policy_types_empty` |
+| Scopes | `policy.scopes`, at most 256 names | The scopes of the default policy, listed in `meta.defaults_applied` at `/policy/scopes` | The project has no scope: every header that names a scope and every living specification is refused, with an empty `expected` |
+| Areas | the `name` of each entry of `policy.areas`, at most 256 entries | The project has no area, and no default applies | The same |
+
+A project without areas accepts no area: each epic and task is refused with
+`area_outside_policy` and an empty `expected`, and the message names the key `policy.areas`; against an empty list
+of the policy of the input, the message names its member, such as `/policy/areas`. The
+areas of the default policy are names of the Wayloop repository, without paths or tiers, so
+they are not applied to a project that has its own policy.
+
+The lists of the project are sets, read with the functions of `wayloop init`: each is sorted
+by code point, whatever its order in the file, and that is the order of `expected`. An entry
+given twice, a type, a scope, two areas of one name or one path twice in an area, is refused
+with `policy_entry_duplicate` at the later entry, with the first in `pointers`; the errors come
+in the order paths of each area, areas, scopes, types, then `policy_types_empty`. Each error
+points where its list is given, as an error of the configuration on the same list does: into
+the project file, such as `/project/document/policy/scopes/1`, with the file and its line in
+`source`, or at the variable or the flag that gives the list, such as
+`/environment/WAYLOOP_POLICY_TYPES` or `/flags/0/value`, without `pointers`, since the value of
+a variable or a flag is never quoted. An error of the policy of the input points into the
+input, from `/policy`, so the two are never mistaken for each other. A refused
+policy refuses the command, exit code 1, before any document is checked. `validate` applies no
+other rule of `wayloop init`: a project file without `verify_checks`, or with two areas whose
+paths overlap, is still read, so the documents of a project can be checked before it is ready
+for `wayloop init`.
+
+When the project has a policy and the input gives `policy`, the command is refused with
+`command_input`, the reason `conflict` at `/policy`, whether or not the two are equal: remove
+the member of the input, or change the configuration with `--set policy.<key>=<value>` or a
+variable `WAYLOOP_POLICY_<KEY>`. A member `policy` set to null is not given. The policy of the
+input follows the same rules of a set, with the same codes at the pointers of the input, and
+keeps the order given, in `expected` too.
+
+`meta.input_hash` covers the input only: two runs with one input hash give different results
+when the configuration differs, and `wayloop config show` shows the configuration of a run.
+
+Limit: the loop decides with the policy recorded in the ledger, which a change of
+`wayloop.toml` reaches only at the next run start, after its gate when the change loosens the
+policy. Until then `validate` accepts a task of a type added to the file, and the claim holds
+its issue with `branch_type_outside_policy`.
+
 ### Areas of epics and tasks
 
 The `area` of each epic and task that passed its schema is an area of the policy, in every
 status. The schema checks the form of the name; the check `areas` checks that the policy holds
 it. An area outside the policy is refused with `area_outside_policy`, the reason `enum` at
 `/area`, and the areas of the policy in `expected`: against the areas `cli` and `docs`, the area
-`core` is refused. Without `policy`, the areas are those of the default policy.
+`core` is refused. Without a policy of the project or of the input, the areas are those of the
+default policy.
 
 ### Branch types of tasks
 
@@ -524,7 +602,19 @@ the policy is refused with `branch_type_outside_policy`, the reason `enum` at `/
 and the types of the policy in `expected`, in the order of the policy; the error carries no
 member `fix`. Against the types `feat` and `docs`, the branch type `fix` is refused; against the
 types `fix` and `docs`, a task without `branch_type` is refused too, with a message that names
-`feat` as the type it takes. Without `policy`, the types are those of the default policy.
+`feat` as the type it takes. Without a policy of the project or of the input, the types are
+those of the default policy.
+
+### Commit scopes of living specifications
+
+The `commit_scope` of each living specification that passed its schema is a scope of the
+policy, in every status and in both forms, YAML and Markdown. The check `commit_scopes` refuses
+a scope outside the policy with `commit_scope_outside_policy`, the reason `enum` at
+`/commit_scope`, and the scopes of the policy in `expected`, in the order of the policy; the
+error carries no member `fix`. For a specification sent as Markdown, `source` names the line of
+the header row `Commit scope`. Against the scopes `core`, `cli` and `docs`, the commit scope
+`kernel` is refused. The code is not `commit_header`, which refuses a commit header out of its
+grammar.
 
 ### Branches and commit headers
 
@@ -640,7 +730,7 @@ absent member. The input schema is closed: a member it does not list is refused.
 | --- | --- | --- | --- |
 | `documents` | list of objects | yes | One entry per stored artifact or input; `[]` means none |
 | `base` | list of `{id, status}` | no | Statuses on the default branch of the artifacts of the set, for the check `statuses`; one entry per identifier: an identifier given a second time is refused as a command input (`command_input`, `duplicate` at its `id`, the `id` of the first entry and then its own in `pointers`), since the engine does not choose between two statuses. An entry that names no artifact of the set is not read. Absent: the check is not done. The command line reads it from git (see Usage) |
-| `policy` | object `{types, scopes, areas}`: at most 32 types, 256 scopes and 256 areas, each a name of the policy, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters (format `policy-name`) | no | The subset of the project policy the model reads. The checks `title_format`, `branch_types` and `branch_name` read its `types`, the check `commit_header` its `types` and `scopes`, the check `areas` its `areas`. Absent: the default policy applies, the policy of the Wayloop repository, and `meta.defaults_applied` lists it when the set holds an epic, a task, a pull request or a commit, whose checks read it. A policy with more names, or with a name out of its form or longer than 32 characters, is refused as a command input (`command_input`), at the list or at the name, and no check of the documents runs |
+| `policy` | object `{types, scopes, areas}`: at most 32 types, 256 scopes and 256 areas, each a name of the policy, one lower-case word of ASCII letters, digits and hyphens that starts with a letter, of at most 32 characters (format `policy-name`) | no | The policy of a project that has none in its configuration (see The policy of the project). The checks `title_format`, `branch_types` and `branch_name` read its `types`, the checks `commit_header` and `commit_scopes` its `types` and `scopes`, the check `areas` its `areas`. Absent: the policy of the project applies, or else the default policy, the policy of the Wayloop repository, which `meta.defaults_applied` lists when the set holds an epic, a task, a pull request, a commit or a living specification, whose checks read it. Given beside a policy of the project, it is refused with the reason `conflict`. A policy with more names, or with a name out of its form or longer than 32 characters, is refused as a command input (`command_input`), at the list or at the name; a list with an entry given twice is refused with `policy_entry_duplicate` and empty `types` with `policy_types_empty`; in each case no check of the documents runs |
 | `adrs` | list of integers from 1 | no | Numbers of the ADRs of the project, for the check `adr_citations`. Absent: citations are not checked, and the check is not done. The command line fills it from the file names of `docs/en/project/adr/` when that folder exists |
 | `milestones` | list of milestone identifiers, such as `M0` | no | Identifiers of the milestones listed in the roadmap file, for the check `links`: a link to one of them resolves when no artifact of the set carries it. Their order and a repeated identifier have no meaning. Absent: links to milestones resolve against the set only. The command line fills it from `roadmap/roadmap.yaml` when that file exists and is read |
 | `roadmap_unreadable` | object `{fault, line, message}` | no | The roadmap file exists but was not read, and why: `fault` is `syntax` (the file is not one YAML document whose root is a mapping), `length` (the file is larger than 1 MiB or its document would take more than 8 MiB of counted bytes), `link` (the file, or a folder above it, is a symbolic link), `not_a_file` (something else is in their place) or `read` (the platform did not let it be read); `line`, an integer from 1, is the line of the fault, given with the fault `syntax` only and absent when no line applies: beside another fault it is refused as a command input (`command_input`, `conflict` at `/roadmap_unreadable/line`, without `fix`); `message` is what the parser or the platform reported, for a person, which the warning quotes, at most 80 characters of it. It gives the warning `roadmap_unreadable`. Milestones given beside it still resolve; the command line never gives both. Absent: nothing to report |
@@ -715,13 +805,19 @@ does not know and accepts enum values it does not know.
   version, whose shape the envelope has; when the input is also text the engine cannot read as
   JSON, the same report lists the version first, then the error of the text. A usage error
   reports the current version of the command it names, and 1 when it names no known command.
-- When the input has no `policy` and the set holds an epic, a task, a pull request or a
-  commit, the default policy follows the default of the command version: `{"pointer":
-  "/policy", "value": {"types": [...], "scopes": [...], "areas": [...]}, "reason":
-  "default_policy", "message": ...}`, with no `document`, since it is a default of the input
-  itself. Its types and scopes are those of the
+- When neither the project nor the input has a policy and the set holds an epic, a task, a
+  pull request, a commit or a living specification that passed its schema, the default policy
+  follows the default of the command version: `{"pointer": "/policy", "value": {"types": [...],
+  "scopes": [...], "areas": [...]}, "reason": "default_policy", "message": ...}`, with no
+  `document`, since it is not a default of a document. Its types and scopes are those of the
   [conventions](../project/conventions.md#commits) of the Wayloop repository, and its areas
   those of its `area:` labels.
+- When the project has a policy that does not give `policy.scopes` or `policy.types`, each
+  list takes its default on its own, listed in the place of the entry `/policy` and under the
+  same condition: `{"pointer": "/policy/scopes", "value": [...], "reason": "engine_default"}`,
+  then `/policy/types`, each with the list sorted by code point and no `document`. The pointer
+  names the key of the configuration, not a member of the input, which has no `policy` in that
+  case. The areas have no default and are never listed.
 - The defaults of the documents follow the defaults of the command version and the policy, in
   the order of the documents, then in the byte order of their pointers. Each carries `document`,
   the index of its document from 0, as an error does, and its `pointer` is relative to that
@@ -789,10 +885,13 @@ of `source` (ADR 0009 C3, as amended on 2026-11-25); no error of `validate` carr
 
 | Code | Reasons | Exit code | Meaning |
 | --- | --- | --- | --- |
-| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | The canonical input is refused: it is larger than 64 MiB or nested 128 levels deep (`length`, at the root), is not JSON, repeats a key, holds a number beyond a double, or breaks its schema or a rule of the section Input; or `--command-version` requests a version the engine does not run (`enum`, the known versions in `expected`) |
+| `command_input` | `syntax`, `duplicate`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `conflict` | 1 | The canonical input is refused: it is larger than 64 MiB or nested 128 levels deep (`length`, at the root), is not JSON, repeats a key, holds a number beyond a double, or breaks its schema or a rule of the section Input; or gives `policy` while the project has a policy in its configuration (`conflict`, at `/policy`); or `--command-version` requests a version the engine does not run (`enum`, the known versions in `expected`) |
 | `artifact_schema` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires`, `duplicate` | 1 | A document breaks the schema of its type or of its input (a pull request, a commit); also a document without a `kind`, or with a `kind` outside the list (`enum`, with the types in `expected`), a `schema_version` that is missing, not an integer (reported with every other error against the current version) or beyond plus or minus (2^53 - 1) (`range`), a file that did not parse (`syntax`, at the pointer of the whole document, with its line in `source`), a file not loaded for a bound of size (`length`, likewise; one error for all the files beyond the bound of the set), the faults of a living specification in Markdown, among them a section given twice (`duplicate`; see Living specifications in Markdown), a member the `op` of an operation refuses (`unknown_field`), and `none` beside a technique in the `verification` of a task or of an acceptance criterion (`enum`; see Parts) |
-| `area_outside_policy` | `enum` | 1 | The `area` of an epic or a task is not an area of the policy, or of the default policy without `policy`; `expected` lists the areas; see Areas of epics and tasks |
-| `branch_type_outside_policy` | `enum` | 1 | The branch type of a task, its `branch_type` or `feat` when it names none, is not a type of the policy, or of the default policy without `policy`; `expected` lists the types in the order of the policy; see Branch types of tasks |
+| `area_outside_policy` | `enum` | 1 | The `area` of an epic or a task is not an area of the policy; `expected` lists the areas; see Areas of epics and tasks |
+| `branch_type_outside_policy` | `enum` | 1 | The branch type of a task, its `branch_type` or `feat` when it names none, is not a type of the policy; `expected` lists the types in the order of the policy; see Branch types of tasks |
+| `commit_scope_outside_policy` | `enum` | 1 | The `commit_scope` of a living specification is not a scope of the policy; `expected` lists the scopes in the order of the policy; see Commit scopes of living specifications |
+| `policy_entry_duplicate` | `duplicate` | 1 | A list of the policy, of the project or of the input, holds an entry twice; reported at the later entry, with the first in `pointers`; see The policy of the project |
+| `policy_types_empty` | `missing` | 1 | The types of the policy, of the project or of the input, hold no type; at the place of `policy.types` in the configuration, such as `/project/document/policy/types`, or at `/policy/types` of the input |
 | `handover_input` | `syntax`, `missing`, `unknown_field`, `type`, `enum`, `length`, `range`, `requires` | 1 | A hand-over input breaks its schema, for example by setting a member that only the engine sets (`unknown_field`) |
 | `schema_version_unknown` | `enum` | 1 | The `schema_version` is not a version of the type or of the input; `expected` lists the known versions |
 | `identifier_format` | `syntax` | 1 | The `id` is not in the canonical form of its type; `fix` gives the corrected identifier when one can be derived |
@@ -833,7 +932,7 @@ way the closest accepted value, while `expected` lists them all: `approved` for 
 `approve`, `brief` for the kind `brie`. A value is close when at most a third of its characters
 must be inserted, removed, replaced or swapped with a neighbour to reach it, and a key or a
 value of more than 64 characters gets no fix. An area outside the policy, and a type or a scope
-of a branch or a header, get no such fix: their lists come from the policy of the input.
+of a branch or a header, get no such fix: their lists come from the policy.
 
 ## Exit codes
 

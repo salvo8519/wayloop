@@ -14,7 +14,7 @@ use crate::{Error, Reason};
 
 /// The value in force of the key at `index`, with its layer: the first of `layers`, highest
 /// first, that gives it.
-fn in_force(layers: &[Layer], index: usize) -> Option<(ConfigSource, &Given)> {
+pub(super) fn in_force(layers: &[Layer], index: usize) -> Option<(ConfigSource, &Given)> {
     layers
         .iter()
         .find_map(|layer| layer.given.get(&index).map(|given| (layer.source, given)))

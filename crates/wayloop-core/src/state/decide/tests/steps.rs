@@ -25,7 +25,8 @@ use super::super::super::view::{lenses, review_reserve};
 use super::super::{Input, Request, decide};
 use super::{
     ISSUE, Ledger, SESSION_A, accepted, answer, at, claim, command, configuration, issue_state,
-    items, kinds, ledger_of, number, payload, refusal, selected, step, through_reanalysis,
+    items, kinds, ledger_of, number, payload, refusal, selected, step, taken_by,
+    through_reanalysis,
 };
 
 /// The ledger of an area of `tier` with the issue at `review`, its `reanalysis` dispatched and
@@ -145,8 +146,7 @@ fn ac79_a_review_covered_by_the_reserve_starts_at_the_limit_of_turns() {
     let mut ledger = at_review(RiskTier::Substantial, &[(LimitKey::TurnsPerIssue, 1)]);
     assert_eq!(ledger.state.issues[&number(ISSUE)].turns, 1);
     let input = review(&mut ledger, Lens::Proof, "agent-7");
-    assert_eq!(selected(&ledger, &input), [TransitionId::I3]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I3);
     assert_eq!(kinds(&events), ["step_started"]);
     assert_eq!(payload(&events[0])["turn"], true);
     let issue = &ledger.state.issues[&number(ISSUE)];
@@ -161,8 +161,7 @@ fn ac78_a_review_of_a_task_without_a_coverage_unit_asks_the_question_of_i46() {
     ledger.state.plan.units.clear();
     let input = review(&mut ledger, Lens::Proof, "agent-7");
     // I46 has priority over I4 (second counter-review check N-S1), and over I3.
-    assert_eq!(selected(&ledger, &input), [TransitionId::I46]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I46);
     assert_eq!(kinds(&events), ["gate_opened", "issue_blocked"]);
     let opened = payload(&events[0]);
     assert_eq!(opened["kind"], "question");
@@ -269,8 +268,7 @@ fn ac1_i5_a_result_of_claim_with_the_names_of_the_checkout_moves_to_reanalysis()
         Body::Claim { branch, worktree },
         None,
     );
-    assert_eq!(selected(&ledger, &input), [TransitionId::I5]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I5);
     assert_eq!(kinds(&events), ["step_completed"]);
     assert_eq!(payload(&events[0])["step"], "claim");
     assert_eq!(payload(&events[0])["outcome"], "completed");
@@ -333,8 +331,7 @@ fn ac25_three_timeouts_retry_twice_then_fail_the_step_and_hold_the_issue() {
             Body::Failure(ExecutorError::Timeout),
             Some(call("claim")),
         );
-        assert_eq!(selected(&ledger, &input), [TransitionId::I28]);
-        let events = accepted(&mut ledger, &input);
+        let events = taken_by(&mut ledger, &input, TransitionId::I28);
         assert_eq!(kinds(&events), ["executor_call_recorded", "step_retried"]);
         assert_eq!(payload(&events[1])["error"], "timeout");
         assert_eq!(payload(&events[1])["retries"], retry);
@@ -347,8 +344,7 @@ fn ac25_three_timeouts_retry_twice_then_fail_the_step_and_hold_the_issue() {
         Body::Failure(ExecutorError::Timeout),
         None,
     );
-    assert_eq!(selected(&ledger, &input), [TransitionId::I29]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I29);
     // No call is carried, so none is recorded ("when carried").
     assert_eq!(kinds(&events), ["step_failed", "issue_blocked"]);
     assert_eq!(payload(&events[0])["cause"], "timeout");
@@ -402,8 +398,7 @@ fn ac25_a_result_that_fails_its_schema_is_rejected_with_result_schema_as_one_ret
         invalid(),
         Some(call("reanalysis")),
     );
-    assert_eq!(selected(&ledger, &input), [TransitionId::I6]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I6);
     assert_eq!(
         kinds(&events),
         ["executor_call_recorded", "result_rejected"]
@@ -644,8 +639,7 @@ fn i5_a_result_of_claim_that_carries_a_call_fails_its_schema_at_call() {
         Body::Claim { branch, worktree },
         Some(call("claim")),
     );
-    assert_eq!(selected(&ledger, &input), [TransitionId::I5]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I5);
     assert_eq!(
         kinds(&events),
         ["executor_call_recorded", "result_rejected"]

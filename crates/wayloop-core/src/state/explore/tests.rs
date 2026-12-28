@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use wayloop_schemas::IssueStep;
 use wayloop_schemas::event::machine::InputName;
 use wayloop_schemas::state::{
-    AutonomyProfile, CyclePhase, EvidenceKind, GateKind, IssueState, QuestionCategory, RiskTier,
+    AutonomyProfile, CyclePhase, EvidenceKind, GateKind, HoldReason, IssueState, QuestionCategory,
+    RiskTier,
 };
 
 use super::model::{
@@ -839,9 +840,7 @@ fn level_one_stops_at_its_first_failure_and_level_two_reports_every_failure_in_o
         Outcome::Row(TransitionId::I3)
     );
     input.sender_holds_checkout = false;
-    issue
-        .holds
-        .insert(wayloop_schemas::state::HoldReason::Question);
+    issue.holds.insert(HoldReason::Question);
     issue.budget_available = false;
     assert_eq!(
         evaluate(source, on, &issue, &input),
@@ -1266,7 +1265,7 @@ fn a_pull_request_that_does_not_close_its_issue_is_held_and_chains_nothing() {
         found
             .model
             .holds
-            .contains(&wayloop_schemas::state::HoldReason::ReconciliationRequired)
+            .contains(&HoldReason::ReconciliationRequired)
     );
 }
 
@@ -1346,12 +1345,7 @@ fn a_refutation_that_returns_to_build_at_the_limits_takes_i12() {
             "issue_blocked",
         ]
     );
-    assert!(
-        found
-            .model
-            .holds
-            .contains(&wayloop_schemas::state::HoldReason::Question)
-    );
+    assert!(found.model.holds.contains(&HoldReason::Question));
     // R71: the `development` item refuted and the `review` item of the later phase reopened;
     // the `analysis_and_planning` item, of an earlier phase, kept.
     assert_eq!(
@@ -1595,7 +1589,6 @@ fn a_closed_pull_request_withdraws_a_pending_or_an_approved_merge_gate() {
     // `pull_request_closed`, the checkout released; `gate_withdrawn` only at `merge` with the
     // merge gate pending (1) or approved (2), which it clears, and none for a waived gate (3),
     // which it keeps, or for no gate (0), which a withdrawal left (review of #515).
-    use wayloop_schemas::state::HoldReason;
     let closed = InputKind::Input(InputName::PullRequestClosed);
     // Without a checkout, no `checkout_released`.
     let cases = [
@@ -1816,7 +1809,6 @@ fn a_reopen_at_a_new_head_records_the_checks_of_one_row_only() {
     // I26 (#358, decided by the maintainer on 2026-12-18): the reopen at the head `verify`
     // passed selects I22, which chains I54 for an item not confirmed; I26 chains no second row
     // of the checks, so `reconciliation_required` is recorded once.
-    use wayloop_schemas::state::HoldReason;
     let reopened = InputKind::Input(InputName::PullRequestReopened);
     let found = step_after(
         at_step(IssueStep::PullRequest),
@@ -1914,7 +1906,6 @@ fn a_conflict_of_changed_paths_enters_the_hold_of_each_rule() {
     // selects without its conflict (I50 at `build`), R79 enters `reconciliation_required`, R85
     // the question `lane_overlap`, both when both hold, `issue_blocked` once; a waived question
     // records `gate_waived` and enters no hold.
-    use wayloop_schemas::state::HoldReason;
     let changes = InputKind::Input(InputName::BranchChangesObserved);
     let case = |conflict: usize, waived: bool| {
         step_after(
@@ -1978,7 +1969,6 @@ fn a_waived_overlap_after_the_last_hold_removed_records_issue_unblocked_last() {
     // I53 and R31: at `build`, held only with `reconciliation_required` for an unapproved status
     // change; an observation of a waived lane overlap selects I53, which chains I50: I50 removes
     // the hold, the waived question enters none, so `issue_unblocked` is recorded, last.
-    use wayloop_schemas::state::HoldReason;
     let changes = InputKind::Input(InputName::BranchChangesObserved);
     let found = step_after(
         at_step(IssueStep::Build),
@@ -2082,22 +2072,39 @@ fn a_return_to_build_or_to_verify_starts_a_later_pass() {
     );
 }
 
+/// The step of an `unblock_requested` that names the hold `named` (none: every hold a person may
+/// remove), on an issue at `review` whose pull request at `verified_head` is closed, held with
+/// `holds`, after `change` of the issue and `extra` of the model.
+fn unblocked_at_review(
+    holds: &[HoldReason],
+    named: Option<HoldReason>,
+    change: impl FnOnce(&mut IssueView),
+    extra: impl FnOnce(&mut IssueView),
+) -> super::step::Step {
+    step_after(
+        at_step(IssueStep::Review),
+        InputKind::HoldsInput,
+        |i, n| {
+            Dim::Heads.set(6 + 4 + 1, i, n);
+            i.pull_request = None;
+            change(i);
+            i.holds = holds.iter().copied().collect();
+            n.hold = named;
+        },
+        extra,
+    )
+}
+
 #[test]
 fn an_input_of_the_table_holds_removes_the_hold_it_names() {
     // I32 (#358, review of the step of the effects, 2026-12-19): with a question and a closed
     // pull request held, an `unblock_requested` naming `pull_request_closed` removes that hold
     // only, with its target `build` and `closed_pull_request` dropped; the question remains,
     // so nothing is unblocked.
-    use wayloop_schemas::state::HoldReason;
-    let found = step_after(
-        at_step(IssueStep::Review),
-        InputKind::HoldsInput,
-        |i, n| {
-            Dim::Heads.set(6 + 4 + 1, i, n);
-            i.pull_request = None;
-            i.holds = BTreeSet::from([HoldReason::Question, HoldReason::PullRequestClosed]);
-            n.hold = Some(HoldReason::PullRequestClosed);
-        },
+    let found = unblocked_at_review(
+        &[HoldReason::Question, HoldReason::PullRequestClosed],
+        Some(HoldReason::PullRequestClosed),
+        |_| {},
         |_| {},
     );
     assert_eq!(found.row, TransitionId::I32);
@@ -2119,7 +2126,7 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
             |i, n| {
                 Dim::Heads.set(6 + 4 + 2, i, n);
                 if pending {
-                    i.holds.insert(wayloop_schemas::state::HoldReason::Question);
+                    i.holds.insert(HoldReason::Question);
                 }
             },
             |m| {
@@ -2149,9 +2156,9 @@ fn a_move_out_of_review_withdraws_the_question_of_i46_only_while_it_is_pending()
 /// end (S2, I30), the dispatch an expired lease closes and the limits it reaches (I31, I12), the
 /// changed paths at `verified_head` for a request of `review` (I3, I46), the items a result
 /// refutes (I52), the holds that an observation of changed paths removes (I43, I48, I50 under
-/// I53), the tier and the changed paths under which `verify` skips `review` (I10), and a pull
-/// request that does not close its issue (I15), and the category of a question that R83 counts
-/// or not (I27).
+/// I53), the tier and the changed paths under which `verify` skips `review` (I10), a pull
+/// request that does not close its issue, of an issue held or not with `reconciliation_required`
+/// (I15; (cc) of T7a), and the category of a question that R83 counts or not (I27).
 fn step_reads(on: InputKind) -> &'static [Dim] {
     [
         (
@@ -2165,7 +2172,10 @@ fn step_reads(on: InputKind) -> &'static [Dim] {
             InputName::VerificationResult,
             &[Dim::MergeClass, Dim::MergeFacts, Dim::Items],
         ),
-        (InputName::PullRequestOpened, &[Dim::ClosesIssue]),
+        (
+            InputName::PullRequestOpened,
+            &[Dim::ClosesIssue, Dim::Holds],
+        ),
     ]
     .into_iter()
     .find_map(|(name, dims)| (name == name_of(on)).then_some(dims))
@@ -2205,7 +2215,7 @@ fn every_row_lands_in_its_to_and_records_its_recorded_in_order_on_every_model_st
                         // A held question is removed by an answer of its category, as the
                         // environment of T16 produces it.
                         let mut input = input.clone();
-                        let question = Some(wayloop_schemas::state::HoldReason::Question);
+                        let question = Some(HoldReason::Question);
                         if on == InputKind::HoldsInput && input.hold == question {
                             let category = model
                                 .questions
@@ -2323,7 +2333,6 @@ fn answered(
     option: Option<crate::state::view::AnswerOption>,
     change: impl FnOnce(&mut IssueView, &mut InputView),
 ) -> super::step::Step {
-    use wayloop_schemas::state::HoldReason;
     step_after(
         at_step(step),
         InputKind::HoldsInput,
@@ -2344,7 +2353,6 @@ fn the_answers_to_a_repeated_failure_retry_at_build_or_stop() {
     // Table Holds: `retry` sets `attempt` to 1 and moves the issue to `build`; `stop` replaces
     // the hold with `stopped_by_person`, so nothing is unblocked.
     use crate::state::view::AnswerOption;
-    use wayloop_schemas::state::HoldReason;
     let retry = answered(
         IssueStep::Build,
         QuestionCategory::RepeatedFailure,
@@ -2494,7 +2502,6 @@ fn the_answers_to_a_lane_overlap_proceed_rebuild_or_wait() {
     // to `build`, or at the limits of R27 holds it with the question `repeated_failure` (I12);
     // `wait` sets `awaited_lane`, with no target.
     use crate::state::view::AnswerOption;
-    use wayloop_schemas::state::HoldReason;
     let overlap = QuestionCategory::LaneOverlap;
     let proceed = answered(
         IssueStep::Review,
@@ -2589,20 +2596,14 @@ fn an_unblock_that_names_no_hold_removes_every_hold_a_person_may_remove() {
     // R31, table Holds: `executor_failure` and `pull_request_closed` removed, the target of the
     // latter `build` with `closed_pull_request` dropped; the question, which no person removes
     // with `unblock_requested`, remains.
-    use wayloop_schemas::state::HoldReason;
-    let found = step_after(
-        at_step(IssueStep::Review),
-        InputKind::HoldsInput,
-        |i, n| {
-            Dim::Heads.set(6 + 4 + 1, i, n);
-            i.pull_request = None;
-            i.holds = BTreeSet::from([
-                HoldReason::Question,
-                HoldReason::ExecutorFailure,
-                HoldReason::PullRequestClosed,
-            ]);
-            n.hold = None;
-        },
+    let found = unblocked_at_review(
+        &[
+            HoldReason::Question,
+            HoldReason::ExecutorFailure,
+            HoldReason::PullRequestClosed,
+        ],
+        None,
+        |_| {},
         |m| m.questions = BTreeSet::from([HeldQuestion::Of(QuestionCategory::Decision)]),
     );
     assert_eq!(found.row, TransitionId::I32);
@@ -2618,7 +2619,6 @@ fn an_expired_lease_of_a_dispatch_counts_a_failed_attempt() {
     // dispatch counts a failed attempt toward the limits of R27; without a dispatch it counts
     // nothing; at the limits, I12 with I31 its failing row holds the issue with the question
     // `repeated_failure`.
-    use wayloop_schemas::state::HoldReason;
     let lease = |dispatch: usize, at_limits: bool| {
         step_after(
             at_step(IssueStep::Claim),
@@ -2675,17 +2675,12 @@ fn an_expired_lease_of_a_dispatch_counts_a_failed_attempt() {
 fn an_unblock_of_a_closed_pull_request_closes_the_dispatch_with_its_items_due() {
     // Table Holds, `pull_request_closed` removed by an approver: the move to `build` closes the
     // open dispatch (R75), and with it `items_due`, which belongs to that dispatch (R70).
-    use wayloop_schemas::state::HoldReason;
-    let found = step_after(
-        at_step(IssueStep::Review),
-        InputKind::HoldsInput,
-        |i, n| {
-            Dim::Heads.set(6 + 4 + 1, i, n);
-            i.pull_request = None;
+    let found = unblocked_at_review(
+        &[HoldReason::PullRequestClosed],
+        Some(HoldReason::PullRequestClosed),
+        |i| {
             i.dispatch_open = true;
             i.items_due = BTreeSet::from([0]);
-            i.holds = BTreeSet::from([HoldReason::PullRequestClosed]);
-            n.hold = Some(HoldReason::PullRequestClosed);
         },
         |_| {},
     );
@@ -2831,7 +2826,6 @@ fn an_unblock_of_a_closed_pull_request_never_moves_the_issue_forward() {
     // Table Holds, `pull_request_closed` removed by an approver (#48, decided by the orchestrator
     // under the rule of #359 on 2026-12-19): `build` from `build` or a later state, otherwise the
     // step the issue is at, as after I52 returned it to `checklist`.
-    use wayloop_schemas::state::HoldReason;
     let unblock = |step: IssueStep| {
         step_after(
             at_step(step),

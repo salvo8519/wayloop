@@ -5,7 +5,7 @@
 | Status | Draft |
 | Milestone | M2 · Tracker and loop |
 | Owner | @salvo8519 |
-| Related | ADR 0026, ADR 0009, ADR 0008, ADR 0032; #356, #370, #372; SPEC-0002 |
+| Related | ADR 0026, ADR 0009, ADR 0008, ADR 0032; #356, #370, #372, #540; SPEC-0001, SPEC-0002, SPEC-0004 |
 | Commit scope | core |
 
 ## Problem
@@ -44,9 +44,22 @@ members of the contract that those rules read. Rollback (#370).
 
 ## Requirements (EARS)
 - **R1**: THE ENGINE SHALL read the policy from `wayloop.toml` under `[policy]`, validated by a
-  published schema, with defaults equal to the policy of this repository, except the members of
+  published schema, with defaults equal to the policy of this repository, except its areas,
+  which have no default in a project that has a policy (below; #540), and except the members of
   the autonomy (R11), whose defaults are those of `genesis` in SPEC-0002 R53, applied only by
-  `wayloop init` (#372, M2, decided by the maintainer on 2026-11-28).
+  `wayloop init` (#372, M2, decided by the maintainer on 2026-11-28). The names that commits,
+  branches, pull request titles, epics and tasks are checked against are three lists of that
+  section: `types` (names, at most 32, recorded in `policy_set`, SPEC-0002 R53), `scopes`
+  (names, at most 256, a set given in any order; read by `wayloop validate` and not recorded
+  in `policy_set`, since no decision of the loop reads a scope; a change that makes a decision
+  read scopes records them with that change) and `areas` (entries `{name, paths, tier}`, at
+  most 256, whose names are the areas). `wayloop validate` reads the three from the effective
+  configuration with the functions of `wayloop init`, under SPEC-0001 R21 and its section
+  Project policy: the default policy applies whole only to a project without a policy; in a
+  project with one, an absent list of types or scopes takes its default list, reported at
+  `/policy/<member>` with the reason `engine_default`, and absent areas have no default, since
+  the default areas are names without paths or tiers (#540, decided by the maintainer on
+  2026-12-27).
 - **R2**: THE ENGINE SHALL declare for each rule the paths it applies to, the evidence it
   requires and the waiver that lifts it, as a label or a commit trailer, with or without a
   required reason.

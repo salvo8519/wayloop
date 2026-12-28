@@ -23,7 +23,7 @@ use super::super::decide;
 use super::steps::{call, result_of};
 use super::{
     ISSUE, Ledger, SESSION_A, accepted, answer, at, claim, configuration, issue_state, items,
-    kinds, ledger_of, number, payload, selected, step,
+    kinds, ledger_of, number, payload, selected, step, taken_by,
 };
 
 /// A commit of the tests.
@@ -289,8 +289,7 @@ fn ac98_an_item_of_exploration_declared_without_its_check_is_rejected() {
         {"phase": "exploration", "kind": "file", "path": "src/lib.rs"},
     ]});
     let input = result(&started, ResultOutcome::Completed, &document, None);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I6]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I6);
     assert_eq!(
         kinds(&events),
         ["executor_call_recorded", "result_rejected"]
@@ -361,8 +360,7 @@ fn ac110_the_rulings_follow_the_call_in_order_and_precede_the_checklist_events()
         "declared": [declared],
     });
     let input = result(&started, ResultOutcome::Completed, &document, None);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I9]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I9);
     assert_eq!(
         kinds(&events),
         [
@@ -577,8 +575,7 @@ fn ac129_a_checklist_completes_only_when_it_covers_the_task() {
         &json!({"declared": [first, second, requirement]}),
         None,
     );
-    assert_eq!(selected(&ledger, &complete), [TransitionId::I8]);
-    let events = accepted(&mut ledger, &complete);
+    let events = taken_by(&mut ledger, &complete, TransitionId::I8);
     assert_eq!(
         kinds(&events),
         [
@@ -695,8 +692,7 @@ fn ac130_an_objection_without_a_ruling_stands_only_with_a_question() {
         &json!({"question": question("broken_plan", None)}),
         Some(objections),
     );
-    assert_eq!(selected(&ledger, &raised), [TransitionId::I27]);
-    let events = accepted(&mut ledger, &raised);
+    let events = taken_by(&mut ledger, &raised, TransitionId::I27);
     assert_eq!(
         kinds(&events),
         [

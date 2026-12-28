@@ -152,6 +152,26 @@ fn first_error(text: &str) -> Error {
     verified.stopped().unwrap().report().first().clone()
 }
 
+/// Sets `member` of `object` to `value`, or removes it when `value` is `None`.
+fn set_or_remove(object: &mut Map<String, Value>, member: &str, value: Option<Value>) {
+    match value {
+        Some(value) => object.insert(member.to_owned(), value),
+        None => object.remove(member),
+    };
+}
+
+/// The verification of `text` and the one error that stops it, checked to be an `event_schema`
+/// error with `reason` (`member` names the case in the messages of the assertions).
+fn the_one_schema_error(text: &str, member: &str, reason: Reason) -> (Verified, Error) {
+    let verified = verify(&segment(), text.as_bytes());
+    let report = verified.stopped().unwrap().report();
+    assert_eq!(report.errors().count(), 1, "{member} {reason:?}");
+    let error = report.first().clone();
+    assert_eq!(error.code(), &EVENT_SCHEMA, "{member} {reason:?}");
+    assert_eq!(error.reason(), reason, "{member}");
+    (verified, error)
+}
+
 fn at_line(n: u64) -> Source {
     Source::Ledger {
         ledger: segment(),
@@ -466,17 +486,9 @@ fn ac17_a_missing_or_ill_typed_kind_or_version_is_a_damaged_event() {
         ("schema_version", Some(json!(0)), Reason::Range),
     ] {
         let mut damaged = renewal(AT);
-        match value {
-            Some(value) => damaged.insert(member.to_owned(), value),
-            None => damaged.remove(member),
-        };
+        set_or_remove(&mut damaged, member, value);
         let text = ledger(vec![genesis()]) + &stored_line(damaged, 1, previous);
-        let verified = verify(&segment(), text.as_bytes());
-        let report = verified.stopped().unwrap().report();
-        assert_eq!(report.errors().count(), 1, "{member} {reason:?}");
-        let error = report.first();
-        assert_eq!(error.code(), &EVENT_SCHEMA, "{member} {reason:?}");
-        assert_eq!(error.reason(), reason, "{member}");
+        let (verified, error) = the_one_schema_error(&text, member, reason);
         assert_eq!(error.pointer().as_str(), format!("/{member}"));
         assert_eq!(error.location(), Some(&at_line(2)));
         assert_eq!(error.found(), None);
@@ -710,17 +722,9 @@ fn ac12_a_ledger_starts_with_one_genesis_event_of_a_known_format() {
         ("canonicalization", None, Reason::Missing),
     ] {
         let text = ledger(vec![genesis_with(|payload| {
-            match value {
-                Some(value) => payload.insert(member.to_owned(), value),
-                None => payload.remove(member),
-            };
+            set_or_remove(payload, member, value);
         })]);
-        let verified = verify(&segment(), text.as_bytes());
-        let report = verified.stopped().unwrap().report();
-        assert_eq!(report.errors().count(), 1, "{member} {reason:?}");
-        let error = report.first();
-        assert_eq!(error.code(), &EVENT_SCHEMA, "{member} {reason:?}");
-        assert_eq!(error.reason(), reason, "{member}");
+        let (verified, _) = the_one_schema_error(&text, member, reason);
         assert_eq!(verified.integrity(), Integrity::Broken, "{member}");
     }
 }

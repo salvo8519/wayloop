@@ -145,18 +145,26 @@ pub struct ChannelSection {
 /// writes it, checked by `wayloop init` (SPEC-0002 R52, R53). These lists are sets: `areas` with
 /// the `paths` of each area, `skips` with the `steps` of each skip, `waived_gates` and
 /// `kept_gates` with the `tiers` and `categories` of each entry, `security_sensitive_paths`,
-/// `required_checks`, `verify_checks` and `types`; each is given in any order and recorded
-/// sorted, and an entry given twice is refused with `policy_entry_duplicate` (#537, decided by
-/// the maintainer on 2026-12-27). `path_tiers` is recorded as given.
-// A deliberate copy of the members of `PolicyRulesChange` without `project_name`: that member is
-// only recorded by the first `policy_set`, never a key of a file (SPEC-0004 Q28), and the
-// recorded lists are sorted sets, while a person writes plain lists that `genesis` sorts and
-// checks for repeated entries (#537). The
-// test `the_policy_section_has_the_members_of_the_recorded_policy` keeps the members equal.
+/// `required_checks`, `verify_checks`, `scopes` and `types`; each is given in any order, and an
+/// entry given twice is refused with `policy_entry_duplicate` (#537, decided by the maintainer
+/// on 2026-12-27). Each but `scopes` is recorded sorted; `path_tiers` is recorded as given.
+/// `scopes` is the one member that `policy_set` does not record: `wayloop validate` reads it
+/// from the configuration, with `types` and the names of `areas` (SPEC-0001 R21; #540, decided
+/// by the maintainer on 2026-12-27).
+// A deliberate copy of the members of `PolicyRulesChange`, with two stated exceptions. It has no
+// `project_name`: that member is only recorded by the first `policy_set`, never a key of a file
+// (SPEC-0004 Q28). It has `scopes`, which no decision of the loop reads and `policy_set` does
+// not record (SPEC-0002 R53; #540). The recorded lists are sorted sets, while a person writes
+// plain lists that `genesis` sorts and checks for repeated entries (#537). The test
+// `the_policy_section_has_the_members_of_the_recorded_policy` keeps the members equal.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PolicySection {
-    /// The areas of the project, with their paths and tiers.
+    /// The areas of the project, with their paths and tiers, at most 256 (SPEC-0001, Project
+    /// policy), so that an error that lists the areas never grows with the file. Their names are
+    /// the areas of epics and tasks that `wayloop validate` accepts; a project whose policy gives
+    /// none accepts no area (SPEC-0001 R21; #540).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = Policy::AREAS_MAX))]
     pub areas: Option<Vec<PolicyArea>>,
     /// The autonomy profile (SPEC-0002 R60; ADR 0032).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -170,6 +178,15 @@ pub struct PolicySection {
     /// The names of the required checks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required_checks: Option<Vec<ToolName>>,
+    /// The scopes of commits and pull request titles, each once, at most 256 (SPEC-0001, Project
+    /// policy; SPEC-0021 R1), in any order. `wayloop validate` reads them, sorted by code point,
+    /// or the scopes of the default policy when they are not given; `wayloop init` refuses a
+    /// scope given twice with `policy_entry_duplicate` (SPEC-0002 R52) and does not record them
+    /// in `policy_set`, since no decision of the loop reads a scope (SPEC-0002 R53; #540,
+    /// decided by the maintainer on 2026-12-27).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = Policy::SCOPES_MAX))]
+    pub scopes: Option<Vec<PolicyName>>,
     /// The prefixes of the security-sensitive paths.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub security_sensitive_paths: Option<Vec<PathPrefix>>,
@@ -529,8 +546,12 @@ mod tests {
 
     #[test]
     fn the_policy_section_has_the_members_of_the_recorded_policy() {
-        // Review of #56, S6: the members of the recorded policy, without `project_name`.
+        // Review of #56, S6: the members of the recorded policy, with two stated exceptions:
+        // without `project_name`, and with `scopes`, which `wayloop validate` reads from the
+        // configuration and `policy_set` does not record (#540, decided by the maintainer on
+        // 2026-12-27).
         use crate::event::machine::PolicyRulesChange;
+        use crate::validate::Policy;
         let members = |schema: &serde_json::Value| -> Vec<String> {
             schema["properties"]
                 .as_object()
@@ -542,8 +563,16 @@ mod tests {
         let recorded = schema_for::<PolicyRulesChange>(Direction::Input).unwrap();
         let section = schema_for::<super::PolicySection>(Direction::Input).unwrap();
         let mut expected = members(&recorded);
+        assert!(!expected.contains(&"scopes".to_owned()), "{expected:?}");
         expected.retain(|m| m != "project_name");
+        expected.push("scopes".to_owned());
+        expected.sort_unstable();
         assert_eq!(members(&section), expected);
+        // The bounds of the lists that `validate` lists in `expected` are those of its policy.
+        let bound = |member: &str| section["properties"][member]["maxItems"].clone();
+        assert_eq!(bound("areas"), Policy::AREAS_MAX);
+        assert_eq!(bound("scopes"), Policy::SCOPES_MAX);
+        assert_eq!(bound("types"), Policy::TYPES_MAX);
     }
 
     /// `value` without its members `description`, at any depth.
@@ -600,14 +629,25 @@ mod tests {
     }
 
     #[test]
-    fn the_types_of_the_policy_section_state_their_bound_from_the_constant() {
-        // #529: the bound written in the description is the constant of the policy.
+    fn the_lists_of_the_policy_section_state_their_bound_from_the_constant() {
+        // #529, #540: the bound written in the description of `types`, `scopes` and `areas` is
+        // the constant of the policy, the one source of the bound and of the schema (contract
+        // audit of #551, S2).
+        use crate::validate::Policy;
         let section = schema_for::<super::PolicySection>(Direction::Input).unwrap();
-        let types = &section["properties"]["types"];
-        let max = crate::validate::Policy::TYPES_MAX;
-        assert_eq!(types["maxItems"], serde_json::json!(max));
-        let text = types["description"].as_str().unwrap();
-        assert!(text.contains(&format!("at most {max}")), "{text}");
+        for (member, max) in [
+            ("types", Policy::TYPES_MAX),
+            ("scopes", Policy::SCOPES_MAX),
+            ("areas", Policy::AREAS_MAX),
+        ] {
+            let list = &section["properties"][member];
+            assert_eq!(list["maxItems"], serde_json::json!(max), "{member}");
+            let text = list["description"].as_str().unwrap();
+            assert!(text.contains(&format!("at most {max}")), "{member}: {text}");
+        }
+        let text = section["properties"]["types"]["description"]
+            .as_str()
+            .unwrap();
         assert!(text.contains("sorted"), "{text}");
     }
 

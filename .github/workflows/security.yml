@@ -34,12 +34,12 @@ jobs:
           fetch-depth: 0
       - id: changes
         uses: ./.github/actions/changes
-      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         if: steps.changes.outputs.code == 'true'
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         if: steps.changes.outputs.code == 'true'
         with: { category: "/language:${{ matrix.language }}" }
 
@@ -57,7 +57,7 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
-          allow-licenses: Apache-2.0, MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, ISC, Unicode-3.0, Zlib, MPL-2.0, PSF-2.0, Python-2.0, 0BSD, CC0-1.0, Unlicense, BSL-1.0, LGPL-2.1-or-later, LGPL-3.0-or-later, CDLA-Permissive-2.0
+          allow-licenses: Apache-2.0, MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, ISC, Unicode-3.0, Zlib, MPL-2.0, PSF-2.0, Python-2.0, 0BSD, CC0-1.0, Unlicense, BSL-1.0, LGPL-2.1-or-later, LGPL-3.0-or-later, CDLA-Permissive-2.0, LicenseRef-scancode-public-domain
           comment-summary-in-pr: on-failure
 
   scorecard:
@@ -76,5 +76,5 @@ jobs:
           results_file: scorecard.sarif
           results_format: sarif
           publish_results: true
-      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with: { sarif_file: scorecard.sarif }

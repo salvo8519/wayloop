@@ -1,0 +1,247 @@
+{
+  "description": "A living specification in the status superseded whose commit_scope is outside the policy is refused as one in any other status: the check reads every status (#540, decided by the maintainer on 2026-12-28).",
+  "covers": [
+    "SPEC-0001 R21",
+    "SPEC-0001 AC47"
+  ],
+  "input": {
+    "documents": [
+      {
+        "format": "document",
+        "document": {
+          "kind": "specification",
+          "schema_version": 1,
+          "id": "SPEC-0001",
+          "title": "Time entries",
+          "status": "superseded",
+          "capability": "time-entries",
+          "owner": "@example-owner",
+          "commit_scope": "kernel",
+          "problem": "Freelancers need to record time without leaving the terminal.",
+          "scope_in": [
+            "Recording and listing time entries"
+          ],
+          "scope_out": [
+            "Export (a later specification)"
+          ],
+          "user_stories": [
+            "As a freelance developer, I want to see the total of a day, so that I check my timesheet."
+          ],
+          "requirements": [
+            {
+              "id": "R1",
+              "name": "Record",
+              "text": "WHEN the user runs the record command, THE TOOL SHALL append one entry to the log."
+            },
+            {
+              "id": "R2",
+              "text": "THE TOOL SHALL store durations in minutes."
+            },
+            {
+              "id": "R3",
+              "text": "IF the duration is not positive, THEN THE TOOL SHALL refuse the entry."
+            },
+            {
+              "id": "R4",
+              "text": "THE TOOL SHALL ask for a project when none is given.",
+              "status": "removed"
+            }
+          ],
+          "acceptance_criteria": [
+            {
+              "id": "AC1",
+              "requirements": [
+                "R1",
+                "R2"
+              ],
+              "text": "Given an empty log, when an entry of 90 minutes is recorded, then the log holds one entry of 90 minutes.",
+              "verification": [
+                "tdd"
+              ]
+            },
+            {
+              "id": "AC2",
+              "requirements": [
+                "R3"
+              ],
+              "text": "Given any duration of zero or less, when recorded, then it is refused.",
+              "verification": [
+                "property"
+              ]
+            },
+            {
+              "id": "AC3",
+              "requirements": [
+                "R1"
+              ],
+              "text": "Given the help of the record command, when read by a new user, then it explains duration and project.",
+              "verification": [
+                "judge"
+              ],
+              "rubric": "Score 1 to 5; 4 or more when duration format, project and one example are all stated."
+            }
+          ],
+          "interfaces": [
+            "timesheet record <duration> <project>"
+          ],
+          "open_questions": [
+            {
+              "id": "Q1",
+              "text": "Is a project required for every entry?",
+              "resolved": true
+            }
+          ],
+          "extra_sections": [
+            {
+              "heading": "Notes",
+              "text": "The log format follows COUNCIL-0001 D1."
+            }
+          ],
+          "superseded_by": [
+            "SPEC-0002"
+          ]
+        }
+      },
+      {
+        "format": "document",
+        "document": {
+          "kind": "specification",
+          "schema_version": 1,
+          "id": "SPEC-0002",
+          "title": "Time entries by project",
+          "status": "implementing",
+          "capability": "time-entries-by-project",
+          "owner": "@example-owner",
+          "commit_scope": "core",
+          "problem": "Freelancers need to record time without leaving the terminal.",
+          "scope_in": [
+            "Recording and listing time entries"
+          ],
+          "scope_out": [
+            "Export (a later specification)"
+          ],
+          "user_stories": [
+            "As a freelance developer, I want to see the total of a day, so that I check my timesheet."
+          ],
+          "requirements": [
+            {
+              "id": "R1",
+              "name": "Record",
+              "text": "WHEN the user runs the record command, THE TOOL SHALL append one entry to the log."
+            },
+            {
+              "id": "R2",
+              "text": "THE TOOL SHALL store durations in minutes."
+            },
+            {
+              "id": "R3",
+              "text": "IF the duration is not positive, THEN THE TOOL SHALL refuse the entry."
+            },
+            {
+              "id": "R4",
+              "text": "THE TOOL SHALL ask for a project when none is given.",
+              "status": "removed"
+            }
+          ],
+          "acceptance_criteria": [
+            {
+              "id": "AC1",
+              "requirements": [
+                "R1",
+                "R2"
+              ],
+              "text": "Given an empty log, when an entry of 90 minutes is recorded, then the log holds one entry of 90 minutes.",
+              "verification": [
+                "tdd"
+              ]
+            },
+            {
+              "id": "AC2",
+              "requirements": [
+                "R3"
+              ],
+              "text": "Given any duration of zero or less, when recorded, then it is refused.",
+              "verification": [
+                "property"
+              ]
+            },
+            {
+              "id": "AC3",
+              "requirements": [
+                "R1"
+              ],
+              "text": "Given the help of the record command, when read by a new user, then it explains duration and project.",
+              "verification": [
+                "judge"
+              ],
+              "rubric": "Score 1 to 5; 4 or more when duration format, project and one example are all stated."
+            }
+          ],
+          "interfaces": [
+            "timesheet record <duration> <project>"
+          ],
+          "open_questions": [
+            {
+              "id": "Q1",
+              "text": "Is a project required for every entry?",
+              "resolved": true
+            }
+          ],
+          "extra_sections": [
+            {
+              "heading": "Notes",
+              "text": "The log format follows COUNCIL-0001 D1."
+            }
+          ]
+        }
+      }
+    ],
+    "policy": {
+      "types": [
+        "feat",
+        "fix",
+        "perf",
+        "refactor",
+        "docs",
+        "test",
+        "build",
+        "ci",
+        "chore",
+        "revert"
+      ],
+      "scopes": [
+        "core",
+        "cli",
+        "docs"
+      ],
+      "areas": [
+        "core"
+      ]
+    }
+  },
+  "expect": {
+    "exit_code": 1,
+    "values": {
+      "/command": "validate",
+      "/meta/command_version": 1,
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/error/code": "commit_scope_outside_policy",
+      "/error/document": 0,
+      "/error/pointer": "/commit_scope",
+      "/error/reason": "enum",
+      "/error/expected": [
+        "core",
+        "cli",
+        "docs"
+      ],
+      "/meta/input_hash": "a89a56f7187070794ab26a0caadef4547d0ccad4b9681e43786cbeee30442cf0"
+    },
+    "absent": [
+      "/data",
+      "/error/fix"
+    ],
+    "lengths": {
+      "/error/errors": 1
+    }
+  }
+}

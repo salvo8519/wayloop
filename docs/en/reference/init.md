@@ -21,7 +21,10 @@ Run it at the root of a git repository. In a repository without `wayloop.toml`, 
 guide `wayloop.toml` and nothing else: the approvers hold the handle of `--run-by`, the name of
 the project is deduced from the name of the root folder when it gives a valid name, and every
 token budget and the checks of `verify` are left as comments marked `TO FILL`, since Wayloop
-never chooses a budget and the names of the checks are the project's own. The data lists the
+never chooses a budget and the names of the checks are the project's own. The section
+`[policy]` of the guide also shows `types`, `scopes` and `areas` as commented examples, which
+are not values to fill: they are the names that `wayloop validate` accepts
+([validate](validate.md#the-policy-of-the-project)). The data lists the
 keys still to fill in `to_fill`. Fill them and run `wayloop init` again: before they are
 filled, the run is refused with the codes of the missing members (`budget_missing`,
 `verify_checks_empty`). A filled `wayloop.toml` names the approvers, the name of the project,
@@ -52,10 +55,16 @@ without them, the first policy records the types of the default policy (`build`,
 `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `test`). Given, they hold at least one
 type: an empty list is refused with `policy_types_empty`.
 
+The scopes of commits, `policy.scopes`, and the names of the areas, `policy.areas`, are read by
+`wayloop validate` from the same file. `wayloop init` records the areas and does not record
+the scopes, for which it lists no default: no decision of the loop reads a scope. A project
+that gives no area has none, and `wayloop validate` then refuses every epic and task, so give
+the areas of the project before its plan is written.
+
 These lists of the policy are sets: `areas` with the `paths` of each area, `skips` with the
 `steps` of each skip, `waived_gates` and `kept_gates` with the `tiers` and `categories` of each
-entry, `security_sensitive_paths`, `required_checks`, `verify_checks` and `types`. Write them
-in any order, and the policy records them sorted. An entry given twice, such as one type, one
+entry, `security_sensitive_paths`, `required_checks`, `verify_checks`, `scopes` and `types`. Write them
+in any order, and the policy records them sorted. An entry given twice, such as one type, one scope, one
 check, one path or one tier written twice, two areas with one name or two entries of one kind,
 is refused with `policy_entry_duplicate` at the later entry. `path_tiers` is not a set: it is
 recorded as given.

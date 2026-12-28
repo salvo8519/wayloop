@@ -569,6 +569,15 @@ fn cited(related: Value, adrs: &[u64]) -> Validation {
     validate(&read_input(json!({"documents": documents, "adrs": adrs})))
 }
 
+/// The pointer and the message of each warning of `validation`, in order.
+fn pointed_warnings(validation: &Validation) -> Vec<(String, String)> {
+    validation
+        .warnings
+        .iter()
+        .map(|w| (w.pointer().to_string(), w.message().to_owned()))
+        .collect()
+}
+
 #[test]
 fn a_citation_of_an_adr_the_project_does_not_have_is_a_warning_at_its_entry() {
     let related = json!([
@@ -762,11 +771,7 @@ fn bare_numbers_after_a_citation_of_an_adr_cite_adrs_too() {
         "0007"
     ]);
     let validation = cited(related, &[2]);
-    let warned: Vec<(String, String)> = validation
-        .warnings
-        .iter()
-        .map(|w| (w.pointer().to_string(), w.message().to_owned()))
-        .collect();
+    let warned = pointed_warnings(&validation);
     let at: Vec<&str> = warned.iter().map(|(p, _)| p.as_str()).collect();
     // 0003 in the first entry, 0005 and 0006; not 0004 after `#6`, nor 0007 after `SPEC-0001`.
     assert_eq!(at, ["/related/0", "/related/3", "/related/4"]);
@@ -811,11 +816,7 @@ fn every_citation_of_a_large_set_is_checked_against_the_requirements_of_its_spec
 fn a_word_that_opens_a_bracket_ends_a_run_of_cited_adrs() {
     // Review N6: a year in brackets after a citation is not an ADR; a citation in brackets is.
     let validation = cited(json!(["ADR 0014 (2026)", "(ADR 0015)", "[2027]"]), &[]);
-    let warned: Vec<(String, String)> = validation
-        .warnings
-        .iter()
-        .map(|w| (w.pointer().to_string(), w.message().to_owned()))
-        .collect();
+    let warned = pointed_warnings(&validation);
     let at: Vec<&str> = warned.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(at, ["/related/0", "/related/1"]);
     assert!(warned[0].1.contains("ADR 0014"), "{warned:?}");

@@ -28,6 +28,11 @@ use crate::ErrorReport;
 use crate::ledger::encode::Last;
 
 pub(crate) const ISSUE: u64 = 12;
+/// The branch that the first claim of the issue of the tests derives from its task (section
+/// Names of a checkout), shared by the tests and the conformance.
+pub(crate) const BRANCH: &str = "feat/12-record-a-time-entry";
+/// The worktree that the first claim of the issue of the tests derives.
+pub(crate) const WORKTREE: &str = "wayloop-12";
 pub(crate) const SESSION_A: &str = "session-5b0c7a1e-2027-01-15-01";
 pub(crate) const SESSION_B: &str = "session-5b0c7a1e-2027-01-15-02";
 
@@ -312,6 +317,23 @@ fn refused(ledger: &Ledger, input: &Input) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The code and the message of the refusal of `input`, which records nothing.
+fn refused_alone(ledger: &Ledger, input: &Input) -> (String, String) {
+    let decision = decide(&ledger.state, input, &at());
+    assert_eq!(decision.events, Vec::new());
+    let refusal = serde_json::to_value(&*refused_report(ledger, input)).unwrap();
+    let text = |member: &str| refusal["errors"][0][member].as_str().unwrap().to_owned();
+    (text("code"), text("message"))
+}
+
+/// The message of the refusal of `input`, checked to be an `internal_error` that records
+/// nothing: a defect of the runtime or a state the engine never reaches.
+fn refused_as_an_internal_error(ledger: &Ledger, input: &Input) -> String {
+    let (code, message) = refused_alone(ledger, input);
+    assert_eq!(code, "internal_error");
+    message
+}
+
 fn refusal(ledger: &Ledger, input: &Input) -> Vec<Value> {
     let report = refused_report(ledger, input);
     serde_json::to_value(&*report).unwrap()["errors"]
@@ -349,12 +371,18 @@ fn selected(ledger: &Ledger, input: &Input) -> Vec<TransitionId> {
     .collect()
 }
 
+/// The events of `input`, applied to the ledger, after checking that the selection of the core
+/// chooses exactly the row `row` for it.
+fn taken_by(ledger: &mut Ledger, input: &Input, row: TransitionId) -> Vec<Event<EventPayload>> {
+    assert_eq!(selected(ledger, input), [row]);
+    accepted(ledger, input)
+}
+
 #[test]
 fn ac1_i1_the_first_claim_moves_the_issue_to_claim_checked_out() {
     let mut ledger = ready();
     let input = claim(&mut ledger, SESSION_A);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I1]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I1);
     assert_eq!(events[0].kind.id(), "checkout_acquired");
     assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Claim));
     assert!(
@@ -410,8 +438,8 @@ fn ac64_the_claim_derives_the_branch_and_the_worktree() {
     let input = claim(&mut ledger, SESSION_A);
     let events = accepted(&mut ledger, &input);
     let acquired = payload(&events[0]);
-    assert_eq!(acquired["branch"], "feat/12-record-a-time-entry");
-    assert_eq!(acquired["worktree"], "wayloop-12");
+    assert_eq!(acquired["branch"], BRANCH);
+    assert_eq!(acquired["worktree"], WORKTREE);
     assert_eq!(acquired["holder"], "agent-1");
     assert_eq!(acquired["executor"], "claude");
 }
@@ -427,7 +455,7 @@ fn ac64_the_branch_type_of_the_task_in_the_plan_names_the_branch() {
     let events = accepted(&mut ledger, &input);
     let acquired = payload(&events[0]);
     assert_eq!(acquired["branch"], "fix/12-record-a-time-entry");
-    assert_eq!(acquired["worktree"], "wayloop-12");
+    assert_eq!(acquired["worktree"], WORKTREE);
 }
 
 /// The configuration of [`configuration`] whose policy records the types `types`, sorted.
@@ -575,10 +603,9 @@ fn ac1_i2_a_later_claim_reuses_the_names_and_keeps_the_state() {
     release(&mut ledger);
     ledger.session(SESSION_B, "agent-2", "codex");
     let again = claim(&mut ledger, SESSION_B);
-    assert_eq!(selected(&ledger, &again), [TransitionId::I2]);
-    let events = accepted(&mut ledger, &again);
+    let events = taken_by(&mut ledger, &again, TransitionId::I2);
     assert_eq!(kinds(&events), ["checkout_acquired"]);
-    assert_eq!(payload(&events[0])["branch"], "feat/12-record-a-time-entry");
+    assert_eq!(payload(&events[0])["branch"], BRANCH);
     assert_eq!(payload(&events[0])["holder"], "agent-2");
     assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Claim));
 }
@@ -595,7 +622,7 @@ fn ac1_i2_a_later_claim_resumes_from_the_latest_hand_over_of_the_issue() {
             Some(ISSUE),
             Some(SESSION_A),
             Some(&cause),
-            &json!({"record": {"branch": "feat/12-record-a-time-entry", "executor": "claude",
+            &json!({"record": {"branch": BRANCH, "executor": "claude",
                 "files_touched": [], "holder": "agent-1", "id": format!("HANDOVER-12-{n}"),
                 "issue": ISSUE, "kind": "handover", "next_step": "Go on.", "not_done": [],
                 "open_questions": [], "recorded_at": "2027-01-15T10:00:00Z", "rulings": [],
@@ -616,8 +643,7 @@ fn ac1_i3_a_dispatch_of_the_current_step_records_step_started() {
     let first = claim(&mut ledger, SESSION_A);
     accepted(&mut ledger, &first);
     let input = step(&mut ledger, IssueStep::Claim, None);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I3]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I3);
     assert_eq!(kinds(&events), ["step_started"]);
     assert_eq!(payload(&events[0])["step"], "claim");
     assert_eq!(payload(&events[0])["turn"], false);
@@ -706,8 +732,7 @@ fn ac31_at_the_limit_of_turns_a_step_request_holds_the_issue_with_turn_limit() {
         IssueStep::CounterReview,
         Some(("codex", "agent-2")),
     );
-    assert_eq!(selected(&ledger, &input), [TransitionId::I4]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I4);
     // With no pull request, the release of R88 and the task back to `approved` (AC31).
     assert_eq!(
         kinds(&events),
@@ -1215,6 +1240,7 @@ pub(crate) mod conflicts;
 mod merge_checks;
 pub(crate) mod pull_request;
 mod pull_request_heads;
+pub(crate) mod pull_request_opened;
 mod pull_request_step;
 pub(crate) mod refutations;
 pub(crate) mod reports;

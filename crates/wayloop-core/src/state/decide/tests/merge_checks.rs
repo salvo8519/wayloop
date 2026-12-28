@@ -17,7 +17,7 @@ use super::super::super::view::{ItemState, ItemView};
 use super::pull_request::{checks_at, commit, conclusions, pull_request_dispatched, synchronized};
 use super::pull_request_step::result_at;
 use super::reports::sha;
-use super::{ISSUE, Ledger, accepted, kinds, number, payload, selected};
+use super::{ISSUE, Ledger, accepted, kinds, number, payload, selected, taken_by};
 
 /// The ledger at `pull_request` after the result of the step at `verified_head` H1 (I44), with
 /// no conclusion recorded: the step completed, the checkout released, the issue waiting for its
@@ -83,8 +83,7 @@ fn ac100_i16_confirms_the_command_items_of_review_then_opens_the_merge_gate() {
     // `gate_opened` of kind `merge`.
     let mut ledger = awaiting_checks();
     let input = green("run:1");
-    assert_eq!(selected(&ledger, &input), [TransitionId::I16]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I16);
     assert_eq!(
         kinds(&events),
         [
@@ -176,8 +175,7 @@ fn ac108_without_a_required_check_the_merge_gate_is_never_waived() {
         policy.rules.required_checks = SortedSet::default();
     }
     let input = checks_at("run:1", '1', &[("docs", "success")]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I16]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I16);
     assert_eq!(
         kinds(&events),
         ["pull_request_checks_completed", "gate_opened"]
@@ -197,8 +195,7 @@ fn ac121_i54_holds_the_issue_naming_the_first_item_not_confirmed() {
         ItemState::Checked,
     );
     let input = green("run:1");
-    assert_eq!(selected(&ledger, &input), [TransitionId::I54]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I54);
     assert_eq!(
         kinds(&events),
         [
@@ -314,8 +311,7 @@ fn ac1_i22_chains_i16_for_green_checks_kept_at_the_verified_head() {
     // events of I16 without its observed event.
     let mut ledger = green_at_an_unreported_verified_head();
     let input = synchronized("sync:2", '2', '1');
-    assert_eq!(selected(&ledger, &input), [TransitionId::I22]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I22);
     assert_eq!(
         kinds(&events),
         [

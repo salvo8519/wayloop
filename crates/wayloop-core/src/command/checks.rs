@@ -15,7 +15,6 @@
 
 use core::num::NonZeroU32;
 
-use wayloop_schemas::commands::ConfigShowData;
 use wayloop_schemas::contract::CommandEntry;
 
 use super::{COMMAND_INPUT, CURRENT_COMMAND_VERSION, Context};
@@ -55,7 +54,7 @@ pub(crate) struct Admitted {
     pub(crate) warnings: Vec<Error>,
     /// The effective configuration of the layers; none for `config show`, whose layers are its
     /// input.
-    pub(crate) configuration: Option<ConfigShowData>,
+    pub(crate) configuration: Option<config::Effective>,
 }
 
 /// Why a command stopped at one of the classes 1 to 4.
@@ -105,7 +104,7 @@ pub(crate) fn admitted(
         Layering::IgnoresRefusedUserFile | Layering::Strict => {
             let ignores = layering == Layering::IgnoresRefusedUserFile;
             match config::checked(layers, ignores) {
-                Ok(checked) => (checked.warnings, checked.read_only, Some(checked.data)),
+                Ok(checked) => (checked.warnings, checked.read_only, Some(checked.effective)),
                 Err(refusal) => return Err(refused(refusal.warnings, refusal.report)),
             }
         }

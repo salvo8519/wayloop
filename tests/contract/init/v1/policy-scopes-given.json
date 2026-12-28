@@ -1,0 +1,65 @@
+{
+  "description": "init with the scopes of the policy given in the project file: they are read by wayloop validate and not recorded, so the run is that of the minimal case and meta.defaults_applied names no scope: its 19 entries end with /policy/types (#540, decided by the maintainer on 2026-12-27).",
+  "covers": [
+    "SPEC-0002 R53"
+  ],
+  "context": {
+    "person_terminal": true
+  },
+  "config": {
+    "project": {
+      "format": "document",
+      "document": {
+        "approvers": [
+          "@maintainer"
+        ],
+        "project": {
+          "name": "demo"
+        },
+        "budgets": {
+          "council": 1000000,
+          "planning": 1000000,
+          "sprint": 1000000,
+          "milestone": 1000000,
+          "issue": 1000000
+        },
+        "policy": {
+          "verify_checks": [
+            "rust"
+          ],
+          "scopes": [
+            "web",
+            "api"
+          ]
+        }
+      }
+    }
+  },
+  "input": {
+    "run_by": "@maintainer",
+    "ledger_id": "5b0c7a1e-3d4f-4e8a-9b2c-6d1e0f3a7b54",
+    "at": "2027-01-15T09:00:00Z",
+    "ledger": "absent"
+  },
+  "expect": {
+    "exit_code": 0,
+    "values": {
+      "/command": "init",
+      "/meta/command_version": 1,
+      "/data/ledger_exists": false,
+      "/data/changes/9/kind": "policy_set",
+      "/meta/defaults_applied/0/reason": "current_command_version",
+      "/meta/defaults_applied/18/pointer": "/policy/types",
+      "/meta/input_hash": "da4985e457697f944a61c1722a17d9a2bf0b8c65180e7e043c6ab277e6a73be7"
+    },
+    "absent": [
+      "/error",
+      "/meta/defaults_applied/19"
+    ],
+    "lengths": {
+      "/data/changes": 10,
+      "/diagnostics/warnings": 0,
+      "/meta/defaults_applied": 19
+    }
+  }
+}

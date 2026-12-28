@@ -25,7 +25,8 @@ use super::pull_request::{head, observation, pull_request_at};
 use super::reports::{at_step, sha};
 use super::steps::at_review;
 use super::{
-    ISSUE, Ledger, accepted, issue_state, kinds, number, payload, refused_report, selected,
+    BRANCH, ISSUE, Ledger, accepted, issue_state, kinds, number, payload,
+    refused_as_an_internal_error, selected, taken_by,
 };
 
 /// One part of a `branch_changes_observed` of the branch of the issue at the commit `head`: the
@@ -38,7 +39,7 @@ pub(crate) fn changes_part(
     paths: &[&str],
     status_changes: &Value,
 ) -> Input {
-    let payload = serde_json::from_value(json!({"branch": "feat/12-record-a-time-entry",
+    let payload = serde_json::from_value(json!({"branch": BRANCH,
         "head_sha": head, "part": part, "parts": parts, "paths": paths,
         "status_changes": status_changes}))
     .unwrap();
@@ -57,7 +58,7 @@ pub(crate) fn changes_at(id: &str, c: char, paths: &[&str]) -> Input {
 
 /// Holds the issue of the tests with the hold `reason`, with no gate, and the code `code`; the
 /// key of the hold.
-fn held(
+pub(super) fn held(
     ledger: &mut Ledger,
     reason: HoldReason,
     code: Option<ReconciliationCode>,
@@ -69,7 +70,7 @@ fn held(
 }
 
 /// Holds the issue of the tests with `reconciliation_required` and the code `code`.
-fn held_for_reconciliation(ledger: &mut Ledger, code: ReconciliationCode) {
+pub(super) fn held_for_reconciliation(ledger: &mut Ledger, code: ReconciliationCode) {
     let _key = held(ledger, HoldReason::ReconciliationRequired, Some(code));
 }
 
@@ -102,20 +103,10 @@ fn paths_at(ledger: &Ledger, c: char, paths: &[&str]) -> ChangedPaths {
     }
 }
 
-/// The code and the message of the refusal of `input`, which records nothing.
-fn refused_alone(ledger: &Ledger, input: &Input) -> (String, String) {
-    let decision = super::super::decide(&ledger.state, input, &super::at());
-    assert_eq!(decision.events, Vec::new());
-    let refusal = serde_json::to_value(&*refused_report(ledger, input)).unwrap();
-    let text = |member: &str| refusal["errors"][0][member].as_str().unwrap().to_owned();
-    (text("code"), text("message"))
-}
-
 /// Asserts that `input` is refused as a failure of the engine whose message holds `cause`, and
 /// records nothing.
 pub(super) fn assert_not_decided_yet(ledger: &Ledger, input: &Input, cause: &str) {
-    let (code, message) = refused_alone(ledger, input);
-    assert_eq!(code, "internal_error");
+    let message = refused_as_an_internal_error(ledger, input);
     assert!(message.contains(cause), "{message}");
 }
 
@@ -126,8 +117,7 @@ fn ac1_i50_the_changed_paths_of_a_branch_are_recorded_with_their_head() {
     let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
     let before = ledger.state.issues[&number(ISSUE)].clone();
     let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs", "src/main.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I50]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I50);
     assert_eq!(kinds(&events), ["branch_changes_observed"]);
     assert_eq!(events[0].actor.kind, ActorKind::Tracker);
     assert_eq!(payload(&events[0])["head_sha"], sha('a'));
@@ -157,8 +147,7 @@ fn ac1_i50_removes_the_hold_of_an_unapproved_status_change() {
     let mut ledger = at_step(IssueStep::Build, RiskTier::Substantial, &[]);
     held_for_reconciliation(&mut ledger, ReconciliationCode::StatusChangeUnapproved);
     let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I50]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I50);
     assert_eq!(
         kinds(&events),
         ["branch_changes_observed", "hold_removed", "issue_unblocked"]
@@ -269,8 +258,7 @@ fn r72_i50_at_review_while_an_item_only_review_confirms_is_checked_and_not_confi
         ItemState::Checked,
     ));
     let input = changes_at("branch:feat:a:2", 'a', &["src/lib.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I50]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I50);
     assert_eq!(kinds(&events), ["branch_changes_observed"]);
     assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Review));
 }
@@ -325,8 +313,7 @@ fn ac66_i43_changed_paths_at_another_head_return_review_to_verify() {
     let before = ledger.state.issues[&number(ISSUE)].clone();
     let dispatch = before.stage.dispatch().unwrap().at.clone();
     let input = changes_at("branch:feat:b:1", 'b', &["src/lib.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I43]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I43);
     assert_eq!(kinds(&events), ["branch_changes_observed"]);
     assert_eq!(events[0].actor.kind, ActorKind::Tracker);
     let issue = &ledger.state.issues[&number(ISSUE)];
@@ -382,8 +369,7 @@ fn ac1_i43_a_synchronisation_at_another_head_returns_review_to_verify() {
     let mut ledger = at_review_with_pull_request(RiskTier::Substantial);
     let paths = changed_paths(&ledger);
     let input = super::pull_request::synchronized("pull_request:31:sync:b", 'b', 'a');
-    assert_eq!(selected(&ledger, &input), [TransitionId::I43]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I43);
     assert_eq!(kinds(&events), ["pull_request_synchronized"]);
     let issue = &ledger.state.issues[&number(ISSUE)];
     assert_eq!(issue.state(), IssueState::Step(IssueStep::Verify));
@@ -408,8 +394,7 @@ fn ac1_i43_withdraws_the_question_of_i46_with_review_left() {
         } else {
             super::pull_request::synchronized("pull_request:31:sync:b", 'b', 'a')
         };
-        assert_eq!(selected(&ledger, &input), [TransitionId::I43]);
-        let events = accepted(&mut ledger, &input);
+        let events = taken_by(&mut ledger, &input, TransitionId::I43);
         assert_eq!(
             kinds(&events),
             [
@@ -474,8 +459,7 @@ fn ac85_i43_moves_an_issue_held_with_pull_request_closed_and_keeps_its_hold() {
     let mut ledger = at_review(RiskTier::Substantial, &[]);
     let closed = held(&mut ledger, HoldReason::PullRequestClosed, None);
     let input = changes_at("branch:feat:b:1", 'b', &["src/lib.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I43]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I43);
     assert_eq!(kinds(&events), ["branch_changes_observed"]);
     let issue = &ledger.state.issues[&number(ISSUE)];
     assert_eq!(issue.state(), IssueState::Step(IssueStep::Verify));
@@ -511,8 +495,7 @@ fn ac67_i48_the_paths_of_a_small_tier_at_the_verified_head_skip_review() {
     issue.pull_request_pass_completed = true;
     let attempt = issue.attempt;
     let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I48]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I48);
     assert_eq!(
         kinds(&events),
         ["branch_changes_observed", "step_completed"]
@@ -545,8 +528,7 @@ fn ac1_i48_withdraws_the_question_of_i46_with_review_left() {
     let opened = no_unit_question_asked(&mut ledger);
     let gate = json!(opened.hash);
     let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I48]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I48);
     assert_eq!(
         kinds(&events),
         [
@@ -593,8 +575,7 @@ fn ac1_i50_takes_the_paths_at_the_verified_head_while_review_is_dispatched() {
     let started = super::reports::review_dispatched(&mut ledger);
     assert_eq!(started.kind.id(), "step_started");
     let input = changes_at("branch:feat:a:2", 'a', &["src/lib.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I50]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I50);
     assert_eq!(kinds(&events), ["branch_changes_observed"]);
     let issue = &ledger.state.issues[&number(ISSUE)];
     assert_eq!(issue.state(), IssueState::Step(IssueStep::Review));
@@ -611,8 +592,7 @@ fn i48_under_moved_after_verify_ends_at_verify_by_the_shared_move_of_i39() {
     held_for_reconciliation(&mut ledger, ReconciliationCode::StatusChangeUnapproved);
     pull_request_at(&mut ledger, &['a', 'b']);
     let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I48]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I48);
     assert_eq!(kinds(&events), SKIP_AND_UNBLOCK);
     assert_eq!(payload(&events[2])["issue_state"], "verify");
     assert_eq!(payload(&events[3])["resumed_at"], "verify");
@@ -632,8 +612,7 @@ fn ac67_the_paths_of_a_substantial_tier_at_the_verified_head_keep_review_to_run(
     let mut ledger = waiting_for_paths(RiskTier::Substantial);
     assert_eq!(changed_paths(&ledger), None);
     let input = changes_at("branch:feat:a:1", 'a', &["src/lib.rs"]);
-    assert_eq!(selected(&ledger, &input), [TransitionId::I50]);
-    let events = accepted(&mut ledger, &input);
+    let events = taken_by(&mut ledger, &input, TransitionId::I50);
     assert_eq!(kinds(&events), ["branch_changes_observed"]);
     assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Review));
     let started = super::reports::review_dispatched(&mut ledger);
