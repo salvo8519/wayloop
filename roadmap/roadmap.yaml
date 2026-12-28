@@ -107,6 +107,7 @@ milestones:
           - { issue: 471, title: "Mutation testing runs at release time only", status: done }
           - { issue: 473, title: "CI runs only the checks a change needs", status: done }
           - { issue: 478, title: "Specifications keep their rules clean and their decisions in a record", status: open }
+          - { issue: 559, title: "Accept the public domain label of the licence scanner and type a test for mypy 2.5", status: done }
       - title: "Artifact model"
         issue: 18
         labels: ["area:core"]
