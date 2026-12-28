@@ -18,7 +18,7 @@ use wayloop_schemas::value::{ActorId, ExternalId, IssueNumber, PolicyName, Sessi
 use super::super::apply::apply;
 use super::super::config::tests::valid;
 use super::super::config::{ENABLED_AUTONOMY_PROFILES, LimitKey, finished, genesis, header};
-use super::super::model::State;
+use super::super::model::{Issue, State};
 use super::super::rules::Cycle;
 use super::super::selection::select;
 use super::super::transitions::{Source, TransitionId};
@@ -348,6 +348,11 @@ fn kinds(events: &[Event<EventPayload>]) -> Vec<&str> {
 
 fn payload(event: &Event<EventPayload>) -> Value {
     serde_json::to_value(&event.payload).unwrap()
+}
+
+/// The issue of the tests.
+fn issue(ledger: &Ledger) -> &Issue {
+    &ledger.state.issues[&number(ISSUE)]
 }
 
 fn issue_state(ledger: &Ledger) -> IssueState {
@@ -1237,12 +1242,13 @@ fn ac18_an_issue_outside_every_lane_is_refused_with_not_in_lane_alone() {
 pub(crate) mod branch_changes;
 mod checks;
 pub(crate) mod conflicts;
-mod merge_checks;
+pub(crate) mod merge_checks;
 pub(crate) mod pull_request;
 mod pull_request_heads;
 pub(crate) mod pull_request_opened;
 mod pull_request_step;
 pub(crate) mod refutations;
+mod reopen;
 pub(crate) mod reports;
 pub(crate) mod steps;
 pub(crate) mod verify;

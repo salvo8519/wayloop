@@ -67,9 +67,9 @@ use wayloop_schemas::result::VerifyResult;
 
 mod conflicts;
 mod merge;
+mod reopen;
 
-/// The rows that `decide` builds (tasks T6a, T6b and the first part of T7a); the others come
-/// with T7a to T7c.
+/// The rows that `decide` builds (tasks T6a, T6b and T7a); the others come with T7b and T7c.
 pub const BUILT: &[TransitionId] = &[
     TransitionId::I0,
     TransitionId::I1,
@@ -92,6 +92,7 @@ pub const BUILT: &[TransitionId] = &[
     TransitionId::I22,
     TransitionId::I23,
     TransitionId::I25,
+    TransitionId::I26,
     TransitionId::I27,
     TransitionId::I28,
     TransitionId::I29,
@@ -445,8 +446,8 @@ fn decided(
             sink.push(draft(&context, &engine_actor(), at, &ignored))?;
             Ok(Decision::accepted(sink.events))
         }
+        Outcome::Reconciliation => Err(reconciliation_awaited(input)),
         other @ (Outcome::Ignored(_)
-        | Outcome::Reconciliation
         | Outcome::Unselected
         | Outcome::NotApplicable
         | Outcome::Ambiguous(_)) => Err(internal(&format!(
@@ -454,6 +455,17 @@ fn decided(
             input.name.id()
         ))),
     }
+}
+
+/// The failure of the engine for an observation of a non-terminal issue that no row takes: R32
+/// holds the issue for reconciliation, a row of T7b; until then the observation is refused with a
+/// message that says so, never decided by a guess.
+fn reconciliation_awaited(input: &Input) -> Box<ErrorReport> {
+    internal(&format!(
+        "The observation {} is taken by no row of its issue: R32 holds the issue for \
+         reconciliation, which T7b builds, so it is not decided yet.",
+        input.name.id()
+    ))
 }
 
 /// The guards of a result of `review` that read the votes of its lens (R24, SPEC-0003 R17), whose
@@ -934,6 +946,12 @@ struct Sink {
     state: State,
     /// The events built so far, in order.
     events: Vec<Event<EventPayload>>,
+    /// Whether a row of the checks was chained: the checks are decided once for each input
+    /// (I26, after the row of a moved head; #358, decided by the maintainer on 2026-12-18).
+    checks_chained: bool,
+    /// The holds that the effects of a row chained as the row of a moved head remove (I26), which
+    /// the `hold_removed` of the row of the input names (R31).
+    removed: Vec<super::model::HoldKey>,
 }
 
 impl Sink {
@@ -942,6 +960,8 @@ impl Sink {
         Self {
             state: context.state.clone(),
             events: Vec::new(),
+            checks_chained: false,
+            removed: Vec::new(),
         }
     }
 
@@ -986,6 +1006,10 @@ fn record(
 ) -> Result<(), Box<ErrorReport>> {
     let taken = row.taken;
     for entry in records {
+        // I26: the row of a moved head, the move of R49 and a clause on the state reached.
+        if reopen::recorded(context, row, entry, at, sink)? {
+            continue;
+        }
         if let Record::Event(kind) = entry {
             if row.chained && kind.id() == context.input.name.id() {
                 continue;
@@ -1060,7 +1084,9 @@ fn record(
                 sink,
             )?;
         } else if let Record::ChainOneOf(rows) = entry {
-            chain_checks(context, rows, at, sink)?;
+            if !sink.checks_chained {
+                chain_checks(context, rows, at, sink)?;
+            }
         } else if *entry == Record::SelectedRow {
             // I53: the events of the row that the observation selects without its conflict,
             // other than its observed event, which I53 recorded.
@@ -1135,33 +1161,80 @@ fn chain_checks(
             ));
         }
     };
+    sink.checks_chained = true;
+    record_chained(
+        context,
+        Chained {
+            state: &state,
+            issue,
+            view,
+            input_view: run,
+            chosen,
+            on,
+            by: "the checks",
+        },
+        at,
+        sink,
+    )
+}
+
+/// A row chained by the row of the input, as the selection of the core chose it: the state it is
+/// decided on (the state after the events so far, or the restored state of I26), its issue, its
+/// views, the row and the input kind it takes, and what selected it, for the failure of a row not
+/// built yet.
+struct Chained<'s> {
+    state: &'s State,
+    issue: &'s Issue,
+    view: IssueView,
+    input_view: super::view::InputView,
+    chosen: super::selection::Selected,
+    on: InputKind,
+    by: &'static str,
+}
+
+/// The events of the row of `chained`, chained by the row of `context` (I15, I22, I26, I44):
+/// recorded without its observed event, on the input of its kind ([`chained_input`]), the holds
+/// its effects remove kept in `sink` for the `hold_removed` of the row of the input (R31). An
+/// internal failure for a row not built yet, whose events are never guessed. The one form of a
+/// chained row, for the row of the checks and for the row of a moved head.
+fn record_chained(
+    context: &Context<'_>,
+    chained: Chained<'_>,
+    at: &Timestamp,
+    sink: &mut Sink,
+) -> Result<(), Box<ErrorReport>> {
+    let Chained {
+        state,
+        issue,
+        view,
+        input_view,
+        chosen,
+        on,
+        by,
+    } = chained;
     if !is_built(chosen.row.id, chosen.failing) {
         return Err(internal(&format!(
-            "The row {} that the checks select is decided by a later task of SPEC-0002 and is \
-             not built yet.",
+            "The row {} that {by} select is decided by a later task of SPEC-0002 and is not \
+             built yet.",
             chosen.taken().id.id()
         )));
     }
-    let input = Input {
-        name: InputName::PullRequestChecksCompleted,
-        issue: context.input.issue,
-        actor: context.input.actor.clone(),
-        session: context.input.session.clone(),
-        input_hash: None,
-        expected_revision: None,
-        dispatch: None,
-        external_id: None,
-        request: Request::default(),
-        result: None,
-        payload: None,
+    // A row of the checks chained as such takes the input kind `chained`, and is decided on a
+    // check run at the recorded head (I39, I54).
+    let name = if let InputKind::Input(name) = on {
+        name
+    } else {
+        InputName::PullRequestChecksCompleted
     };
+    let input = chained_input(context, name);
+    let source = Source::Issue(view.state);
     let chained = Context {
-        state: &state,
+        state,
         input: &input,
         number: context.number,
         issue,
         view,
-        input_view: run,
+        input_view,
         reading: None,
         verdict: None,
         failing: chosen.failing,
@@ -1176,7 +1249,28 @@ fn chain_checks(
         rejection: &[],
         chained: true,
     };
+    sink.removed
+        .extend(removed_by_effects(&chained, chosen.row));
     record(&chained, &row, chosen.row.records, at, sink)
+}
+
+/// The input of the name `name` that a row chained by the row of `context` is decided on: the
+/// issue, the actor and the session of the input, with no payload, since a chained row records no
+/// observed event of its own (I15, I22, I26, I44).
+fn chained_input(context: &Context<'_>, name: InputName) -> Input {
+    Input {
+        name,
+        issue: context.input.issue,
+        actor: context.input.actor.clone(),
+        session: context.input.session.clone(),
+        input_hash: None,
+        expected_revision: None,
+        dispatch: None,
+        external_id: None,
+        request: Request::default(),
+        result: None,
+        payload: None,
+    }
 }
 
 /// The draft of an event of the issue of the input, caused by it.
@@ -1382,10 +1476,7 @@ fn unblocked(
     let now = sink.state.issues.get(&context.number).map(|i| &i.holds);
     // A hold that an event of the row removed already, or that its effects remove under a
     // clause that holds, by this `hold_removed` itself.
-    let mut by_effects = removed_by_effects(context, row.taken);
-    if let Some(selected) = context.selected {
-        by_effects.extend(removed_by_effects(context, selected));
-    }
+    let by_effects = removed_holds(context, row, sink);
     let held = |key: &super::model::HoldKey| {
         now.is_some_and(|h| h.contains_key(key)) && !by_effects.contains(key)
     };
@@ -1393,9 +1484,11 @@ fn unblocked(
     // target that the effects of the row compute (I32, I52, I53) or of another machine, whose
     // final state the rows that build it name, so that the issue is taken where it is.
     // A row that chains the shared move of I39 ends where that step of `apply` left the issue
-    // after its events so far, and a row that applies the row its observation selects ends
-    // where that row left it: the final state of the input (R31; I48, I53).
-    let moved = (chains_the_shared_move(row.taken) || applies_the_selected_row(row.taken))
+    // after its events so far, a reopen that chains the row of a moved head ends where that
+    // row, the move of R49 and the row of the checks left it (I26), and a row that applies the
+    // row its observation selects ends where that row left it: the final state of the input
+    // (R31; I26, I48, I53).
+    let moved = (chains_a_move(row.taken) || applies_the_selected_row(row.taken))
         .then(|| sink.state.issues.get(&context.number).map(Issue::state))
         .flatten();
     let target = moved
@@ -1433,10 +1526,28 @@ fn unblocked(
         .collect()
 }
 
-/// Whether the row `taken` chains the shared move of I39 (section The functions of the core),
-/// which `apply` applies after its events.
-fn chains_the_shared_move(taken: &Transition) -> bool {
-    taken.records.contains(&Record::Chain(TransitionId::I39))
+/// Whether the row `taken` chains a move that its column To does not name: the shared move of
+/// I39 (section The functions of the core), which `apply` applies after its events, or the row of
+/// a moved head (I26), which ends where its events leave the issue (the row of the moved head,
+/// the move of R49 and the row of the checks).
+fn chains_a_move(taken: &Transition) -> bool {
+    taken
+        .records
+        .iter()
+        .any(|r| *r == Record::Chain(TransitionId::I39) || *r == Record::MovedHeadRow)
+}
+
+/// The holds of the issue that the row being built removes by its effects and not by an event of
+/// its own (R31): those of the row ([`removed_by_effects`]), of the row its observation selects
+/// (I53) and of the row of a moved head that it chains (I26). The one reading for its
+/// `hold_removed` and for the move of R49.
+fn removed_holds(context: &Context<'_>, row: &Row<'_>, sink: &Sink) -> Vec<super::model::HoldKey> {
+    let mut out = removed_by_effects(context, row.taken);
+    if let Some(selected) = context.selected {
+        out.extend(removed_by_effects(context, selected));
+    }
+    out.extend(sink.removed.iter().cloned());
+    out
 }
 
 /// Whether the row `taken` applies the row that its observation selects without its conflict
@@ -1517,6 +1628,20 @@ fn observed(
     ))
 }
 
+/// The `step_completed` of `step` that the engine records with no result: `completed`, the steps
+/// `skipped`, no output and no head. The one form of the skip of `review` by the tier (I48,
+/// `skipped` `[review]`, Q17) and of the move of R49, which closes `review` by the
+/// acknowledgement with no step skipped (#515, confirmed by the maintainer on 2026-12-28).
+fn completed_by_the_engine(step: IssueStep, skipped: Vec<IssueStep>) -> StepCompleted {
+    StepCompleted {
+        step: Step::Issue(step),
+        outcome: StepOutcome::Completed,
+        skipped,
+        output: None,
+        head_sha: None,
+    }
+}
+
 /// The drafts of an event of an observation that its row records: the observed event, an event
 /// of the kind of its name, the `step_completed` of a step that the observation skips (I48), and
 /// `input_ignored` with the code the row names (`head_stale`, I23); none for an event of another
@@ -1538,13 +1663,7 @@ fn observation_event(
     if *kind == StepCompleted::KIND
         && let Some(step) = context.view.step()
     {
-        let skipped = StepCompleted {
-            step: Step::Issue(step),
-            outcome: StepOutcome::Completed,
-            skipped: vec![step],
-            output: None,
-            head_sha: None,
-        };
+        let skipped = completed_by_the_engine(step, vec![step]);
         return Ok(Some(vec![draft(context, &engine_actor(), at, &skipped)]));
     }
     if *kind == wayloop_schemas::event::machine::InputIgnored::KIND {

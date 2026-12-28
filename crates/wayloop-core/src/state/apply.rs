@@ -1117,17 +1117,26 @@ fn checks_completed(issue: &mut Issue, completed: &PullRequestChecksCompleted) {
 /// new head, the head recorded as for a moved head; at `merge` at the same head, the issue at
 /// `pull_request`.
 fn pull_request_reopened(issue: &mut Issue, reopened: &PullRequestReopened) {
-    if let Some(closed) = issue.closed_pull_request.take() {
-        issue.pull_request = Some(closed.pull_request);
-        issue.checks = closed.checks;
-    }
-    issue.remove_holds(HoldReason::PullRequestClosed);
+    closed_pull_request_restored(issue);
     let head = issue.head_of(&reopened.head_sha);
     if issue.pull_request.is_some() && issue.recorded_head() != Some(head) {
         moved_head(issue, &reopened.head_sha);
     } else if issue.state() == IssueState::Step(IssueStep::Merge) {
         move_to(issue, IssueState::Step(IssueStep::PullRequest));
     }
+}
+
+/// I26: the pull request kept in `closed_pull_request` restored as the pull request of `issue`,
+/// with its head, `heads`, `checks`, `seen_checks` and `head_pending` as at the close, and
+/// dropped, with the hold `pull_request_closed` removed. The one rule of the restore: `apply`
+/// reads it at the reopen, and `decide` reads it for the state in which the row of a moved head
+/// is selected (`Record::MovedHeadRow`).
+pub(super) fn closed_pull_request_restored(issue: &mut Issue) {
+    if let Some(closed) = issue.closed_pull_request.take() {
+        issue.pull_request = Some(closed.pull_request);
+        issue.checks = closed.checks;
+    }
+    issue.remove_holds(HoldReason::PullRequestClosed);
 }
 
 /// `branch_changes_observed`: the changed paths at their head, the parts of one observation

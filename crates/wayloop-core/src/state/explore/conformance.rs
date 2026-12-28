@@ -361,7 +361,8 @@ fn realise_one(ledger: &mut Ledger, session: &str, action: &Action) -> Option<In
 /// `pull_request_synchronized` at the head of the action, from the recorded head or, at the
 /// recorded head, from a commit the issue never met; a `pull_request_checks_completed` at its head
 /// with the conclusion of each required check the action reports; a review at its head that asks
-/// for changes; the changed paths of the branch at its head ([`realise_changes`]). Each with an
+/// for changes; the changed paths of the branch at its head ([`realise_changes`]); the reopen of
+/// the pull request kept in `closed_pull_request` at its head (I26). Each with an
 /// `external_id` not recorded; none for another observation, whose rows come later (I15, I53 and
 /// the merge, T7b).
 fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) -> Option<Input> {
@@ -404,6 +405,16 @@ fn realise_observation(ledger: &Ledger, view: &super::super::view::InputView) ->
     }
     if view.input == InputName::BranchChangesObserved {
         return realise_changes(ledger, view, &id, &head);
+    }
+    // I26: the reopen of the pull request kept in `closed_pull_request`, at the head of the
+    // action, the head of the branch on the tracker.
+    if view.input == InputName::PullRequestReopened {
+        let closed = issue.closed_pull_request.as_ref()?;
+        let payload = super::super::decide::tests::pull_request::reopened_payload(
+            closed.pull_request.number.get().get(),
+            head.as_str(),
+        )?;
+        return Some(observation(view.input, &id, payload));
     }
     let pr = issue.pull_request.as_ref()?;
     let recorded = commit_of(issue, pr.head)?;
@@ -1033,7 +1044,9 @@ fn reported_checks(before: &super::super::model::Issue, input: &Input) -> Vec<(T
 
 /// The conclusions recorded before the input at the head the issue arrives at: for a
 /// `pull_request_synchronized` (I22), those kept at that head, in `seen_checks` when it was the
-/// recorded head before, otherwise in `pending_checks`, none when neither holds it; for any
+/// recorded head before, otherwise in `pending_checks`, none when neither holds it; for a
+/// `pull_request_reopened` (I26), those of the pull request kept at the close: its `checks` at the
+/// head of the close, and at another head as for a synchronisation of that pull request; for any
 /// other input (I44), `checks` at the recorded head. Read from the state before the input, so
 /// that the oracle of R27 stays independent of `apply`.
 fn arrival_checks(
@@ -1041,19 +1054,32 @@ fn arrival_checks(
     input: &Input,
 ) -> super::super::model::Checks {
     use wayloop_schemas::event::EventPayload;
-    let Some(EventPayload::PullRequestSynchronized(sync)) = &input.payload else {
-        return before.checks.clone();
+    let kept_at = |pr: Option<&super::super::model::PullRequest>,
+                   sha: &wayloop_schemas::hash::CommitSha| {
+        let Some(head) = before.head_index.get(sha) else {
+            return super::super::model::Checks::new();
+        };
+        pr.and_then(|pr| pr.seen_checks.get(head))
+            .or_else(|| before.pending_checks.get(head))
+            .cloned()
+            .unwrap_or_default()
     };
-    let Some(head) = before.head_index.get(&sync.head_sha) else {
-        return super::super::model::Checks::new();
-    };
-    before
-        .pull_request
-        .as_ref()
-        .and_then(|pr| pr.seen_checks.get(head))
-        .or_else(|| before.pending_checks.get(head))
-        .cloned()
-        .unwrap_or_default()
+    match &input.payload {
+        Some(EventPayload::PullRequestSynchronized(sync)) => {
+            kept_at(before.pull_request.as_ref(), &sync.head_sha)
+        }
+        Some(EventPayload::PullRequestReopened(reopened)) => {
+            let Some(closed) = before.closed_pull_request.as_ref() else {
+                return super::super::model::Checks::new();
+            };
+            if before.head_index.get(&reopened.head_sha) == Some(&closed.pull_request.head) {
+                closed.checks.clone()
+            } else {
+                kept_at(Some(&closed.pull_request), &reopened.head_sha)
+            }
+        }
+        _other => before.checks.clone(),
+    }
 }
 
 /// Whether the model step dispatches `review`, which counts against the verification reserve.
@@ -1585,7 +1611,9 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
     // already asked; then, with the answer to (cc) of T7a (#515, decided by the maintainer on
     // 2026-12-28), the unlinked pull request of an issue already held for a reconciliation is
     // compared, and the held states it reaches: 7 states, 160 inputs, 14 refusals, 6 ignored
-    // observations and 2 overlaps already asked more.
+    // observations and 2 overlaps already asked more; on 2026-12-28, the reopen of a closed pull
+    // request (I26; T7a, #515) and the states it reaches: 79 states, 2,864 inputs, 107 refusals,
+    // 79 ignored observations and 10 overlaps already asked more.
     assert_eq!(
         (
             report.states,
@@ -1595,7 +1623,7 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_sequences() {
             report.waived,
             report.already_asked
         ),
-        (2_546, 70_066, 4_345, 1_983, 0, 568)
+        (2_625, 72_930, 4_452, 2_062, 0, 578)
     );
 }
 
@@ -1956,6 +1984,146 @@ fn the_conformance_of_the_rows_of_t7a_fails_on_a_planted_defect() {
     );
 }
 
+/// `decide` on `input`, with the events of a reopen that `keep` refuses dropped: the one form of
+/// the planted defects of I26.
+fn reopen_keeping(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+    keep: fn(&EventPayload) -> bool,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    if input.name == InputName::PullRequestReopened {
+        decision.events.retain(|e| keep(&e.payload));
+    }
+    decision
+}
+
+/// `decide` with a planted defect: a reopen records `pull_request_reopened` and the events of the
+/// holds alone, none of the rows it chains (the row of a moved head, the move of R49, the row of
+/// the checks).
+fn chains_nothing_after_the_reopen(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    reopen_keeping(state, input, at, |p| {
+        matches!(
+            p,
+            EventPayload::PullRequestReopened(_)
+                | EventPayload::HoldRemoved(_)
+                | EventPayload::IssueUnblocked(_)
+        )
+    })
+}
+
+/// `decide` with a planted defect: a reopen records no `pull_request_reopened`, so that its pull
+/// request is not restored. Not [`drops_the_observed_event`], which drops the observed event of
+/// every observation, the close before the reopen included, so that no explored sequence reaches
+/// a reopen (#563, review: measured, the rows it fails on hold no I26).
+fn drops_the_reopened_event(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    reopen_keeping(state, input, at, |p| {
+        !matches!(p, EventPayload::PullRequestReopened(_))
+    })
+}
+
+/// `decide` with a planted defect: a reopen records no `hold_removed` (R31).
+fn reopens_without_hold_removed(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    reopen_keeping(state, input, at, |p| {
+        !matches!(p, EventPayload::HoldRemoved(_))
+    })
+}
+
+/// `decide` with a planted defect: a reopen records the events of the row of the checks twice, as
+/// if the row of a moved head and I26 each chained one (#358, decided by the maintainer on
+/// 2026-12-18: the checks are decided once for each input).
+fn chains_the_checks_twice(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    if input.name == InputName::PullRequestReopened {
+        let of_the_checks = |p: &EventPayload| {
+            matches!(
+                p,
+                EventPayload::ChecklistItemsDefined(_)
+                    | EventPayload::ChecklistItemChecked(_)
+                    | EventPayload::ChecklistItemConfirmed(_)
+                    | EventPayload::GateOpened(_)
+                    | EventPayload::GateWaived(_)
+                    | EventPayload::ReconciliationRequired(_)
+                    | EventPayload::IssueBlocked(_)
+                    | EventPayload::AttemptFailed(_)
+            )
+        };
+        let twice: Vec<Event<EventPayload>> = decision
+            .events
+            .iter()
+            .filter(|e| of_the_checks(&e.payload))
+            .cloned()
+            .collect();
+        if let Some(last) = decision
+            .events
+            .iter()
+            .rposition(|e| of_the_checks(&e.payload))
+        {
+            let after = last.saturating_add(1);
+            let _none = decision.events.splice(after..after, twice);
+        }
+    }
+    decision
+}
+
+/// `decide` with a planted defect: a reopen names in `hold_removed` the state the issue was in
+/// before the input, not the state that the row of a moved head and the rows it chains leave it
+/// in (R31: the final state of the input).
+fn removes_the_hold_at_the_state_before(
+    state: &State,
+    input: &Input,
+    at: &Timestamp,
+) -> Decision<Event<EventPayload>> {
+    let mut decision = decide(state, input, at);
+    let before = state
+        .issues
+        .get(&number(ISSUE))
+        .map(super::super::rules::Cycle::state);
+    if let (InputName::PullRequestReopened, Some(before)) = (input.name, before) {
+        for event in &mut decision.events {
+            if let EventPayload::HoldRemoved(removed) = &mut event.payload {
+                removed.issue_state = before;
+            }
+        }
+    }
+    decision
+}
+
+#[test]
+fn the_conformance_of_the_reopen_fails_on_a_planted_defect() {
+    // I26: the reopen records its observed event, which restores the pull request; the events of
+    // the rows it chains, which the model records as the column Recorded of I26 says, the row of
+    // the checks once (#358); and `hold_removed` for the hold of the close, at the final state of
+    // the input (R31).
+    for decider in [
+        drops_the_reopened_event as Decider,
+        chains_nothing_after_the_reopen,
+        reopens_without_hold_removed,
+        chains_the_checks_twice,
+        removes_the_hold_at_the_state_before,
+    ] {
+        let found = failing_rows(decider);
+        assert!(found.contains("I26"), "{found:?}");
+    }
+}
+
 #[test]
 fn the_conformance_of_the_rows_at_merge_fails_on_a_planted_defect() {
     // (p) of T7a: at `merge` a failed required check (I20), a new head (I39) and the close of
@@ -2120,7 +2288,12 @@ fn facts(v: &IssueView) -> impl PartialEq + std::fmt::Debug {
         ),
         (v.checks.clone(), v.pending_checks.clone()),
         (v.items.clone(), v.items_due.clone(), v.counters),
-        (v.base_moved, v.awaited_lane, v.no_coverage_unit),
+        (
+            v.base_moved,
+            v.awaited_lane,
+            v.no_coverage_unit,
+            v.no_unit_acknowledged,
+        ),
         (v.readiness, v.budget_available, v.person_gates.clone()),
     )
 }
@@ -2256,6 +2429,9 @@ fn realise_world(base: &Ledger, world: &World) -> Ledger {
         });
     }
     issue.pull_request_pass_completed = v.pull_request_pass_completed;
+    // R49: the acknowledgement of a task with no coverage unit, which the move of R49 reads at the
+    // removal of the last hold (I26).
+    issue.no_unit_acknowledged = v.no_unit_acknowledged;
     realise_merge_gate(&mut ledger.state, v);
     if v.no_coverage_unit {
         ledger.state.plan.units.clear();
@@ -2762,12 +2938,14 @@ fn decide_and_apply_conform_to_the_model_on_the_explored_worlds() {
         // with the pull request opened at `verified_head`, linked or not (I15; 576 inputs more,
         // the unlinked pull request of an issue already held for a reconciliation compared since
         // the answer to (cc) of T7a, #515, decided by the maintainer on 2026-12-28): 185
-        // seconds for the whole conformance run, on 2026-12-28.
+        // seconds for the whole conformance run, on 2026-12-28; with the reopen of a closed pull
+        // request (I26; 1,376 inputs more) and the acknowledgement of R49 realised: 169 seconds
+        // for the whole conformance run, on 2026-12-28.
         (
             32,
             179_924,
             179_924,
-            2_140_776,
+            2_142_152,
             243_286,
             8_704,
             0,

@@ -30,13 +30,16 @@ struct ItemState {
 
 /// The checklist of one issue as its events define it, and the rules of SPEC-0003 R64 that
 /// compare an event with the events before it (#376, decided by the maintainer on 2026-11-29).
-/// The loader of the ledger applies the checklist events of the issue in order and reports a
-/// refusal with the code `event_schema` and the reason `conflict`. The current pass ends where
-/// the engine reopens items, which no checklist event records: `apply` calls
+/// The loader of the ledger is to apply the checklist events of the issue in order and report a
+/// refusal with the code `event_schema` and the reason `conflict`; the current pass is to end
+/// where the engine reopens items, which no checklist event records, with `apply` calling
 /// [`reopen`](Self::reopen) and [`unconfirm`](Self::unconfirm) at the returns of SPEC-0002
 /// (section Checklists, Later passes; R71) and [`drop_item`](Self::drop_item) under R87, so that
-/// no rule here decides when a pass ends. Each lookup is by the number of the identifier, so
-/// the work is linear in the events.
+/// no rule here decides when a pass ends. Neither reads this fold yet: the loader and `apply`
+/// read it with T6b of SPEC-0002, which covers SPEC-0003 AC73 (the order of the events); until
+/// then only the contract tests (`tests/event_contracts.rs`) use it, and the reopen and the drop
+/// of R87 are built on the state of the issue (`state::apply`). Each lookup is by the number of
+/// the identifier, so the work is linear in the events.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Checklist {
     /// The items by number: the item `C<k>` at index `k - 1`.
