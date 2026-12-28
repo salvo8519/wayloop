@@ -15,11 +15,13 @@ use super::super::super::config::LimitKey;
 use super::super::super::model::Checks;
 use super::super::super::results::Body;
 use super::super::super::transitions::TransitionId;
-use super::super::{Input, decide};
+use super::super::Input;
 use super::pull_request::{conclusions, pull_request_dispatched, pull_request_dispatched_limited};
 use super::reports::{first_error, sha};
 use super::steps::{invalid, result_of};
-use super::{ISSUE, Ledger, accepted, at, kinds, number, payload, taken_by};
+use super::{
+    ISSUE, Ledger, accepted, kinds, number, payload, refused_as_an_internal_error, taken_by,
+};
 
 /// The result of the open dispatch of `pull_request` naming the head `c`.
 pub(crate) fn result_at(ledger: &Ledger, c: char) -> Input {
@@ -177,11 +179,7 @@ fn r37_i44_a_mismatch_with_no_verified_head_is_an_incoherent_state() {
         .get_mut(&number(ISSUE))
         .unwrap()
         .verified_head = None;
-    let decision = decide(&ledger.state, &result_at(&ledger, '1'), &at());
-    assert_eq!(decision.events, Vec::new());
-    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
-    assert_eq!(refusal["errors"][0]["code"], "internal_error");
-    let message = refusal["errors"][0]["message"].as_str().unwrap();
+    let message = refused_as_an_internal_error(&ledger, &result_at(&ledger, '1'));
     assert!(message.contains("incoherent"), "{message}");
 }
 

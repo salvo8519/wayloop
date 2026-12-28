@@ -27,7 +27,7 @@ use super::super::{Input, decide};
 use super::reports::{at_step, sha};
 use super::{
     BRANCH, ISSUE, Ledger, accepted, at, issue_state, kinds, number, observed_by_tracker, payload,
-    selected, step, taken_by,
+    refused_as_an_internal_error, selected, step, taken_by,
 };
 
 /// The number of the pull request of the tests.
@@ -519,15 +519,6 @@ fn r37_a_force_push_back_is_a_new_head_and_restores_its_checks_from_seen_checks(
             ("rust", CheckConclusion::Success)
         ])
     );
-}
-
-/// Checks that `decide` refuses `input`, which the runtime built wrongly, as an internal error
-/// and records nothing.
-fn refused_as_an_internal_error(ledger: &Ledger, input: &Input) {
-    let decision = decide(&ledger.state, input, &at());
-    assert_eq!(decision.events, Vec::new());
-    let refusal = serde_json::to_value(&*decision.refusal.unwrap()).unwrap();
-    assert_eq!(refusal["errors"][0]["code"], "internal_error");
 }
 
 #[test]

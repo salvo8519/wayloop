@@ -317,6 +317,23 @@ fn refused(ledger: &Ledger, input: &Input) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The code and the message of the refusal of `input`, which records nothing.
+fn refused_alone(ledger: &Ledger, input: &Input) -> (String, String) {
+    let decision = decide(&ledger.state, input, &at());
+    assert_eq!(decision.events, Vec::new());
+    let refusal = serde_json::to_value(&*refused_report(ledger, input)).unwrap();
+    let text = |member: &str| refusal["errors"][0][member].as_str().unwrap().to_owned();
+    (text("code"), text("message"))
+}
+
+/// The message of the refusal of `input`, checked to be an `internal_error` that records
+/// nothing: a defect of the runtime or a state the engine never reaches.
+fn refused_as_an_internal_error(ledger: &Ledger, input: &Input) -> String {
+    let (code, message) = refused_alone(ledger, input);
+    assert_eq!(code, "internal_error");
+    message
+}
+
 fn refusal(ledger: &Ledger, input: &Input) -> Vec<Value> {
     let report = refused_report(ledger, input);
     serde_json::to_value(&*report).unwrap()["errors"]

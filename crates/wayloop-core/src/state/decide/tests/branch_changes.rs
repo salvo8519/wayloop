@@ -25,8 +25,8 @@ use super::pull_request::{head, observation, pull_request_at};
 use super::reports::{at_step, sha};
 use super::steps::at_review;
 use super::{
-    BRANCH, ISSUE, Ledger, accepted, issue_state, kinds, number, payload, refused_report, selected,
-    taken_by,
+    BRANCH, ISSUE, Ledger, accepted, issue_state, kinds, number, payload,
+    refused_as_an_internal_error, selected, taken_by,
 };
 
 /// One part of a `branch_changes_observed` of the branch of the issue at the commit `head`: the
@@ -103,20 +103,10 @@ fn paths_at(ledger: &Ledger, c: char, paths: &[&str]) -> ChangedPaths {
     }
 }
 
-/// The code and the message of the refusal of `input`, which records nothing.
-fn refused_alone(ledger: &Ledger, input: &Input) -> (String, String) {
-    let decision = super::super::decide(&ledger.state, input, &super::at());
-    assert_eq!(decision.events, Vec::new());
-    let refusal = serde_json::to_value(&*refused_report(ledger, input)).unwrap();
-    let text = |member: &str| refusal["errors"][0][member].as_str().unwrap().to_owned();
-    (text("code"), text("message"))
-}
-
 /// Asserts that `input` is refused as a failure of the engine whose message holds `cause`, and
 /// records nothing.
 pub(super) fn assert_not_decided_yet(ledger: &Ledger, input: &Input, cause: &str) {
-    let (code, message) = refused_alone(ledger, input);
-    assert_eq!(code, "internal_error");
+    let message = refused_as_an_internal_error(ledger, input);
     assert!(message.contains(cause), "{message}");
 }
 
