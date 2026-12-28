@@ -1590,8 +1590,10 @@ fn outcome_id(outcome: ResultOutcome) -> &'static str {
 #[test]
 fn an_unlinked_pull_request_records_its_hold_once_and_chains_no_row_of_the_checks() {
     // I15: a pull request whose branch or body does not close the issue records
-    // `reconciliation_required` and `issue_blocked`, and nothing more: no row of the checks, so
-    // no merge gate, and no `issue_unblocked`.
+    // `reconciliation_required`, and `issue_blocked` when it enters the hold, which an issue
+    // already held with `reconciliation_required` does not ((cc) of T7a, #515, decided by the
+    // maintainer on 2026-12-28), and nothing more: no row of the checks, so no merge gate, and no
+    // `issue_unblocked`.
     use wayloop_schemas::event::machine::{GateOpened, ReconciliationRequired};
     let i15 = row(TransitionId::I15).unwrap();
     let unlinked = Select::Not(SelectorId::PullRequestClosesIssue);
@@ -1615,7 +1617,11 @@ fn an_unlinked_pull_request_records_its_hold_once_and_chains_no_row_of_the_check
             .count(),
         1
     );
-    assert!(when_unlinked.contains(&Record::Event(kind::<IssueBlocked>())));
+    let blocked = [Record::Event(kind::<IssueBlocked>())];
+    assert!(when_unlinked.iter().any(|r| matches!(
+        r,
+        Record::If(Select::Is(SelectorId::UnlinkedEntersHold), inner) if *inner == blocked
+    )));
     for r in &when_unlinked {
         assert!(
             !matches!(r, Record::Chain(_) | Record::ChainOneOf(_)),

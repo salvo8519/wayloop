@@ -398,6 +398,10 @@ NOT_EVENTS = {
 # The clause of the selection under which I15 records and enters the hold of an unlinked pull
 # request, as `state_table.rs` writes `Record::If` and `Effect::If`: `if:<clause>/<record>`.
 UNLINKED = "if:not:pull_request_closes_issue"
+# The clause under which I15 enters that hold and records its `issue_blocked`: the issue is not
+# held with `reconciliation_required` yet ((cc) of T7a, #515, decided by the maintainer on
+# 2026-12-28).
+UNLINKED_ENTERS = "if:unlinked_enters_hold"
 # The refused results of I28 and I29, as `state_table.rs` writes `InputKind::Refused`.
 REFUSED_RESULTS = ("refused:step_result", "refused:verification_result")
 
@@ -437,6 +441,7 @@ RECORD_CONDITIONS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     ),
     "I15": (
         (r"when the branch or the body does not close the issue,[^;]*", (UNLINKED,)),
+        (r"for an issue not yet held with that reason, `issue_blocked`", (UNLINKED_ENTERS,)),
         (r"when they close it,.*", ("if:pull_request_closes_issue",)),
     ),
     # The condition of I13 for the kind `command` is in a parenthesis of the column.
@@ -895,7 +900,10 @@ EFFECT_WORD = re.compile(
 # (I10, I11), the release of a checkout (`checkout_released`, under the clause of I4) and the hold
 # removed with the withdrawal of the question of I46 (I43, I48).
 GUARD_EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    (r"otherwise hold `reconciliation_required`", (f"{UNLINKED}/hold:reconciliation_required",)),
+    (
+        r"otherwise hold `reconciliation_required` when the issue is not held with that reason yet",
+        (f"{UNLINKED}/{UNLINKED_ENTERS}/hold:reconciliation_required",),
+    ),
 )
 RECORDED_EFFECT_PHRASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (r"the counts of the passing checks reset in `failures`", ("failures_reset",)),

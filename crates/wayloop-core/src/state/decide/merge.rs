@@ -1,8 +1,9 @@
-//! The events of the rows that open, waive or hold the merge of an issue (SPEC-0002 I16, I17 and
-//! I54; task T7a, third part, #515): the derived `command` items of the phase `review`, defined,
-//! checked and confirmed by the engine at the required checks (R70), the merge gate waived under
-//! the policy (G7, R60, R61, R66, R78), and the hold of an item neither confirmed nor dropped
-//! (I54, R87).
+//! The events of the rows that open, waive or hold the merge of an issue (SPEC-0002 I15, I16,
+//! I17 and I54; task T7a, third part, #515): the derived `command` items of the phase `review`,
+//! defined, checked and confirmed by the engine at the required checks (R70), the merge gate
+//! waived under the policy (G7, R60, R61, R66, R78), the hold of an item neither confirmed nor
+//! dropped (I54, R87), and the reconciliation of a pull request that does not close its issue
+//! (I15, SPEC-0001 R10).
 
 use serde_json::Value;
 use wayloop_schemas::IssueStep;
@@ -11,7 +12,7 @@ use wayloop_schemas::event::checklist::{
     ChecklistItemsDefined, ConfirmationSource, EvidenceForm, ItemTarget,
 };
 use wayloop_schemas::event::machine::{GateWaived, ReconciliationRequired};
-use wayloop_schemas::event::{EventKind, Payload};
+use wayloop_schemas::event::{EventKind, EventPayload, Payload};
 use wayloop_schemas::hash::CommitSha;
 use wayloop_schemas::state::{CyclePhase, EvidenceKind, GateKind, ReconciliationCode};
 use wayloop_schemas::time::Timestamp;
@@ -20,6 +21,7 @@ use wayloop_schemas::value::Text;
 use super::super::checklist::counts_before_merge;
 use super::super::config::{engine_actor, internal};
 use super::super::model::Issue;
+use super::super::pull_request::is_on_its_branch;
 use super::super::report::id_of;
 use super::super::transitions::{Record, TransitionId, records_flat};
 use super::super::view::{ItemState, ItemView};
@@ -32,7 +34,7 @@ const DERIVES_COMMANDS: [TransitionId; 2] = [TransitionId::I16, TransitionId::I1
 
 /// The drafts of an event of the merge rows: `checklist_items_defined`, `checklist_item_checked`
 /// and `checklist_item_confirmed` of I16 and I17, `gate_waived` of I17 and
-/// `reconciliation_required` of I54; none for another event or row.
+/// `reconciliation_required` of I15 and I54; none for another event or row.
 pub(super) fn merge_event(
     context: &Context<'_>,
     row: &Row<'_>,
@@ -55,6 +57,14 @@ pub(super) fn merge_event(
             &engine_actor(),
             at,
             &merge_waived(context)?,
+        )]));
+    }
+    if id == TransitionId::I15 && *kind == ReconciliationRequired::KIND {
+        return Ok(Some(vec![draft(
+            context,
+            &engine_actor(),
+            at,
+            &unlinked(context)?,
         )]));
     }
     if id == TransitionId::I54 && *kind == ReconciliationRequired::KIND {
@@ -193,6 +203,55 @@ fn merge_waived(context: &Context<'_>) -> Result<GateWaived, Box<ErrorReport>> {
         critical: GateKind::Merge.kept_by_critical(Some(tier)),
         policy_revision: policy.revision.clone(),
         policy_approved_by: policy.approved_by.clone(),
+    })
+}
+
+/// `reconciliation_required` of I15 (SPEC-0001 R10): the code `pull_request_unlinked`, about the
+/// issue of the header, naming the pull request and the issues its body closes, and, when it is
+/// on another branch, its branch and the branch of the issue, so that the text tells the two
+/// causes apart. A failure of the engine for an input that carries no `pull_request_opened`,
+/// which `payload_defect` refuses before any row (review of #552).
+pub(super) fn unlinked(context: &Context<'_>) -> Result<ReconciliationRequired, Box<ErrorReport>> {
+    let Some(EventPayload::PullRequestOpened(opened)) = &context.input.payload else {
+        return Err(internal(
+            "The reconciliation of an unlinked pull request (I15) of an input that carries no \
+             pull_request_opened.",
+        ));
+    };
+    let closes = if opened.closing_issues.items().is_empty() {
+        "no issue".to_owned()
+    } else {
+        opened
+            .closing_issues
+            .items()
+            .iter()
+            .map(|n| format!("#{n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let detail = if is_on_its_branch(context.issue, opened) {
+        format!(
+            "The pull request {} on the branch {} does not close this issue alone: its body \
+             closes {closes}.",
+            opened.number,
+            opened.branch.as_str(),
+        )
+    } else {
+        let expected = context.issue.names.as_ref().map_or_else(
+            || "which no claim derived yet".to_owned(),
+            |(branch, _)| branch.as_str().to_owned(),
+        );
+        format!(
+            "The pull request {} is on the branch {}, not on the branch of this issue, \
+             {expected}; its body closes {closes}.",
+            opened.number,
+            opened.branch.as_str(),
+        )
+    };
+    Ok(ReconciliationRequired {
+        subject: None,
+        code: ReconciliationCode::PullRequestUnlinked,
+        detail: Some(Text::new(detail)),
     })
 }
 

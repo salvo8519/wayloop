@@ -516,6 +516,7 @@ pub(crate) const fn selector_reads(selector: SelectorId) -> &'static [Dim] {
         }
         SelectorId::LeaseEndReached => &[Dim::LeaseEnd],
         SelectorId::PullRequestClosesIssue => &[Dim::ClosesIssue],
+        SelectorId::UnlinkedEntersHold => &[Dim::ClosesIssue, Dim::Holds],
         SelectorId::ReopensClosedPullRequest => &[Dim::Reopens],
         SelectorId::TurnLimitReached => &[Dim::Step, Dim::Turns, Dim::Reserve],
         SelectorId::NoCoverageUnit => &[Dim::Coverage],

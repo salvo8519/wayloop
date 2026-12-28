@@ -28,6 +28,11 @@ use crate::ErrorReport;
 use crate::ledger::encode::Last;
 
 pub(crate) const ISSUE: u64 = 12;
+/// The branch that the first claim of the issue of the tests derives from its task (section
+/// Names of a checkout), shared by the tests and the conformance.
+pub(crate) const BRANCH: &str = "feat/12-record-a-time-entry";
+/// The worktree that the first claim of the issue of the tests derives.
+pub(crate) const WORKTREE: &str = "wayloop-12";
 pub(crate) const SESSION_A: &str = "session-5b0c7a1e-2027-01-15-01";
 pub(crate) const SESSION_B: &str = "session-5b0c7a1e-2027-01-15-02";
 
@@ -410,8 +415,8 @@ fn ac64_the_claim_derives_the_branch_and_the_worktree() {
     let input = claim(&mut ledger, SESSION_A);
     let events = accepted(&mut ledger, &input);
     let acquired = payload(&events[0]);
-    assert_eq!(acquired["branch"], "feat/12-record-a-time-entry");
-    assert_eq!(acquired["worktree"], "wayloop-12");
+    assert_eq!(acquired["branch"], BRANCH);
+    assert_eq!(acquired["worktree"], WORKTREE);
     assert_eq!(acquired["holder"], "agent-1");
     assert_eq!(acquired["executor"], "claude");
 }
@@ -427,7 +432,7 @@ fn ac64_the_branch_type_of_the_task_in_the_plan_names_the_branch() {
     let events = accepted(&mut ledger, &input);
     let acquired = payload(&events[0]);
     assert_eq!(acquired["branch"], "fix/12-record-a-time-entry");
-    assert_eq!(acquired["worktree"], "wayloop-12");
+    assert_eq!(acquired["worktree"], WORKTREE);
 }
 
 /// The configuration of [`configuration`] whose policy records the types `types`, sorted.
@@ -578,7 +583,7 @@ fn ac1_i2_a_later_claim_reuses_the_names_and_keeps_the_state() {
     assert_eq!(selected(&ledger, &again), [TransitionId::I2]);
     let events = accepted(&mut ledger, &again);
     assert_eq!(kinds(&events), ["checkout_acquired"]);
-    assert_eq!(payload(&events[0])["branch"], "feat/12-record-a-time-entry");
+    assert_eq!(payload(&events[0])["branch"], BRANCH);
     assert_eq!(payload(&events[0])["holder"], "agent-2");
     assert_eq!(issue_state(&ledger), IssueState::Step(IssueStep::Claim));
 }
@@ -595,7 +600,7 @@ fn ac1_i2_a_later_claim_resumes_from_the_latest_hand_over_of_the_issue() {
             Some(ISSUE),
             Some(SESSION_A),
             Some(&cause),
-            &json!({"record": {"branch": "feat/12-record-a-time-entry", "executor": "claude",
+            &json!({"record": {"branch": BRANCH, "executor": "claude",
                 "files_touched": [], "holder": "agent-1", "id": format!("HANDOVER-12-{n}"),
                 "issue": ISSUE, "kind": "handover", "next_step": "Go on.", "not_done": [],
                 "open_questions": [], "recorded_at": "2027-01-15T10:00:00Z", "rulings": [],
@@ -1215,6 +1220,7 @@ pub(crate) mod conflicts;
 mod merge_checks;
 pub(crate) mod pull_request;
 mod pull_request_heads;
+pub(crate) mod pull_request_opened;
 mod pull_request_step;
 pub(crate) mod refutations;
 pub(crate) mod reports;
